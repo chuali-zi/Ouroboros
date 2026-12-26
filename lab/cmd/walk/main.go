@@ -63,6 +63,10 @@ type report struct {
 	Checks          uint64    `json:"checks"`
 	Docs            uint64    `json:"documents"`
 	Reviews         uint64    `json:"reviews"`
+	Issued          uint64    `json:"issued"`
+	Resolved        uint64    `json:"resolved"`
+	Halted          uint64    `json:"halted"`
+	Longest         uint64    `json:"longest"`
 	Bytes           uint64    `json:"successful_bytes"`
 	DistinctOrigins int       `json:"distinct_origins"`
 	Swept           bool      `json:"swept"`
@@ -82,13 +86,15 @@ type report struct {
 }
 
 type trial struct {
-	service                                        *harness.Product
-	hist                                           histogram
-	rep                                            report
-	expectedLoops, expectedWrites, expectedMissing uint64
-	expectedChecks, expectedDocs, expectedBytes    uint64
-	origins                                        map[string]bool
-	trails                                         bool
+	service                                                           *harness.Product
+	hist                                                              histogram
+	rep                                                               report
+	expectedLoops, expectedWrites, expectedMissing                    uint64
+	expectedChecks, expectedDocs, expectedBytes                       uint64
+	expectedIssued, expectedResolved, expectedHalted, expectedLongest uint64
+	series                                                            bool
+	origins                                                           map[string]bool
+	trails                                                            bool
 }
 
 func (t *trial) pair(ctx context.Context, depth int) error {
@@ -122,6 +128,8 @@ func (t *trial) pair(ctx context.Context, depth int) error {
 	current := list.Queue.Items[pos%width].ID
 	t.origins[current] = true
 	t.rep.DistinctOrigins = len(t.origins)
+	var first harness.Receipt
+	var revision, issued int
 	for j := 0; j < depth; j++ {
 		src, e := a.Get(ctx, current)
 		if e != nil {
@@ -148,12 +156,26 @@ func (t *trial) pair(ctx context.Context, depth int) error {
 		}
 		key := "case-" + strconv.Itoa(n) + "-step-" + strconv.Itoa(j)
 		decision := []string{"accepted", "recheck"}[(n+j)%2]
+		if t.series && j == 0 {
+			decision = "recheck"
+		}
 		rec, e := a.Review(ctx, current, src.Revision, decision, key, 200)
 		if e != nil {
 			return e
 		}
 		if rec.Receipt == nil || rec.Revision != src.Revision+1 || rec.Receipt.Ticket != current || rec.Receipt.Decision != decision || rec.Receipt.Next != src.Ticket.Next {
 			return errors.New("wrong receipt")
+		}
+		if j == 0 {
+			first = *rec.Receipt
+		}
+		revision = rec.Revision
+		if t.series && decision == "recheck" {
+			if rec.Receipt.Followup == "" || rec.Receipt.Root != current {
+				return errors.New("missing new followup")
+			}
+			issued++
+			t.expectedIssued++
 		}
 		t.expectedWrites++
 		replay, e := a.Review(ctx, current, src.Revision, decision, key, 200)
@@ -230,6 +252,11 @@ func (t *trial) pair(ctx context.Context, depth int) error {
 		}
 		current = next
 	}
+	if t.series {
+		if e = t.checkSeries(ctx, a, b, first, revision, issued); e != nil {
+			return e
+		}
+	}
 	t.expectedBytes += a.BodyBytes + b.BodyBytes
 	t.rep.Pairs++
 	return nil
@@ -244,6 +271,13 @@ func (t *trial) verify(ctx context.Context, cap int) error {
 	r.Steps = m.Steps
 	r.Loops = m.Loops
 	r.Reviews = m.Reviews
+	r.Issued = m.Issued
+	r.Resolved = m.Resolved
+	r.Halted = m.Halted
+	r.Longest = m.Longest
+	if t.series && (m.Issued != t.expectedIssued || m.Resolved != t.expectedResolved || m.Halted != t.expectedHalted || m.Longest != t.expectedLongest) {
+		return fmt.Errorf("followup mismatch after %d: %+v", r.Pairs, m)
+	}
 	r.Docs = m.Documents
 	r.Checks = m.Checks
 	r.Bytes = m.Bytes
@@ -285,6 +319,7 @@ func (t *trial) emit(enc *json.Encoder, phase string, err error) error {
 	return enc.Encode(r)
 }
 func run(ctx context.Context) (err error) {
+	series := flag.Bool("series", false, "verify generated followups, workshop-v3 profile")
 	trails := flag.Bool("trails", true, "verify both document paths, requires workshop-v2 or later")
 	drain := flag.Bool("drain", false, "allow all sessions to expire and verify slot reclamation before shutdown")
 	path := flag.String("binary", "../bin/ouroboros", "trusted local product binary")
@@ -319,12 +354,16 @@ func run(ctx context.Context) (err error) {
 		return e
 	}
 	opt := harness.Default(*path)
+	if *series {
+		opt.Steps = 192
+		opt.Writes = 24
+	}
 	prod, e := harness.Start(opt)
 	if e != nil {
 		return e
 	}
 	start := time.Now()
-	t := &trial{service: prod, trails: *trails, origins: make(map[string]bool), rep: report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
+	t := &trial{service: prod, series: *series, trails: *trails, origins: make(map[string]bool), rep: report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
 	defer func() {
 		err = errors.Join(err, prod.Close())
 		phase := "finished"

@@ -31,7 +31,7 @@ type Product struct {
 }
 
 var originPattern = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`)
-var idPattern = regexp.MustCompile(`^([BRW]-[0-9]{6}|D-[0-9]{4}[IAF][0-9]{2}[TV])$`)
+var idPattern = regexp.MustCompile(`^([BRWFC]-[0-9]{6}|D-[0-9]{4}[IAF][0-9]{2}[TV])$`)
 
 type Options struct {
 	Binary                          string
@@ -126,6 +126,7 @@ func (p *Product) RSSKiB() int64 {
 }
 
 type Totals struct {
+	Issued, Resolved, Halted, Longest                                                                                                uint64
 	Sessions, Steps, Unique, Repeats, Reviews, Handoffs, Loops, Documents, Checks, Errors, Refused, Expired, Replays, Limited, Bytes uint64
 }
 type Snapshot struct {
@@ -141,11 +142,16 @@ type Snapshot struct {
 	Overwritten uint64
 }
 type Item struct {
+	Root, Followup, Current, Series                                                string
+	Round                                                                          int
+	CanReview                                                                      bool `json:"can_review"`
 	ID, Label, Batch, Asset, Stage, State, Receipt, Incoming, Next, Prior, Archive string
 	Cycle                                                                          int
 	Handover                                                                       *Receipt
 }
 type Receipt struct {
+	Root, Followup, Stop                             string
+	Round                                            int
 	ID, Ticket, Batch, Decision, Next, Note, Archive string
 	Revision                                         int
 }
@@ -199,6 +205,9 @@ func (p *Product) Snapshot(ctx context.Context) (Snapshot, error) {
 	e = json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&s)
 	return s, e
 }
+func (c *Client) Followups(ctx context.Context, page, status int) (View, error) {
+	return c.send(ctx, "/followups?page="+strconv.Itoa(page), "", "", status)
+}
 func (c *Client) Queue(ctx context.Context, page int) (View, error) {
 	return c.send(ctx, "?page="+strconv.Itoa(page), "", "", 200)
 }
@@ -207,7 +216,7 @@ func (c *Client) Expect(ctx context.Context, id string, status int) (View, error
 	if !idPattern.MatchString(id) {
 		return View{}, errors.New("invalid reference")
 	}
-	route := map[byte]string{'W': "tickets", 'B': "batches", 'R': "receipts", 'D': "documents"}[id[0]]
+	route := map[byte]string{'F': "tickets", 'C': "receipts", 'W': "tickets", 'B': "batches", 'R': "receipts", 'D': "documents"}[id[0]]
 	v, e := c.send(ctx, "/"+route+"/"+id, "", "", status)
 	if e == nil && status == 200 && v.ID != id {
 		return v, errors.New("reference changed")
@@ -215,7 +224,7 @@ func (c *Client) Expect(ctx context.Context, id string, status int) (View, error
 	return v, e
 }
 func (c *Client) Review(ctx context.Context, id string, revision int, decision, key string, want int) (View, error) {
-	if !idPattern.MatchString(id) || id[0] != 'W' || (decision != "accepted" && decision != "recheck") {
+	if !idPattern.MatchString(id) || (id[0] != 'W' && id[0] != 'F') || (decision != "accepted" && decision != "recheck") {
 		return View{}, errors.New("invalid decision")
 	}
 	body := fmt.Sprintf(`{"revision":%d,"decision":%q}`, revision, decision)
@@ -261,7 +270,7 @@ func (c *Client) send(ctx context.Context, suffix, body, key string, want int) (
 			if v.Document != nil && v.ID == v.Document.ID {
 				return v, nil
 			}
-		case "queue":
+		case "queue", "followups":
 			if v.Queue != nil && len(v.Queue.Items) > 0 {
 				return v, nil
 			}
