@@ -40,3 +40,14 @@ go run ./cmd/stability results/stability/*.jsonl
 ```
 
 复算时使用末行累计值，不对每份快照求和。程序核对启动和结束标记、产品摘要、时间、窗口与过期总数、延迟桶及资源字段。可用 -partial 查看尚在增长的本地文件。逐步数据关系和响应体字节已在试验当时由 walk 核验，日志只保存聚合量。
+
+## 重算模型选择
+
+[模型和运行条件](docs/inference.md) · [首次选择的研发判断](docs/choice-findings.md) · [逐模型结果](results/choice.md)
+
+在 lab 目录中运行。已有原始记录的复算无需模型或密钥。复算会启动刚构建的本地产品，并分别加载冻结的 v1 和 v2 配置，重建题面和动作映射。当前产品二进制可以不同，题面指纹必须一致。
+
+```sh
+go run ./cmd/report results/choice/*.jsonl
+go run ./cmd/report -format csv results/choice/*.jsonl
+```
