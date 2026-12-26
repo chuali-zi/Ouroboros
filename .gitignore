@@ -11,3 +11,11 @@
 .env
 .env.*
 .DS_Store
+/.verify-*/
+/observation.html
+/studio.html
+/recap.html
+/Ouroboros-scenarios.zip
+/ouroboros
+/ouroboros-live-*.json
+/ouroboros-demo-*.json

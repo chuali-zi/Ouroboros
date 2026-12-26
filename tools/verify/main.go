@@ -1,0 +1,185 @@
+// Command verify reconstructs the checked-in engineering and experiment
+// summaries from local data. It never starts the model runtime. Run from the
+// repository root. Every subprocess is part of this checkout or the Go SDK.
+package main
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+)
+
+func command(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	cmd := exec.CommandContext(ctx, filepath.Join(runtime.GOROOT(), "bin", name), args...)
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOWORK=off", "GOPROXY=off", "GOSUMDB=off", "GOFLAGS=")
+	cmd.Stderr = os.Stderr
+	b, e := cmd.Output()
+	if e != nil {
+		if len(b) > 0 {
+			_, _ = os.Stderr.Write(b)
+		}
+		return nil, fmt.Errorf("go %s: %w", strings.Join(args, " "), e)
+	}
+	return b, nil
+}
+
+func logs(study string, required int) ([]string, error) {
+	list, err := filepath.Glob(filepath.Join("lab", "results", study, "*.jsonl"))
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 || required > 0 && len(list) != required {
+		return nil, fmt.Errorf("invalid %s log count %d", study, len(list))
+	}
+	for i, p := range list {
+		path, err := filepath.Rel("lab", p)
+		if err != nil {
+			return nil, err
+		}
+		list[i] = filepath.ToSlash(path)
+	}
+	return list, nil
+}
+
+func same(name string, got, want []byte) error {
+	if bytes.Equal(got, want) {
+		return nil
+	}
+	x, y := bytes.Split(got, []byte("\n")), bytes.Split(want, []byte("\n"))
+	line := 1
+	for line <= min(len(x), len(y)) && bytes.Equal(x[line-1], y[line-1]) {
+		line++
+	}
+	return fmt.Errorf("%s differs at line %d", name, line)
+}
+
+func report(ctx context.Context, name string, args ...string) error {
+	want, e := os.ReadFile(filepath.Join("lab", "results", name))
+	if e != nil {
+		return e
+	}
+	got, e := command(ctx, "lab", append([]string{"run"}, args...)...)
+	if e != nil {
+		return e
+	}
+	if e = same(name, got, want); e != nil {
+		return e
+	}
+	fmt.Println("OK", name)
+	return nil
+}
+
+func verify(ctx context.Context, engineering bool) error {
+	raw, e := os.ReadFile("config/workshop.json")
+	if e != nil {
+		return errors.New("run from the Ouroboros source root")
+	}
+	frozen, e := os.ReadFile("lab/fixtures/workshop-v4.json")
+	if e != nil {
+		return e
+	}
+	if e = same("current scenario and frozen v4", raw, frozen); e != nil {
+		return e
+	}
+	for _, m := range []string{".", "lab", "research"} {
+		if _, e = command(ctx, m, "test", "-count=1", "./..."); e != nil {
+			return e
+		}
+		if _, e = command(ctx, m, "vet", "./..."); e != nil {
+			return e
+		}
+		fmt.Println("OK test + vet", m)
+	}
+	b, e := command(ctx, "research", "run", "./cmd/review", "-check")
+	if e != nil {
+		return e
+	}
+	fmt.Print(string(b))
+	dir, e := os.MkdirTemp(".", ".verify-")
+	if e != nil {
+		return e
+	}
+	defer os.RemoveAll(dir)
+	exe := "ouroboros"
+	if runtime.GOOS == "windows" {
+		exe += ".exe"
+	}
+	binary, e := filepath.Abs(filepath.Join(dir, exe))
+	if e != nil {
+		return e
+	}
+	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", binary, "./cmd/ouroboros"); e != nil {
+		return e
+	}
+	if e = report(ctx, "inventory.md", "./cmd/inventory", "-binary", binary, "-scenario", "fixtures/workshop-v4.json"); e != nil {
+		return e
+	}
+	if e = report(ctx, "census-v4.md", "./cmd/census", "-binary", binary); e != nil {
+		return e
+	}
+	for _, kind := range []string{"md", "csv"} {
+		if e = report(ctx, "baseline."+kind, "./cmd/baseline", "-binary", binary, "-format", kind); e != nil {
+			return e
+		}
+	}
+	data, e := logs("stability", 0)
+	if e != nil {
+		return e
+	}
+	if e = report(ctx, "stability.md", append([]string{"./cmd/stability"}, data...)...); e != nil {
+		return e
+	}
+	if engineering {
+		return nil
+	}
+	for _, spec := range []struct {
+		study, tool, option string
+		formats             []string
+	}{
+		{"choice", "report", "-format", []string{"md", "csv"}},
+		{"reading", "reading", "-report", []string{"md", "csv"}},
+		{"decision", "decision", "-report", []string{"md"}},
+	} {
+		files, e := logs(spec.study, 3)
+		if e != nil {
+			return e
+		}
+		for _, kind := range spec.formats {
+			args := []string{"./cmd/" + spec.tool, "-binary", binary, spec.option}
+			if spec.study != "decision" {
+				args = append(args, kind)
+			}
+			if e = report(ctx, spec.study+"."+kind, append(args, files...)...); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func main() {
+	engineering := flag.Bool("engineering", false, "skip model experiment report reconstruction")
+	flag.Parse()
+	if flag.NArg() != 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if e := verify(ctx, *engineering); e != nil {
+		fmt.Fprintln(os.Stderr, e)
+		os.Exit(1)
+	}
+}
