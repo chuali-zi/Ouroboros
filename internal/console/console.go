@@ -81,7 +81,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(405)
 		return
 	}
-	if r.URL.RawQuery != "" || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+	if r.URL.ForceQuery || r.URL.RawQuery != "" || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		w.WriteHeader(400)
 		return
 	}
@@ -90,11 +90,11 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(c.html)
 	case "/control/snapshot":
-		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+		if origins := r.Header.Values("Origin"); len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host {
 			w.WriteHeader(403)
 			return
 		}
-		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) > 1 || len(sites) == 1 && sites[0] != "same-origin" && sites[0] != "none" {
 			w.WriteHeader(403)
 			return
 		}
@@ -104,8 +104,21 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(401)
 			return
 		}
+		var prior string
+		if tags := r.Header.Values("If-None-Match"); len(tags) == 1 {
+			tag := strings.TrimSpace(strings.TrimPrefix(tags[0], "W/"))
+			if len(tag) > 2 && tag[0] == '"' && tag[len(tag)-1] == '"' {
+				prior = tag[1 : len(tag)-1]
+			}
+		}
+		snap, stamp, changed := c.store.SnapshotSince(prior)
+		h.Set("ETag", `W/"`+stamp+`"`)
+		if !changed {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		h.Set("Content-Type", "application/json; charset=utf-8")
-		_ = json.NewEncoder(w).Encode(c.store.Snapshot())
+		_ = json.NewEncoder(w).Encode(snap)
 	case "/favicon.ico":
 		w.WriteHeader(204)
 	default:

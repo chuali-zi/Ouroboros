@@ -13,7 +13,7 @@ const pad = n => String(n).padStart(2,"0");
 const stateNames = {active:"进行中",limited:"已到上限",expired:"已过期"};
 const actions = {document:"交接资料",queue:"工单列表",ticket:"工单详情",batch:"交接批次",receipt:"复核回执",review:"提交复核",request:"请求",session:"会话"};
 const results = {new:"首次读取",repeat:"重复读取",review:"已写入",replay:"幂等重放",expired:"已过期",conflict:"版本冲突",invalid:"无效提交",budget:"到达预算",write_limit:"复核上限",read_only:"只读",unknown:"无此对象",render:"渲染失败"};
-let key="", mode=offline?"demo":"live", tab="overview", selected="", page=0, timer=0, frame=sample.frames.length-1, choice="", live=null, pending=false;
+let key="", mode=offline?"demo":"live", tab="overview", selected="", page=0, timer=0, frame=sample.frames.length-1, choice="", etag="", live=null, pending=false;
 let data = sample.frames[frame];
 const pageSize=10;
 by("version").textContent=init.build;
@@ -181,12 +181,21 @@ async function refresh(){
  pending=true;
  const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),6000);
  try{
-  const response=await fetch("/control/snapshot",{headers:{Authorization:"Bearer "+key},cache:"no-store",credentials:"omit",redirect:"error",signal:ctrl.signal});
+  const headers={Authorization:"Bearer "+key};
+  if(etag&&live)headers["If-None-Match"]=etag;
+  const response=await fetch("/control/snapshot",{headers,cache:"no-store",credentials:"omit",redirect:"error",signal:ctrl.signal});
   if(mode!=="live")return;
-  if(response.status===401){key="";live=null;notice("访问值无效或服务已重启，请使用新启动地址。");connect("未授权","off");render();return}
+  if(response.status===304&&live){
+   connect("实时连接","on");notice("");
+   by("foot").textContent="核对于 "+stamp(response.headers.get("Date")||new Date())+" UTC";
+   return;
+  }
+  if(response.status===401){key="";etag="";live=null;notice("访问值无效或服务已重启，请使用新启动地址。");connect("未授权","off");render();return}
   if(!response.ok)throw new Error();
-  live=await response.json();
+  const next=await response.json();
   if(mode!=="live")return;
+  live=next;
+  etag=response.headers.get("ETag")||"";
   connect("实时连接","on");notice("");render();
  }catch{
   if(mode==="live"){connect("连接中断","off");notice("暂时无法更新。已保留上次快照，稍后自动重试。")}

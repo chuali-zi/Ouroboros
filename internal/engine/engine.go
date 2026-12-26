@@ -389,9 +389,22 @@ func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v sce
 }
 
 func (s *Store) Snapshot() Snapshot {
+	snap, _, _ := s.SnapshotSince("")
+	return snap
+}
+
+// SnapshotSince returns a semantic revision. The sampling time alone is not
+// a change. Admission and refusal can change totals without appending an
+// event, so seq alone is insufficient. Expirations are applied before testing.
+func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 	s.mu.Lock()
 	at := s.now()
 	s.sweepLocked(at)
+	revision := fmt.Sprintf("%x-%x-%x-%x", s.started.UnixNano(), s.seq, s.total.Sessions, s.total.Refused)
+	if previous == revision {
+		s.mu.Unlock()
+		return Snapshot{}, revision, false
+	}
 	n := min(s.seq, uint64(len(s.events)))
 	snap := Snapshot{At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Depth: s.w.Depth(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
 	for _, x := range s.live {
@@ -408,7 +421,7 @@ func (s *Store) Snapshot() Snapshot {
 		return strings.Compare(a.ID, b.ID)
 	})
 	slices.Reverse(snap.Recent)
-	return snap
+	return snap, revision, true
 }
 func (l Limits) String() string {
 	return fmt.Sprintf("sessions=%d steps=%d writes=%d bytes=%d events=%d idle=%ds lifetime=%ds", l.Sessions, l.Steps, l.Writes, l.Bytes, l.Events, l.IdleSeconds, l.LifetimeSeconds)
