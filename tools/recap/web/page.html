@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '@SCRIPT_HASH@' 'wasm-unsafe-eval'; style-src '@CSS_HASH@'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>行为复盘 · 衔尾蛇</title>
+<style>@CSS@</style></head>
+<body>
+<header><div class="wrap row">
+ <div class="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>衔尾蛇<small>OUROBOROS</small></div>
+ <div class="group"><span id="offline">正在加载</span><input id="file" type="file" accept="application/json,.json" hidden><button id="open" class="light" disabled>导入快照</button><button id="save" class="accent" disabled>导出简报</button></div>
+</div></header>
+<main class="wrap">
+ <div class="row heading">
+ <div><h1>行为复盘</h1><p>核对信号涉及的步骤和单据，区分完整记录与已覆盖的事件。</p></div>
+ <div class="group"><span id="mode" class="badge" hidden></span><button id="reset" class="link" disabled>完整示例</button><button id="short" class="link" disabled>覆盖示例</button></div>
+ </div>
+ <noscript>需要启用 JavaScript 和 WebAssembly 的本地浏览器。</noscript>
+ <div id="error" role="alert" hidden></div>
+ <section id="board" hidden>
+ <div class="numbers">
+ <article><span>累计会话</span><strong id="sessions"></strong><small id="operations"></small></article>
+ <article><span>保留事件</span><strong id="events"></strong><small id="dropped"></small></article>
+ <article><span>保留信号</span><strong id="signals"></strong><small id="flagged"></small></article>
+ <article><span>可逐步核对</span><strong id="full"></strong><small id="limited"></small></article>
+ </div>
+ <div id="coverage" role="status"></div>
+ <div class="layout">
+ <section class="panel shortlist">
+ <div class="row"><h2>行为类型</h2><button id="clear" class="link">全部显示</button></div>
+ <p>数量按整个窗口统计，点选类型筛选。</p>
+ <div id="groups"></div>
+ <div class="reading"><h3>如何判断</h3><p>只核对保留事件中的步骤、对象及对应关系。快照无法证明文件来源，普通办理也会触发这些行为。</p><p id="counts"></p></div>
+ </section>
+ <section class="panel details">
+ <div class="row"><h2>证据链</h2><div class="row filter"><select id="session" aria-label="会话"></select><label>保留情况<select id="status"><option value="all">全部</option><option value="complete">可逐步核对</option><option value="partial">部分覆盖</option><option value="missing">仅剩摘要</option></select></label></div></div>
+ <div id="stats" aria-live="polite"></div>
+ <div id="chains"></div>
+ <div class="row pager" id="pager" hidden><button id="prev">上一页</button><span id="position"></span><button id="next">下一页</button></div>
+ </section>
+ </div>
+ </section>
+ <section class="bottom panel">
+ <div class="row"><h2>仅在本机复盘</h2><button class="link" id="preview" aria-expanded="false" aria-controls="summary" disabled>预览简报</button></div>
+ <p>在 v0.5.0 观测台点击“导出快照”，在这里导入原始 JSON。上限 12 MiB。当前页面使用临时会话序号，只在本次导入内有效。重新载入可清空已导入内容。</p>
+ <p>导出的 Markdown 简报只含汇总数字和固定说明，省略时间、文件名、访问值、场景名、单据与会话编号。筛选只影响页面，简报使用整个快照。</p>
+ <pre id="summary" hidden></pre>
+ </section>
+ <footer><details><summary>运行说明与 Go 许可</summary><p>本页支持离线运行，无需启动服务。浏览器需支持 WebAssembly 与 DecompressionStream。请保护好原始快照。</p><pre>@GO@
+@NOTICE@</pre></details></footer>
+</main>
+<script>@JS@</script>
+</body></html>

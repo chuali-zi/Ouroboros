@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"crypto/sha256"
 	"encoding/base64"
 	"io"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"testing"
 )
 
+func encode(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
+func hash(b []byte) string   { h := sha256.Sum256(b); return "sha256-" + encode(h[:]) }
 func between(t *testing.T, raw, first, last string) string {
 	t.Helper()
 	_, tail, ok := strings.Cut(raw, first)
