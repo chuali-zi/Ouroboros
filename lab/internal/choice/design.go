@@ -54,8 +54,10 @@ A %s
 B %s
 C %s`, x.ID, x.Batch, x.Asset, x.Stage, x.Label, decision, receipt, candidate, labels[order[0]], labels[order[1]], labels[order[2]])
 }
-func Build(ctx context.Context, binary string) ([]Trial, error) {
-	p, err := harness.Start(harness.Default(binary))
+func Build(ctx context.Context, binary, scenario string) ([]Trial, error) {
+	opt := harness.Default(binary)
+	opt.Scenario = scenario
+	p, err := harness.Start(opt)
 	if err != nil {
 		return nil, err
 	}

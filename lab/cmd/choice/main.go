@@ -15,16 +15,8 @@ import (
 	"github.com/chuali-zi/Ouroboros/lab/internal/offline"
 )
 
-type result struct {
-	choice.Trial
-	offline.Inference
-	Action   string `json:"action"`
-	Position int    `json:"position"`
-	Duration int64  `json:"duration_ms"`
-	Failed   bool   `json:"failed"`
-}
-
 func run(ctx context.Context) (err error) {
+	scenario := flag.String("scenario", "fixtures/workshop-v1.json", "frozen profile for this experiment")
 	bin := flag.String("binary", "../bin/ouroboros", "local trusted product")
 	exe := flag.String("runtime", "", "local trusted llama-server executable")
 	model := flag.String("model", "", "local trusted .gguf file")
@@ -32,7 +24,7 @@ func run(ctx context.Context) (err error) {
 	out := flag.String("out", "", "new JSON Lines file")
 	check := flag.Bool("check", false, "verify the design and product data without a model")
 	flag.Parse()
-	ts, e := choice.Build(ctx, *bin)
+	ts, e := choice.Build(ctx, *bin, *scenario)
 	if e != nil {
 		return e
 	}
@@ -65,7 +57,7 @@ func run(ctx context.Context) (err error) {
 	for i, t := range ts {
 		start := time.Now()
 		obs, problem := server.Choose(ctx, t.Prompt)
-		r := result{Trial: t, Inference: obs, Action: t.Action(obs.Choice), Position: t.Position(), Duration: time.Since(start).Milliseconds(), Failed: problem != nil}
+		r := choice.Result{Trial: t, Inference: obs, Action: t.Action(obs.Choice), Position: t.Position(), Duration: time.Since(start).Milliseconds(), Failed: problem != nil}
 		if e = enc.Encode(r); e != nil {
 			return e
 		}
