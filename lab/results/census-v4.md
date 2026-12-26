@@ -2,7 +2,7 @@
 
 [统计规程](../docs/census.md) · [本地运行器](../cmd/census/main.go)
 
-Ouroboros v0.5.0 · workshop-v4 [d5e84ee8708c0783] · 96 batches · 192 tickets
+Ouroboros v0.6.0 · workshop-v4 [d5e84ee8708c0783] · 96 batches · 192 tickets
 
 按每批 48 张原单，顺序启动 4 份独立进程。共 30080 次请求，读取 27648 个不同单据编号，对应 13824 笔移交。正常资料回查 384 次，预期的跨会话 404 共 576 次。成功响应正文合计 29416662 字节。
 

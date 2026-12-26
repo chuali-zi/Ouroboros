@@ -1,4 +1,4 @@
-// Package evidence verifies the two retained windows in a v0.5.0 console
+// Package evidence verifies the two retained windows in a v0.5.0 or v0.6.0 console
 // export. Only a fixed vocabulary and bounded numeric facts leave this package.
 package evidence
 
@@ -17,7 +17,7 @@ const MaxSize = 12 << 20
 const safe = 1<<53 - 1
 
 var (
-	ErrInput  = errors.New("请选择观测台或体验台导出的完整 JSON 文件。支持 v0.5.0，最大 12 MiB。")
+	ErrInput  = errors.New("请选择观测台或体验台导出的完整 JSON 文件。支持 v0.5.0 和 v0.6.0，最大 12 MiB。")
 	ErrTotals = errors.New("累计数与保留窗口不一致。请重新导出快照。")
 	ErrEvents = errors.New("事件序号、会话步骤或结果不一致，无法复盘。")
 	ErrProof  = errors.New("信号摘要与保留事件不一致，无法复盘。")

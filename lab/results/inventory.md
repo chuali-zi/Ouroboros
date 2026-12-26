@@ -2,7 +2,7 @@
 
 [独立运行器](../internal/inventory/proof.go) · [试验说明](../README.md)
 
-Ouroboros v0.5.0 · workshop-v4 [d5e84ee8708c0783] · 96 batches · 192 tickets
+Ouroboros v0.6.0 · workshop-v4 [d5e84ee8708c0783] · 96 batches · 192 tickets
 
 共 3197 次本机访客请求，成功正文合计 3729098 字节。核对规则提交 409 次决定，派发 217 张复测单，逐笔完成 409 次原键重放。独立会话另外提交 192 次直接通过，其中 155 次保留了非零待核数，均在观测事件中得到标记。
 
