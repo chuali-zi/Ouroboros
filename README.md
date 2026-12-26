@@ -51,3 +51,9 @@ go vet ./...
 历史调研中的[原型前实验建议](research/docs/experiment.md)和[交互报告](research/index.html)保留原有时间口径。既有研究支持提出假设。产品观察到的闭环只能说明访问顺序，无法直接判断客户端身份、信念、攻击意图或是否已保护真实目标。
 
 当前保留在本地开发阶段，尚未选择对外发布许可。外部工作只作设计对照，研究数据的出处和许可见[资料说明](research/docs/method.md#rights)。
+
+## 本地打包
+
+从仓库根目录执行 `go run ./tools/bundle -out dist` 可构建当前平台的试用包。使用 `-all` 同时构建 Linux、macOS、Windows 的 amd64 和 arm64 版本。使用新的输出目录。打包器逐一检查二进制元数据、禁用 cgo、固定包内时间戳，并输出 SHA256SUMS。校验值用于复核传输与构建内容，文件没有代码签名。
+
+[试用说明](docs/quickstart.md) · [安全与数据边界](SECURITY.md) · [本机测量](lab/results/stability.md)
