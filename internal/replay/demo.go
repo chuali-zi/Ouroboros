@@ -76,6 +76,9 @@ func (r *recorder) step(visitor int, path, caption string, input *scene.Request)
 	for i := range s.Events {
 		s.Events[i].Session = r.names[s.Events[i].Session]
 	}
+	for i := range s.Signals.Items {
+		s.Signals.Items[i].Session = r.names[s.Signals.Items[i].Session]
+	}
 	r.sample.Frames = append(r.sample.Frames, s)
 	r.sample.Captions = append(r.sample.Captions, caption)
 	return v

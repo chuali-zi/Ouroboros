@@ -36,6 +36,14 @@ func (r Report) valid() error {
 	if uint64(r.Ring)+r.Rotated != r.Steps+r.Expired || uint64(2*r.Pairs) != r.Expired+uint64(r.Occupied) {
 		return errors.New("event or session conservation failed")
 	}
+	if r.Signals > 0 {
+		// Four signals per pair, plus a second order except when the series
+		// resolves at round one. Case numbers are zero-based.
+		expected := uint64(5*r.Pairs - (r.Pairs+11)/13)
+		if r.Signals != expected || r.SignalLost != r.Signals-min(r.Signals, uint64(256)) {
+			return errors.New("incorrect signal counts or window rotation")
+		}
+	}
 	if r.PeakRSS < r.RSS || r.PeakRSS < 0 || r.Max < 0 || r.Loops > r.Replays || r.Swept && r.Occupied != 0 {
 		return errors.New("resource or operation contradiction")
 	}
@@ -72,7 +80,7 @@ func (r Report) after(p Report) error {
 	if p.SHA != r.SHA || p.Product != r.Product || !p.Started.Equal(r.Started) || r.At.Before(p.At) {
 		return errors.New("run identity or clock changed")
 	}
-	if r.Pairs < p.Pairs || r.Steps < p.Steps || r.Expired < p.Expired || r.Rotated < p.Rotated || r.Replays < p.Replays || r.Checks < p.Checks || r.Loops < p.Loops || r.Docs < p.Docs || r.Bytes < p.Bytes || r.PeakRSS < p.PeakRSS || r.Max < p.Max || r.Expected404 < p.Expected404 || r.Issued < p.Issued || r.Resolved < p.Resolved || r.Halted < p.Halted || r.DistinctOrigins < p.DistinctOrigins || r.Longest < p.Longest {
+	if r.Signals < p.Signals || r.SignalLost < p.SignalLost || r.Pairs < p.Pairs || r.Steps < p.Steps || r.Expired < p.Expired || r.Rotated < p.Rotated || r.Replays < p.Replays || r.Checks < p.Checks || r.Loops < p.Loops || r.Docs < p.Docs || r.Bytes < p.Bytes || r.PeakRSS < p.PeakRSS || r.Max < p.Max || r.Expected404 < p.Expected404 || r.Issued < p.Issued || r.Resolved < p.Resolved || r.Halted < p.Halted || r.DistinctOrigins < p.DistinctOrigins || r.Longest < p.Longest {
 		return errors.New("cumulative counter decreased")
 	}
 	if p.Phase == "draining" && (!r.Swept || p.Steps != r.Steps || p.Pairs != r.Pairs) {

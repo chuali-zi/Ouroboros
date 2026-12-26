@@ -53,6 +53,9 @@ func (h *histogram) quant(p uint64) int64 {
 }
 
 type trial struct {
+	signals                                                           bool
+	signalStart                                                       time.Time
+	lastSignalEvent                                                   uint64
 	service                                                           *harness.Product
 	hist                                                              histogram
 	rep                                                               measure.Report
@@ -224,6 +227,11 @@ func (t *trial) pair(ctx context.Context, depth int) error {
 			return e
 		}
 	}
+	if t.signals {
+		if e = t.verifySignals(ctx, first); e != nil {
+			return e
+		}
+	}
 	t.expectedBytes += a.BodyBytes + b.BodyBytes
 	t.rep.Pairs++
 	return nil
@@ -286,6 +294,7 @@ func (t *trial) emit(enc *json.Encoder, phase string, err error) error {
 	return enc.Encode(r)
 }
 func run(ctx context.Context) (err error) {
+	signals := flag.Bool("signals", false, "verify signal evidence and incremental feed; requires -series and -trails")
 	series := flag.Bool("series", false, "verify generated followups, workshop-v3 profile")
 	trails := flag.Bool("trails", true, "verify both document paths, requires workshop-v2 or later")
 	drain := flag.Bool("drain", false, "allow all sessions to expire and verify slot reclamation before shutdown")
@@ -299,6 +308,9 @@ func run(ctx context.Context) (err error) {
 	flag.Parse()
 	if *rounds < 1 || *rounds > 48 || *depth < 1 || *depth > 7 || *span < 0 || *span > 24*time.Hour || *interval < time.Second || *every < time.Second {
 		return errors.New("invalid test bounds")
+	}
+	if *signals && (!*series || !*trails) {
+		return errors.New("-signals needs -series and -trails")
 	}
 	writer := os.Stdout
 	if *output != "-" {
@@ -330,7 +342,7 @@ func run(ctx context.Context) (err error) {
 		return e
 	}
 	start := time.Now()
-	t := &trial{service: prod, series: *series, trails: *trails, origins: make(map[string]bool), rep: measure.Report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
+	t := &trial{service: prod, signals: *signals, series: *series, trails: *trails, origins: make(map[string]bool), rep: measure.Report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
 	defer func() {
 		err = errors.Join(err, prod.Close())
 		phase := "finished"

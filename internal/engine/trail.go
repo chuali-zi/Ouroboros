@@ -6,9 +6,9 @@ import "github.com/chuali-zi/Ouroboros/internal/scene"
 // contain four successful reads in order. Interleaved traffic is allowed.
 // We prefer false negatives over credit for unrelated or repeated reads.
 type trailState struct {
-	root, peer, next string
-	stage            string
-	start            int
+	root, peer, next       string
+	stage                  string
+	start, paired, forward int
 }
 
 func (s *Store) observeTrail(x *session, m *Summary, e *Event, v scene.View) {
@@ -16,6 +16,10 @@ func (s *Store) observeTrail(x *session, m *Summary, e *Event, v scene.View) {
 		if state := x.trails[t.ID]; state.stage == "forward" {
 			e.Trace, e.TraceStep, e.TraceStart = state.root, "source", state.start
 			x.trails[t.ID] = trailState{stage: "source"}
+			if !x.noted.readback {
+				x.noted.readback = true
+				s.signal(m, e, FirstReadback, Point{state.start, state.root}, Point{state.paired, state.peer}, Point{state.forward, state.next}, Point{e.Step, t.ID})
+			}
 			m.Checks++
 			s.total.Checks++
 		}
@@ -34,8 +38,10 @@ func (s *Store) observeTrail(x *session, m *Summary, e *Event, v scene.View) {
 		return
 	case state.stage == "open" && d.ID == state.peer:
 		state.stage = "paired"
+		state.paired = e.Step
 	case state.stage == "paired" && d.ID == state.next:
 		state.stage = "forward"
+		state.forward = e.Step
 	case d.Type == "transfer" && d.Next != "" && state.root != d.ID:
 		// A new transfer for this ticket supersedes an incomplete candidate.
 		state = trailState{root: d.ID, peer: d.Peer, next: d.Next, stage: "open", start: e.Step}

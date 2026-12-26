@@ -23,7 +23,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/site"
 )
 
-const version = "v0.3.0"
+const version = "v0.4.0"
 const usage = `Ouroboros / 衔尾蛇
   ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081]
   ouroboros check [-scenario config/workshop.json]

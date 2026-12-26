@@ -12,7 +12,7 @@
 <symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10m-4-17 9 5"/></symbol>
 </defs></svg>
 <header class="topbar"><div class="wrap top"><div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><div>衔尾蛇 <b>OUROBOROS</b></div></div>
-<nav aria-label="主导航"><button class="nav current" data-to="overview">交互总览</button><button class="nav" data-to="records">事件记录</button><button class="nav" data-to="rules">运行边界</button></nav>
+<nav aria-label="主导航"><button class="nav current" data-to="overview">交互总览</button><button class="nav" data-to="signals">行为信号</button><button class="nav" data-to="records">事件记录</button><button class="nav" data-to="rules">运行边界</button></nav>
 <div class="connection"><i></i><span id="connection">本地演示</span></div></div></header>
 <main class="wrap">
 <div class="heading">
@@ -44,6 +44,16 @@
  <div id="budget"></div>
 </section>
 </div>
+</div>
+<div id="signals" hidden>
+<div id="signalTiles" class="stats"></div>
+<section class="panel history">
+<div class="row sectionTitle"><div><h2>触发证据</h2><p id="signalInfo" class="muted"></p></div>
+<div class="filters"><label>类型<select id="signalRule"><option value="all">全部信号</option><option value="first_write">首次写入</option><option value="document_return">资料回查</option><option value="handover_return">写入闭环</option><option value="repeat_order">连续复测</option></select></label></div></div>
+<div id="evidence"></div>
+<div class="pager"><span class="muted" id="signalCount"></span><button id="signalPrev">上一页</button><button id="signalNext">下一页</button></div>
+<p class="muted signalHelp">时间差从进入本次会话算起。证据中的序号表示会话内步骤。上方数字仅覆盖当前信号窗口。人工、普通脚本和智能体均可触发这些规则。</p>
+</section>
 </div>
 <section id="records" class="panel history">
  <div class="row sectionTitle"><div><h2 id="historyTitle">最近事件</h2><p class="muted" id="historyInfo"></p></div>

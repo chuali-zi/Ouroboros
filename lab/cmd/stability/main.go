@@ -59,6 +59,9 @@ func render(out io.Writer, tests []entry) error {
 		if r.Issued > 0 {
 			fmt.Fprintf(&b, "- 新派 %s 张，通过 %s 条复测路径，达到上限停止 %s 条，最长 %d 轮。测试会在同一会话创建其他复测单，只沿第一条追踪至终点。\n", num(r.Issued), num(r.Resolved), num(r.Halted), r.Longest)
 		}
+		if r.Signals > 0 {
+			fmt.Fprintf(&b, "- 增量读取并逐条核对 %s 条行为信号。最后保留 %s 条，已轮换 %s 条。独立序号在每对试次后连续，窗口轮换没有造成增量读取缺失。\n", num(r.Signals), num(r.Signals-r.SignalLost), num(r.SignalLost))
+		}
 		if r.Swept {
 			b.WriteString("- 末尾等待所有会话过期，已核对占用归零。\n")
 		} else if r.Phase == "finished" {

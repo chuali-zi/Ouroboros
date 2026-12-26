@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/chuali-zi/Ouroboros/internal/engine"
@@ -81,7 +82,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(405)
 		return
 	}
-	if r.URL.ForceQuery || r.URL.RawQuery != "" || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+	if r.URL.ForceQuery || (r.URL.RawQuery != "" && r.URL.Path != "/control/signals") || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		w.WriteHeader(400)
 		return
 	}
@@ -89,7 +90,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(c.html)
-	case "/control/snapshot":
+	case "/control/snapshot", "/control/signals":
 		if origins := r.Header.Values("Origin"); len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host {
 			w.WriteHeader(403)
 			return
@@ -102,6 +103,20 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(c.hash[:], supplied[:]) != 1 {
 			h.Set("WWW-Authenticate", `Bearer realm="Ouroboros"`)
 			w.WriteHeader(401)
+			return
+		}
+		if r.URL.Path == "/control/signals" {
+			var after uint64
+			if raw := r.URL.RawQuery; raw != "" {
+				n, err := strconv.ParseUint(strings.TrimPrefix(raw, "after="), 10, 64)
+				if err != nil || raw != "after="+strconv.FormatUint(n, 10) {
+					w.WriteHeader(400)
+					return
+				}
+				after = n
+			}
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(c.store.SignalsAfter(after))
 			return
 		}
 		var prior string

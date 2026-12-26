@@ -51,3 +51,9 @@ go run ./cmd/stability results/stability/*.jsonl
 go run ./cmd/report results/choice/*.jsonl
 go run ./cmd/report -format csv results/choice/*.jsonl
 ```
+
+## 行为信号的一致性
+
+使用 v0.4.0 或兼容版本，在 lab 目录运行 `go run ./cmd/walk -series -signals -depth 7 -pairs 48 -drain`。每对都检查写入侧的首次登记和交接回查、双方各自的资料回查。若写入侧派发了第二张复测单，再要求命中一次连续复测。核对信号顺序、证据对象、步骤与会话归属。每隔 53 对使用旧游标核对窗口覆盖数。信号读取属于观测流量，不进入访客请求延迟。
+
+这些序列由回归脚本明确产生，不反映真实访问者的选择率。信号出现次数和有效闭环计数有不同的去重规则。

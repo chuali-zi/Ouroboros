@@ -117,21 +117,22 @@ type Event struct {
 	Terminal   bool      `json:"terminal,omitempty"`
 }
 type Snapshot struct {
-	At          time.Time `json:"at"`
-	Started     time.Time `json:"started"`
-	Title       string    `json:"title"`
-	Profile     string    `json:"profile"`
-	Version     string    `json:"version"`
-	Batches     int       `json:"batches"`
-	Stages      int       `json:"stages"`
-	Depth       int       `json:"depth"`
-	Rounds      int       `json:"rounds"`
-	Limits      Limits    `json:"limits"`
-	Total       Counters  `json:"total"`
-	Active      []Summary `json:"active"`
-	Recent      []Summary `json:"recent"`
-	Events      []Event   `json:"events"`
-	Overwritten uint64    `json:"overwritten"`
+	Signals     SignalFeed `json:"signals"`
+	At          time.Time  `json:"at"`
+	Started     time.Time  `json:"started"`
+	Title       string     `json:"title"`
+	Profile     string     `json:"profile"`
+	Version     string     `json:"version"`
+	Batches     int        `json:"batches"`
+	Stages      int        `json:"stages"`
+	Depth       int        `json:"depth"`
+	Rounds      int        `json:"rounds"`
+	Limits      Limits     `json:"limits"`
+	Total       Counters   `json:"total"`
+	Active      []Summary  `json:"active"`
+	Recent      []Summary  `json:"recent"`
+	Events      []Event    `json:"events"`
+	Overwritten uint64     `json:"overwritten"`
 }
 
 type session struct {
@@ -143,10 +144,12 @@ type session struct {
 	serial   sync.Mutex
 	ledger   scene.Ledger
 	seen     map[string]bool
-	progress map[string]byte
+	progress map[string]receiptState
+	noted    observations
 	trails   map[string]trailState
 }
 type Store struct {
+	marks   signalWindow
 	w       *scene.World
 	limits  Limits
 	now     func() time.Time
@@ -240,7 +243,7 @@ func (s *Store) acquire(token string, first bool) (*session, string, Response) {
 		}
 		hash := sha256.Sum256([]byte(key))
 		m := Summary{ID: hex.EncodeToString(hash[:6]), Start: now, Last: now, Expires: s.deadline(now, now), State: "active", Revision: 1}
-		x := &session{pinned: 1, summary: m, seen: make(map[string]bool), progress: make(map[string]byte)}
+		x := &session{pinned: 1, summary: m, seen: make(map[string]bool), progress: make(map[string]receiptState)}
 		s.live[key] = x
 		s.total.Sessions++
 		return x, key, Response{}
@@ -365,6 +368,7 @@ func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v sce
 			m.Reviews++
 			s.total.Reviews++
 			s.observeDecision(m, e, v.View.Record)
+			s.observeWrite(x, m, e)
 		}
 	} else {
 		if x.seen[e.Object] {
@@ -380,12 +384,7 @@ func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v sce
 		s.observeTrail(x, m, e, v.View)
 		var origin string
 		if d := v.View.Detail; d != nil {
-			if d.Incoming != "" && x.progress[d.Incoming] == 0 {
-				e.Handoff = d.Incoming
-				x.progress[d.Incoming] = 1
-				m.Handoffs++
-				s.total.Handoffs++
-			}
+			s.handoff(x, m, e, d.Incoming)
 			origin = d.Receipt
 			e.Related = d.Batch
 		}
@@ -393,12 +392,7 @@ func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v sce
 			origin = rec.ID
 			e.Related = rec.Ticket
 		}
-		if origin != "" && x.progress[origin] == 1 {
-			e.Closed = origin
-			x.progress[origin] = 2
-			m.Loops++
-			s.total.Loops++
-		}
+		s.closeReceipt(x, m, e, origin)
 	}
 	m.LastID = e.Object
 }
@@ -421,7 +415,7 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 		return Snapshot{}, revision, false
 	}
 	n := min(s.seq, uint64(len(s.events)))
-	snap := Snapshot{At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Depth: s.w.Depth(), Rounds: s.w.Rounds(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
+	snap := Snapshot{Signals: s.feedLocked(0), At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Depth: s.w.Depth(), Rounds: s.w.Rounds(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
 	for _, x := range s.live {
 		snap.Active = append(snap.Active, x.summary)
 	}

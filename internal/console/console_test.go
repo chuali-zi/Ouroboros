@@ -150,3 +150,39 @@ func BenchmarkRefresh(b *testing.B) {
 		})
 	}
 }
+
+func TestSignalCursor(t *testing.T) {
+	c, s, _ := example(t)
+	q := s.Do("", scene.Request{Kind: scene.Queue, Page: 1}, render)
+	v := s.Do(q.Cookie, scene.Request{Kind: scene.Review, ID: "W-750001", Decision: "accepted", Revision: 1, Key: "test-unique"}, render)
+	if v.Status != 200 {
+		t.Fatal(v.Status)
+	}
+	auth := http.Header{"Authorization": {"Bearer " + secret}}
+	for _, test := range []struct {
+		url         string
+		headers     http.Header
+		code, items int
+	}{
+		{"/control/signals", nil, 401, 0},
+		{"/control/signals?after=0", auth, 200, 1},
+		{"/control/signals", auth, 200, 1},
+		{"/control/signals?after=1", auth, 200, 0},
+		{"/control/signals?after=01", auth, 400, 0},
+		{"/control/signals?after=-1", auth, 400, 0},
+		{"/control/signals?after=1&after=1", auth, 400, 0},
+		{"/control/signals?key=test", auth, 400, 0},
+		{"/control/signals?after=18446744073709551616", auth, 400, 0},
+	} {
+		r := get(c, "GET", test.url, test.headers)
+		if r.Code != test.code {
+			t.Errorf("%s %d", test.url, r.Code)
+		}
+		if r.Code == 200 {
+			var feed engine.SignalFeed
+			if err := json.Unmarshal(r.Body.Bytes(), &feed); err != nil || len(feed.Items) != test.items || feed.Latest != 1 {
+				t.Fatal("wrong signal page")
+			}
+		}
+	}
+}

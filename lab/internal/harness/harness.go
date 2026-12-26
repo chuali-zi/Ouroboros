@@ -187,23 +187,48 @@ func (p *Product) Client() *Client {
 	jar, _ := cookiejar.New(nil)
 	return &Client{origin: p.origin, http: &http.Client{Transport: p.transport, Timeout: 4 * time.Second, Jar: jar, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
+
+type SignalFeed struct {
+	Started                   time.Time
+	Latest, Missing, Capacity uint64
+	Reset                     bool
+	Items                     []struct {
+		Seq, Event    uint64
+		At            time.Time
+		Session, Rule string
+		Elapsed       int64 `json:"elapsed_ms"`
+		Evidence      []struct {
+			Step   int
+			Object string
+		}
+	}
+}
+
+func (p *Product) Signals(ctx context.Context, after uint64) (SignalFeed, error) {
+	var f SignalFeed
+	e := p.control(ctx, "signals?after="+strconv.FormatUint(after, 10), &f)
+	return f, e
+}
 func (p *Product) Snapshot(ctx context.Context) (Snapshot, error) {
 	var s Snapshot
-	req, e := http.NewRequestWithContext(ctx, "GET", p.observer+"/control/snapshot", nil)
+	e := p.control(ctx, "snapshot", &s)
+	return s, e
+}
+func (p *Product) control(ctx context.Context, resource string, dst any) error {
+	req, e := http.NewRequestWithContext(ctx, "GET", p.observer+"/control/"+resource, nil)
 	if e != nil {
-		return s, e
+		return e
 	}
 	req.Header.Set("Authorization", "Bearer "+p.key)
 	resp, e := p.Client().http.Do(req)
 	if e != nil {
-		return s, errors.New("observer unavailable")
+		return errors.New("observer unavailable")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
-		return s, fmt.Errorf("observer status %d", resp.StatusCode)
+		return fmt.Errorf("observer status %d", resp.StatusCode)
 	}
-	e = json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&s)
-	return s, e
+	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(dst)
 }
 func (c *Client) Followups(ctx context.Context, page, status int) (View, error) {
 	return c.send(ctx, "/followups?page="+strconv.Itoa(page), "", "", status)

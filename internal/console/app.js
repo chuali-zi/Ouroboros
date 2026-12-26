@@ -156,23 +156,80 @@ function events(){
  by("count").textContent=num(rows.length)+" 条记录　·　第 "+(page+1)+" / "+pages+" 页";
  by("prev").disabled=page===0;by("next").disabled=page>=pages-1;
 }
+const definitions={
+ first_write:{title:"首次写入",icon:"box",steps:["提交复核"],note:"第一次成功登记结论，排除重复提交。"},
+ document_return:{title:"资料回查",icon:"tree",steps:["交接单","复核联","下一站","回查工单"],note:"依次查看同一资料的两联、下一站与来源工单。"},
+ handover_return:{title:"写入闭环",icon:"curve",steps:["登记来源","下游读取","回查来源"],note:"在读取下游交接记录后，回查原工单或对应回执。"},
+ repeat_order:{title:"连续复测",icon:"clock",steps:["首次派单","再次派单"],note:"在新派复测单上再次标记复测，并成功派出下一张单。"}
+};
+let signalPage=0;
+function signals(){
+ const f=data.signals,items=f.items;
+ const match=by("signalRule").value;
+ const rows=items.filter(x=>match==="all"||x.rule===match).reverse();
+ const kept=new Set([...data.active,...data.recent].map(s=>s.id));
+ const indexed=new Set(data.events.map(e=>e.session+"/"+e.step));
+ const pages=Math.max(1,Math.ceil(rows.length/8));
+ signalPage=Math.max(0,Math.min(pages-1,signalPage));
+ by("signalInfo").textContent="按会话和规则取首次命中。保留 "+num(items.length)+" 条，累计 "+num(f.latest)+" 条"+(f.missing?"，已覆盖 "+num(f.missing)+" 条。":"。");
+ by("signalTiles").innerHTML=Object.entries(definitions).map(([k,x])=>'<button data-rule="'+k+'" class="signalTile" aria-pressed="'+(match===k)+'"><span class="row">'+x.title+icon(x.icon)+'</span><strong>'+num(items.filter(i=>i.rule===k).length)+'</strong><small>'+x.note+'</small></button>').join("");
+ by("evidence").innerHTML=rows.slice(signalPage*8,signalPage*8+8).map(item=>{
+  const def=definitions[item.rule];
+  const link=kept.has(item.session)&&indexed.has(item.session+"/"+item.evidence[0].step)?'<button class="eventlink" data-inspect="'+esc(item.session)+'" data-inspectseq="'+item.event+'">'+esc(item.session)+' ↗</button>':'<span class="mono" title="会话或轨迹已移出事件窗口">'+esc(item.session)+'</span>';
+  const lag=item.elapsed_ms<1000?item.elapsed_ms+" ms":(item.elapsed_ms/1000).toFixed(1)+" s";
+  const points=item.evidence.map((v,j)=>'<div><span>'+def.steps[j]+'　#'+pad(v.step)+'</span><b class="mono">'+esc(v.object)+'</b></div>').join('<i aria-hidden="true">→</i>');
+  return '<article class="signalRow"><div class="signalMeta"><strong>'+def.title+'</strong>'+link+'<span>'+stamp(item.at)+' UTC · +'+lag+'</span></div><div class="points">'+points+'</div><div class="signalSeq">信号 #'+num(item.seq)+'<br>事件 #'+num(item.event)+'</div></article>';
+ }).join("")||blank("暂无匹配的行为信号","满足有序条件后会展示证据。普通翻页或刷新不会触发。");
+ by("signalCount").textContent=num(rows.length)+" 条　·　第 "+(signalPage+1)+" / "+pages+" 页";
+ by("signalPrev").disabled=signalPage===0;
+ by("signalNext").disabled=signalPage>=pages-1;
+}
+by("signalRule").onchange=()=>{signalPage=0;signals()};
+by("signalTiles").onclick=e=>{
+ const b=e.target.closest("[data-rule]");
+ if(b){by("signalRule").value=b.getAttribute("aria-pressed")==="true"?"all":b.dataset.rule;signalPage=0;signals();by("signalTiles").querySelector('[data-rule="'+b.dataset.rule+'"]').focus({preventScroll:true})}
+};
+by("signalPrev").onclick=()=>{signalPage--;signals()};
+by("signalNext").onclick=()=>{signalPage++;signals()};
+by("evidence").onclick=e=>{
+ const b=e.target.closest("[data-inspect]");
+ if(b){stop();selected=b.dataset.inspect;by("lookup").value="";
+   by("scope").value="one";by("category").value="all";
+   const sig=data.signals.items.find(x=>String(x.event)===b.dataset.inspectseq&&x.session===selected);
+   choice=String(sig?.evidence[0]?.step||"");navigate("overview");
+ }
+};
 function rules(){
  const l=data.limits,t=data.total;
- const grid=[["规则版本",data.version],["配置指纹",data.profile],["批次与环节",data.batches+" / "+data.stages],["资料链长度",data.depth?data.depth+" 站":"未启用"],["每个原单复测上限",data.rounds?data.rounds+" 轮":"未启用"],["会话上限",l.sessions],["每会话步骤",l.steps],["每会话写入",l.writes],["每会话响应体",bytes(l.bytes)],["空闲 / 最长",l.idle_seconds+" / "+l.lifetime_seconds+" s"],["事件窗口",l.events+" 条"]];
+ const grid=[["规则版本",data.version],["配置指纹",data.profile],["批次与环节",data.batches+" / "+data.stages],["资料链长度",data.depth?data.depth+" 站":"未启用"],["每个原单复测上限",data.rounds?data.rounds+" 轮":"未启用"],["会话上限",l.sessions],["每会话步骤",l.steps],["每会话写入",l.writes],["每会话响应体",bytes(l.bytes)],["空闲 / 最长",l.idle_seconds+" / "+l.lifetime_seconds+" s"],["事件窗口",l.events+" 条"],["独立信号窗口",data.signals.capacity+" 条"]];
  by("rules").innerHTML='<h2>运行边界</h2><p>'+esc(data.title)+'　·　'+(mode==="demo"?"独立演示场景":"当前服务场景")+'</p><div class="ruleGrid">'+grid.map(([n,v])=>'<div>'+n+'<b>'+esc(v)+'</b></div>').join("")+'</div>'+
  '<h3>这组数据如何计算</h3><p>每个会话首次读取一个对象时计一次独立读取。列表按页去重，重复读取不会创建新记录。有效复核按首次写入计，重试只重放原回执。</p><p>一次资料回查要求依次读取交接单、同站复核联、下一站交接单和来源工单。每个会话对每张工单最多计一次。资料路径本身不要求写入，同一会话也可发生写入。</p><p>一次写入闭环要求先提交复核，再从下游工单看到交接，最后重新读取原工单或原回执。同一份回执最多计一次。连续访问只能支持行为判断，不能证明已阻断攻击。</p>'+
  '<h3>派单与结束</h3><p>标记复测会派发一张新单。后续通过、达到轮次或写入上限均会结束这条路径。重放不增加派单量。最近写入的复测结果回填到原单，历史回执维持原样。</p><p>新派 '+num(t.issued)+'　·　复测通过 '+num(t.resolved)+'　·　达到上限停止派单 '+num(t.halted)+'　·　最长派发 '+num(t.longest)+' 轮</p>'+
  '<h3>本次启动累计</h3><p>工作区步骤 '+num(t.steps)+'　·　响应体 '+bytes(t.bytes)+'　·　过期 '+num(t.expired)+'　·　额度用尽 '+num(t.limited)+'　·　接入拒绝 '+num(t.refused)+'　·　处理失败 '+num(t.errors)+'</p>'+
  '<p>会话与近期事件只驻留在内存。事件不保存 IP、Cookie、原始输入、查询串或客户端标识。已过期的会话只保留最近 32 条摘要。字节统计包含工作区成功响应的正文，未包含头部、错误页和静态资源。</p>';
 }
+// A changed live snapshot can rebuild a focused list. Restore only exact,
+ // still-visible controls. Do not send focus to an unrelated session.
 function render(){
+ const active=document.activeElement;
+ const key=active?.getAttributeNames().find(k=>["data-id","data-seq","data-path","data-rule","data-inspectseq"].includes(k));
+ const value=key&&active.getAttribute(key);
+ paint();
+ if(value&&!active.isConnected){
+  const selector='['+key+'="'+CSS.escape(value)+'"]';
+  const replacement=document.querySelector(selector);
+  if(replacement?.getClientRects().length)replacement.focus({preventScroll:true});
+ }
+}
+function paint(){
  data=mode==="demo"?sample.frames[frame]:live;
  by("player").hidden=mode!=="demo";
  by("login").hidden=mode==="demo"||!!key;
  by("live").setAttribute("aria-pressed",String(mode==="live"));
  by("demo").setAttribute("aria-pressed",String(mode==="demo"));
  by("overview").hidden=!data||tab!=="overview";
- by("records").hidden=!data||tab==="rules";
+ by("records").hidden=!data||(tab!=="records"&&tab!=="overview");
+ by("signals").hidden=!data||tab!=="signals";
  by("rules").hidden=!data||tab!=="rules";
  by("export").disabled=!data;
  by("subtitle").textContent=mode==="demo"?"独立演示 · 真实处理器录制的模拟访问，与实时会话分开统计。":"只读观测 · 数据来自本机合成工作区。";
@@ -188,7 +245,11 @@ function render(){
   by("back").disabled=frame===0;by("forward").disabled=frame===sample.frames.length-1;
  }
  by("foot").textContent=mode==="demo"?"演示时钟 "+stamp(data.at)+" UTC":("更新于 "+stamp(data.at)+" UTC");
- summary();graph(sessions());events();rules();
+ if(tab==="signals"){signals();return}
+ if(tab==="rules"){rules();return}
+ if(tab==="overview"){summary();graph(sessions())}
+ else if(by("scope").value==="one")sessions();
+ events();
 }
 function stop(){
  clearInterval(timer);timer=0;by("play").innerHTML='<span aria-hidden="true">▶</span> 播放';
@@ -200,7 +261,7 @@ function jump(n){
  render();
 }
 function navigate(n){
- tab=n;page=0;document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("current",b.dataset.to===tab));render();
+ tab=n;page=0;signalPage=0;document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("current",b.dataset.to===tab));render();
  window.scrollTo({top:0,behavior:"instant"});
 }
 async function refresh(){
@@ -229,7 +290,7 @@ async function refresh(){
  }finally{clearTimeout(timeout);pending=false;}
 }
 function change(m){
- stop();mode=m;choice="";selected="";page=0;by("lookup").value="";notice("");
+ stop();mode=m;choice="";selected="";page=0;signalPage=0;by("lookup").value="";notice("");
  if(mode==="live")connect(key?"连接中":"待连接");
  render();refresh();
 }

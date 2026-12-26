@@ -5,6 +5,8 @@ package measure
 import "time"
 
 type Report struct {
+	Signals         uint64    `json:"signals,omitempty"`
+	SignalLost      uint64    `json:"signal_overwritten,omitempty"`
 	Phase           string    `json:"phase"`
 	At              time.Time `json:"at"`
 	Started         time.Time `json:"started"`
