@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/lab/internal/harness"
+	"github.com/chuali-zi/Ouroboros/lab/internal/measure"
 )
 
 type histogram struct {
@@ -51,44 +52,10 @@ func (h *histogram) quant(p uint64) int64 {
 	return -1
 }
 
-type report struct {
-	Phase           string    `json:"phase"`
-	At              time.Time `json:"at"`
-	Started         time.Time `json:"started"`
-	Product         string    `json:"product"`
-	SHA             string    `json:"sha256"`
-	Pairs           int       `json:"pairs"`
-	Steps           uint64    `json:"steps"`
-	Loops           uint64    `json:"loops"`
-	Checks          uint64    `json:"checks"`
-	Docs            uint64    `json:"documents"`
-	Reviews         uint64    `json:"reviews"`
-	Issued          uint64    `json:"issued"`
-	Resolved        uint64    `json:"resolved"`
-	Halted          uint64    `json:"halted"`
-	Longest         uint64    `json:"longest"`
-	Bytes           uint64    `json:"successful_bytes"`
-	DistinctOrigins int       `json:"distinct_origins"`
-	Swept           bool      `json:"swept"`
-	Replays         uint64    `json:"replays"`
-	Expected404     uint64    `json:"expected_404"`
-	Expired         uint64    `json:"expired"`
-	Occupied        int       `json:"occupied"`
-	Ring            int       `json:"ring"`
-	Rotated         uint64    `json:"rotated"`
-	RSS             int64     `json:"rss_kib"`
-	PeakRSS         int64     `json:"max_sampled_rss_kib"`
-	Median          int64     `json:"p50_lt_us"`
-	P95             int64     `json:"p95_lt_us"`
-	P99             int64     `json:"p99_lt_us"`
-	Max             int64     `json:"max_us"`
-	Error           string    `json:"error,omitempty"`
-}
-
 type trial struct {
 	service                                                           *harness.Product
 	hist                                                              histogram
-	rep                                                               report
+	rep                                                               measure.Report
 	expectedLoops, expectedWrites, expectedMissing                    uint64
 	expectedChecks, expectedDocs, expectedBytes                       uint64
 	expectedIssued, expectedResolved, expectedHalted, expectedLongest uint64
@@ -363,7 +330,7 @@ func run(ctx context.Context) (err error) {
 		return e
 	}
 	start := time.Now()
-	t := &trial{service: prod, series: *series, trails: *trails, origins: make(map[string]bool), rep: report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
+	t := &trial{service: prod, series: *series, trails: *trails, origins: make(map[string]bool), rep: measure.Report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
 	defer func() {
 		err = errors.Join(err, prod.Close())
 		phase := "finished"

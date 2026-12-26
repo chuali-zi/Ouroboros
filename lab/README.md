@@ -30,3 +30,13 @@ go run ./cmd/walk -series -depth 7 -pairs 48 -drain
 ```
 
 [三步选择规程](docs/path-protocol.md)独立检验中性资料任务中的继续与退出。模型依赖不随产品发行。
+
+## 稳定性结果
+
+[累计观测与校验结果](results/stability.md)中，baseline 使用 v0.1.0、每对间隔 2 秒、最长连续写入 7 笔、持续 30 分钟，直接结束进程。v2-smoke 和 v3-smoke 分别使用 v0.2.0、v0.3.0，各 48 对，最后验证回收。程序按成功写入重放一次。所有长测的工作进程使用 GOMAXPROCS=2，操作只访问临时监听的回环端口。
+
+```sh
+go run ./cmd/stability results/stability/*.jsonl
+```
+
+复算时使用末行累计值，不对每份快照求和。程序核对启动和结束标记、产品摘要、时间、窗口与过期总数、延迟桶及资源字段。可用 -partial 查看尚在增长的本地文件。逐步数据关系和响应体字节已在试验当时由 walk 核验，日志只保存聚合量。
