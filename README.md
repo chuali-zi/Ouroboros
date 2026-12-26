@@ -4,9 +4,13 @@
 
 **阶段**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
-[架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [实验](lab/README.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
+[交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [实验](lab/README.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
 
-## 三分钟体验
+## 免安装体验
+
+用新版浏览器打开离线包中的 **Ouroboros.html**，或先在源码根目录运行 `go run ./tools/trial -out Ouroboros.html`。用访客 A 标记复测，换 B 提前通过，再回到 A 继续办理。可逐步观察同一原单在两个独立会话中的变化。[三分钟操作与预期结果](docs/trial.md)
+
+## 运行本机服务
 
 使用 Go 1.22 或更新版本和支持端口回环的本地环境，进入仓库根目录。
 
@@ -39,7 +43,7 @@ go build -trimpath -o ouroboros ./cmd/ouroboros
 
 ## 离线复盘
 
-观测台可以导出 JSON 快照。运行 `go run ./tools/recap -out recap.html`，打开页面并选择原始快照，即可逐步核对信号、查看事件覆盖情况、导出只含汇总数字的 Markdown 简报。原始快照应妥善保管。[操作与口径](docs/recap.md)
+观测台、离线回放和交互体验台均可导出 JSON 快照。运行 `go run ./tools/recap -out recap.html`，打开页面并选择原始快照，即可逐步核对信号、查看事件覆盖情况、导出只含汇总数字的 Markdown 简报。原始快照应妥善保管。[操作与口径](docs/recap.md)
 
 ## 项目边界
 

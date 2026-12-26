@@ -17,11 +17,12 @@ const MaxSize = 12 << 20
 const safe = 1<<53 - 1
 
 var (
-	ErrInput  = errors.New("请选择观测台导出的完整 JSON 文件。支持 v0.5.0，最大 12 MiB。")
+	ErrInput  = errors.New("请选择观测台或体验台导出的完整 JSON 文件。支持 v0.5.0，最大 12 MiB。")
 	ErrTotals = errors.New("累计数与保留窗口不一致。请重新导出快照。")
 	ErrEvents = errors.New("事件序号、会话步骤或结果不一致，无法复盘。")
 	ErrProof  = errors.New("信号摘要与保留事件不一致，无法复盘。")
 	liveID    = regexp.MustCompile(`^[0-9a-f]{12}$`)
+	trialID   = regexp.MustCompile(`^TRIAL-[AB]$`)
 	demoID    = regexp.MustCompile(`^DEMO-0[1-3]$`)
 )
 
@@ -45,7 +46,7 @@ type Group struct {
 	Total, Complete int
 }
 type Report struct {
-	Demo                                             bool
+	Demo, Trial                                      bool
 	Sessions, Steps, Expired, Reviews, Checks, Loops uint64
 	Events, PendingAccepts                           int
 	DroppedEvents, DroppedSignals                    uint64
@@ -200,7 +201,7 @@ func validate(s *engine.Snapshot) error {
 	return nil
 }
 
-// Read only accepts the local console envelope. All errors use fixed messages.
+// Read only accepts the local console or trial envelope. All errors use fixed messages.
 func Read(b []byte) (Report, error) {
 	if len(b) > MaxSize {
 		return Report{}, ErrInput
@@ -213,11 +214,16 @@ func Read(b []byte) (Report, error) {
 	switch in.Mode {
 	case "demo":
 		ids = demoID
+	case "trial":
+		ids = trialID
 	case "live":
 	default:
 		return Report{}, ErrInput
 	}
 	s := &in.Snapshot
+	if in.Mode == "trial" && (s.Total.Sessions < 1 || s.Total.Sessions > 2) {
+		return Report{}, ErrTotals
+	}
 	if err := validate(s); err != nil {
 		return Report{}, err
 	}
@@ -228,7 +234,7 @@ func Read(b []byte) (Report, error) {
 	if e := j.verifySessions(s, ids); e != nil {
 		return Report{}, e
 	}
-	r := Report{Demo: in.Mode == "demo", Sessions: s.Total.Sessions, Steps: s.Total.Steps, Expired: s.Total.Expired, Reviews: s.Total.Reviews, Checks: s.Total.Checks, Loops: s.Total.Loops, Events: len(s.Events), PendingAccepts: pending, DroppedEvents: s.Overwritten, DroppedSignals: s.Signals.Missing, Findings: []Finding{}}
+	r := Report{Demo: in.Mode == "demo", Trial: in.Mode == "trial", Sessions: s.Total.Sessions, Steps: s.Total.Steps, Expired: s.Total.Expired, Reviews: s.Total.Reviews, Checks: s.Total.Checks, Loops: s.Total.Loops, Events: len(s.Events), PendingAccepts: pending, DroppedEvents: s.Overwritten, DroppedSignals: s.Signals.Missing, Findings: []Finding{}}
 	for i, rule := range rules {
 		r.Groups[i].Label = rule.name
 	}
@@ -242,6 +248,14 @@ func Read(b []byte) (Report, error) {
 		previous = v.Event
 		if seen[v.Session] == 0 {
 			seen[v.Session] = len(seen) + 1
+			// A trial uses two fixed synthetic guests. Leave the B label intact
+			// even when B is the first or the only guest triggering a signal.
+			if r.Trial {
+				seen[v.Session] = 1
+				if v.Session == "TRIAL-B" {
+					seen[v.Session] = 2
+				}
+			}
 		}
 		x, e := j.match(v, s.Overwritten, s.Limits.Steps)
 		if e != nil {
@@ -277,11 +291,18 @@ func Read(b []byte) (Report, error) {
 func (r Report) Text() string {
 	var b strings.Builder
 	origin := "本机观测"
+	if r.Trial {
+		origin = "离线交互体验"
+	}
 	if r.Demo {
 		origin = "演示样例"
 	}
 	fmt.Fprintf(&b, "# 衔尾蛇 · 行为复盘摘要\n\n来源标记为%s。只检查快照内部的计数和信号证据，无法证明文件来源或访问意图。\n\n", origin)
-	fmt.Fprintf(&b, "进程累计 %d 个会话，%d 个请求步骤，%d 次登记，%d 次资料回查，%d 次写入闭环。\n\n", r.Sessions, r.Steps, r.Reviews, r.Checks, r.Loops)
+	scope := "进程累计"
+	if r.Trial {
+		scope = "本次体验累计"
+	}
+	fmt.Fprintf(&b, "%s %d 个会话，%d 个请求步骤，%d 次登记，%d 次资料回查，%d 次写入闭环。\n\n", scope, r.Sessions, r.Steps, r.Reviews, r.Checks, r.Loops)
 	fmt.Fprintf(&b, "现有窗口保留 %d 条事件和 %d 条信号，另有 %d 条事件与 %d 条信号被覆盖。保留事件中有 %d 次未齐通过。\n\n", r.Events, len(r.Findings), r.DroppedEvents, r.DroppedSignals, r.PendingAccepts)
 	fmt.Fprintf(&b, "保留的信号涉及 %d 个会话。有 %d 条可以逐步核对，%d 条只保留部分事件，%d 条仅剩摘要。\n\n", r.Distinct, r.Complete, r.Partial, r.Missing)
 	b.WriteString("| 行为 | 窗口内信号 | 可逐步核对 |\n| --- | ---: | ---: |\n")

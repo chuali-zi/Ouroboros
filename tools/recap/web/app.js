@@ -37,6 +37,7 @@ function renderGroups(){
   box.append(button);
  });
 }
+function guest(n){return data.Trial?(n===1?"访客 A":"访客 B"):"会话 "+String(n).padStart(2,"0");}
 function renderPaths(){
  if(!data)return;
  const filter=el("status").value,session=Number(el("session").value);
@@ -49,7 +50,7 @@ function renderPaths(){
  for(const item of paths.slice(page*pageSize,(page+1)*pageSize)){
   const wrap=node("article",undefined,"chain");
   const header=node("div",undefined,"row"),h=node("h3",data.Groups[item.Kind].Label);
-  h.append(node("span","会话 "+String(item.Session).padStart(2,"0")));
+  h.append(node("span",guest(item.Session)));
   const status=state(item);
   header.append(h,node("span",labels[status],"tag "+status));
   const flow=node("div",undefined,"route");
@@ -85,7 +86,7 @@ function load(raw,demo){
  el("preview").disabled=el("save").disabled=false;
  el("preview").setAttribute("aria-expanded","false");
  put("preview","预览简报");
- put("mode",demo===1?"模拟 16 条窗口":demo===0?"内置示例":data.Demo?"导入的演示快照":"导入的本机快照");
+ put("mode",demo===1?"模拟 16 条窗口":demo===0?"内置示例":data.Trial?"导入的离线体验":data.Demo?"导入的演示快照":"导入的本机快照");
  put("sessions",format(data.Sessions));
  put("operations",format(data.Steps)+" 步 · "+format(data.Reviews)+" 笔登记");
  put("events",format(data.Events));put("dropped","已覆盖 "+format(data.DroppedEvents)+" 条事件");
@@ -94,10 +95,11 @@ function load(raw,demo){
  const gaps=Boolean(data.DroppedEvents||data.DroppedSignals);
  el("coverage").classList.toggle("warn",gaps);
  put("coverage",gaps?"窗口有覆盖。已移出 "+format(data.DroppedEvents)+" 条事件、"+format(data.DroppedSignals)+" 条信号。虚线步骤仅有信号摘要。":"事件和信号窗口均未发生覆盖。保留的信号已逐项核对。");
- put("counts","进程累计 "+format(data.Checks)+" 次资料回查、"+format(data.Loops)+" 次写入闭环。保留事件里有 "+format(data.PendingAccepts)+" 次未齐通过。");
+ put("counts",(data.Trial?"本次体验累计 ":"进程累计 ")+format(data.Checks)+" 次资料回查、"+format(data.Loops)+" 次写入闭环。保留事件里有 "+format(data.PendingAccepts)+" 次未齐通过。");
  el("session").replaceChildren();
- for(let i=0;i<=data.Distinct;i++){
-  const item=node("option",i?"会话 "+String(i).padStart(2,"0"):"全部会话");
+ const sessions=Array.from(new Set(data.Findings.map(x=>x.Session))).sort((a,b)=>a-b);
+ for(const i of [0,...sessions]){
+  const item=node("option",i?guest(i):"全部会话");
   item.value=String(i);
   el("session").append(item);
  }
