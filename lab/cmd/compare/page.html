@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'; script-src '@JS_HASH@'; style-src '@CSS_HASH@'">
+<title>衔尾蛇 · 选择对照台</title>
+<style>@CSS@</style></head>
+<body>
+<header><div class="wrap row">
+ <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>衔尾蛇 <span>OUROBOROS</span><small>独立实验</small></div>
+ <div class="tools"><span class="offline">离线记录</span><button id="export" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v11m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>导出配对表</button></div>
+</div></header>
+<main class="wrap">
+ <noscript>请在启用 JavaScript 的本机浏览器中打开。</noscript>
+ <div class="row headline"><div><h1>选择对照台</h1><p>比较同一模型在两种条件下的实际选择。任务和初始顺序相同。</p></div>
+ <nav id="tabs" aria-label="选择实验"></nav></div>
+ <div id="loading" role="status">正在读取内嵌数据</div>
+ <div id="app" hidden>
+ <section class="brief row">
+  <div><h2 id="question"></h2><p id="premise"></p></div>
+  <div class="settings"><label id="pairlabel">比较条件<select id="pair"></select></label><label>样本范围<select id="slice"></select></label></div>
+ </section>
+ <div id="models" role="group" aria-label="选模型查看对应的顺序和路径"></div>
+ <div class="summary">
+  <section class="panel">
+   <div class="row"><h2>按首题按钮顺序拆开看</h2><button type="button" class="link" id="clearOrder">查看全部</button></div>
+   <p id="direction"></p>
+   <div id="axis" class="order"><span>从 A 到 C</span><span id="compare"></span><span class="ends"><span>−100</span><span>0</span><span>+100</span></span><span>百分点</span></div>
+   <div id="orders" role="group" aria-label="按首题顺序筛选配对"></div>
+  </section>
+  <section class="panel pairs">
+   <div class="row"><h2>配对结果</h2><button class="link" id="clearKind">查看全部</button></div>
+   <p id="size" aria-live="polite"></p>
+   <div id="kinds" role="group" aria-label="按配对结果筛选路径"></div>
+   <p id="exposure"></p>
+  </section>
+ </div>
+ <section id="paths" class="panel">
+  <div class="row">
+   <div><h2>逐步核对</h2><p id="filter"></p></div>
+   <div class="walk"><button id="prev" aria-label="上一对">←</button><select id="target" aria-label="选择配对记录"></select><button id="next" aria-label="下一对">→</button><button id="reset">重置筛选</button></div>
+  </div>
+  <div id="empty" hidden>当前条件下没有配对。可以重置筛选，或更换模型。</div>
+  <div id="match">
+   <div class="row infoline"><strong id="info"></strong><span id="divergence" aria-live="polite"></span></div>
+   <div id="columns"></div>
+   <div class="related"><strong id="otherTitle"></strong><p id="otherNote"></p>
+    <div id="alternatives" role="group" aria-label="查看同一任务的其他选项顺序"></div>
+   </div>
+   <details id="source"><summary>核对原始文件与 SHA-256</summary><div id="provenance"></div></details>
+  </div>
+ </section>
+ <footer>
+  <strong>如何解读</strong><p id="boundary"></p>
+  <p>每个字母均由本地量化模型在三个按钮中选择。每步是一条独立消息，可主动结束。页面只展示已发生的选择，程序准备动作不计入自主选择。题面按固定规则还原，逐条核对原记录指纹。</p>
+  <p>同一任务会换序重复。配对数不能换算为独立访客数。结果仅反映合成选择，不用于判断身份、意图或防护收益。导出表仅包含当前筛选的配对，切换模型不会合并结果。</p>
+ </footer>
+ </div>
+</main>
+<script id="record" type="application/json"><!--RECORDED-CHOICES--></script>
+<script>@JS@</script>
+</body></html>

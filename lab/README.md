@@ -19,6 +19,8 @@ go run ./cmd/walk -duration 30m -interval 2s -depth 7 -report 1m -drain -out run
 
 ## 行为试验
 
+用[选择对照台](docs/compare.md)逐对核实同一任务的不同选项顺序，逐步查看实际题面、选择和原始行号。该页面与产品、推理程序完全分开。
+
 [首次选择的预设规程](docs/choice-protocol.md)区分相关性、选项位置和终止。试验仅使用本地的合成工单语境。独立运行器不会把模型的自由文本执行为 URL、命令或真实操作。六项试验的输入文件、版本、预设数量与运行参数见[本地推理与审计](docs/inference.md)。
 
 ## 多轮派单检查
