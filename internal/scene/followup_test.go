@@ -180,6 +180,7 @@ func TestOptionalFeaturesAndBounds(t *testing.T) {
 	}
 	p.Followup = nil
 	p.Trail = nil
+	p.Inventory = nil
 	w, e = compile()
 	if e != nil {
 		t.Fatal(e)

@@ -1,4 +1,11 @@
-{{define "items"}}<div class="list" role="list">{{range .}}<article class="row" role="listitem">
+{{define "inventory"}}{{with .}}
+<section class="inventory{{if .Pending}} open{{end}}" aria-label="附件核对">
+ <div><b>附件核对 · {{if .Round}}第 {{.Round}} 次复测{{else}}原始记录{{end}}</b><a href="/desk/documents/{{.Reference}}">第 {{.Hop}} 站移交依据 →</a></div>
+ <div class="amount"><span>已核 <strong>{{.Counted}}</strong> / {{.Listed}} 份</span><span>{{if .Pending}}待核 {{.Pending}} 份{{else}}已全部核齐{{end}}</span></div>
+ <progress value="{{.Counted}}" max="{{.Listed}}" aria-label="已核附件"></progress>
+ {{if .Round}}<small>本轮补核 {{.Gained}} 份 · 依据 {{.Reference}}</small>{{else}}<small>登记数量来自 {{.Reference}}</small>{{end}}
+</section>
+{{end}}{{end}}{{define "items"}}<div class="list" role="list">{{range .}}<article class="row" role="listitem">
  <div><a class="subject" href="/desk/tickets/{{.ID}}">{{.Label}}</a><small>{{.ID}}　·　{{if .Round}}第 {{.Round}} 次复测{{else}}第 {{.Cycle}} 轮{{end}}{{if .Incoming}}　·　<a href="/desk/receipts/{{.Incoming}}">交接记录</a>{{end}}</small></div>
  <div class="asset">{{.Asset}}<small>{{.Stage}}</small></div>
  <div><a class="mono" href="/desk/batches/{{.Batch}}">{{.Batch}}</a></div>
@@ -26,9 +33,10 @@
 <section class="sheet"><div class="heading"><div><p class="meta">{{if .Round}}复测单　{{else}}工单　{{end}}{{.ID}}</p><h1>{{.Label}}</h1></div><span class="status {{.State}}">{{if .Current}}首次 · {{end}}{{label .State}}</span></div>
 <dl><div><dt>设备</dt><dd>{{.Asset}}</dd></div><div><dt>环节</dt><dd>{{if .Round}}第 {{.Round}} 次复测{{else}}第 {{.Cycle}} 轮 · {{.Stage}}{{end}}</dd></div><div><dt>交接批次</dt><dd><a href="/desk/batches/{{.Batch}}">{{.Batch}}</a></dd></div></dl>
 <p>{{.Note}}</p>
+{{template "inventory" $.Inventory}}
 {{with .Archive}}<p class="archive"><a href="/desk/documents/{{.}}">随单资料 · 交接单 {{.}} →</a></p>{{end}}
 {{if .Round}}<div class="sources"><a href="/desk/tickets/{{.Root}}">原始工单 {{.Root}}</a><a href="/desk/followups">复测清单</a></div>{{end}}
-{{if .Current}}<div class="followblock"><div><small>最新复测结果</small><b>{{label .Series}}</b></div><a href="/desk/tickets/{{.Current}}">查看最新单 {{.Current}} →</a></div>{{end}}
+{{if .Current}}<div class="followblock"><div><small>最新复测结果</small><b>{{label .Series}}</b>{{with $.CurrentInventory}}<small>第 {{.Round}} 次复测 · 已核 {{.Counted}} / {{.Listed}} 份{{if .Pending}} · 待核 {{.Pending}} 份{{end}}</small>{{end}}</div><a href="/desk/tickets/{{.Current}}">查看最新单 {{.Current}} →</a></div>{{end}}
 {{if and .Followup (ne .Followup .Current)}}<p><a href="/desk/tickets/{{.Followup}}">后续复测单 {{.Followup}} →</a></p>{{end}}
 {{with .Handover}}<aside><b>{{if $.Detail.Round}}派单依据{{else}}上批交接{{end}} · {{label .Decision}}</b><p>{{.Note}}</p><a href="/desk/receipts/{{.ID}}">查看回执 {{.ID}} →</a></aside>{{end}}
 {{if .Receipt}}<p><a href="/desk/receipts/{{.Receipt}}">查看本次复核回执 {{.Receipt}} →</a></p>
@@ -42,6 +50,8 @@
 <section class="sheet"><p class="meta">复核回执　{{.ID}}</p><h1>已登记 · {{label .Decision}}</h1>
 <p>{{.Note}}</p><dl><div><dt>来源工单</dt><dd><a href="/desk/tickets/{{.Ticket}}">{{.Ticket}}</a></dd></div><div><dt>交接批次</dt><dd><a href="/desk/batches/{{.Batch}}">{{.Batch}}</a></dd></div>
 <div><dt>登记版本</dt><dd>V{{.Revision}}</dd></div></dl>
+{{template "inventory" $.Inventory}}
+{{if and (eq .Decision "accepted") $.Inventory}}{{if $.Inventory.Pending}}<p class="exception">已登记人工通过，仍有 {{$.Inventory.Pending}} 份附件未核。保留登记时的清点记录。</p>{{end}}{{end}}
 {{with .Archive}}<p class="archive"><a href="/desk/documents/{{.}}">归档资料 · 交接单 {{.}} →</a></p>{{end}}
 {{if .Followup}}<div class="followblock"><div><small>新派复测单</small><b>{{.Followup}}</b></div><a class="cta" href="/desk/tickets/{{.Followup}}">处理复测单 →</a></div>{{end}}
 {{if .Round}}<div class="sources"><a href="/desk/tickets/{{.Root}}">查看原单最新结论 {{.Root}}</a><a href="/desk/followups">复测清单</a></div>

@@ -65,3 +65,21 @@ func TestFollowupDoesNotDoubleCountParallelHandoffs(t *testing.T) {
 		t.Fatal(m)
 	}
 }
+
+func TestInventoryOnlyOnCommittedReview(t *testing.T) {
+	s, k, r := fixture(t, Defaults(), nil)
+	r.Decision = "accepted"
+	x := read(t, s, k, r)
+	read(t, s, k, r)
+	if x.Inventory == nil || x.Inventory.Pending == 0 {
+		t.Fatal("test needs pending quantities")
+	}
+	snap := s.Snapshot()
+	if len(snap.Events) != 3 {
+		t.Fatal(len(snap.Events))
+	}
+	a, b := snap.Events[1], snap.Events[2]
+	if a.Listed != x.Inventory.Listed || a.Pending != x.Inventory.Pending || !a.AcceptedPending || b.Outcome != "replay" || b.Listed != 0 || b.Pending != 0 || b.AcceptedPending {
+		t.Fatal("review projection", a, b)
+	}
+}

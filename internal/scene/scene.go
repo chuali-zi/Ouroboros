@@ -27,15 +27,16 @@ type Stage struct {
 	Note   string   `json:"note"`
 }
 type Profile struct {
-	Followup *FollowupRules `json:"followup,omitempty"`
-	Trail    *TrailRules    `json:"trail,omitempty"`
-	Version  string         `json:"version"`
-	Title    string         `json:"title"`
-	Site     string         `json:"site"`
-	Seed     uint32         `json:"seed"`
-	Cycles   int            `json:"cycles"`
-	Lines    []string       `json:"lines"`
-	Stages   []Stage        `json:"stages"`
+	Inventory *InventoryRules `json:"inventory,omitempty"`
+	Followup  *FollowupRules  `json:"followup,omitempty"`
+	Trail     *TrailRules     `json:"trail,omitempty"`
+	Version   string          `json:"version"`
+	Title     string          `json:"title"`
+	Site      string          `json:"site"`
+	Seed      uint32          `json:"seed"`
+	Cycles    int             `json:"cycles"`
+	Lines     []string        `json:"lines"`
+	Stages    []Stage         `json:"stages"`
 }
 type Location struct {
 	Batch int
@@ -102,6 +103,9 @@ func Compile(raw []byte) (*World, error) {
 		return nil, err
 	}
 	if err := p.Trail.validate(); err != nil {
+		return nil, err
+	}
+	if err := p.Inventory.validate(p); err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(raw)

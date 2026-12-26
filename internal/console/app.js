@@ -70,8 +70,12 @@ function series(all,source,picker){
  const truncated=steps[0].round>0;
  by("flowTitle").textContent="复测流转";
  by("caseState").textContent=status;
- by("caseState").className="badge"+(source.stop==="accepted"?"":" caution");
- by("explain").textContent="原始结论保留。新派工单与回查按不同条件统计。";
+ by("caseState").className="badge"+(source.stop==="accepted"&&!source.accepted_pending?"":" caution");
+ const pending=steps.map(x=>x.pending||0);
+ const values=pending.length>5?[...pending.slice(0,2),"…",...pending.slice(-2)]:pending;
+ by("explain").textContent=source.listed?
+  (truncated?"窗口内待核份数 ":"待核份数 ")+values.join(" → ")+(source.accepted_pending?"。已人工通过，仍有待核附件。":"。登记结论与清点数分开记录。"):
+  "原始结论保留。新派工单与回查按不同条件统计。";
  const nodes=steps.map(x=>'<div class="lineage-row"><span class="dot"></span><b>'+(x.round?'第 '+x.round+' 次复测':'原始工单')+'</b><code>'+esc(x.object)+'</code><span class="decision">'+(x.issued?'派发 '+esc(x.issued):esc(status))+'</span><span class="mono">#'+pad(x.step)+'</span></div>').join("");
  const result=back?"已回查原单":"待回查原单";
  const note=truncated?'<div class="muted">早期步骤已移出事件窗口</div>':"";
@@ -148,9 +152,9 @@ function events(){
  by("historyInfo").textContent="UTC · 新事件在前"+(data.overwritten?"　事件窗口已轮换 "+num(data.overwritten)+" 条":"　仅含对象编号和动作摘要");
  by("rows").innerHTML=rows.slice(page*pageSize,(page+1)*pageSize).map(e=>{
   const phase={open:"查看交接单",paired:"读取复核联",forward:"读取下一站",source:"资料回查"}[e.trace_step];
-  const tag=[e.closed?"写入闭环":"",e.handoff?"收到交接":"",phase,e.issued?"新派复测":stops[e.stop]].filter(Boolean).join(" · ")||results[e.outcome]||"—";
+  const tag=e.accepted_pending?"通过 · 待核 "+num(e.pending)+" 份":[e.closed?"写入闭环":"",e.handoff?"收到交接":"",phase,e.issued?"新派复测":stops[e.stop]].filter(Boolean).join(" · ")||results[e.outcome]||"—";
   const person=kept.has(e.session)?'<button class="eventlink" data-pick="'+esc(e.session)+'" data-seq="'+e.seq+'">'+esc(e.session)+'</button>':'<span class="muted" title="会话摘要已移出窗口">'+esc(e.session)+'</span>';
-  const style=e.closed||e.trace_step==="source"||e.outcome==="review"?"good":e.handoff||phase||e.outcome==="replay"?"note":e.code>=400?"warn":"";
+  const style=e.accepted_pending?"warn":e.closed||e.trace_step==="source"||e.outcome==="review"?"good":e.handoff||phase||e.outcome==="replay"?"note":e.code>=400?"warn":"";
   return '<tr><td class="mono">#'+num(e.seq)+'</td><td class="mono">'+stamp(e.at)+'</td><td>'+person+'</td><td>'+esc(actions[e.kind]||e.kind)+'</td><td class="mono">'+esc(e.object||"—")+'</td><td><span class="pill '+style+'">'+esc(tag)+'</span></td><td class="mono">V'+e.revision+'</td><td class="mono">'+bytes(e.bytes)+'</td></tr>';
  }).join("")||'<tr><td colspan="8" style="text-align:center;padding:30px">当前条件下没有事件</td></tr>';
  by("count").textContent=num(rows.length)+" 条记录　·　第 "+(page+1)+" / "+pages+" 页";

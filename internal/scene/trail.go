@@ -64,6 +64,14 @@ type cursor struct {
 	mode, kind byte
 }
 
+func (c cursor) domain() int { return c.index*256 + int(c.mode) }
+
+// Both the handover and its inventory projection use this total.
+func (w *World) attachments(domain, hop int) int {
+	base := 3 + int(w.mix(domain, 0)%5)
+	return base + hop*2 + int(w.mix(domain, hop+1)&1)
+}
+
 func (c cursor) id() string {
 	return fmt.Sprintf("D-%04d%c%02d%c", c.index, c.mode, c.hop, c.kind)
 }
@@ -121,11 +129,9 @@ func (w *World) document(l *Ledger, id string) (Result, error) {
 	}
 	// O(1) reconstruction at any depth. No document map or recursive queries.
 	// The +/- 1 phase term means each transfer adds exactly 1, 2 or 3 items.
-	domain := c.index*256 + int(c.mode)
-	base := 3 + int(w.mix(domain, 0)%5)
-	count := func(h int) int { return base + h*2 + int(w.mix(domain, h+1)&1) }
-	d.Before = count(c.hop - 1)
-	d.After = count(c.hop)
+	domain := c.domain()
+	d.Before = w.attachments(domain, c.hop-1)
+	d.After = w.attachments(domain, c.hop)
 	d.Added = d.After - d.Before
 	stations := w.profile.Trail.Stations
 	offset := int(w.mix(domain, 99) % uint32(len(stations)))

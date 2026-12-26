@@ -1,5 +1,5 @@
 {
-  "version": "workshop-v3",
+  "version": "workshop-v4",
   "title": "临川设备复核台",
   "site": "北区 · 仪表中心",
   "seed": 14393,
@@ -13,6 +13,7 @@
       {"label": "核对归档签注", "note": "复查本批次的复测记录和流转依据，登记核对结果。"}
     ]
   },
+  "inventory": {"max_pending": 4, "per_check": 2},
   "trail": {
     "depth": 24,
     "stations": ["收件岗", "校准岗", "质检岗", "档案岗"]

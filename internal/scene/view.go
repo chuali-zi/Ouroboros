@@ -101,17 +101,19 @@ type Link struct {
 	Method string `json:"method"`
 }
 type View struct {
-	Sheet    *Sheet   `json:"document,omitempty"`
-	Kind     Kind     `json:"kind"`
-	ID       string   `json:"id"`
-	Title    string   `json:"title"`
-	Site     string   `json:"site"`
-	Revision int      `json:"revision"`
-	Listing  *Listing `json:"queue,omitempty"`
-	Group    *Group   `json:"batch,omitempty"`
-	Detail   *Detail  `json:"ticket,omitempty"`
-	Record   *Record  `json:"receipt,omitempty"`
-	Links    []Link   `json:"links"`
+	Inventory        *Inventory `json:"inventory,omitempty"`
+	CurrentInventory *Inventory `json:"current_inventory,omitempty"`
+	Sheet            *Sheet     `json:"document,omitempty"`
+	Kind             Kind       `json:"kind"`
+	ID               string     `json:"id"`
+	Title            string     `json:"title"`
+	Site             string     `json:"site"`
+	Revision         int        `json:"revision"`
+	Listing          *Listing   `json:"queue,omitempty"`
+	Group            *Group     `json:"batch,omitempty"`
+	Detail           *Detail    `json:"ticket,omitempty"`
+	Record           *Record    `json:"receipt,omitempty"`
+	Links            []Link     `json:"links"`
 }
 
 // Ledger is the complete mutable state of one session. Callers serialize
@@ -196,6 +198,11 @@ func (w *World) receiptView(r Record) View {
 	// A receipt describes the revision at commit, including when replayed later.
 	v := w.base(Receipt, r.ID, r.Revision)
 	v.Record = &r
+	origin := r.Ticket
+	if r.Round > 0 {
+		origin = r.Root
+	}
+	w.attachInventory(&v, origin, r.Round, "")
 	v.ref("self", "receipts", r.ID)
 	v.ref("ticket", "tickets", r.Ticket)
 	v.ref("batch", "batches", r.Batch)

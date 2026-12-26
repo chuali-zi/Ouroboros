@@ -40,3 +40,17 @@ button:hover,.cta:hover{filter:brightness(.94)}.pager a,.secondary{color:var(--b
 
 .followblock{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:18px 22px;background:#f6f9ff;border:1px solid #d5e0fc;border-radius:10px;margin:22px 0}
 .followblock small{margin:0 0 3px;color:#48628d}.followblock b{font-size:17px;font-variant-numeric:tabular-nums}
+
+.inventory{--accent:#156856;margin:20px 0;padding:17px 20px;border:1px solid var(--line);border-radius:10px;font-size:14px}
+.inventory.open{--accent:#985112}
+.inventory>div{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
+.inventory .amount{margin-top:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.inventory .amount strong{font-size:24px;color:var(--ink)}
+.inventory .amount span+span{font-weight:650;color:var(--accent)}
+.inventory progress{appearance:none;display:block;width:100%;height:6px;margin:6px 0 10px;border:0;border-radius:4px;overflow:hidden;background:#e9eef4;accent-color:var(--accent)}
+.inventory progress::-webkit-progress-bar{background:#e9eef4}
+.inventory progress::-webkit-progress-value{background:var(--accent)}
+.inventory progress::-moz-progress-bar{background:var(--accent)}
+.inventory small{font-size:13px;margin:0}
+.exception{padding:12px 14px;background:#fff5e6;border-left:3px solid #a45a17;color:#74400d;font-size:14px}
+@media(max-width:480px){.inventory{padding:13px;margin:15px 0;font-size:13px}.inventory .amount strong{font-size:20px}.inventory small{font-size:12px}}

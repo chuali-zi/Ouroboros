@@ -83,6 +83,11 @@ func (w *World) updateSeries(r *Record, i, j, n int, canContinue bool) {
 func (w *World) addTicketLinks(v *View, l *Ledger, x *Detail, maxWrites int) {
 	x.CanReview = x.State == "pending" && l.Writes() < maxWrites
 	v.Detail = x
+	origin := x.ID
+	if x.Round > 0 {
+		origin = x.Root
+	}
+	w.attachInventory(v, origin, x.Round, x.Current)
 	v.ref("self", "tickets", x.ID)
 	v.ref("batch", "batches", x.Batch)
 	v.ref("receipt", "receipts", x.Receipt)

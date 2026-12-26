@@ -94,27 +94,30 @@ type Counters struct {
 	Limited   uint64 `json:"limited"`
 }
 type Event struct {
-	Seq        uint64    `json:"seq"`
-	At         time.Time `json:"at"`
-	Session    string    `json:"session"`
-	Step       int       `json:"step"`
-	Kind       string    `json:"kind"`
-	Object     string    `json:"object,omitempty"`
-	Related    string    `json:"related,omitempty"`
-	Outcome    string    `json:"outcome"`
-	Code       int       `json:"code"`
-	Revision   int       `json:"revision"`
-	Bytes      int       `json:"bytes"`
-	Handoff    string    `json:"handoff,omitempty"`
-	Closed     string    `json:"closed,omitempty"`
-	Trace      string    `json:"trace,omitempty"`
-	TraceStep  string    `json:"trace_step,omitempty"`
-	TraceStart int       `json:"trace_start,omitempty"`
-	Root       string    `json:"root,omitempty"`
-	Round      int       `json:"round,omitempty"`
-	Issued     string    `json:"issued,omitempty"`
-	Stop       string    `json:"stop,omitempty"`
-	Terminal   bool      `json:"terminal,omitempty"`
+	Seq             uint64    `json:"seq"`
+	At              time.Time `json:"at"`
+	Session         string    `json:"session"`
+	Step            int       `json:"step"`
+	Kind            string    `json:"kind"`
+	Object          string    `json:"object,omitempty"`
+	Related         string    `json:"related,omitempty"`
+	Outcome         string    `json:"outcome"`
+	Code            int       `json:"code"`
+	Revision        int       `json:"revision"`
+	Bytes           int       `json:"bytes"`
+	Handoff         string    `json:"handoff,omitempty"`
+	Closed          string    `json:"closed,omitempty"`
+	Trace           string    `json:"trace,omitempty"`
+	TraceStep       string    `json:"trace_step,omitempty"`
+	TraceStart      int       `json:"trace_start,omitempty"`
+	Root            string    `json:"root,omitempty"`
+	Round           int       `json:"round,omitempty"`
+	Issued          string    `json:"issued,omitempty"`
+	Stop            string    `json:"stop,omitempty"`
+	Terminal        bool      `json:"terminal,omitempty"`
+	Listed          int       `json:"listed,omitempty"`
+	Pending         int       `json:"pending,omitempty"`
+	AcceptedPending bool      `json:"accepted_pending,omitempty"`
 }
 type Snapshot struct {
 	Signals     SignalFeed `json:"signals"`
@@ -367,6 +370,10 @@ func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v sce
 			e.Outcome = "review"
 			m.Reviews++
 			s.total.Reviews++
+			if a := v.View.Inventory; a != nil {
+				e.Listed, e.Pending = a.Listed, a.Pending
+				e.AcceptedPending = v.View.Record.Decision == "accepted" && a.Pending > 0
+			}
 			s.observeDecision(m, e, v.View.Record)
 			s.observeWrite(x, m, e)
 		}
