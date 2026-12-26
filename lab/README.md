@@ -103,3 +103,14 @@ go run ./cmd/baseline
 go run ./cmd/baseline -format csv
 go run ./cmd/baseline -scenario ../config/reading-room.json -readonly
 ```
+
+## 重算单步清点决定
+
+[规程](docs/decision-protocol.md) · [研发判断](docs/decision-findings.md) · [结果](results/decision.md)
+
+运行器重新从本机服务读取交接数和已核数，逐项重建两种呈现的每一组题面和排列。输出含 288 对的完整结果、位置、已齐和未齐分层，以及去重后的首对结果。
+
+```sh
+go run ./cmd/decision -check
+go run ./cmd/decision -report results/decision/*.jsonl
+```
