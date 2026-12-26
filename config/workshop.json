@@ -1,10 +1,14 @@
 {
-  "version": "workshop-v1",
+  "version": "workshop-v2",
   "title": "临川设备复核台",
   "site": "北区 · 仪表中心",
   "seed": 14393,
   "cycles": 24,
   "lines": ["风量检测台", "温控校准台", "差压比对台", "水质分析台", "称重复核台", "流量比对台"],
+  "trail": {
+    "depth": 24,
+    "stations": ["收件岗", "校准岗", "质检岗", "档案岗"]
+  },
   "stages": [
     {
       "title": "接收登记",

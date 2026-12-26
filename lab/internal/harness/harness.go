@@ -31,7 +31,7 @@ type Product struct {
 }
 
 var originPattern = regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`)
-var idPattern = regexp.MustCompile(`^[BRW]-[0-9]{6}$`)
+var idPattern = regexp.MustCompile(`^([BRW]-[0-9]{6}|D-[0-9]{4}[IAF][0-9]{2}[TV])$`)
 
 type Options struct {
 	Binary                          string
@@ -126,13 +126,13 @@ func (p *Product) RSSKiB() int64 {
 }
 
 type Totals struct {
-	Sessions, Steps, Unique, Repeats, Reviews, Handoffs, Loops, Errors, Refused, Expired, Replays, Limited, Bytes uint64
+	Sessions, Steps, Unique, Repeats, Reviews, Handoffs, Loops, Documents, Checks, Errors, Refused, Expired, Replays, Limited, Bytes uint64
 }
 type Snapshot struct {
 	Total  Totals
 	Active []struct {
-		ID                    string
-		Steps, Loops, Reviews int
+		ID                                       string
+		Steps, Loops, Reviews, Checks, Documents int
 	}
 	Events []struct {
 		Seq     uint64
@@ -141,13 +141,19 @@ type Snapshot struct {
 	Overwritten uint64
 }
 type Item struct {
-	ID, Label, Batch, Asset, Stage, State, Receipt, Incoming, Next, Prior string
-	Cycle                                                                 int
-	Handover                                                              *Receipt
+	ID, Label, Batch, Asset, Stage, State, Receipt, Incoming, Next, Prior, Archive string
+	Cycle                                                                          int
+	Handover                                                                       *Receipt
 }
 type Receipt struct {
-	ID, Ticket, Batch, Decision, Next, Note string
-	Revision                                int
+	ID, Ticket, Batch, Decision, Next, Note, Archive string
+	Revision                                         int
+}
+type Document struct {
+	ID, Type, Ticket, Batch, Receipt, Asset, Subject   string
+	Hop                                                int
+	Sender, Receiver, Input, Output, Peer, Prior, Next string
+	Before, Added, After                               int
 }
 type View struct {
 	Kind, ID, Error string
@@ -160,13 +166,15 @@ type View struct {
 		ID, Asset, Stage, Next, Previous string
 		Items                            []Item
 	}
-	Ticket  *Item
-	Receipt *Receipt
+	Document *Document
+	Ticket   *Item
+	Receipt  *Receipt
 }
 type Client struct {
-	origin  string
-	http    *http.Client
-	Observe func(time.Duration, int)
+	origin    string
+	http      *http.Client
+	Observe   func(time.Duration, int)
+	BodyBytes uint64
 }
 
 func (p *Product) Client() *Client {
@@ -199,7 +207,7 @@ func (c *Client) Expect(ctx context.Context, id string, status int) (View, error
 	if !idPattern.MatchString(id) {
 		return View{}, errors.New("invalid reference")
 	}
-	route := map[byte]string{'W': "tickets", 'B': "batches", 'R': "receipts"}[id[0]]
+	route := map[byte]string{'W': "tickets", 'B': "batches", 'R': "receipts", 'D': "documents"}[id[0]]
 	v, e := c.send(ctx, "/"+route+"/"+id, "", "", status)
 	if e == nil && status == 200 && v.ID != id {
 		return v, errors.New("reference changed")
@@ -247,7 +255,12 @@ func (c *Client) send(ctx context.Context, suffix, body, key string, want int) (
 		return v, err
 	}
 	if want == 200 {
+		c.BodyBytes += uint64(len(b))
 		switch v.Kind {
+		case "document":
+			if v.Document != nil && v.ID == v.Document.ID {
+				return v, nil
+			}
 		case "queue":
 			if v.Queue != nil && len(v.Queue.Items) > 0 {
 				return v, nil

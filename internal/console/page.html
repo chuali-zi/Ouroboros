@@ -33,7 +33,7 @@
 <div class="stats" id="stats"></div>
 <div class="workspace">
 <section class="panel focus">
- <div class="row sectionTitle"><div><h2>复核闭环</h2><p id="flowSub" class="muted"></p></div><span id="caseState" class="badge"></span></div>
+ <div class="row sectionTitle"><div><h2 id="flowTitle">交互路径</h2><p id="flowSub" class="muted"></p></div><span id="caseState" class="badge"></span></div>
  <div id="graph" class="graph"></div>
  <div class="footline"><span id="explain"></span><button class="textbtn" id="more">查看事件 →</button></div>
 </section>
@@ -47,7 +47,7 @@
 </div>
 <section id="records" class="panel history">
  <div class="row sectionTitle"><div><h2 id="historyTitle">最近事件</h2><p class="muted" id="historyInfo"></p></div>
- <div class="filters"><label>范围<select id="scope"><option value="one">当前会话</option><option value="all">全部会话</option></select></label><label>类型<select id="category"><option value="all">全部类型</option><option value="read">读取</option><option value="review">复核</option><option value="handoff">交接</option><option value="closed">闭环</option><option value="replay">重放</option><option value="error">异常</option></select></label></div></div>
+ <div class="filters"><label>范围<select id="scope"><option value="one">当前会话</option><option value="all">全部会话</option></select></label><label>类型<select id="category"><option value="all">全部类型</option><option value="read">读取</option><option value="review">复核</option><option value="handoff">交接</option><option value="closed">写入闭环</option><option value="trail">资料路径</option><option value="checks">资料回查</option><option value="replay">重放</option><option value="error">异常</option></select></label></div></div>
  <div class="tablewrap"><table><thead><tr><th>序号</th><th>时间</th><th>会话</th><th>操作</th><th>对象</th><th>结果</th><th>版本</th><th>响应体</th></tr></thead><tbody id="rows"></tbody></table></div>
  <div class="pager"><span id="count" class="muted"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
 </section>

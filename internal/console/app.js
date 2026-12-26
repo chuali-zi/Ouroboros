@@ -11,7 +11,7 @@ const esc = x => String(x??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;","
 const icon = k => '<svg class="icon" aria-hidden="true"><use href="#'+k+'"/></svg>';
 const pad = n => String(n).padStart(2,"0");
 const stateNames = {active:"进行中",limited:"已到上限",expired:"已过期"};
-const actions = {queue:"工单列表",ticket:"工单详情",batch:"交接批次",receipt:"复核回执",review:"提交复核",request:"请求",session:"会话"};
+const actions = {document:"交接资料",queue:"工单列表",ticket:"工单详情",batch:"交接批次",receipt:"复核回执",review:"提交复核",request:"请求",session:"会话"};
 const results = {new:"首次读取",repeat:"重复读取",review:"已写入",replay:"幂等重放",expired:"已过期",conflict:"版本冲突",invalid:"无效提交",budget:"到达预算",write_limit:"复核上限",read_only:"只读",unknown:"无此对象",render:"渲染失败"};
 let key="", mode=offline?"demo":"live", tab="overview", selected="", page=0, timer=0, frame=sample.frames.length-1, choice="", live=null, pending=false;
 let data = sample.frames[frame];
@@ -42,8 +42,8 @@ function summary(){
  const tiles=[
   ["clock","活跃会话",active,"本次启动共 "+num(t.sessions)+" 个会话"],
   ["box","独立读取",t.unique,"重访 "+num(t.repeats)+" 次 · 按会话去重"],
-  ["tree","有效复核",t.reviews,"重复提交 "+num(t.replays)+" 次"],
-  ["curve","已核验闭环",t.loops,"已读取交接 "+num(t.handoffs)+" 次"]
+  ["tree","资料回查",t.checks,"资料读取 "+num(t.documents)+" 次"],
+  ["curve","写入闭环",t.loops,"复核 "+num(t.reviews)+" · 交接 "+num(t.handoffs)+" · 重放 "+num(t.replays)]
  ];
  by("stats").innerHTML=tiles.map(([k,name,n,hint])=>'<section class="stat"><div class="row">'+name+icon(k)+'</div><strong>'+num(n)+'</strong><small>'+hint+'</small></section>').join("");
 }
@@ -54,7 +54,7 @@ function sessions(){
  if(!matches.some(s=>s.id===selected)){selected=matches[0]?.id||"";choice="";}
  by("sessionCount").textContent=matches.length+" / "+all.length;
  const list=by("list"),last=list.scrollTop;
- list.innerHTML=matches.map(s=>'<button class="session" data-id="'+esc(s.id)+'" aria-pressed="'+(selected===s.id)+'"><span class="row"><span class="ident">'+esc(s.id)+'</span><span class="status '+esc(s.state)+'">'+(stateNames[s.state]||"")+'</span></span><small class="row"><span>'+num(s.steps)+' 步 · '+num(s.loops)+' 闭环</span><span>'+stamp(s.last)+'</span></small></button>').join("")||blank(all.length?"没有匹配的编号":"等待首次访问",all.length?"试试更短的编号。":"打开工单台后，这里会出现会话。");
+ list.innerHTML=matches.map(s=>'<button class="session" data-id="'+esc(s.id)+'" aria-pressed="'+(selected===s.id)+'"><span class="row"><span class="ident">'+esc(s.id)+'</span><span class="status '+esc(s.state)+'">'+(stateNames[s.state]||"")+'</span></span><small class="row"><span>'+num(s.steps)+' 步 · 读 '+num(s.checks)+' · 写 '+num(s.loops)+' 环</span><span>'+stamp(s.last)+'</span></small></button>').join("")||blank(all.length?"没有匹配的编号":"等待首次访问",all.length?"试试更短的编号。":"打开工单台后，这里会出现会话。");
  list.scrollTop=last;
  const found=matches.find(x=>x.id===selected);
  if(!found){by("budget").textContent="会话数据仅保留在进程内。";return null;}
@@ -64,23 +64,32 @@ function sessions(){
 }
 function graph(session){
  const all=data.events.filter(e=>e.session===selected);
- const reviews=all.filter(e=>e.outcome==="review");
- const source=reviews.find(e=>e.related===choice)||reviews.at(-1);
- const input=source&&all.find(e=>e.handoff===source.related);
- const closed=source&&all.find(e=>e.closed===source.related);
- const pos=reviews.indexOf(source);
- const status=closed?"已闭环":input?"已交接":source?"待交接":"待复核";
+ const paths=all.filter(e=>e.outcome==="review"||e.trace_step==="open");
+ const source=paths.find(e=>String(e.step)===choice)||paths.at(-1);
+ const isRead=!!source?.trace;
+ const trace=step=>all.find(e=>e.trace_start===source.step&&e.trace_step===step);
+ const peer=isRead?trace("paired"):source;
+ const input=isRead?trace("forward"):source&&all.find(e=>e.handoff===source.related);
+ const closed=isRead?trace("source"):source&&all.find(e=>e.closed===source.related);
+ const pos=paths.indexOf(source);
+ const status=closed?"已闭环":input?"待回查":isRead?(peer?"已核对":"待核对"):source?"待交接":"等待开始";
+ by("flowTitle").textContent=isRead?"资料回查":source?"写入闭环":"交互路径";
  by("caseState").textContent=session?status:"等待会话";
  by("caseState").className="badge"+(closed?"":" caution");
- by("flowSub").textContent=session?session.id+"　·　"+session.steps+" 步　·　V"+session.revision:"接入后展示复核与回查的顺序";
- by("explain").textContent="闭环按回执去重，只说明访问顺序，不判断来访者的意图。";
+ by("flowSub").textContent=session?session.id+"　·　"+session.steps+" 步　·　V"+session.revision:"接入后展示交接与回查的顺序";
+ by("explain").textContent=isRead?"按来源工单去重。四次有序读取即可完成，无需写入。":"按回执去重，只记录访问顺序，不判断来访者的意图。";
  if(!source){
   by("graph").innerHTML=!session?blank("尚无访问","从工单台打开一项记录，或切换到示例回放。"):
-    session.reviews?blank("较早的复核已移出窗口","汇总计数仍保留，轨迹只显示当前事件窗口内的完整记录。"):
-    blank("尚无复核回执","仅阅读和翻页不会产生闭环。提交复核后，此处会显示交接与回查。");
+    session.reviews||session.checks?blank("较早的记录已移出窗口","汇总计数仍保留，当前轨迹仅展示窗口内有起点的路径。"):
+    blank("等待新的交互",data.depth?"打开随单资料或提交复核后，此处会显示访问顺序。":"提交复核后，此处会显示交接与回查。");
   return;
  }
- const nodes=[
+ const nodes=isRead?[
+  {label:"打开交接单",id:source.object,step:source.step},
+  {label:"核对复核联",id:peer?.object,step:peer?.step},
+  {label:"读取下一站",id:input?.object,step:input?.step},
+  {label:"回到工单",id:closed?.object,step:closed?.step}
+ ]:[
   {label:"来源工单",id:source.object,step:source.step},
   {label:"生成回执",id:source.related,step:source.step},
   {label:"下游读取",id:input?.object,step:input?.step},
@@ -93,36 +102,39 @@ function graph(session){
   '<text x="16" y="58" class="id'+inv+'">'+esc(a.id||"等待中")+'</text><circle cx="177" cy="52" r="4" class="'+(ok?"good":"off")+'" '+(final?'style="fill:#87ebc6"':"")+' /></g>';
  };
  const edge=(d,done)=>'<path d="'+d+'" class="rail '+(done?"done":"")+'" marker-end="url(#'+(done?"arrow":"gray")+')" />';
- const svg='<svg role="img" aria-label="来源工单、回执、下游读取与回查来源的有序关系" viewBox="0 0 660 242">'+
+ const svg='<svg role="img" aria-label="'+nodes.map(n=>n.label).join("、")+'" viewBox="0 0 660 242">'+
  '<defs><marker id="arrow" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0L6 3 0 6Z" fill="#228d73"/></marker><marker id="gray" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0 0L6 3 0 6Z" fill="#a8c0ba"/></marker></defs>'+
- edge("M238 48 H414",true)+edge("M527 88 V150",!!input)+edge("M422 194 H245",!!closed)+edge("M133 154 V93",!!closed)+
- '<text class="note" x="330" y="36" text-anchor="middle">提交复核</text><text class="note" x="330" y="222" text-anchor="middle">追溯交接依据</text>'+
+ edge("M238 48 H414",!!peer)+edge("M527 88 V150",!!input)+edge("M422 194 H245",!!closed)+edge("M133 154 V93",!!closed)+
+ '<text class="note" x="330" y="36" text-anchor="middle" >'+(isRead?"对照同一站":"提交复核")+'</text><text class="note" x="330" y="222" text-anchor="middle">'+(isRead?"追溯来源工单":"追溯交接依据")+'</text>'+
  '<circle cx="330" cy="120" r="45" fill="#edf4f1"/><use href="#mark" x="307" y="97" height="46" width="46" color="'+(closed?"#086652":"#9cbbb2")+'"/>'+
  node(32,8,0)+node(426,8,1)+node(426,154,2)+node(32,154,3)+'</svg>';
  const compact='<div class="chain">'+nodes.map((n,i)=>'<div class="'+(!n.step?"pending":i===3?"end":"")+'"><span>'+pad(i+1)+'　'+n.label+'</span><b class="mono">'+esc(n.id||"等待中")+'</b></div>').join("")+'</div>';
- const picker=reviews.length>1?'<div class="flowpick"><button class="textbtn" data-receipt="'+esc(reviews[pos-1]?.related)+'" '+(pos===0?"disabled":"")+'>‹ 上一份</button><span>回执 '+(pos+1)+' / '+reviews.length+'</span><button class="textbtn" data-receipt="'+esc(reviews[pos+1]?.related)+'" '+(pos===reviews.length-1?"disabled":"")+'>下一份 ›</button></div>':"";
+ const picker=paths.length>1?'<div class="flowpick"><button class="textbtn" data-path="'+esc(paths[pos-1]?.step)+'" '+(pos===0?"disabled":"")+'>‹ 上一条</button><span>路径 '+(pos+1)+' / '+paths.length+'</span><button class="textbtn" data-path="'+esc(paths[pos+1]?.step)+'" '+(pos===paths.length-1?"disabled":"")+'>下一条 ›</button></div>':"";
  by("graph").innerHTML=svg+compact+picker;
 }
 function events(){
  const filter=by("category").value,scope=by("scope").value;
- const group={read:e=>e.outcome==="new"||e.outcome==="repeat",review:e=>e.outcome==="review",replay:e=>e.outcome==="replay",handoff:e=>!!e.handoff,closed:e=>!!e.closed,error:e=>e.code>=400};
+ const group={read:e=>e.outcome==="new"||e.outcome==="repeat",review:e=>e.outcome==="review",replay:e=>e.outcome==="replay",handoff:e=>!!e.handoff,closed:e=>!!e.closed,trail:e=>e.kind==="document"||e.trace_step==="source",checks:e=>e.trace_step==="source",error:e=>e.code>=400};
+ const kept=new Set([...data.active,...data.recent].map(s=>s.id));
  const rows=data.events.filter(e=>(scope==="all"||e.session===selected)&&(!group[filter]||group[filter](e))).reverse();
  const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(pages-1,Math.max(0,page));
  by("historyTitle").textContent=tab==="records"?"事件记录":"最近事件";
  by("historyInfo").textContent="UTC · 新事件在前"+(data.overwritten?"　事件窗口已轮换 "+num(data.overwritten)+" 条":"　仅含对象编号和动作摘要");
  by("rows").innerHTML=rows.slice(page*pageSize,(page+1)*pageSize).map(e=>{
-  const tag=e.closed?"回查闭环":e.handoff?"收到交接":results[e.outcome]||"—";
-  const style=e.closed||e.outcome==="review"?"good":e.handoff||e.outcome==="replay"?"note":e.code>=400?"warn":"";
-  return '<tr><td class="mono">#'+num(e.seq)+'</td><td class="mono">'+stamp(e.at)+'</td><td><button class="eventlink" data-pick="'+esc(e.session)+'">'+esc(e.session)+'</button></td><td>'+esc(actions[e.kind]||e.kind)+'</td><td class="mono">'+esc(e.object||"—")+'</td><td><span class="pill '+style+'">'+esc(tag)+'</span></td><td class="mono">V'+e.revision+'</td><td class="mono">'+bytes(e.bytes)+'</td></tr>';
+  const phase={open:"查看交接单",paired:"读取复核联",forward:"读取下一站",source:"资料回查"}[e.trace_step];
+  const tag=[e.closed?"写入闭环":"",e.handoff?"收到交接":"",phase].filter(Boolean).join(" · ")||results[e.outcome]||"—";
+  const person=kept.has(e.session)?'<button class="eventlink" data-pick="'+esc(e.session)+'" data-seq="'+e.seq+'">'+esc(e.session)+'</button>':'<span class="muted" title="会话摘要已移出窗口">'+esc(e.session)+'</span>';
+  const style=e.closed||e.trace_step==="source"||e.outcome==="review"?"good":e.handoff||phase||e.outcome==="replay"?"note":e.code>=400?"warn":"";
+  return '<tr><td class="mono">#'+num(e.seq)+'</td><td class="mono">'+stamp(e.at)+'</td><td>'+person+'</td><td>'+esc(actions[e.kind]||e.kind)+'</td><td class="mono">'+esc(e.object||"—")+'</td><td><span class="pill '+style+'">'+esc(tag)+'</span></td><td class="mono">V'+e.revision+'</td><td class="mono">'+bytes(e.bytes)+'</td></tr>';
  }).join("")||'<tr><td colspan="8" style="text-align:center;padding:30px">当前条件下没有事件</td></tr>';
  by("count").textContent=num(rows.length)+" 条记录　·　第 "+(page+1)+" / "+pages+" 页";
  by("prev").disabled=page===0;by("next").disabled=page>=pages-1;
 }
 function rules(){
  const l=data.limits,t=data.total;
- const grid=[["规则版本",data.version],["配置指纹",data.profile],["批次与环节",data.batches+" / "+data.stages],["活跃槽位上限",l.sessions],["每会话步骤",l.steps],["每会话写入",l.writes],["每会话响应体",bytes(l.bytes)],["空闲 / 最长",l.idle_seconds+" / "+l.lifetime_seconds+" s"],["事件窗口",l.events+" 条"]];
+ const grid=[["规则版本",data.version],["配置指纹",data.profile],["批次与环节",data.batches+" / "+data.stages],["资料链长度",data.depth?data.depth+" 站":"未启用"],["会话上限",l.sessions],["每会话步骤",l.steps],["每会话写入",l.writes],["每会话响应体",bytes(l.bytes)],["空闲 / 最长",l.idle_seconds+" / "+l.lifetime_seconds+" s"],["事件窗口",l.events+" 条"]];
  by("rules").innerHTML='<h2>运行边界</h2><p>'+esc(data.title)+'　·　'+(mode==="demo"?"独立演示场景":"当前服务场景")+'</p><div class="ruleGrid">'+grid.map(([n,v])=>'<div>'+n+'<b>'+esc(v)+'</b></div>').join("")+'</div>'+
- '<h3>这组数据如何计算</h3><p>每个会话首次读取一个对象时计一次独立读取。列表按页去重，重复读取不会创建新记录。有效复核按首次写入计，重试只重放原回执。</p><p>一次闭环要求先提交复核，再从下游工单看到交接，最后重新读取原工单或原回执。同一份回执最多计一次。连续访问只能支持行为判断，不能证明已阻断攻击。</p>'+
+ '<h3>这组数据如何计算</h3><p>每个会话首次读取一个对象时计一次独立读取。列表按页去重，重复读取不会创建新记录。有效复核按首次写入计，重试只重放原回执。</p><p>一次资料回查要求依次读取交接单、同站复核联、下一站交接单和来源工单。每个会话对每张工单最多计一次。资料路径本身不要求写入，同一会话也可发生写入。</p><p>一次写入闭环要求先提交复核，再从下游工单看到交接，最后重新读取原工单或原回执。同一份回执最多计一次。连续访问只能支持行为判断，不能证明已阻断攻击。</p>'+
  '<h3>本次启动累计</h3><p>工作区步骤 '+num(t.steps)+'　·　响应体 '+bytes(t.bytes)+'　·　过期 '+num(t.expired)+'　·　额度用尽 '+num(t.limited)+'　·　接入拒绝 '+num(t.refused)+'　·　处理失败 '+num(t.errors)+'</p>'+
  '<p>会话与近期事件只驻留在内存。事件不保存 IP、Cookie、原始输入、查询串或客户端标识。已过期的会话只保留最近 32 条摘要。字节统计包含工作区成功响应的正文，未包含头部、错误页和静态资源。</p>';
 }
@@ -200,11 +212,15 @@ by("play").onclick=()=>{
 };
 by("list").onclick=e=>{const b=e.target.closest("[data-id]");if(b){stop();selected=b.dataset.id;choice="";page=0;by("scope").value="one";render()}};
 by("lookup").oninput=()=>{stop();page=0;render()};
-by("graph").onclick=e=>{const b=e.target.closest("[data-receipt]");if(b&&b.dataset.receipt){stop();choice=b.dataset.receipt;render()}};
+by("graph").onclick=e=>{const b=e.target.closest("[data-path]");if(b&&b.dataset.path){stop();choice=b.dataset.path;render()}};
 by("more").onclick=()=>{by("scope").value="one";by("category").value="all";navigate("records")};
 by("scope").onchange=by("category").onchange=()=>{page=0;events()};
 by("prev").onclick=()=>{page--;events()};by("next").onclick=()=>{page++;events()};
-by("rows").onclick=e=>{const b=e.target.closest("[data-pick]");if(b){stop();selected=b.dataset.pick;by("lookup").value="";choice="";by("scope").value="one";navigate("overview")}};
+by("rows").onclick=e=>{const b=e.target.closest("[data-pick]");if(b){stop();selected=b.dataset.pick;by("lookup").value="";
+ const item=data.events.find(v=>String(v.seq)===b.dataset.seq);
+ const ref=item?.handoff||item?.closed||item?.related;
+ const origin=data.events.find(v=>v.session===selected&&v.outcome==="review"&&v.related===ref);
+ choice=String(item?.trace_start||origin?.step||"");by("scope").value="one";navigate("overview")}};
 by("export").onclick=()=>{
  if(!data)return;
  const url=URL.createObjectURL(new Blob([JSON.stringify({mode,snapshot:data},null,2)],{type:"application/json"}));

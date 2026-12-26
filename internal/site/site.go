@@ -118,11 +118,17 @@ func parsePath(p, q string) (scene.Request, error) {
 		return scene.Request{}, errInput
 	}
 	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
-	if len(parts) < 2 || len(parts) > 3 || len(parts[1]) != 8 {
+	want := 8
+	if parts[0] == "documents" {
+		want = 10
+	}
+	if len(parts) < 2 || len(parts) > 3 || len(parts[1]) != want {
 		return scene.Request{}, scene.ErrNotFound
 	}
 	r := scene.Request{ID: parts[1]}
 	switch parts[0] {
+	case "documents":
+		r.Kind = scene.Document
 	case "tickets":
 		r.Kind = scene.Ticket
 	case "batches":

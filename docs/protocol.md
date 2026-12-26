@@ -11,6 +11,7 @@
 | GET | /desk/api/tickets/{id} | 查看工单、状态、前后环节和本次会话交接依据 |
 | GET | /desk/api/batches/{id} | 查看批次、两项复核、前后批次 |
 | POST | /desk/api/tickets/{id}/review | 以当前工作区版本和幂等键登记枚举结论 |
+| GET | /desk/api/documents/{id} | 从工单或回执的 archive 进入交接单，用 peer、prior、next、ticket 核对复核联、上下站及来源 |
 | GET | /desk/api/receipts/{id} | 查看当前会话生成的回执，版本固定为提交时版本 |
 
 JSON key 为小写。响应包含 kind、id、revision、对应类型数据和 links。回执也是对象，重放原回执不会修订其历史内容。访客端没有可用于查询其他会话的标识参数。请求中的 Cookie 名为 desk_sid，作用路径 /desk，使用 HttpOnly 和 SameSite=Strict。页面、API 和回执都禁止共享缓存。
@@ -32,6 +33,18 @@ rm -f "$jar"
 
 按最后一个响应的 ticket.incoming 读取原回执，即完成有序回查。响应头 X-Record-Revision 对应该视图的 revision。重复提交成功时 Idempotency-Replayed 为 true。幂等键长 8 至 64，只允许 ASCII 字母、数字、短横线和下划线。键与工单、提交前版本和 decision 一同确定请求身份。decision 仅允许 accepted 或 recheck。
 
+## 只读资料路径
+
+先用同一 Cookie 容器打开列表和任一张工单。在响应的 links 中找 rel 为 archive 的 GET，用其 href 读取随单资料。依次读取交接单的 peer、复核联的 next、下一站交接单的 ticket。三份资料由同一基础事实派生，可核对下列关系。
+
+| 关系 | 字段 |
+| --- | --- |
+| 两联对应 | 交接单的 peer 等于复核联的 id，反向同理。两份资料的 before、added、after 一致 |
+| 站内数量 | before + added = after |
+| 站间数量和岗位 | 本站 after 和 receiver 等于下一站 before 和 sender |
+| 交接索引 | 本站 output 等于下一站 input。第一站 input 指向工单或已提交回执 |
+| 分支可见性 | 只有生成回执的会话能读取该回执新增的 archive 分支。禁用资料链的配置省略该链接 |
+
 ## 失败和恢复
 
 | 状态 | 含义 | 恢复办法 |
@@ -50,3 +63,6 @@ rm -f "$jar"
 独立的本机观测端口提供 GET /control/snapshot。只接受 Authorization Bearer 访问值，不接收查询串中的访问值。CLI 默认生成本次启动的随机访问值，访问值放在本地页面片段中，页面读取后移除片段且不持久化。刷新时可用终端中的完整地址重新进入。若希望避免终端输出访问值，请指定权限仅限所有者的 `-key-file`，内容为 32 至 128 个 URL 安全的随机字符。
 
 快照含脱敏摘要、序号递增的有限事件、已覆盖条数和聚合计数。step 是会话内编号，seq 是全局顺序，时间展示为 UTC。主动提交后立刻显示的回执和幂等重试不会自动算作回查。只有后继读取产生 handoff，随后重新读取来源工单或原回执才产生 closed。容量不足、过期后访问和预算用尽后的再次请求计入 refused。路径解析前的拒绝、启动页重定向与样式表请求不占工作区步骤，也不计入其统计。
+
+
+documents 统计成功的资料读取，checks 统计完整资料回查，loops 统计写入闭环。资料事件使用 trace 标明起始交接单，trace_start 记录会话内起始步骤，trace_step 依次为 open、paired、forward、source。只有完整的 source 计入 checks，统计按会话与来源工单去重。受事件窗口限制，较早的步骤可能只剩汇总。一次成功读取可能同时完成两类回查。

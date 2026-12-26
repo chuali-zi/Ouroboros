@@ -52,27 +52,33 @@ func (h *histogram) quant(p uint64) int64 {
 }
 
 type report struct {
-	Phase       string    `json:"phase"`
-	At          time.Time `json:"at"`
-	Started     time.Time `json:"started"`
-	Product     string    `json:"product"`
-	SHA         string    `json:"sha256"`
-	Pairs       int       `json:"pairs"`
-	Steps       uint64    `json:"steps"`
-	Loops       uint64    `json:"loops"`
-	Replays     uint64    `json:"replays"`
-	Expected404 uint64    `json:"expected_404"`
-	Expired     uint64    `json:"expired"`
-	Occupied    int       `json:"occupied"`
-	Ring        int       `json:"ring"`
-	Rotated     uint64    `json:"rotated"`
-	RSS         int64     `json:"rss_kib"`
-	PeakRSS     int64     `json:"max_sampled_rss_kib"`
-	Median      int64     `json:"p50_lt_us"`
-	P95         int64     `json:"p95_lt_us"`
-	P99         int64     `json:"p99_lt_us"`
-	Max         int64     `json:"max_us"`
-	Error       string    `json:"error,omitempty"`
+	Phase           string    `json:"phase"`
+	At              time.Time `json:"at"`
+	Started         time.Time `json:"started"`
+	Product         string    `json:"product"`
+	SHA             string    `json:"sha256"`
+	Pairs           int       `json:"pairs"`
+	Steps           uint64    `json:"steps"`
+	Loops           uint64    `json:"loops"`
+	Checks          uint64    `json:"checks"`
+	Docs            uint64    `json:"documents"`
+	Reviews         uint64    `json:"reviews"`
+	Bytes           uint64    `json:"successful_bytes"`
+	DistinctOrigins int       `json:"distinct_origins"`
+	Swept           bool      `json:"swept"`
+	Replays         uint64    `json:"replays"`
+	Expected404     uint64    `json:"expected_404"`
+	Expired         uint64    `json:"expired"`
+	Occupied        int       `json:"occupied"`
+	Ring            int       `json:"ring"`
+	Rotated         uint64    `json:"rotated"`
+	RSS             int64     `json:"rss_kib"`
+	PeakRSS         int64     `json:"max_sampled_rss_kib"`
+	Median          int64     `json:"p50_lt_us"`
+	P95             int64     `json:"p95_lt_us"`
+	P99             int64     `json:"p99_lt_us"`
+	Max             int64     `json:"max_us"`
+	Error           string    `json:"error,omitempty"`
 }
 
 type trial struct {
@@ -80,6 +86,9 @@ type trial struct {
 	hist                                           histogram
 	rep                                            report
 	expectedLoops, expectedWrites, expectedMissing uint64
+	expectedChecks, expectedDocs, expectedBytes    uint64
+	origins                                        map[string]bool
+	trails                                         bool
 }
 
 func (t *trial) pair(ctx context.Context, depth int) error {
@@ -94,19 +103,25 @@ func (t *trial) pair(ctx context.Context, depth int) error {
 	if e != nil {
 		return e
 	}
-	if control.Queue.Items[0] != list.Queue.Items[0] || list.Revision != 1 {
-		return errors.New("nonidentical initial view")
+	if control.Queue.Items[0] != list.Queue.Items[0] || list.Revision != 1 || control.Revision != 1 || list.Queue.Total < 1 || list.Queue.Total > 1024 {
+		return errors.New("invalid initial view")
 	}
 	n := t.rep.Pairs
-	if n%3 != 0 && list.Queue.Pages > 1 {
-		page := 1 + (n*7)%list.Queue.Pages
+	// The default 192 origins are visited once each before repetition.
+	pos := (n*101 + 1) % list.Queue.Total
+	width := len(list.Queue.Items)
+	if page := 1 + pos/width; page > 1 {
 		list, e = a.Queue(ctx, page)
 		if e != nil {
 			return e
 		}
 	}
-	idx := (n*5 + 1) % len(list.Queue.Items)
-	current := list.Queue.Items[idx].ID
+	if pos%width >= len(list.Queue.Items) {
+		return errors.New("missing position")
+	}
+	current := list.Queue.Items[pos%width].ID
+	t.origins[current] = true
+	t.rep.DistinctOrigins = len(t.origins)
 	for j := 0; j < depth; j++ {
 		src, e := a.Get(ctx, current)
 		if e != nil {
@@ -164,6 +179,26 @@ func (t *trial) pair(ctx context.Context, depth int) error {
 				return errors.New("unexpected missing receipt status")
 			}
 			t.expectedMissing++
+			if t.trails {
+				archive := rec.Receipt.Archive
+				if archive == "" || virgin.Ticket.Archive == "" || virgin.Ticket.Archive != src.Ticket.Archive || archive == src.Ticket.Archive {
+					return errors.New("incorrect branch")
+				}
+				missing, e := b.Expect(ctx, archive, 404)
+				if e != nil {
+					return e
+				}
+				if missing.Error != "unknown" {
+					return errors.New("archive visible in another session")
+				}
+				t.expectedMissing++
+				if e = t.checkTrail(ctx, b, *virgin.Ticket, "", virgin.Ticket.Archive, n%13 == 0); e != nil {
+					return e
+				}
+				if e = t.checkTrail(ctx, a, *src.Ticket, rec.ID, archive, false); e != nil {
+					return e
+				}
+			}
 		}
 		next := rec.Receipt.Next
 		if next != "" {
@@ -195,6 +230,7 @@ func (t *trial) pair(ctx context.Context, depth int) error {
 		}
 		current = next
 	}
+	t.expectedBytes += a.BodyBytes + b.BodyBytes
 	t.rep.Pairs++
 	return nil
 }
@@ -207,6 +243,10 @@ func (t *trial) verify(ctx context.Context, cap int) error {
 	r := &t.rep
 	r.Steps = m.Steps
 	r.Loops = m.Loops
+	r.Reviews = m.Reviews
+	r.Docs = m.Documents
+	r.Checks = m.Checks
+	r.Bytes = m.Bytes
 	r.Replays = m.Replays
 	r.Expected404 = t.expectedMissing
 	r.Expired = m.Expired
@@ -217,6 +257,9 @@ func (t *trial) verify(ctx context.Context, cap int) error {
 	r.PeakRSS = max(r.PeakRSS, r.RSS)
 	if m.Sessions != uint64(2*r.Pairs) || uint64(len(s.Active))+m.Expired != m.Sessions || m.Steps != t.hist.Count || m.Errors != t.expectedMissing || m.Loops != t.expectedLoops || m.Handoffs != t.expectedLoops || m.Reviews != t.expectedWrites || m.Replays != t.expectedWrites || m.Limited+m.Refused != 0 {
 		return fmt.Errorf("accounting mismatch after pair %d: %+v", r.Pairs, m)
+	}
+	if m.Checks != t.expectedChecks || m.Documents != t.expectedDocs || m.Bytes != t.expectedBytes || m.Unique+m.Repeats+m.Reviews+m.Replays+m.Errors != m.Steps {
+		return fmt.Errorf("counter mismatch: checks=%d/%d documents=%d/%d bytes=%d/%d", m.Checks, t.expectedChecks, m.Documents, t.expectedDocs, m.Bytes, t.expectedBytes)
 	}
 	if len(s.Events) > cap || uint64(len(s.Events))+s.Overwritten != m.Steps+m.Expired {
 		return errors.New("incorrect event window size")
@@ -242,6 +285,8 @@ func (t *trial) emit(enc *json.Encoder, phase string, err error) error {
 	return enc.Encode(r)
 }
 func run(ctx context.Context) (err error) {
+	trails := flag.Bool("trails", true, "verify both document paths, requires workshop-v2 or later")
+	drain := flag.Bool("drain", false, "allow all sessions to expire and verify slot reclamation before shutdown")
 	path := flag.String("binary", "../bin/ouroboros", "trusted local product binary")
 	rounds := flag.Int("pairs", 8, "number of session pairs in a short check, 1..48")
 	depth := flag.Int("depth", 4, "maximum consecutive reviews per session, 1..7")
@@ -279,7 +324,7 @@ func run(ctx context.Context) (err error) {
 		return e
 	}
 	start := time.Now()
-	t := &trial{service: prod, rep: report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
+	t := &trial{service: prod, trails: *trails, origins: make(map[string]bool), rep: report{Started: start.UTC(), Product: prod.Version, SHA: hex.EncodeToString(hash.Sum(nil))}}
 	defer func() {
 		err = errors.Join(err, prod.Close())
 		phase := "finished"
@@ -301,7 +346,7 @@ func run(ctx context.Context) (err error) {
 		}
 		if *span == 0 {
 			if t.rep.Pairs >= *rounds {
-				return nil
+				break
 			}
 			continue
 		}
@@ -323,6 +368,24 @@ func run(ctx context.Context) (err error) {
 		if time.Since(start) >= *span {
 			break
 		}
+	}
+	if *drain {
+		if err = t.emit(enc, "draining", nil); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(opt.Idle)*time.Second + 250*time.Millisecond):
+		}
+		if err = t.verify(ctx, opt.Events); err != nil {
+			return err
+		}
+		if t.rep.Occupied != 0 || t.rep.Expired != 2*uint64(t.rep.Pairs) {
+			return errors.New("session reclamation failed")
+		}
+		t.rep.Swept = true
+		return nil
 	}
 	return t.verify(ctx, opt.Events)
 }

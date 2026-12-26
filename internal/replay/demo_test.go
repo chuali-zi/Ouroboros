@@ -14,7 +14,7 @@ func TestBuiltFromHTTP(t *testing.T) {
 	if e != nil || !reflect.DeepEqual(a, b) {
 		t.Fatal("unstable replay", e)
 	}
-	if len(a.Frames) != 16 || len(a.Captions) != 16 || a.Frames[15].Total.Loops != 2 {
+	if len(a.Frames) != 20 || len(a.Captions) != 20 || a.Frames[19].Total.Loops != 2 || a.Frames[14].Total.Checks != 1 {
 		t.Fatal("incomplete replay")
 	}
 	for i, f := range a.Frames {

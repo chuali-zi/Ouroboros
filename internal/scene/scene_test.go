@@ -11,7 +11,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-func load(t *testing.T) *scene.World {
+func load(t testing.TB) *scene.World {
 	t.Helper()
 	w, e := scene.Compile(config.Workshop)
 	if e != nil {

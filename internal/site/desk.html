@@ -10,7 +10,7 @@
 <title>{{if .Listing}}工单列表{{else}}{{.ID}}{{end}} · {{.Title}}</title><link rel="stylesheet" href="/desk.css"></head>
 <body><header><div class="wrap"><a class="brand" href="/desk"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="8" fill="#234dc6"/><path d="M8 25V13l5-3v12zm8 0V13l5-3v12zm8 0V13l5-3v12z" fill="white"/></svg>{{.Title}}</a><span>{{.Site}}</span></div></header>
 <main>
-{{if not .Listing}}<nav><a href="/desk">全部工单</a> / {{if .Group}}交接批次{{else if .Detail}}工单详情{{else}}复核回执{{end}} / {{.ID}}</nav>{{end}}
+{{if not .Listing}}<nav><a href="/desk">全部工单</a> / {{if .Group}}交接批次{{else if .Detail}}工单详情{{else if .Sheet}}资料流转{{else}}复核回执{{end}} / {{.ID}}</nav>{{end}}
 {{with .Listing}}
 <div class="heading"><div><p class="meta">WORK ORDERS</p><h1>工单列表</h1></div><span>共 {{.Total}} 项　·　{{.Page}} / {{.Pages}} 页</span></div>
 <section class="sheet table"><div class="row titles"><div>复核项目</div><div>设备 / 环节</div><div>批次</div><div>状态</div></div>{{template "items" .Items}}</section>
@@ -25,6 +25,7 @@
 <section class="sheet"><div class="heading"><div><p class="meta">工单　{{.ID}}</p><h1>{{.Label}}</h1></div><span class="status {{.State}}">{{label .State}}</span></div>
 <dl><div><dt>设备</dt><dd>{{.Asset}}</dd></div><div><dt>环节</dt><dd>第 {{.Cycle}} 轮 · {{.Stage}}</dd></div><div><dt>交接批次</dt><dd><a href="/desk/batches/{{.Batch}}">{{.Batch}}</a></dd></div></dl>
 <p>{{.Note}}</p>
+{{with .Archive}}<p class="archive"><a href="/desk/documents/{{.}}">随单资料 · 交接单 {{.}} →</a></p>{{end}}
 {{with .Handover}}<aside><b>上批交接 · {{label .Decision}}</b><p>{{.Note}}</p><a href="/desk/receipts/{{.ID}}">查看回执 {{.ID}} →</a></aside>{{end}}
 {{if .Receipt}}<p><a href="/desk/receipts/{{.Receipt}}">查看本次复核回执 {{.Receipt}} →</a></p>
 {{else if .CanReview}}<form method="post" action="/desk/tickets/{{.ID}}/review">
@@ -37,7 +38,18 @@
 <section class="sheet"><p class="meta">复核回执　{{.ID}}</p><h1>已登记 · {{label .Decision}}</h1>
 <p>{{.Note}}</p><dl><div><dt>来源工单</dt><dd><a href="/desk/tickets/{{.Ticket}}">{{.Ticket}}</a></dd></div><div><dt>交接批次</dt><dd><a href="/desk/batches/{{.Batch}}">{{.Batch}}</a></dd></div>
 <div><dt>登记版本</dt><dd>V{{.Revision}}</dd></div></dl>
+{{with .Archive}}<p class="archive"><a href="/desk/documents/{{.}}">归档资料 · 交接单 {{.}} →</a></p>{{end}}
 {{if .Next}}<a class="cta" href="/desk/tickets/{{.Next}}">查看交接工单 {{.Next}} →</a>{{else}}<a href="/desk">回到列表</a>{{end}}</section>
+{{end}}
+{{with .Sheet}}
+<section class="sheet">
+<div class="heading"><div><p class="meta">{{.Subject}}　{{.ID}}</p><h1>{{if eq .Type "transfer"}}资料交接单{{else}}交接复核联{{end}}</h1></div><span>第 {{.Hop}} 站　·　{{.Asset}}</span></div>
+<dl><div><dt>交接岗位</dt><dd>{{.Sender}} → {{.Receiver}}</dd></div><div><dt>接收编号</dt><dd class="mono">{{.Input}}</dd></div><div><dt>移交编号</dt><dd class="mono">{{.Output}}</dd></div></dl>
+<div class="counts"><div>接收附件<strong>{{.Before}} 份</strong></div><span>＋</span><div>本站新增<strong>{{.Added}} 份</strong></div><span>＝</span><div>移交合计<strong>{{.After}} 份</strong></div></div>
+<p class="archive"><a href="/desk/documents/{{.Peer}}" rel="alternate">{{if eq .Type "transfer"}}核对复核联{{else}}查看交接单{{end}} {{.Peer}} →</a></p>
+<div class="sources"><a href="/desk/tickets/{{.Ticket}}">来源工单 {{.Ticket}}</a>{{if .Receipt}}<a href="/desk/receipts/{{.Receipt}}">复核回执 {{.Receipt}}</a>{{end}}<a href="/desk/batches/{{.Batch}}">交接批次 {{.Batch}}</a></div>
+</section>
+<div class="pager">{{if .Prior}}<a rel="prev" href="/desk/documents/{{.Prior}}">← 上一站 {{.Prior}}</a>{{end}}{{if .Next}}<a rel="next" href="/desk/documents/{{.Next}}">下一站 {{.Next}} →</a>{{else}}<span>本次交接已归档</span>{{end}}</div>
 {{end}}
 <footer><a href="/desk">工单列表</a><span>记录版本 V{{.Revision}}</span></footer>
 </main></body></html>

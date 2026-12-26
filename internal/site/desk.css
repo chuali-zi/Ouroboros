@@ -30,3 +30,10 @@ button:hover,.cta:hover{filter:brightness(.94)}.pager a,.secondary{color:var(--b
  dl{gap:18px}dl>div{flex:auto}.pager{justify-content:flex-start;gap:8px}.pager a{padding:9px 11px}
  .status{font-size:12px!important}.mono{font-size:13px}
 }
+
+.archive{margin:20px 0;padding:13px 18px;background:#f2f6ff;border-radius:8px;font-size:14px}
+.sources,.counts{display:flex;gap:24px;align-items:center;flex-wrap:wrap;font-size:14px}
+.counts{gap:clamp(6px,2vw,26px);font-size:13px;color:var(--muted)}
+.counts strong{display:block;font-size:19px;color:var(--ink);font-variant-numeric:tabular-nums}
+.counts>span{color:#7384a0;font-size:18px}
+@media(max-width:480px){.sources{gap:10px}.counts strong{font-size:16px}.archive{font-size:13px;padding:12px}.counts{font-size:12px}}

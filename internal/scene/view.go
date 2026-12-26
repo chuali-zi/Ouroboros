@@ -9,11 +9,12 @@ import (
 type Kind string
 
 const (
-	Queue   Kind = "queue"
-	Batch   Kind = "batch"
-	Ticket  Kind = "ticket"
-	Receipt Kind = "receipt"
-	Review  Kind = "review"
+	Queue    Kind = "queue"
+	Document Kind = "document"
+	Batch    Kind = "batch"
+	Ticket   Kind = "ticket"
+	Receipt  Kind = "receipt"
+	Review   Kind = "review"
 )
 const PerPage = 6 // exactly three complete batches
 
@@ -37,6 +38,7 @@ type Request struct {
 // No user-provided free text is stored. Receipt fields are assembled from
 // validated enums and server-generated identifiers only.
 type Record struct {
+	Archive  string `json:"archive,omitempty"`
 	ID       string `json:"id"`
 	Ticket   string `json:"ticket"`
 	Batch    string `json:"batch"`
@@ -57,6 +59,7 @@ type Item struct {
 	Incoming string `json:"incoming,omitempty"`
 }
 type Detail struct {
+	Archive string `json:"archive,omitempty"`
 	Item
 	Note      string  `json:"note"`
 	Prior     string  `json:"prior,omitempty"`
@@ -86,6 +89,7 @@ type Link struct {
 	Method string `json:"method"`
 }
 type View struct {
+	Sheet    *Sheet   `json:"document,omitempty"`
 	Kind     Kind     `json:"kind"`
 	ID       string   `json:"id"`
 	Title    string   `json:"title"`
@@ -162,6 +166,7 @@ func (w *World) receiptView(r Record) View {
 	v.ref("ticket", "tickets", r.Ticket)
 	v.ref("batch", "batches", r.Batch)
 	v.ref("handover", "tickets", r.Next)
+	v.ref("archive", "documents", r.Archive)
 	v.add("queue", "")
 	return v
 }
@@ -192,6 +197,9 @@ func (w *World) listing(l *Ledger, page int) (Result, error) {
 func (w *World) Prepare(l *Ledger, r Request, maxWrites int) (Result, error) {
 	if r.Kind == Queue {
 		return w.listing(l, r.Page)
+	}
+	if r.Kind == Document {
+		return w.document(l, r.ID)
 	}
 	loc, ok := w.Ref(r.ID)
 	if !ok {
@@ -224,6 +232,8 @@ func (w *World) Prepare(l *Ledger, r Request, maxWrites int) (Result, error) {
 		if prior, ok := l.byTicket[x.Prior]; ok {
 			x.Handover = &prior
 		}
+		x.Archive = w.archive(i, j, 'I')
+		v.ref("archive", "documents", x.Archive)
 		x.CanReview = x.State == "pending" && l.Writes() < maxWrites
 		v.Detail = x
 		v.ref("self", "tickets", r.ID)
@@ -286,6 +296,11 @@ func (w *World) review(l *Ledger, r Request, i, j, maxWrites int) (Result, error
 	default:
 		rec.Note = "本项符合交接要求，下一批次沿用本次复核结论。"
 	}
+	mode := byte('A')
+	if rec.Decision == "recheck" {
+		mode = 'F'
+	}
+	rec.Archive = w.archive(i, j, mode)
 	return Result{View: w.receiptView(rec), Change: &Change{record: rec, key: sum}}, nil
 }
 func validKey(k string) bool {

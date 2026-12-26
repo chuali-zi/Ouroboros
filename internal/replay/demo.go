@@ -109,7 +109,17 @@ func Build() (Example, error) {
 		return Example{}, r.err
 	}
 	r.step(0, "/tickets/"+one.ID+"/review", "重复提交返回原回执，版本保持不变。", a)
-	r.step(1, "/tickets/"+one.ID, "另一会话的同一张工单仍然待复核。", nil)
+	ticket := r.step(1, "/tickets/"+one.ID, "另一会话的同一张工单仍然待复核。", nil)
+	if r.err != nil {
+		return Example{}, r.err
+	}
+	transfer := r.step(1, "/documents/"+ticket.Detail.Archive, "从随单资料打开交接单，查看交接编号和附件数。", nil)
+	if r.err != nil {
+		return Example{}, r.err
+	}
+	r.step(1, "/documents/"+transfer.Sheet.Peer, "对照同一站的复核联，核对移交总数。", nil)
+	r.step(1, "/documents/"+transfer.Sheet.Next, "下一站接收编号和附件数量与上站移交一致。", nil)
+	r.step(1, "/tickets/"+one.ID, "回到来源工单，完成一次不需要写入的资料回查。", nil)
 	r.step(0, "/tickets/"+rec.Record.Next, "下游工单读到了上游回执和复测结论。", nil)
 	r.step(0, "/receipts/"+rec.ID, "回看交接来源，完成第一个有序闭环。", nil)
 	b := &scene.Request{Key: "example-second", Decision: "accepted", Revision: 2}
@@ -123,7 +133,7 @@ func Build() (Example, error) {
 		return Example{}, r.err
 	}
 	total := r.store.Snapshot().Total
-	if total.Loops != 2 || total.Replays != 1 || total.Reviews != 2 {
+	if total.Checks != 1 || total.Documents != 3 || total.Loops != 2 || total.Replays != 1 || total.Reviews != 2 {
 		return Example{}, fmt.Errorf("unexpected replay totals: %+v", total)
 	}
 	return r.sample, nil

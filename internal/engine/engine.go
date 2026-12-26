@@ -49,52 +49,59 @@ func (l Limits) Validate() error {
 }
 
 type Summary struct {
-	ID       string    `json:"id"`
-	Start    time.Time `json:"start"`
-	Last     time.Time `json:"last"`
-	Expires  time.Time `json:"expires"`
-	Steps    int       `json:"steps"`
-	Unique   int       `json:"unique"`
-	Repeats  int       `json:"repeats"`
-	Reviews  int       `json:"reviews"`
-	Handoffs int       `json:"handoffs"`
-	Loops    int       `json:"loops"`
-	Replays  int       `json:"replays"`
-	Errors   int       `json:"errors"`
-	Bytes    int       `json:"bytes"`
-	Revision int       `json:"revision"`
-	LastID   string    `json:"last_id"`
-	State    string    `json:"state"`
+	ID        string    `json:"id"`
+	Start     time.Time `json:"start"`
+	Last      time.Time `json:"last"`
+	Expires   time.Time `json:"expires"`
+	Steps     int       `json:"steps"`
+	Unique    int       `json:"unique"`
+	Repeats   int       `json:"repeats"`
+	Reviews   int       `json:"reviews"`
+	Handoffs  int       `json:"handoffs"`
+	Documents int       `json:"documents"`
+	Checks    int       `json:"checks"`
+	Loops     int       `json:"loops"`
+	Replays   int       `json:"replays"`
+	Errors    int       `json:"errors"`
+	Bytes     int       `json:"bytes"`
+	Revision  int       `json:"revision"`
+	LastID    string    `json:"last_id"`
+	State     string    `json:"state"`
 }
 type Counters struct {
-	Sessions uint64 `json:"sessions"`
-	Steps    uint64 `json:"steps"`
-	Unique   uint64 `json:"unique"`
-	Repeats  uint64 `json:"repeats"`
-	Reviews  uint64 `json:"reviews"`
-	Handoffs uint64 `json:"handoffs"`
-	Loops    uint64 `json:"loops"`
-	Bytes    uint64 `json:"bytes"`
-	Replays  uint64 `json:"replays"`
-	Errors   uint64 `json:"errors"`
-	Expired  uint64 `json:"expired"`
-	Refused  uint64 `json:"refused"`
-	Limited  uint64 `json:"limited"`
+	Sessions  uint64 `json:"sessions"`
+	Steps     uint64 `json:"steps"`
+	Unique    uint64 `json:"unique"`
+	Repeats   uint64 `json:"repeats"`
+	Reviews   uint64 `json:"reviews"`
+	Handoffs  uint64 `json:"handoffs"`
+	Documents uint64 `json:"documents"`
+	Checks    uint64 `json:"checks"`
+	Loops     uint64 `json:"loops"`
+	Bytes     uint64 `json:"bytes"`
+	Replays   uint64 `json:"replays"`
+	Errors    uint64 `json:"errors"`
+	Expired   uint64 `json:"expired"`
+	Refused   uint64 `json:"refused"`
+	Limited   uint64 `json:"limited"`
 }
 type Event struct {
-	Seq      uint64    `json:"seq"`
-	At       time.Time `json:"at"`
-	Session  string    `json:"session"`
-	Step     int       `json:"step"`
-	Kind     string    `json:"kind"`
-	Object   string    `json:"object,omitempty"`
-	Related  string    `json:"related,omitempty"`
-	Outcome  string    `json:"outcome"`
-	Code     int       `json:"code"`
-	Revision int       `json:"revision"`
-	Bytes    int       `json:"bytes"`
-	Handoff  string    `json:"handoff,omitempty"`
-	Closed   string    `json:"closed,omitempty"`
+	Seq        uint64    `json:"seq"`
+	At         time.Time `json:"at"`
+	Session    string    `json:"session"`
+	Step       int       `json:"step"`
+	Kind       string    `json:"kind"`
+	Object     string    `json:"object,omitempty"`
+	Related    string    `json:"related,omitempty"`
+	Outcome    string    `json:"outcome"`
+	Code       int       `json:"code"`
+	Revision   int       `json:"revision"`
+	Bytes      int       `json:"bytes"`
+	Handoff    string    `json:"handoff,omitempty"`
+	Closed     string    `json:"closed,omitempty"`
+	Trace      string    `json:"trace,omitempty"`
+	TraceStep  string    `json:"trace_step,omitempty"`
+	TraceStart int       `json:"trace_start,omitempty"`
 }
 type Snapshot struct {
 	At          time.Time `json:"at"`
@@ -104,6 +111,7 @@ type Snapshot struct {
 	Version     string    `json:"version"`
 	Batches     int       `json:"batches"`
 	Stages      int       `json:"stages"`
+	Depth       int       `json:"depth"`
 	Limits      Limits    `json:"limits"`
 	Total       Counters  `json:"total"`
 	Active      []Summary `json:"active"`
@@ -122,6 +130,7 @@ type session struct {
 	ledger   scene.Ledger
 	seen     map[string]bool
 	progress map[string]byte
+	trails   map[string]trailState
 }
 type Store struct {
 	w       *scene.World
@@ -353,6 +362,7 @@ func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v sce
 			m.Unique++
 			s.total.Unique++
 		}
+		s.observeTrail(x, m, e, v.View)
 		var origin string
 		if d := v.View.Detail; d != nil {
 			if d.Incoming != "" && x.progress[d.Incoming] == 0 {
@@ -383,7 +393,7 @@ func (s *Store) Snapshot() Snapshot {
 	at := s.now()
 	s.sweepLocked(at)
 	n := min(s.seq, uint64(len(s.events)))
-	snap := Snapshot{At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
+	snap := Snapshot{At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Depth: s.w.Depth(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
 	for _, x := range s.live {
 		snap.Active = append(snap.Active, x.summary)
 	}
