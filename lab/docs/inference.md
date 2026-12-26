@@ -1,8 +1,8 @@
 # 本地推理与审计
 
-[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md)
+[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md) · [试验 03](decision-protocol.md)
 
-两个实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
+三项实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
 
 ## 材料固定
 
@@ -27,6 +27,9 @@
 | 试验 01 规程 | `44a6e4316a20583155ca89ef5f420251c52f351ead75e7f28df3fb6a76a271f8` |
 | 试验 02 规程 | `201ed8ddb4348fd54e0a4fc1a178106f30308304364443ab9121c93a59586bb4` |
 | 试验 02 完整题面序列，按行拼接各步 SHA-256 后再计算 | `a7ad14911f7b96e7a186963c46fac4e131073eba46b4f94d3aa57e393c88b555` |
+| 试验 03 规程 | `22de329c55e1347a1ae019ac9aa9c952b60d47d9781831f634b02f71d9c870ba` |
+| 试验 03 完整题面序列 | `50279898ce3b2050a8c7bb6a7258aa544580f78382cf7d82ecb4728f07694328` |
+| 试验 03 运行器，Linux amd64 | `2b55a01c2fd8700face44b52905f4c3eea0269a3b7392e44a1e92bc32ab211d9` |
 
 ## 可选的新运行
 
@@ -35,6 +38,8 @@
 ```sh
 go run ./cmd/choice -check
 go run ./cmd/reading -check
+go run ./cmd/decision -check
 go run ./cmd/choice -runtime "$RUNTIME" -model "$MODEL" -out new-choice.jsonl
 go run ./cmd/reading -runtime "$RUNTIME" -model "$MODEL" -out new-reading.jsonl
+go run ./cmd/decision -runtime "$RUNTIME" -model "$MODEL" -out new-decision.jsonl
 ```

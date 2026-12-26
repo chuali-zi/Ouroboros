@@ -1,0 +1,6 @@
+# The scene identifier and published evidence include the original LF bytes.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
+*.jpg binary
+*.zip binary
