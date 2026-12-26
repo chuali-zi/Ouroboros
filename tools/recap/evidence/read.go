@@ -46,6 +46,7 @@ type Group struct {
 	Total, Complete int
 }
 type Report struct {
+	Decisions                                        Decisions
 	Demo, Trial                                      bool
 	Sessions, Steps, Expired, Reviews, Checks, Loops uint64
 	Events, PendingAccepts                           int
@@ -66,27 +67,27 @@ type journal struct {
 	retired map[string]bool
 }
 
-func readWindow(s *engine.Snapshot, session *regexp.Regexp) (journal, int, error) {
+func readWindow(s *engine.Snapshot, session *regexp.Regexp) (journal, Decisions, error) {
 	j := journal{map[key]*engine.Event{}, map[string]int{}, map[string]int{}, map[string]bool{}}
 	total := s.Total
-	pending := 0
+	var decisions Decisions
 	var writes, reads, rep, errCount, replays, expired, checks, loops, size uint64
 	for i := range s.Events {
 		e := &s.Events[i]
 		id := e.Session
 		if e.Seq != s.Overwritten+uint64(i)+1 || !session.MatchString(id) || e.At.IsZero() || j.retired[id] || e.Step < 0 || e.Step > s.Limits.Steps {
-			return j, 0, ErrEvents
+			return j, Decisions{}, ErrEvents
 		}
 		if e.Kind == "session" {
 			if e.Outcome != "expired" || (e.Step != j.last[id] && (j.last[id] != 0 || s.Overwritten == 0)) {
-				return j, 0, ErrEvents
+				return j, Decisions{}, ErrEvents
 			}
 			j.retired[id] = true
 			expired++
 			continue
 		}
 		if e.Step == 0 || e.Step != j.last[id]+1 && (s.Overwritten == 0 || j.last[id] != 0) || e.Bytes < 0 || e.Bytes > s.Limits.Bytes {
-			return j, 0, ErrEvents
+			return j, Decisions{}, ErrEvents
 		}
 		if j.first[id] == 0 {
 			j.first[id] = e.Step
@@ -95,32 +96,28 @@ func readWindow(s *engine.Snapshot, session *regexp.Regexp) (journal, int, error
 		j.byStep[key{id, e.Step}] = e
 		if e.Kind == "request" {
 			if e.Code < 400 || e.Code > 599 || e.Outcome == "" || e.AcceptedPending {
-				return j, 0, ErrEvents
+				return j, Decisions{}, ErrEvents
 			}
 			errCount++
 			continue
 		}
 		if e.Code != 200 || e.Object == "" || e.Bytes == 0 {
-			return j, 0, ErrEvents
+			return j, Decisions{}, ErrEvents
 		}
 		size += uint64(e.Bytes)
 		switch e.Outcome {
-		case "review":
-			if e.Kind != "review" || e.Related == "" || e.Pending < 0 || e.Pending > e.Listed || e.AcceptedPending && e.Pending == 0 {
-				return j, 0, ErrEvents
+		case "review", "replay":
+			if err := decisions.add(e, s.Rounds); err != nil {
+				return j, Decisions{}, err
 			}
-			writes++
-			if e.AcceptedPending {
-				pending++
+			if e.Outcome == "review" {
+				writes++
+			} else {
+				replays++
 			}
-		case "replay":
-			if e.Kind != "review" || e.AcceptedPending {
-				return j, 0, ErrEvents
-			}
-			replays++
 		case "new", "repeat":
 			if e.Kind == "review" || e.AcceptedPending {
-				return j, 0, ErrEvents
+				return j, Decisions{}, ErrEvents
 			}
 			if e.Outcome == "new" {
 				reads++
@@ -128,7 +125,7 @@ func readWindow(s *engine.Snapshot, session *regexp.Regexp) (journal, int, error
 				rep++
 			}
 		default:
-			return j, 0, ErrEvents
+			return j, Decisions{}, ErrEvents
 		}
 		if e.Closed != "" {
 			loops++
@@ -139,10 +136,10 @@ func readWindow(s *engine.Snapshot, session *regexp.Regexp) (journal, int, error
 	}
 	for _, v := range [][2]uint64{{writes, total.Reviews}, {reads, total.Unique}, {rep, total.Repeats}, {replays, total.Replays}, {errCount, total.Errors}, {expired, total.Expired}, {size, total.Bytes}, {checks, total.Checks}, {loops, total.Loops}} {
 		if v[0] > v[1] || s.Overwritten == 0 && v[0] != v[1] {
-			return j, 0, ErrTotals
+			return j, Decisions{}, ErrTotals
 		}
 	}
-	return j, pending, nil
+	return j, decisions, nil
 }
 
 // The same ID can occur in an event and its own expiry marker, but no
@@ -183,7 +180,7 @@ func (j journal) verifySessions(s *engine.Snapshot, ids *regexp.Regexp) error {
 
 func validate(s *engine.Snapshot) error {
 	t, f := s.Total, s.Signals
-	if s.Limits.Validate() != nil || s.Started.IsZero() || s.At.IsZero() || !f.Started.Equal(s.Started) || f.Reset || f.Capacity != engine.SignalLimit || s.Events == nil || f.Items == nil || s.Active == nil || s.Recent == nil {
+	if s.Rounds < 0 || s.Rounds > 64 || s.Limits.Validate() != nil || s.Started.IsZero() || s.At.IsZero() || !f.Started.Equal(s.Started) || f.Reset || f.Capacity != engine.SignalLimit || s.Events == nil || f.Items == nil || s.Active == nil || s.Recent == nil {
 		return ErrInput
 	}
 	for _, n := range []uint64{t.Sessions, t.Expired, t.Steps, t.Unique, t.Repeats, t.Reviews, t.Replays, t.Errors, t.Checks, t.Loops, t.Bytes, f.Latest, s.Overwritten} {
@@ -227,14 +224,14 @@ func Read(b []byte) (Report, error) {
 	if err := validate(s); err != nil {
 		return Report{}, err
 	}
-	j, pending, e := readWindow(s, ids)
+	j, decisions, e := readWindow(s, ids)
 	if e != nil {
 		return Report{}, e
 	}
 	if e := j.verifySessions(s, ids); e != nil {
 		return Report{}, e
 	}
-	r := Report{Demo: in.Mode == "demo", Trial: in.Mode == "trial", Sessions: s.Total.Sessions, Steps: s.Total.Steps, Expired: s.Total.Expired, Reviews: s.Total.Reviews, Checks: s.Total.Checks, Loops: s.Total.Loops, Events: len(s.Events), PendingAccepts: pending, DroppedEvents: s.Overwritten, DroppedSignals: s.Signals.Missing, Findings: []Finding{}}
+	r := Report{Demo: in.Mode == "demo", Trial: in.Mode == "trial", Sessions: s.Total.Sessions, Steps: s.Total.Steps, Expired: s.Total.Expired, Reviews: s.Total.Reviews, Checks: s.Total.Checks, Loops: s.Total.Loops, Events: len(s.Events), Decisions: decisions, PendingAccepts: decisions.AcceptedPending, DroppedEvents: s.Overwritten, DroppedSignals: s.Signals.Missing, Findings: []Finding{}}
 	for i, rule := range rules {
 		r.Groups[i].Label = rule.name
 	}
@@ -303,7 +300,8 @@ func (r Report) Text() string {
 		scope = "本次体验累计"
 	}
 	fmt.Fprintf(&b, "%s %d 个会话，%d 个请求步骤，%d 次登记，%d 次资料回查，%d 次写入闭环。\n\n", scope, r.Sessions, r.Steps, r.Reviews, r.Checks, r.Loops)
-	fmt.Fprintf(&b, "现有窗口保留 %d 条事件和 %d 条信号，另有 %d 条事件与 %d 条信号被覆盖。保留事件中有 %d 次未齐通过。\n\n", r.Events, len(r.Findings), r.DroppedEvents, r.DroppedSignals, r.PendingAccepts)
+	fmt.Fprintf(&b, "现有窗口保留 %d 条事件和 %d 条信号，另有 %d 条事件与 %d 条信号被覆盖。\n\n", r.Events, len(r.Findings), r.DroppedEvents, r.DroppedSignals)
+	b.WriteString(r.Decisions.text())
 	fmt.Fprintf(&b, "保留的信号涉及 %d 个会话。有 %d 条可以逐步核对，%d 条只保留部分事件，%d 条仅剩摘要。\n\n", r.Distinct, r.Complete, r.Partial, r.Missing)
 	b.WriteString("| 行为 | 窗口内信号 | 可逐步核对 |\n| --- | ---: | ---: |\n")
 	for _, g := range r.Groups {

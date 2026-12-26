@@ -20,7 +20,7 @@ function problem(text){
  el("error").hidden=false;
  el("board").hidden=el("mode").hidden=true;
  el("preview").disabled=el("save").disabled=true;
- for(const id of ["chains","summary","groups"])el(id).replaceChildren();
+ for(const id of ["chains","summary","groups","actions"])el(id).replaceChildren();
  el("summary").hidden=true;
 }
 function renderGroups(){
@@ -76,6 +76,21 @@ function reset(){
  kind=-1;page=0;el("status").value="all";el("session").value="0";
  renderGroups();renderPaths();
 }
+function reviewCounts(x){
+ const box=el("actions");
+ box.replaceChildren();
+ put("retained","窗口内 "+format(x.Reviews)+" 笔新登记　·　"+format(x.Replays)+" 次重放");
+ const categories=[
+  ["核齐通过",x.AcceptedClear],["未齐通过",x.AcceptedPending],
+  ["未齐派单",x.IssuedPending],["核齐后派单",x.IssuedClear],
+  ["受限停派",x.Stopped],["无清点数据",x.NoCounts]
+ ];
+ for(const [name,n] of categories){
+  const item=node("div");
+  item.append(node("span",name),node("b",format(n)));
+  box.append(item);
+ }
+}
 function load(raw,demo){
  if(!ready)return;
  const o=JSON.parse(globalThis.readEvidence(raw));
@@ -96,6 +111,7 @@ function load(raw,demo){
  el("coverage").classList.toggle("warn",gaps);
  put("coverage",gaps?"窗口有覆盖。已移出 "+format(data.DroppedEvents)+" 条事件、"+format(data.DroppedSignals)+" 条信号。虚线步骤仅有信号摘要。":"事件和信号窗口均未发生覆盖。保留的信号已逐项核对。");
  put("counts",(data.Trial?"本次体验累计 ":"进程累计 ")+format(data.Checks)+" 次资料回查、"+format(data.Loops)+" 次写入闭环。保留事件里有 "+format(data.PendingAccepts)+" 次未齐通过。");
+ reviewCounts(data.Decisions);
  el("session").replaceChildren();
  const sessions=Array.from(new Set(data.Findings.map(x=>x.Session))).sort((a,b)=>a-b);
  for(const i of [0,...sessions]){
@@ -110,6 +126,7 @@ function sample(which=0){
  generation++;
  load(utf8(decode(templates[which])),which);
 }
+el("settlement").ontoggle=()=>{el("settlement").querySelector(".expand").textContent=el("settlement").open?"收起分项":"查看分项";};
 el("reset").onclick=()=>sample();
 el("short").onclick=()=>sample(1);
 el("clear").onclick=reset;
