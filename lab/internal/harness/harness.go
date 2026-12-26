@@ -136,8 +136,10 @@ type Snapshot struct {
 		Steps, Loops, Reviews, Checks, Documents int
 	}
 	Events []struct {
-		Seq     uint64
-		Outcome string
+		Seq             uint64
+		Outcome         string
+		Listed, Pending int
+		AcceptedPending bool `json:"accepted_pending"`
 	}
 	Overwritten uint64
 }
@@ -161,7 +163,14 @@ type Document struct {
 	Sender, Receiver, Input, Output, Peer, Prior, Next string
 	Before, Added, After                               int
 }
+type Inventory struct {
+	Source, Reference                            string
+	Round, Hop, Listed, Counted, Gained, Pending int
+}
 type View struct {
+	Inventory        *Inventory
+	CurrentInventory *Inventory `json:"current_inventory"`
+
 	Kind, ID, Error string
 	Revision        int
 	Queue           *struct {

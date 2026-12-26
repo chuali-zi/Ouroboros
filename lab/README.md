@@ -65,3 +65,7 @@ go run ./cmd/report -format csv results/choice/*.jsonl
 在 lab 目录执行 `go run ./cmd/census`。程序只启动独立的本机副本，按默认清单检查三类资料的所有站次。见[核对口径](docs/census.md)与[结果](results/census.md)。
 
 0.4.1 在所有分支的并集上有 27,648 个单据编号。合并正副联得到 13,824 笔移交，去掉编号与站次后得到 6,984 个不同的业务组合。每类的 192 条完整序列均不同，但单站组合有重复，最长重复频次达 9 次。可寻址规模不足以代表语义丰富程度。0.5.0 增加可核算的清点信息后，[再次全量核验](results/census-v4.md)的移交数量与业务组合均未变化。
+
+## 清点与复测
+
+使用 0.5.0 及 workshop-v4 配置，在 lab 目录执行 `go run ./cmd/inventory -scenario fixtures/workshop-v4.json`，可复算[逐单结果](results/inventory.md)。每批 32 个原始工单用一份独立进程，一侧按资料联中的数量判断，另一侧直接登记通过。程序逐项对照清点数量、复测变更、回执、最新结果与独立工作区，再核对观测事件。仅检查已知的合成数据，不需要推理服务。
