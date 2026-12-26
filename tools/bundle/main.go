@@ -130,8 +130,19 @@ func run(out string, all bool) error {
 func main() {
 	out := flag.String("out", "dist", "new output folder")
 	all := flag.Bool("all", false, "also cross-compile Linux, macOS and Windows for amd64 and arm64")
+	offline := flag.Bool("offline", false, "package the four offline browser pages and three presets without a native executable")
 	flag.Parse()
-	if e := run(*out, *all); e != nil {
+	if flag.NArg() != 0 || (*offline && *all) {
+		flag.Usage()
+		os.Exit(2)
+	}
+	var e error
+	if *offline {
+		e = runOffline(*out)
+	} else {
+		e = run(*out, *all)
+	}
+	if e != nil {
 		fmt.Fprintln(os.Stderr, e)
 		os.Exit(1)
 	}
