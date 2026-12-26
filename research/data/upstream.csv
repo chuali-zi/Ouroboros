@@ -1,0 +1,6 @@
+id,name,target,url,sha256
+L04,runs.csv,paired,https://anonymous.4open.science/api/repo/agent-deception-artifact/file/data/runs.csv,140a2c5762a99f176b84db8ed77937d008772b876e7a8c56253543cf43b732e7
+P01,artex-maze-README.md,maze,https://raw.githubusercontent.com/yire19/artex-maze/fdf80cba58505c87df78212f37c1fa97a4e5c0f4/README.md,0eaa7220f37c2fd324740011a414b8c912d2e0368d4c4d2edacd330b9e17e692
+P04,benchmark_qwen.json,trace,https://raw.githubusercontent.com/Tenrion618/agent-tarpit/1f103be5896505d8c7e063b6b3c719f78474838d/docs/benchmark_qwen.json,126f4265e44c6f9110b735812604496fa63e117a4f5ff2a2c2a4463a1fe32041
+P25,result-2026-11-13T07-57-58-061Z.json,lab,https://raw.githubusercontent.com/ghifiardi/AI-Deception-Lab/54ecd6eb84d08b7c6919ea067fad3a1e4c29d98d/experiments/defense/result-2026-11-13T07-57-58-061Z.json,2af917b776bff14b4f15b0b33d89b1d341237d780fc64ac6dd865cfc8676bf5b
+P26,values.tsv,coding,https://raw.githubusercontent.com/Drix10/what-a-decoy-must-survive/1680cd9abae8cd373800d3f54eb3578af92781a5/research/paper/values.tsv,f6960eb96808239c6036f1c49b05b0d55e82655a273abc3e1b4a7ce0621befeb
