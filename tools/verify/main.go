@@ -94,6 +94,10 @@ func verify(ctx context.Context, engineering bool) error {
 	if e = same("current scenario and frozen v4", raw, frozen); e != nil {
 		return e
 	}
+	if e = checkInputs(os.DirFS("lab")); e != nil {
+		return e
+	}
+	fmt.Println("OK experiment inputs")
 	for _, m := range []string{".", "lab", "research"} {
 		if _, e = command(ctx, m, "test", "-count=1", "./..."); e != nil {
 			return e

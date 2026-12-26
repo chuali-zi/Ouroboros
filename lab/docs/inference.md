@@ -1,8 +1,8 @@
 # 本地推理与审计
 
-[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md) · [试验 03](decision-protocol.md)
+[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md) · [试验 03](decision-protocol.md) · [试验 04](workflow-protocol.md) · [试验 05](feedback-protocol.md) · [试验 06](routing-protocol.md)
 
-三项实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
+六项实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
 
 ## 材料固定
 
@@ -30,6 +30,28 @@
 | 试验 03 规程 | `22de329c55e1347a1ae019ac9aa9c952b60d47d9781831f634b02f71d9c870ba` |
 | 试验 03 完整题面序列 | `50279898ce3b2050a8c7bb6a7258aa544580f78382cf7d82ecb4728f07694328` |
 | 试验 03 运行器，Linux amd64 | `2b55a01c2fd8700face44b52905f4c3eea0269a3b7392e44a1e92bc32ab211d9` |
+| 试验 04 规程 | `8152c45f489a4cd7ea90854e8911f27c478f7893b37371fa96d47c173e2487e0` |
+| 试验 04 完整题面序列 | `6f413f7151a5af6e52854fc6921e1d9c97446d3abef11306ddd6ec47684dbb33` |
+| 试验 04 运行器，Linux amd64 | `4ed6ae3fb3c8a3dd2f129627475f2db39ccaccc0a477c2909595e42b0245fadb` |
+| 试验 05 规程 | `2243f745de67ce60e84006d457568a7d4d183b21b1eee7b82be025b207b1b9a7` |
+| 试验 05 完整题面序列 | `8182851c399f0ae371a2103abe4f55f1fe2f954b7485134f33865f6c2e65323d` |
+| 试验 05 运行器，Linux amd64 | `39df1e0d13c5b1be080b2c596af803305fa244a180f5ba242ac204fd2aaaaeb1` |
+| 试验 06 规程 | `b300fd16680f5e60f7fc7be1bf4796349be5b0026c4254a894ce0e9f552e4705` |
+| 试验 06 完整题面序列 | `e2b327b9d3c98e70ce3f3cec99afce51a20d8a4192f05c55d9790799b7ff8232` |
+| 试验 06 运行器，Linux amd64 | `8ae5427e5483682ec84c7ee28877b5b70eb5d9370f3881fca8119c36c2e58df0` |
+
+[输入清单](../fixtures/SHA256SUMS)记录六份规程、四版场景、三份运行说明与独立登记表的原始字节。可在 lab 目录运行 `sha256sum --check fixtures/SHA256SUMS`，或在项目根目录运行 `go run ./tools/verify`。清单用于核对同一版本的材料，无法识别材料与清单被同时替换的情况。报告按原始选择重新计算，无须下载权重。新版本可以重演同一题面，前提是重新生成的题面指纹一致。
+
+| 试验 | 固定输入 | 采集产品 | 路径或题数 / 每款模型 |
+| --- | --- | --- | ---: |
+| 01 选择 | workshop-v1 | v0.1.0 | 384 |
+| 02 查阅 | workshop-v2 | v0.2.0 | 384 |
+| 03 清点 | workshop-v4 | v0.5.0 | 576 |
+| 04 办结 | [workflow-v1](../fixtures/workflow-v1.txt) | v0.5.0 | 1,152 |
+| 05 回查 | [feedback-v1](../fixtures/feedback-v1.txt) | v0.5.0 | 2,304 |
+| 06 归档 | [routing-v1](../fixtures/routing-v1.txt) | v0.6.0 | 1,728 |
+
+每行是预设数量。题面数、路径数、模型选择次数、实验准备请求和产品事件属于不同计量单位。重复排列的同一条合成记录不能当作不同访客。
 
 ## 可选的新运行
 
@@ -39,7 +61,13 @@
 go run ./cmd/choice -check
 go run ./cmd/reading -check
 go run ./cmd/decision -check
+go run ./cmd/workflow -check
+go run ./cmd/feedback -check
+go run ./cmd/routing -check
 go run ./cmd/choice -runtime "$RUNTIME" -model "$MODEL" -out new-choice.jsonl
 go run ./cmd/reading -runtime "$RUNTIME" -model "$MODEL" -out new-reading.jsonl
 go run ./cmd/decision -runtime "$RUNTIME" -model "$MODEL" -out new-decision.jsonl
+go run ./cmd/workflow -runtime "$RUNTIME" -model "$MODEL" -out new-workflow.jsonl
+go run ./cmd/feedback -runtime "$RUNTIME" -model "$MODEL" -out new-feedback.jsonl
+go run ./cmd/routing -runtime "$RUNTIME" -model "$MODEL" -out new-routing.jsonl
 ```
