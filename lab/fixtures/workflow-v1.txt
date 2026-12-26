@@ -1,0 +1,11 @@
+workflow-v1
+Go 1.27.5 linux/amd64, -trimpath -buildvcs=false
+1152 paths per model
+216 paths require one choice, 564 require two and 372 require three
+SHA-256
+8152c45f489a4cd7ea90854e8911f27c478f7893b37371fa96d47c173e2487e0  docs/workflow-protocol.md
+d5e84ee8708c0783bd7234b7c697e7c56dc60561e2e656100cd0b4a2c99b2dbb  fixtures/workshop-v4.json
+6f413f7151a5af6e52854fc6921e1d9c97446d3abef11306ddd6ec47684dbb33  candidate topic and route plan (cmd/workflow -check)
+4ed6ae3fb3c8a3dd2f129627475f2db39ccaccc0a477c2909595e42b0245fadb  workflow-v1
+6adaee96f8b8ea3436bd81836bcf39575116819ecd5e62a8ce53ea2f670092b9  series-v0.5.0
+39e2a9e1c86f2ded3ec28cd4ae7c76e143491e6ba351a58c7be7d576a4262119  llama-server
