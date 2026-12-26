@@ -139,6 +139,11 @@ func verify(ctx context.Context, engineering bool) error {
 			return e
 		}
 	}
+	for _, format := range []struct{ file, mode string }{{"depth.md", "depth"}, {"depth.csv", "depth-csv"}} {
+		if e = report(ctx, format.file, "./cmd/baseline", "-binary", binary, "-format", format.mode); e != nil {
+			return e
+		}
+	}
 	for _, name := range []string{"observer", "observer-v6"} {
 		if e = report(ctx, name+".md", "./cmd/baseline", "-observer-report", "results/"+name+".csv"); e != nil {
 			return e

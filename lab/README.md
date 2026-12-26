@@ -130,6 +130,12 @@ go run ./cmd/workflow -check
 go run ./cmd/workflow -report results/workflow/*.jsonl
 ```
 
+## 循环深度与成本
+
+[同单比较与模板](docs/depth.md) · [计数与成本](results/depth.md) · [逐单记录](results/depth.csv)
+
+运行 `go run ./cmd/baseline -format depth` 可检查真实发生清点进展的轮数、剩余缺口、到限原因、请求和成功正文字节。指定 `-scenario` 可测一份启用附件清点的本机合成配置。两份对照模板提供相同的工单和初始计数，每轮分别最多补 1 份和 3 份。
+
 ## 平台说明
 
 本次本机实验使用 Linux amd64。复算时程序只关闭自己启动的临时子进程。类 Unix 系统发送中断并等待退出。Windows 的 Go 运行时不支持向子进程发送该中断，实验程序在完成观测后结束自己创建的进程并等待回收。此逻辑不用于启动或关闭独立的产品服务。Windows 现阶段只做了交叉编译和静态检查，实际运行结果尚待验证。需要重新推理时使用[本地推理说明](docs/inference.md)中的 Linux 环境。

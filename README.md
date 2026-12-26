@@ -10,6 +10,8 @@
 
 用新版浏览器打开离线包中的 **Ouroboros.html**，或先在源码根目录运行 `go run ./tools/trial -out Ouroboros.html`。用访客 A 标记复测，换 B 提前通过，再回到 A 继续办理。可逐步观察同一原单在两个独立会话中的变化。[三分钟操作与预期结果](docs/trial.md)
 
+需要看更长的循环时，点“切换场景”，从文件导入 [影像交接 · 单份](lab/scenarios/archive-one.json) 并取消只读。首张单从 33 / 45 开始，每轮补核 1 份。换成[三份配置](lab/scenarios/archive-three.json)，同一张单四轮即可核齐。[12 轮与 4 轮的操作和开销](lab/docs/depth.md)
+
 ## 运行本机服务
 
 使用 Go 1.22 或更新版本和支持端口回环的本地环境，进入仓库根目录。
