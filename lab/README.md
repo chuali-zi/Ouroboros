@@ -114,3 +114,7 @@ go run ./cmd/baseline -scenario ../config/reading-room.json -readonly
 go run ./cmd/decision -check
 go run ./cmd/decision -report results/decision/*.jsonl
 ```
+
+## 平台说明
+
+本次本机实验使用 Linux amd64。复算时程序只关闭自己启动的临时子进程。类 Unix 系统发送中断并等待退出。Windows 的 Go 运行时不支持向子进程发送该中断，实验程序在完成观测后结束自己创建的进程并等待回收。此逻辑不用于启动或关闭独立的产品服务。Windows 现阶段只做了交叉编译和静态检查，实际运行结果尚待验证。需要重新推理时使用[本地推理说明](docs/inference.md)中的 Linux 环境。

@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -94,11 +95,23 @@ func Start(opt Options) (*Product, error) {
 }
 func (p *Product) Close() error {
 	p.transport.CloseIdleConnections()
-	_ = p.cmd.Process.Signal(os.Interrupt)
+	// Go does not implement os.Interrupt for a Windows child. The
+	// disposable process has no persistent state, and the runner has
+	// already read its final snapshot. Stop only the exact child we own.
+	forced := false
+	if runtime.GOOS == "windows" {
+		forced = p.cmd.Process.Kill() == nil
+	} else {
+		_ = p.cmd.Process.Signal(os.Interrupt)
+	}
 	exited := make(chan error, 1)
 	go func() { exited <- p.cmd.Wait() }()
 	select {
 	case err := <-exited:
+		var status *exec.ExitError
+		if forced && errors.As(err, &status) && status.ExitCode() == 1 {
+			return nil // Windows os.Process.Kill uses TerminateProcess(..., 1).
+		}
 		return err
 	case <-time.After(8 * time.Second):
 		_ = p.cmd.Process.Kill()
