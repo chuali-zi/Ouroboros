@@ -9,12 +9,13 @@ import (
 type Kind string
 
 const (
-	Queue    Kind = "queue"
-	Document Kind = "document"
-	Batch    Kind = "batch"
-	Ticket   Kind = "ticket"
-	Receipt  Kind = "receipt"
-	Review   Kind = "review"
+	Queue     Kind = "queue"
+	Followups Kind = "followups"
+	Document  Kind = "document"
+	Batch     Kind = "batch"
+	Ticket    Kind = "ticket"
+	Receipt   Kind = "receipt"
+	Review    Kind = "review"
 )
 const PerPage = 6 // exactly three complete batches
 
@@ -38,6 +39,10 @@ type Request struct {
 // No user-provided free text is stored. Receipt fields are assembled from
 // validated enums and server-generated identifiers only.
 type Record struct {
+	Root     string `json:"root,omitempty"`
+	Round    int    `json:"round,omitempty"`
+	Followup string `json:"followup,omitempty"`
+	Stop     string `json:"stop,omitempty"`
 	Archive  string `json:"archive,omitempty"`
 	ID       string `json:"id"`
 	Ticket   string `json:"ticket"`
@@ -48,6 +53,11 @@ type Record struct {
 	Note     string `json:"note"`
 }
 type Item struct {
+	Root     string `json:"root,omitempty"`
+	Round    int    `json:"round,omitempty"`
+	Followup string `json:"followup,omitempty"`
+	Current  string `json:"current,omitempty"`
+	Series   string `json:"series,omitempty"`
 	ID       string `json:"id"`
 	Label    string `json:"label"`
 	Batch    string `json:"batch"`
@@ -78,10 +88,12 @@ type Group struct {
 	Items    []Item `json:"items"`
 }
 type Listing struct {
-	Page  int    `json:"page"`
-	Pages int    `json:"pages"`
-	Total int    `json:"total"`
-	Items []Item `json:"items"`
+	Followups bool   `json:"followups,omitempty"`
+	Issued    int    `json:"issued,omitempty"`
+	Page      int    `json:"page"`
+	Pages     int    `json:"pages"`
+	Total     int    `json:"total"`
+	Items     []Item `json:"items"`
 }
 type Link struct {
 	Rel    string `json:"rel"`
@@ -105,8 +117,10 @@ type View struct {
 // Ledger is the complete mutable state of one session. Callers serialize
 // access. An idempotency key is retained only as a fixed-size digest.
 type Ledger struct {
-	byTicket map[string]Record
-	keys     map[[32]byte]string
+	followups []string
+	latest    map[string]string
+	byTicket  map[string]Record
+	keys      map[[32]byte]string
 }
 
 func (l *Ledger) Revision() int { return len(l.byTicket) + 1 }
@@ -135,12 +149,30 @@ func (l *Ledger) Publish(c *Change) {
 	}
 	l.byTicket[c.record.Ticket] = c.record
 	l.keys[c.key] = c.record.Ticket
+	if c.record.Followup != "" {
+		if l.latest == nil {
+			l.latest = map[string]string{}
+		}
+		l.followups = append(l.followups, c.record.Followup)
+		l.latest[c.record.Root] = c.record.Followup
+	}
 }
 func (w *World) item(l *Ledger, i, j int) Item {
 	x := Item{ID: w.ticket(i, j), Batch: w.batch(i), Asset: w.asset(i), Stage: w.stage(i).Title, Label: w.stage(i).Checks[j], Cycle: 1 + i/w.StageCount(), State: "pending"}
 	if r, ok := l.byTicket[x.ID]; ok {
 		x.State = r.Decision
 		x.Receipt = r.ID
+		x.Followup = r.Followup
+		if r.Decision == "recheck" && w.Rounds() > 0 {
+			x.Current = l.latest[x.ID]
+			x.Series = r.Stop
+			if x.Current != "" {
+				x.Series = "pending"
+				if current, ok := l.byTicket[x.Current]; ok {
+					x.Series = current.Stop
+				}
+			}
+		}
 	}
 	if r, ok := l.byTicket[w.ticket(i-1, j)]; ok {
 		x.Incoming = r.ID
@@ -167,6 +199,13 @@ func (w *World) receiptView(r Record) View {
 	v.ref("batch", "batches", r.Batch)
 	v.ref("handover", "tickets", r.Next)
 	v.ref("archive", "documents", r.Archive)
+	v.ref("followup", "tickets", r.Followup)
+	if r.Round > 0 {
+		v.ref("root", "tickets", r.Root)
+	}
+	if r.Round > 0 || r.Followup != "" {
+		v.add("followups", "/followups")
+	}
 	v.add("queue", "")
 	return v
 }
@@ -176,7 +215,7 @@ func (w *World) listing(l *Ledger, page int) (Result, error) {
 		return Result{}, ErrNotFound
 	}
 	v := w.base(Queue, fmt.Sprintf("Q-%03d", page), l.Revision())
-	x := &Listing{Page: page, Pages: w.Pages(), Total: w.Count() * Lanes, Items: make([]Item, 0, PerPage)}
+	x := &Listing{Issued: len(l.followups), Page: page, Pages: w.Pages(), Total: w.Count() * Lanes, Items: make([]Item, 0, PerPage)}
 	v.Listing = x
 	v.add("self", fmt.Sprintf("?page=%d", page))
 	start := (page - 1) * PerPage
@@ -184,6 +223,10 @@ func (w *World) listing(l *Ledger, page int) (Result, error) {
 		i := w.item(l, n/Lanes, n%Lanes)
 		x.Items = append(x.Items, i)
 		v.ref("ticket", "tickets", i.ID)
+		v.ref("current", "tickets", i.Current)
+	}
+	if len(l.followups) > 0 {
+		v.add("followups", "/followups")
 	}
 	if page > 1 {
 		v.add("previous", fmt.Sprintf("?page=%d", page-1))
@@ -198,8 +241,14 @@ func (w *World) Prepare(l *Ledger, r Request, maxWrites int) (Result, error) {
 	if r.Kind == Queue {
 		return w.listing(l, r.Page)
 	}
+	if r.Kind == Followups {
+		return w.followupList(l, r.Page)
+	}
 	if r.Kind == Document {
 		return w.document(l, r.ID)
+	}
+	if len(r.ID) > 0 && (r.ID[0] == 'F' || r.ID[0] == 'C') {
+		return w.followup(l, r, maxWrites)
 	}
 	loc, ok := w.Ref(r.ID)
 	if !ok {
@@ -221,6 +270,7 @@ func (w *World) Prepare(l *Ledger, r Request, maxWrites int) (Result, error) {
 			v.ref("ticket", "tickets", item.ID)
 			v.ref("receipt", "receipts", item.Receipt)
 			v.ref("incoming", "receipts", item.Incoming)
+			v.ref("current", "tickets", item.Current)
 		}
 		v.ref("previous", "batches", x.Previous)
 		v.ref("next", "batches", x.Next)
@@ -234,17 +284,7 @@ func (w *World) Prepare(l *Ledger, r Request, maxWrites int) (Result, error) {
 		}
 		x.Archive = w.archive(i, j, 'I')
 		v.ref("archive", "documents", x.Archive)
-		x.CanReview = x.State == "pending" && l.Writes() < maxWrites
-		v.Detail = x
-		v.ref("self", "tickets", r.ID)
-		v.ref("batch", "batches", x.Batch)
-		v.ref("receipt", "receipts", x.Receipt)
-		v.ref("incoming", "receipts", x.Incoming)
-		v.ref("prior", "tickets", x.Prior)
-		v.ref("next", "tickets", x.Next)
-		if x.CanReview {
-			v.Links = append(v.Links, Link{"review", "/desk/api/tickets/" + x.ID + "/review", "POST"})
-		}
+		w.addTicketLinks(&v, l, x, maxWrites)
 	case Receipt:
 		if j < 0 || w.ids[i].receipts[j] != r.ID {
 			return Result{}, ErrNotFound
@@ -258,7 +298,7 @@ func (w *World) Prepare(l *Ledger, r Request, maxWrites int) (Result, error) {
 		if j < 0 || w.ticket(i, j) != r.ID {
 			return Result{}, ErrNotFound
 		}
-		return w.review(l, r, i, j, maxWrites)
+		return w.review(l, r, i, j, 0, maxWrites)
 	default:
 		return Result{}, ErrNotFound
 	}
@@ -266,7 +306,7 @@ func (w *World) Prepare(l *Ledger, r Request, maxWrites int) (Result, error) {
 	return Result{View: v}, nil
 }
 
-func (w *World) review(l *Ledger, r Request, i, j, maxWrites int) (Result, error) {
+func (w *World) review(l *Ledger, r Request, i, j, round, maxWrites int) (Result, error) {
 	if maxWrites == 0 {
 		return Result{}, ErrReadOnly
 	}
@@ -300,7 +340,12 @@ func (w *World) review(l *Ledger, r Request, i, j, maxWrites int) (Result, error
 	if rec.Decision == "recheck" {
 		mode = 'F'
 	}
-	rec.Archive = w.archive(i, j, mode)
+	if round == 0 {
+		rec.Archive = w.archive(i, j, mode)
+	}
+	if round > 0 || rec.Decision == "recheck" && w.Rounds() > 0 {
+		w.updateSeries(&rec, i, j, round, l.Writes()+1 < maxWrites)
+	}
 	return Result{View: w.receiptView(rec), Change: &Change{record: rec, key: sum}}, nil
 }
 func validKey(k string) bool {

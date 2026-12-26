@@ -11,7 +11,7 @@ const esc = x => String(x??"").replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;","
 const icon = k => '<svg class="icon" aria-hidden="true"><use href="#'+k+'"/></svg>';
 const pad = n => String(n).padStart(2,"0");
 const stateNames = {active:"进行中",limited:"已到上限",expired:"已过期"};
-const actions = {document:"交接资料",queue:"工单列表",ticket:"工单详情",batch:"交接批次",receipt:"复核回执",review:"提交复核",request:"请求",session:"会话"};
+const actions = {followups:"复测清单",document:"交接资料",queue:"工单列表",ticket:"工单详情",batch:"交接批次",receipt:"复核回执",review:"提交复核",request:"请求",session:"会话"};
 const results = {new:"首次读取",repeat:"重复读取",review:"已写入",replay:"幂等重放",expired:"已过期",conflict:"版本冲突",invalid:"无效提交",budget:"到达预算",write_limit:"复核上限",read_only:"只读",unknown:"无此对象",render:"渲染失败"};
 let key="", mode=offline?"demo":"live", tab="overview", selected="", page=0, timer=0, frame=sample.frames.length-1, choice="", etag="", live=null, pending=false;
 let data = sample.frames[frame];
@@ -54,13 +54,30 @@ function sessions(){
  if(!matches.some(s=>s.id===selected)){selected=matches[0]?.id||"";choice="";}
  by("sessionCount").textContent=matches.length+" / "+all.length;
  const list=by("list"),last=list.scrollTop;
- list.innerHTML=matches.map(s=>'<button class="session" data-id="'+esc(s.id)+'" aria-pressed="'+(selected===s.id)+'"><span class="row"><span class="ident">'+esc(s.id)+'</span><span class="status '+esc(s.state)+'">'+(stateNames[s.state]||"")+'</span></span><small class="row"><span>'+num(s.steps)+' 步 · 读 '+num(s.checks)+' · 写 '+num(s.loops)+' 环</span><span>'+stamp(s.last)+'</span></small></button>').join("")||blank(all.length?"没有匹配的编号":"等待首次访问",all.length?"试试更短的编号。":"打开工单台后，这里会出现会话。");
+ list.innerHTML=matches.map(s=>'<button class="session" data-id="'+esc(s.id)+'" aria-pressed="'+(selected===s.id)+'"><span class="row"><span class="ident">'+esc(s.id)+'</span><span class="status '+esc(s.state)+'">'+(stateNames[s.state]||"")+'</span></span><small class="row"><span>'+num(s.steps)+' 步 · 回查 '+num(s.checks)+' · 闭环 '+num(s.loops)+'</span><span>'+stamp(s.last)+'</span></small></button>').join("")||blank(all.length?"没有匹配的编号":"等待首次访问",all.length?"试试更短的编号。":"打开工单台后，这里会出现会话。");
  list.scrollTop=last;
  const found=matches.find(x=>x.id===selected);
  if(!found){by("budget").textContent="会话数据仅保留在进程内。";return null;}
  const limit=data.limits;
  by("budget").innerHTML='<div class="row"><span>本次会话额度</span><b>'+num(found.steps)+' / '+num(limit.steps)+' 步</b></div><div class="meter"><span style="width:'+Math.min(100,100*found.steps/limit.steps)+'%"></span></div><div class="row"><span>响应体 '+bytes(found.bytes)+'</span><span>写入 '+found.reviews+' / '+limit.writes+'</span></div>';
  return found;
+}
+const stops={accepted:"复测通过",round_limit:"轮次已满",write_limit:"登记额度已满"};
+function series(all,source,picker){
+ const steps=all.filter(e=>e.root===source.root&&e.outcome==="review"&&e.step<=source.step);
+ const back=all.find(e=>e.kind==="ticket"&&e.step>source.step&&e.object===source.root);
+ const status=stops[source.stop]||"已结束";
+ const truncated=steps[0].round>0;
+ by("flowTitle").textContent="复测流转";
+ by("caseState").textContent=status;
+ by("caseState").className="badge"+(source.stop==="accepted"?"":" caution");
+ by("explain").textContent="原始结论保留。新派工单与回查按不同条件统计。";
+ const nodes=steps.map(x=>'<div class="lineage-row"><span class="dot"></span><b>'+(x.round?'第 '+x.round+' 次复测':'原始工单')+'</b><code>'+esc(x.object)+'</code><span class="decision">'+(x.issued?'派发 '+esc(x.issued):esc(status))+'</span><span class="mono">#'+pad(x.step)+'</span></div>').join("");
+ const result=back?"已回查原单":"待回查原单";
+ const note=truncated?'<div class="muted">早期步骤已移出事件窗口</div>':"";
+ const tail='<div class="lineage-row last '+(back?'returned':'')+'"><span class="dot"></span><b>'+result+'</b><code>'+esc(source.root)+'</code><span class="decision">'+(back?"读取最新结论":"结论已登记")+'</span><span class="mono">'+(back?"#"+pad(back.step):"—")+'</span></div>';
+ by("graph").innerHTML='<div class="lineage">'+note+nodes+tail+'</div>'+picker;
+ const pane=by("graph").querySelector(".lineage");pane.scrollTop=pane.scrollHeight;
 }
 function graph(session){
  const all=data.events.filter(e=>e.session===selected);
@@ -84,6 +101,16 @@ function graph(session){
     blank("等待新的交互",data.depth?"打开随单资料或提交复核后，此处会显示访问顺序。":"提交复核后，此处会显示交接与回查。");
   return;
  }
+ const picker=paths.length>1?'<div class="flowpick"><button class="textbtn" data-path="'+esc(paths[pos-1]?.step)+'" '+(pos===0?"disabled":"")+'>‹ 上一条</button><span>路径 '+(pos+1)+' / '+paths.length+'</span><button class="textbtn" data-path="'+esc(paths[pos+1]?.step)+'" '+(pos===paths.length-1?"disabled":"")+'>下一条 ›</button></div>':"";
+ if(source.terminal){
+  if(source.root){series(all,source,picker);return}
+  by("flowTitle").textContent="末批登记";
+  by("caseState").textContent="流程结束";
+  by("caseState").className="badge";
+  by("graph").innerHTML=blank("已生成回执 "+source.related,"末批没有后续工单。本次登记不计入写入闭环。")+picker;
+  return;
+ }
+ if(source.issued)by("explain").textContent="新派复测单 "+source.issued+"。同一回执最多计一次闭环。";
  const nodes=isRead?[
   {label:"打开交接单",id:source.object,step:source.step},
   {label:"核对复核联",id:peer?.object,step:peer?.step},
@@ -109,12 +136,11 @@ function graph(session){
  '<circle cx="330" cy="120" r="45" fill="#edf4f1"/><use href="#mark" x="307" y="97" height="46" width="46" color="'+(closed?"#086652":"#9cbbb2")+'"/>'+
  node(32,8,0)+node(426,8,1)+node(426,154,2)+node(32,154,3)+'</svg>';
  const compact='<div class="chain">'+nodes.map((n,i)=>'<div class="'+(!n.step?"pending":i===3?"end":"")+'"><span>'+pad(i+1)+'　'+n.label+'</span><b class="mono">'+esc(n.id||"等待中")+'</b></div>').join("")+'</div>';
- const picker=paths.length>1?'<div class="flowpick"><button class="textbtn" data-path="'+esc(paths[pos-1]?.step)+'" '+(pos===0?"disabled":"")+'>‹ 上一条</button><span>路径 '+(pos+1)+' / '+paths.length+'</span><button class="textbtn" data-path="'+esc(paths[pos+1]?.step)+'" '+(pos===paths.length-1?"disabled":"")+'>下一条 ›</button></div>':"";
  by("graph").innerHTML=svg+compact+picker;
 }
 function events(){
  const filter=by("category").value,scope=by("scope").value;
- const group={read:e=>e.outcome==="new"||e.outcome==="repeat",review:e=>e.outcome==="review",replay:e=>e.outcome==="replay",handoff:e=>!!e.handoff,closed:e=>!!e.closed,trail:e=>e.kind==="document"||e.trace_step==="source",checks:e=>e.trace_step==="source",error:e=>e.code>=400};
+ const group={read:e=>e.outcome==="new"||e.outcome==="repeat",review:e=>e.outcome==="review",issued:e=>!!e.issued,stopped:e=>!!e.stop,replay:e=>e.outcome==="replay",handoff:e=>!!e.handoff,closed:e=>!!e.closed,trail:e=>e.kind==="document"||e.trace_step==="source",checks:e=>e.trace_step==="source",error:e=>e.code>=400};
  const kept=new Set([...data.active,...data.recent].map(s=>s.id));
  const rows=data.events.filter(e=>(scope==="all"||e.session===selected)&&(!group[filter]||group[filter](e))).reverse();
  const pages=Math.max(1,Math.ceil(rows.length/pageSize));page=Math.min(pages-1,Math.max(0,page));
@@ -122,7 +148,7 @@ function events(){
  by("historyInfo").textContent="UTC · 新事件在前"+(data.overwritten?"　事件窗口已轮换 "+num(data.overwritten)+" 条":"　仅含对象编号和动作摘要");
  by("rows").innerHTML=rows.slice(page*pageSize,(page+1)*pageSize).map(e=>{
   const phase={open:"查看交接单",paired:"读取复核联",forward:"读取下一站",source:"资料回查"}[e.trace_step];
-  const tag=[e.closed?"写入闭环":"",e.handoff?"收到交接":"",phase].filter(Boolean).join(" · ")||results[e.outcome]||"—";
+  const tag=[e.closed?"写入闭环":"",e.handoff?"收到交接":"",phase,e.issued?"新派复测":stops[e.stop]].filter(Boolean).join(" · ")||results[e.outcome]||"—";
   const person=kept.has(e.session)?'<button class="eventlink" data-pick="'+esc(e.session)+'" data-seq="'+e.seq+'">'+esc(e.session)+'</button>':'<span class="muted" title="会话摘要已移出窗口">'+esc(e.session)+'</span>';
   const style=e.closed||e.trace_step==="source"||e.outcome==="review"?"good":e.handoff||phase||e.outcome==="replay"?"note":e.code>=400?"warn":"";
   return '<tr><td class="mono">#'+num(e.seq)+'</td><td class="mono">'+stamp(e.at)+'</td><td>'+person+'</td><td>'+esc(actions[e.kind]||e.kind)+'</td><td class="mono">'+esc(e.object||"—")+'</td><td><span class="pill '+style+'">'+esc(tag)+'</span></td><td class="mono">V'+e.revision+'</td><td class="mono">'+bytes(e.bytes)+'</td></tr>';
@@ -132,9 +158,10 @@ function events(){
 }
 function rules(){
  const l=data.limits,t=data.total;
- const grid=[["规则版本",data.version],["配置指纹",data.profile],["批次与环节",data.batches+" / "+data.stages],["资料链长度",data.depth?data.depth+" 站":"未启用"],["会话上限",l.sessions],["每会话步骤",l.steps],["每会话写入",l.writes],["每会话响应体",bytes(l.bytes)],["空闲 / 最长",l.idle_seconds+" / "+l.lifetime_seconds+" s"],["事件窗口",l.events+" 条"]];
+ const grid=[["规则版本",data.version],["配置指纹",data.profile],["批次与环节",data.batches+" / "+data.stages],["资料链长度",data.depth?data.depth+" 站":"未启用"],["每个原单复测上限",data.rounds?data.rounds+" 轮":"未启用"],["会话上限",l.sessions],["每会话步骤",l.steps],["每会话写入",l.writes],["每会话响应体",bytes(l.bytes)],["空闲 / 最长",l.idle_seconds+" / "+l.lifetime_seconds+" s"],["事件窗口",l.events+" 条"]];
  by("rules").innerHTML='<h2>运行边界</h2><p>'+esc(data.title)+'　·　'+(mode==="demo"?"独立演示场景":"当前服务场景")+'</p><div class="ruleGrid">'+grid.map(([n,v])=>'<div>'+n+'<b>'+esc(v)+'</b></div>').join("")+'</div>'+
  '<h3>这组数据如何计算</h3><p>每个会话首次读取一个对象时计一次独立读取。列表按页去重，重复读取不会创建新记录。有效复核按首次写入计，重试只重放原回执。</p><p>一次资料回查要求依次读取交接单、同站复核联、下一站交接单和来源工单。每个会话对每张工单最多计一次。资料路径本身不要求写入，同一会话也可发生写入。</p><p>一次写入闭环要求先提交复核，再从下游工单看到交接，最后重新读取原工单或原回执。同一份回执最多计一次。连续访问只能支持行为判断，不能证明已阻断攻击。</p>'+
+ '<h3>派单与结束</h3><p>标记复测会派发一张新单。后续通过、达到轮次或写入上限均会结束这条路径。重放不增加派单量。最近写入的复测结果回填到原单，历史回执维持原样。</p><p>新派 '+num(t.issued)+'　·　复测通过 '+num(t.resolved)+'　·　达到上限停止派单 '+num(t.halted)+'　·　最长派发 '+num(t.longest)+' 轮</p>'+
  '<h3>本次启动累计</h3><p>工作区步骤 '+num(t.steps)+'　·　响应体 '+bytes(t.bytes)+'　·　过期 '+num(t.expired)+'　·　额度用尽 '+num(t.limited)+'　·　接入拒绝 '+num(t.refused)+'　·　处理失败 '+num(t.errors)+'</p>'+
  '<p>会话与近期事件只驻留在内存。事件不保存 IP、Cookie、原始输入、查询串或客户端标识。已过期的会话只保留最近 32 条摘要。字节统计包含工作区成功响应的正文，未包含头部、错误页和静态资源。</p>';
 }

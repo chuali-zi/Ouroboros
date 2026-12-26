@@ -60,6 +60,10 @@ type Summary struct {
 	Handoffs  int       `json:"handoffs"`
 	Documents int       `json:"documents"`
 	Checks    int       `json:"checks"`
+	Issued    int       `json:"issued"`
+	Resolved  int       `json:"resolved"`
+	Halted    int       `json:"halted"`
+	Longest   int       `json:"longest"`
 	Loops     int       `json:"loops"`
 	Replays   int       `json:"replays"`
 	Errors    int       `json:"errors"`
@@ -77,6 +81,10 @@ type Counters struct {
 	Handoffs  uint64 `json:"handoffs"`
 	Documents uint64 `json:"documents"`
 	Checks    uint64 `json:"checks"`
+	Issued    uint64 `json:"issued"`
+	Resolved  uint64 `json:"resolved"`
+	Halted    uint64 `json:"halted"`
+	Longest   int    `json:"longest"`
 	Loops     uint64 `json:"loops"`
 	Bytes     uint64 `json:"bytes"`
 	Replays   uint64 `json:"replays"`
@@ -102,6 +110,11 @@ type Event struct {
 	Trace      string    `json:"trace,omitempty"`
 	TraceStep  string    `json:"trace_step,omitempty"`
 	TraceStart int       `json:"trace_start,omitempty"`
+	Root       string    `json:"root,omitempty"`
+	Round      int       `json:"round,omitempty"`
+	Issued     string    `json:"issued,omitempty"`
+	Stop       string    `json:"stop,omitempty"`
+	Terminal   bool      `json:"terminal,omitempty"`
 }
 type Snapshot struct {
 	At          time.Time `json:"at"`
@@ -112,6 +125,7 @@ type Snapshot struct {
 	Batches     int       `json:"batches"`
 	Stages      int       `json:"stages"`
 	Depth       int       `json:"depth"`
+	Rounds      int       `json:"rounds"`
 	Limits      Limits    `json:"limits"`
 	Total       Counters  `json:"total"`
 	Active      []Summary `json:"active"`
@@ -350,6 +364,7 @@ func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v sce
 			e.Outcome = "review"
 			m.Reviews++
 			s.total.Reviews++
+			s.observeDecision(m, e, v.View.Record)
 		}
 	} else {
 		if x.seen[e.Object] {
@@ -406,7 +421,7 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 		return Snapshot{}, revision, false
 	}
 	n := min(s.seq, uint64(len(s.events)))
-	snap := Snapshot{At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Depth: s.w.Depth(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
+	snap := Snapshot{At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Depth: s.w.Depth(), Rounds: s.w.Rounds(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
 	for _, x := range s.live {
 		snap.Active = append(snap.Active, x.summary)
 	}

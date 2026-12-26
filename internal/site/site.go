@@ -50,6 +50,10 @@ func New(store *engine.Store) *Site {
 				return "已通过"
 			case "recheck":
 				return "需复测"
+			case "round_limit":
+				return "本期已结束"
+			case "write_limit":
+				return "已停止派单"
 			default:
 				return "待复核"
 			}
@@ -100,7 +104,7 @@ func reject(w http.ResponseWriter, api bool, status int, code string) {
 }
 
 func parsePath(p, q string) (scene.Request, error) {
-	if p == "" {
+	if p == "" || p == "/followups" {
 		page := 1
 		if q != "" {
 			if !strings.HasPrefix(q, "page=") || len(q) > 9 {
@@ -111,6 +115,9 @@ func parsePath(p, q string) (scene.Request, error) {
 				return scene.Request{}, errInput
 			}
 			page = n
+		}
+		if p != "" {
+			return scene.Request{Kind: scene.Followups, Page: page}, nil
 		}
 		return scene.Request{Kind: scene.Queue, Page: page}, nil
 	}

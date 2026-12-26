@@ -11,6 +11,7 @@
 | GET | /desk/api/tickets/{id} | 查看工单、状态、前后环节和本次会话交接依据 |
 | GET | /desk/api/batches/{id} | 查看批次、两项复核、前后批次 |
 | POST | /desk/api/tickets/{id}/review | 以当前工作区版本和幂等键登记枚举结论 |
+| GET | /desk/api/followups | 本会话已派发的复测单。每页最多六条，用 page 翻页。尚未派单时没有入口 |
 | GET | /desk/api/documents/{id} | 从工单或回执的 archive 进入交接单，用 peer、prior、next、ticket 核对复核联、上下站及来源 |
 | GET | /desk/api/receipts/{id} | 查看当前会话生成的回执，版本固定为提交时版本 |
 
@@ -32,6 +33,12 @@ rm -f "$jar"
 ```
 
 按最后一个响应的 ticket.incoming 读取原回执，即完成有序回查。响应头 X-Record-Revision 对应该视图的 revision。重复提交成功时 Idempotency-Replayed 为 true。幂等键长 8 至 64，只允许 ASCII 字母、数字、短横线和下划线。键与工单、提交前版本和 decision 一同确定请求身份。decision 仅允许 accepted 或 recheck。
+
+## 复测与回填
+
+复核原单或复测单都使用 tickets 下的 review 接口。结论 recheck 在允许的轮次和额度内生成 followup，客户端可随时停止。用 links 中的 followup 读取新单。新单的 root 指向原始工单，prior 指向派发者，incoming 指向派发回执。再次复核必须带上最新版本和不同的幂等键。已用键只能重试原操作。
+
+原单中的 state 表示首次结论，current 指向最新复测单，series 为 pending、accepted、round_limit 或 write_limit。回执中的 stop 记录通过或停止派单的原因。现场累计 issued 是实际派发的张数，resolved 是已通过的复测系列数，halted 是达到轮次或写入上限而停止的次数，longest 是单个原单已派发的最大轮次。这些值不表示攻击识别次数。
 
 ## 只读资料路径
 

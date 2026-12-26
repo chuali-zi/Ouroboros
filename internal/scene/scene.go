@@ -27,14 +27,15 @@ type Stage struct {
 	Note   string   `json:"note"`
 }
 type Profile struct {
-	Trail   *TrailRules `json:"trail,omitempty"`
-	Version string      `json:"version"`
-	Title   string      `json:"title"`
-	Site    string      `json:"site"`
-	Seed    uint32      `json:"seed"`
-	Cycles  int         `json:"cycles"`
-	Lines   []string    `json:"lines"`
-	Stages  []Stage     `json:"stages"`
+	Followup *FollowupRules `json:"followup,omitempty"`
+	Trail    *TrailRules    `json:"trail,omitempty"`
+	Version  string         `json:"version"`
+	Title    string         `json:"title"`
+	Site     string         `json:"site"`
+	Seed     uint32         `json:"seed"`
+	Cycles   int            `json:"cycles"`
+	Lines    []string       `json:"lines"`
+	Stages   []Stage        `json:"stages"`
 }
 type Location struct {
 	Batch int
@@ -96,6 +97,9 @@ func Compile(raw []byte) (*World, error) {
 				return nil, fmt.Errorf("invalid check in stage %d", i+1)
 			}
 		}
+	}
+	if err := p.Followup.validate(); err != nil {
+		return nil, err
 	}
 	if err := p.Trail.validate(); err != nil {
 		return nil, err

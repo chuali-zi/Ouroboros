@@ -132,8 +132,32 @@ func Build() (Example, error) {
 	if r.err != nil {
 		return Example{}, r.err
 	}
+	two := q.Listing.Items[1]
+	r.step(2, "/tickets/"+two.ID, "第三个会话开始处理另一张工单。", nil)
+	first := r.step(2, "/tickets/"+two.ID+"/review", "标记复测后，原单派发一张此前不存在的新工单。", &scene.Request{Key: "issue-first", Decision: "recheck", Revision: 1})
+	if r.err != nil {
+		return Example{}, r.err
+	}
+	f1 := first.Record.Followup
+	r.step(2, "/tickets/"+f1, "复测单读取了上游回执，仍关联原设备和原批次。", nil)
+	second := r.step(2, "/tickets/"+f1+"/review", "再次要求复测，下一张工单改为比对复测结果。", &scene.Request{Key: "issue-second", Decision: "recheck", Revision: 2})
+	if r.err != nil {
+		return Example{}, r.err
+	}
+	f2 := second.Record.Followup
+	r.step(2, "/tickets/"+f2, "第二张复测单可以回查上一张单的结论。", nil)
+	r.step(2, "/tickets/"+f2+"/review", "复核通过，停止派单并回填原工单的最新复测结果。", &scene.Request{Key: "close-second", Decision: "accepted", Revision: 3})
+	r.step(2, "/tickets/"+f1, "回查第一张复测单，核对派单依据。", nil)
+	r.step(2, "/followups", "复测清单保留两张工单，按实际派发顺序排列。", nil)
+	root := r.step(2, "/tickets/"+two.ID, "回到原单。首次结论仍为需复测，最新复测结果已通过。", nil)
+	if r.err != nil {
+		return Example{}, r.err
+	}
+	if root.Detail.Series != "accepted" || root.Detail.Current != f2 {
+		return Example{}, fmt.Errorf("missing series resolution")
+	}
 	total := r.store.Snapshot().Total
-	if total.Checks != 1 || total.Documents != 3 || total.Loops != 2 || total.Replays != 1 || total.Reviews != 2 {
+	if total.Checks != 1 || total.Documents != 3 || total.Loops != 4 || total.Replays != 1 || total.Reviews != 5 || total.Issued != 3 || total.Resolved != 1 || total.Longest != 2 {
 		return Example{}, fmt.Errorf("unexpected replay totals: %+v", total)
 	}
 	return r.sample, nil
