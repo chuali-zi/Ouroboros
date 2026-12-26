@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>衔尾蛇蜜罐 · 离线评审</title>
+<style>
+:root{color-scheme:light;--ink:#103734;--dim:#486864;--leaf:#086653;--lime:#cdf686;--line:#d1dfd7;--pine:#0a3132;--mono:ui-monospace,"DejaVu Sans Mono",Consolas,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:#f3f6f2;color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}
+h1,h2,h3,p{margin:0}
+main{width:92%;max-width:1160px;margin:auto}
+.top,.name,.line,nav,.buttons,.tag,.files{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.top{justify-content:space-between;padding:22px 0}
+.name{letter-spacing:2.5px;font-weight:800;font-size:14px;color:#115549}
+.name svg{width:34px;height:34px}
+.tag,nav{font-size:13px;color:var(--dim)}
+.tag:before{content:"";background:#1d826a;border-radius:50%;width:7px;height:7px}
+nav{gap:22px}
+a{color:var(--leaf);font-weight:650;text-underline-offset:4px}
+a:hover{color:#004235;text-decoration-thickness:2px}
+a:focus-visible{outline:3px solid #d16b15;outline-offset:4px;border-radius:4px}
+.hero{border-radius:20px;background:var(--pine);color:#fcfff8;display:grid;grid-template-columns:1.36fr 1fr;gap:30px;padding:43px 50px;align-items:center}
+.over{font-weight:700;letter-spacing:1.9px;font-size:13px;color:var(--leaf)}
+.hero .over{color:#9de6c2}
+h1{font-size:clamp(34px,4vw,53px);letter-spacing:-2px;line-height:1.28;margin:12px 0}
+.hero p{max-width:500px;color:#d7ebe4;font-size:16px}
+.buttons{margin-top:23px}
+.buttons a{display:inline-flex;align-items:center;gap:18px;padding:11px 21px;background:var(--lime);border-radius:10px;color:var(--pine);text-decoration:none}
+.buttons a+a{background:transparent;border:1px solid #82aaa0;color:white}
+.buttons a:hover{background:white;color:var(--pine)}
+.hero svg{width:100%;max-height:245px;display:block}
+.title{margin-top:26px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h2{font-size:22px;line-height:1.5}
+h3{font-size:18px;margin:6px 0}
+.title p,.tile p,footer,.extra p{color:var(--dim);font-size:14px}
+.panels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:13px 0 18px}
+.tile{border:1px solid var(--line);border-radius:15px;background:white;padding:20px 22px;display:flex;flex-direction:column;gap:4px}
+.tile a{margin-top:auto;padding:12px 0 0;align-self:start}
+.tile strong{font-family:var(--mono);font-size:20px;color:var(--leaf)}
+.extra{display:grid;gap:25px;grid-template-columns:1.25fr 1fr;border-radius:14px;background:#e1efe6;padding:22px 26px}
+.extra>div+div{border-left:1px solid #c1d4c6;padding-left:25px}
+.extra h3{margin-top:0}
+.files{margin-top:9px;font-size:14px}
+code{font:13px var(--mono);overflow-wrap:anywhere;color:#174e44}
+footer{padding:19px 0 35px;font-size:13px}
+footer p+p{margin-top:6px}
+@media(max-width:930px){
+ .hero{padding:28px;grid-template-columns:1.2fr 1fr;gap:10px}
+ .tile{padding:16px}.panels{gap:10px}
+ .top{gap:7px}
+ nav{gap:12px}
+}
+@media(max-width:740px){
+ .hero,.panels,.extra{grid-template-columns:1fr}
+ .hero{padding:26px 22px;gap:23px}
+ .hero svg{max-height:180px}
+ .buttons a{flex:1;justify-content:center;gap:9px;padding:10px;font-size:14px}
+ .top{padding:15px 0}
+ .tag{margin-left:auto}nav{order:2;width:100%}
+ .name{gap:6px;font-size:13px;letter-spacing:1.5px}
+ .extra>div+div{border-left:0;border-top:1px solid #c1d4c6;padding:15px 0 0}
+ .extra{padding:18px;gap:15px}
+ .title{gap:4px}
+}
+@media(max-width:460px){nav{width:100%}.hero p{font-size:15px}.hero{padding:20px 17px}.tag{font-size:12px;gap:6px}.buttons a{padding:10px 6px}.tile{padding:17px}.top{gap:7px}.title{margin-top:20px}}
+</style>
+</head>
+<body>
+<main>
+<header class="top">
+ <div class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#09755e" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#148461"/><circle cx="28" cy="10" r="1.25" fill="#e6ffcc"/></svg>OUROBOROS</div>
+ <nav aria-label="资料"><a href="docs/brief.html">架构报告</a><a href="lab/compare.html">选择对照</a><a href="research/index.html">文献与项目</a></nav>
+ <span class="tag">v0.6.0 · 离线评审</span>
+</header>
+<section class="hero">
+ <div>
+  <div class="over">本机防御研究原型</div>
+  <h1>衔尾蛇蜜罐</h1>
+  <p>同一张工单，访客 A 选择复测，B 直接通过。亲手核对新派单、首次回执和最新结果，看看一条规则如何带来下一轮交互。</p>
+  <div class="buttons"><a href="product/Ouroboros.html">打开体验台 <span aria-hidden="true">→</span></a><a href="docs/brief.html">先看架构</a></div>
+ </div>
+ <svg role="img" aria-label="示例工单 W-420002，登记 49 份。初始已核 46，第一次复测后 48，第二次达到 49。回到原单仍能看到首次记录。" viewBox="0 0 420 224">
+  <g fill="#c2e3d5" font-family="Arial,sans-serif" font-size="16"><text x="15" y="21" letter-spacing="1.5">W-420002</text><text x="406" y="21" text-anchor="end">登记 49 份</text></g>
+  <path d="M15 38H406" stroke="#578279"/>
+  <g stroke="#80bfa5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
+   <path d="M103 101h53m-8-6 8 6-8 6m114-6h53m-8-6 8 6-8 6M362 149v28q0 15-15 15h-70M141 192H73q-15 0-15-15v-28m-6 7 6-7 6 7"/>
+  </g>
+  <g fill="#194b43" stroke="#69ae9b"><circle cx="58" cy="101" r="43"/><circle cx="210" cy="101" r="43"/></g>
+  <circle cx="362" cy="101" r="43" fill="#cdf686"/>
+  <g font-family="Arial,sans-serif" font-size="32" font-weight="bold" fill="white" text-anchor="middle">
+   <text x="58" y="103">46</text><text x="210" y="103">48</text><text x="362" y="103" fill="#133c35">49</text>
+  </g>
+  <g fill="#c8e8dc" text-anchor="middle" font-size="15">
+   <text x="58" y="124">原单</text><text x="210" y="124">复测 1</text><text x="362" y="124" fill="#163f35">复测 2</text><text x="210" y="198">读回首次记录</text>
+  </g>
+ </svg>
+</section>
+<div class="title"><h2>从一次复测到可核对的证据</h2><p>先完整解压。每个页面均可单独打开。</p></div>
+<div class="panels">
+ <article class="tile"><div class="over">01　/　产品</div><h3>看三条示例路径</h3><p>在预录会话里选择 DEMO-03，逐步核对复测、回填和最初的回执。所有资料均为合成数据。</p><a href="product/observation.html">查看示例回放 →</a></article>
+ <article class="tile"><div class="over">02　/　复盘</div><h3>核对自己的操作</h3><p>先在体验台导出快照，再到复盘页导入。检查 A、B 的独立记录和各个行为信号的依据。</p><a href="product/recap.html">打开离线复盘 →</a></article>
+ <article class="tile"><div class="over">03　/　独立实验</div><h3>换一个按钮顺序</h3><p>比较同一任务的两种呈现。切换六种顺序，展开实际题面和选项，查看模型在第几步改变选择。</p><a href="lab/compare.html">查看选择对照 →</a></article>
+</div>
+<section class="extra">
+ <div><h3>同一份清单，12 轮或 4 轮核齐</h3><p>在体验台点“切换场景”，从 <code>lab/scenarios</code> 导入 <code>archive-one.json</code> 或 <code>archive-three.json</code> 并取消只读。首单都从 33 / 45 开始，每轮分别最多补 1 份或 3 份。重新开始前请先导出要保留的记录。</p>
+ <div class="files"><a href="product/studio.html">编辑场景规则 →</a><a href="docs/brief.html#depth">查看循环深度图 →</a></div></div>
+ <div><h3>这批数据能说明什么</h3><p>可以验证业务事实的一致性、交互开销和选择顺序。普通工作流也会触发全部信号。当前证据不足以判断访客身份、恶意或对真实目标的防护效果。</p>
+ <div class="files"><a href="research/index.html">查看 42 篇文献与 28 个代码仓库 →</a></div></div>
+</section>
+<footer><p>推荐使用支持 WebAssembly 和 DecompressionStream 的新版浏览器。若文件跳转受限制，请手动打开 <code>product/Ouroboros.html</code>。逐单计数表在 <code>lab/results/depth.csv</code>。浏览器工具无需安装、密钥或联网，刷新体验页会清空会话。</p>
+<p>本包仅供本机评审。报告中引用的外部原文需要联网查看。请勿输入真实凭据或业务资料。源码、原生程序及正式发布许可另行管理。</p></footer>
+</main>
+</body>
+</html>

@@ -80,3 +80,18 @@ go vet ./...
 [试用说明](docs/quickstart.md) · [安全与数据边界](SECURITY.md) · [本机测量](lab/results/stability.md) · [性能基准](lab/results/performance.md)
 
 需要一次带齐离线工具时，运行 `go run ./tools/bundle -offline -out browser-dist`。新目录里会生成 `Ouroboros-offline.zip` 和校验表。解压后打开 `Ouroboros.html`。同包的 `studio.html` 可以修改合成规则，`recap.html` 可以核对导出的证据，`observation.html` 用于播放示例。三个模板、体验说明和 Go 许可同时随附。此选项与 `-all` 分别使用。
+
+## 离线评审包
+
+需要一起查看产品与实验时，使用完整源码执行 `go run ./tools/bundle -review -out review-dist`。这个选项只读取已核对的三项配对实验记录、合成模板和两份静态报告，不重新推理。解压 Ouroboros-review.zip 后打开 **Start.html**。产品试用工具仍可单独打包。
+
+| 位置 | 用途 |
+| --- | --- |
+| product/Ouroboros.html | 两个独立的合成访客。另有同目录的场景编辑、回放和复盘工具 |
+| lab/compare.html | 选择模型、任务、选项顺序和对照，核对实际消息、动作与停止位置 |
+| lab/scenarios 和 lab/results | 两份长循环配置、逐单成本和三项实验的原始选择文件 |
+| docs/brief.html | 原型架构、工程指标与受控选择实验 |
+| research/index.html | 前置文献和开源项目调研，外部原文链接需联网 |
+| SHA256SUMS | 解压目录内的校验值，不提供发布者签名 |
+
+产品不加载 lab 目录。需要检查某个合成配置时，由使用者主动选择 JSON 导入。审核完可直接删除解压目录，另行处理主动导出的文件。

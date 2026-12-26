@@ -60,7 +60,7 @@ func packWithChecks(files []artifact.File) ([]byte, error) {
 	return artifact.Pack(append(files, artifact.Regular("SHA256SUMS", []byte(sums.String()))))
 }
 
-func runOffline(out string) error {
+func runBrowser(out string, review bool) error {
 	tmp, err := os.MkdirTemp("", "ouroboros-offline-")
 	if err != nil {
 		return err
@@ -100,6 +100,14 @@ func runOffline(out string) error {
 		}
 		files = append(files, artifact.Regular(pair[1], b))
 	}
+	name := "Ouroboros-offline.zip"
+	if review {
+		name = "Ouroboros-review.zip"
+		files, err = reviewKit(tmp, files)
+		if err != nil {
+			return err
+		}
+	}
 	archive, err := packWithChecks(files)
 	if err != nil {
 		return err
@@ -107,7 +115,6 @@ func runOffline(out string) error {
 	if err = os.Mkdir(out, 0755); err != nil {
 		return err
 	}
-	const name = "Ouroboros-offline.zip"
 	if err = browser.WriteNew(filepath.Join(out, name), archive); err != nil {
 		return err
 	}

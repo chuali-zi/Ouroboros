@@ -131,14 +131,15 @@ func main() {
 	out := flag.String("out", "dist", "new output folder")
 	all := flag.Bool("all", false, "also cross-compile Linux, macOS and Windows for amd64 and arm64")
 	offline := flag.Bool("offline", false, "package the four offline browser pages and three presets without a native executable")
+	review := flag.Bool("review", false, "include architecture, paired results, longer scenarios and the reference survey in an offline review kit")
 	flag.Parse()
-	if flag.NArg() != 0 || (*offline && *all) {
+	if flag.NArg() != 0 || (*offline && *all) || (*review && (*all || *offline)) {
 		flag.Usage()
 		os.Exit(2)
 	}
 	var e error
-	if *offline {
-		e = runOffline(*out)
+	if *offline || *review {
+		e = runBrowser(*out, *review)
 	} else {
 		e = run(*out, *all)
 	}
