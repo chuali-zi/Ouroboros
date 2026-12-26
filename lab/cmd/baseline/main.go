@@ -121,8 +121,21 @@ func runAll(ctx context.Context) error {
 	bin := flag.String("binary", "../bin/ouroboros", "trusted local product binary")
 	sc := flag.String("scenario", "", "custom local JSON file, by default evaluate the three supplied scenarios")
 	ro := flag.Bool("readonly", false, "use -writes 0 with a custom scenario")
-	format := flag.String("format", "md", "md or csv")
+	format := flag.String("format", "md", "md, csv or observer (measure control responses for the fixed workshop)")
+	observe := flag.String("observer-report", "", "check the given observer CSV against results/baseline.csv and print a summary")
 	flag.Parse()
+	if *observe != "" {
+		if flag.NArg() != 0 || *sc != "" || *ro || *format != "md" {
+			return errors.New("use -observer-report with one previously measured CSV")
+		}
+		return printObservationReport(*observe)
+	}
+	if *format == "observer" {
+		if flag.NArg() != 0 || *sc != "" || *ro {
+			return errors.New("observer uses the fixed workshop scenario")
+		}
+		return measure(ctx, *bin, os.Stdout)
+	}
 	if flag.NArg() != 0 || *sc == "" && *ro || *format != "md" && *format != "csv" {
 		return errors.New("expected -format md|csv, optional -scenario file [-readonly]")
 	}

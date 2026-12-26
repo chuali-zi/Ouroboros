@@ -237,20 +237,8 @@ func (p *Product) Snapshot(ctx context.Context) (Snapshot, error) {
 	return s, e
 }
 func (p *Product) control(ctx context.Context, resource string, dst any) error {
-	req, e := http.NewRequestWithContext(ctx, "GET", p.observer+"/control/"+resource, nil)
-	if e != nil {
-		return e
-	}
-	req.Header.Set("Authorization", "Bearer "+p.key)
-	resp, e := p.Client().http.Do(req)
-	if e != nil {
-		return errors.New("observer unavailable")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return fmt.Errorf("observer status %d", resp.StatusCode)
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(dst)
+	_, err := p.readObservation(ctx, resource, "", dst)
+	return err
 }
 func (c *Client) Followups(ctx context.Context, page, status int) (View, error) {
 	return c.send(ctx, "/followups?page="+strconv.Itoa(page), "", "", status)

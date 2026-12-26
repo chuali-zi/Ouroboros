@@ -118,3 +118,9 @@ go run ./cmd/decision -report results/decision/*.jsonl
 ## 平台说明
 
 本次本机实验使用 Linux amd64。复算时程序只关闭自己启动的临时子进程。类 Unix 系统发送中断并等待退出。Windows 的 Go 运行时不支持向子进程发送该中断，实验程序在完成观测后结束自己创建的进程并等待回收。此逻辑不用于启动或关闭独立的产品服务。Windows 现阶段只做了交叉编译和静态检查，实际运行结果尚待验证。需要重新推理时使用[本地推理说明](docs/inference.md)中的 Linux 环境。
+
+## 观测端的正文开销
+
+[固定任务与校验方法](docs/observer.md) · [增量与完整快照对照](results/observer.md) · [原始字节记录](results/observer.csv)
+
+运行 `go run ./cmd/baseline -observer-report results/observer.csv` 核对已有测量和普通任务记录。每个游标都从同一批业务操作中接收数据。每个会话完成时做一次读取的成本和全部会话结束才读取一次的证据完整性需要分别考虑。

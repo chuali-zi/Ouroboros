@@ -135,6 +135,9 @@ func verify(ctx context.Context, engineering bool) error {
 			return e
 		}
 	}
+	if e = report(ctx, "observer.md", "./cmd/baseline", "-observer-report", "results/observer.csv"); e != nil {
+		return e
+	}
 	data, e := logs("stability", 0)
 	if e != nil {
 		return e
