@@ -180,7 +180,9 @@ func (w *World) item(l *Ledger, i, j int) Item {
 	return x
 }
 func (w *World) base(k Kind, id string, rev int) View {
-	return View{Kind: k, ID: id, Title: w.Title(), Site: w.Site(), Revision: rev}
+	// The common list, document and detail views expose at most eight
+	// links. Longer, reviewed views grow the slice normally.
+	return View{Kind: k, ID: id, Title: w.Title(), Site: w.Site(), Revision: rev, Links: make([]Link, 0, 8)}
 }
 func (v *View) add(rel, suffix string) {
 	v.Links = append(v.Links, Link{rel, "/desk/api" + suffix, "GET"})

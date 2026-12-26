@@ -36,8 +36,9 @@ const (
 var errInput = errors.New("invalid request")
 
 type Site struct {
-	store *engine.Store
-	page  *template.Template
+	store                    *engine.Store
+	page                     *template.Template
+	landingHTML, landingJSON firstPage
 }
 
 func New(store *engine.Store) *Site {
@@ -59,7 +60,7 @@ func New(store *engine.Store) *Site {
 			}
 		},
 	}
-	return &Site{store, template.Must(template.New("desk").Funcs(funcs).Parse(deskHTML))}
+	return &Site{store: store, page: template.Must(template.New("desk").Funcs(funcs).Parse(deskHTML))}
 }
 func (s *Site) render(v scene.View) ([]byte, error) {
 	var b bytes.Buffer
@@ -321,9 +322,9 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var render engine.Render = s.render
+	render := s.htmlResponse
 	if api {
-		render = encode
+		render = s.jsonResponse
 	}
 	x := s.store.Do(client, req, render)
 	if x.Cookie != "" {

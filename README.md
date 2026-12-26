@@ -56,4 +56,4 @@ go vet ./...
 
 从仓库根目录执行 `go run ./tools/bundle -out dist` 可构建当前平台的试用包。使用 `-all` 同时构建 Linux、macOS、Windows 的 amd64 和 arm64 版本。使用新的输出目录。打包器逐一检查二进制元数据、禁用 cgo、固定包内时间戳，并输出 SHA256SUMS。校验值用于复核传输与构建内容，文件没有代码签名。
 
-[试用说明](docs/quickstart.md) · [安全与数据边界](SECURITY.md) · [本机测量](lab/results/stability.md)
+[试用说明](docs/quickstart.md) · [安全与数据边界](SECURITY.md) · [本机测量](lab/results/stability.md) · [性能基准](lab/results/performance.md)

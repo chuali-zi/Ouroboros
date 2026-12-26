@@ -33,7 +33,9 @@ go run ./cmd/walk -series -depth 7 -pairs 48 -drain
 
 ## 稳定性结果
 
-[累计观测与校验结果](results/stability.md)中，baseline 使用 v0.1.0、每对间隔 2 秒、最长连续写入 7 笔、持续 30 分钟，直接结束进程。v2-smoke 和 v3-smoke 分别使用 v0.2.0、v0.3.0，各 48 对，最后验证回收。程序按成功写入重放一次。所有长测的工作进程使用 GOMAXPROCS=2，操作只访问临时监听的回环端口。
+[同机性能基准](results/performance.md)另行比较单据生成、首屏、完整回查与观测刷新。
+
+[累计观测与校验结果](results/stability.md)中，baseline 使用 v0.1.0、每对间隔 2 秒、最长连续写入 7 笔、持续 30 分钟，直接结束进程。四份 smoke 记录分别使用 v0.2.0、v0.3.0、v0.4.0 和 v0.4.1，各 48 对，最后验证回收。程序按成功写入重放一次。所有长测的工作进程使用 GOMAXPROCS=2，操作只访问临时监听的回环端口。
 
 ```sh
 go run ./cmd/stability results/stability/*.jsonl

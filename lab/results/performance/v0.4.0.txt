@@ -1,0 +1,74 @@
+goos: linux
+goarch: amd64
+pkg: github.com/chuali-zi/Ouroboros/internal/scene
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkGeneratedSheet/station-01         	  218680	      2005 ns/op	    1216 B/op	      16 allocs/op
+BenchmarkGeneratedSheet/station-01         	  241555	      2107 ns/op	    1216 B/op	      16 allocs/op
+BenchmarkGeneratedSheet/station-01         	  252645	      1953 ns/op	    1216 B/op	      16 allocs/op
+BenchmarkGeneratedSheet/station-01         	  255344	      2039 ns/op	    1216 B/op	      16 allocs/op
+BenchmarkGeneratedSheet/station-01         	  222426	      2143 ns/op	    1216 B/op	      16 allocs/op
+BenchmarkGeneratedSheet/station-12         	  201254	      2369 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-12         	  180517	      3080 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-12         	  196168	      2474 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-12         	  213736	      2250 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-12         	  212440	      2521 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-23         	  212847	      2205 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-23         	  211927	      2529 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-23         	  124305	      3830 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-23         	  115818	      4013 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-23         	  180190	      2512 ns/op	    1280 B/op	      19 allocs/op
+BenchmarkGeneratedSheet/station-24         	  211299	      2218 ns/op	    1232 B/op	      17 allocs/op
+BenchmarkGeneratedSheet/station-24         	  225337	      2160 ns/op	    1232 B/op	      17 allocs/op
+BenchmarkGeneratedSheet/station-24         	  203881	      2393 ns/op	    1232 B/op	      17 allocs/op
+BenchmarkGeneratedSheet/station-24         	  222960	      3043 ns/op	    1232 B/op	      17 allocs/op
+BenchmarkGeneratedSheet/station-24         	  214425	      2113 ns/op	    1232 B/op	      17 allocs/op
+PASS
+ok  	github.com/chuali-zi/Ouroboros/internal/scene	11.175s
+goos: linux
+goarch: amd64
+pkg: github.com/chuali-zi/Ouroboros/internal/engine
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkSession         	   42756	     11123 ns/op	    5097 B/op	      26 allocs/op
+BenchmarkSession         	   43796	     12857 ns/op	    5097 B/op	      26 allocs/op
+BenchmarkSession         	   44802	     10946 ns/op	    5097 B/op	      26 allocs/op
+BenchmarkSession         	   43286	     11003 ns/op	    5097 B/op	      26 allocs/op
+BenchmarkSession         	   40801	     11042 ns/op	    5097 B/op	      26 allocs/op
+BenchmarkReadbackJourney 	   10000	     44827 ns/op	   18695 B/op	     123 allocs/op
+BenchmarkReadbackJourney 	   10000	     45731 ns/op	   18695 B/op	     123 allocs/op
+BenchmarkReadbackJourney 	   10000	     43318 ns/op	   18695 B/op	     123 allocs/op
+BenchmarkReadbackJourney 	   10000	     45380 ns/op	   18695 B/op	     123 allocs/op
+BenchmarkReadbackJourney 	   10000	     43950 ns/op	   18695 B/op	     123 allocs/op
+PASS
+ok  	github.com/chuali-zi/Ouroboros/internal/engine	5.294s
+goos: linux
+goarch: amd64
+pkg: github.com/chuali-zi/Ouroboros/internal/site
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkRead//desk         	    5448	     88622 ns/op	   28103 B/op	     556 allocs/op
+BenchmarkRead//desk         	    5061	     87389 ns/op	   28116 B/op	     556 allocs/op
+BenchmarkRead//desk         	    4525	     95062 ns/op	   28139 B/op	     556 allocs/op
+BenchmarkRead//desk         	    4906	    101750 ns/op	   28123 B/op	     556 allocs/op
+BenchmarkRead//desk         	    5080	     86400 ns/op	   28115 B/op	     556 allocs/op
+BenchmarkRead//desk/api     	   35104	     13773 ns/op	    7705 B/op	      39 allocs/op
+BenchmarkRead//desk/api     	   34045	     13686 ns/op	    7707 B/op	      39 allocs/op
+BenchmarkRead//desk/api     	   38571	     12791 ns/op	    7699 B/op	      39 allocs/op
+BenchmarkRead//desk/api     	   35960	     14322 ns/op	    7704 B/op	      39 allocs/op
+BenchmarkRead//desk/api     	   38894	     12328 ns/op	    7699 B/op	      39 allocs/op
+PASS
+ok  	github.com/chuali-zi/Ouroboros/internal/site	6.141s
+goos: linux
+goarch: amd64
+pkg: github.com/chuali-zi/Ouroboros/internal/console
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkRefresh/full         	     643	    810255 ns/op	    170461 body-B/op	  463168 B/op	      25 allocs/op
+BenchmarkRefresh/full         	     592	    804974 ns/op	    170461 body-B/op	  463168 B/op	      25 allocs/op
+BenchmarkRefresh/full         	     532	    788877 ns/op	    170461 body-B/op	  463168 B/op	      25 allocs/op
+BenchmarkRefresh/full         	     648	    766961 ns/op	    170461 body-B/op	  463168 B/op	      25 allocs/op
+BenchmarkRefresh/full         	     630	    796379 ns/op	    170461 body-B/op	  463168 B/op	      25 allocs/op
+BenchmarkRefresh/unchanged    	  245868	      1917 ns/op	         0 body-B/op	    1256 B/op	      19 allocs/op
+BenchmarkRefresh/unchanged    	  245209	      2045 ns/op	         0 body-B/op	    1256 B/op	      19 allocs/op
+BenchmarkRefresh/unchanged    	  238089	      1972 ns/op	         0 body-B/op	    1256 B/op	      19 allocs/op
+BenchmarkRefresh/unchanged    	  237879	      1957 ns/op	         0 body-B/op	    1256 B/op	      19 allocs/op
+BenchmarkRefresh/unchanged    	  244626	      1939 ns/op	         0 body-B/op	    1256 B/op	      19 allocs/op
+PASS
+ok  	github.com/chuali-zi/Ouroboros/internal/console	5.348s
