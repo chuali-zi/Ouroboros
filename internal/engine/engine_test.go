@@ -3,7 +3,6 @@ package engine
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -162,28 +161,65 @@ func TestSessionsDoNotBlockEachOther(t *testing.T) {
 	close(release)
 	<-done
 }
+
+// Each block admits 128 fresh sessions and reclaims them. The per-call
+// result includes amortized cleanup, and no observer snapshot or network I/O.
 func BenchmarkSession(b *testing.B) {
 	w, err := scene.Compile(config.Workshop)
 	if err != nil {
 		b.Fatal(err)
 	}
-	for _, concurrency := range []int{1, 4} {
-		b.Run(fmt.Sprintf("workers-%d", concurrency), func(b *testing.B) {
-			b.ReportAllocs()
-			b.SetParallelism(concurrency)
-			b.RunParallel(func(p *testing.PB) {
-				l := Defaults()
-				s, _ := New(w, l, nil)
-				for p.Next() {
-					if s.Snapshot().Total.Sessions >= 64 {
-						s, _ = New(w, l, nil)
-					}
-					x := s.Do("", queue, encode)
-					if x.Status != 200 {
-						b.Fatal(x.Fault)
-					}
-				}
-			})
-		})
+	now := time.Unix(1, 0)
+	l := Defaults()
+	s, err := New(w, l, func() time.Time { return now })
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for n := 0; n < b.N; n++ {
+		if n > 0 && n%l.Sessions == 0 {
+			now = now.Add(time.Duration(l.IdleSeconds) * time.Second)
+			s.Sweep()
+		}
+		y := s.Do("", queue, encode)
+		if y.Status != 200 || y.Cookie == "" {
+			b.Fatal(y.Status)
+		}
+	}
+}
+
+// Identical six-request paths for every iteration, including rendered JSON
+// and points recorded by the signal window. No network or browser timing.
+func BenchmarkReadbackJourney(b *testing.B) {
+	w, err := scene.Compile(config.Workshop)
+	if err != nil {
+		b.Fatal(err)
+	}
+	now := time.Unix(1, 0)
+	l := Defaults()
+	s, e := New(w, l, func() time.Time { return now })
+	if e != nil {
+		b.Fatal(e)
+	}
+	root := scene.Request{Kind: scene.Ticket, ID: "W-750001"}
+	reqs := []scene.Request{root, doc("D-0001I01T"), doc("D-0001I01V"), doc("D-0001I02T"), root}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if i > 0 && i%l.Sessions == 0 {
+			now = now.Add(time.Duration(l.IdleSeconds) * time.Second)
+			s.Sweep()
+		}
+		k := s.Do("", queue, encode).Cookie
+		for _, req := range reqs {
+			if r := s.Do(k, req, encode); r.Status != 200 {
+				b.Fatal(r.Status)
+			}
+		}
+	}
+	b.StopTimer()
+	if s.Snapshot().Total.Checks != uint64(b.N) {
+		b.Fatal("missing readbacks")
 	}
 }

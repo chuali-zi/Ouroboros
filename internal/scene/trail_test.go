@@ -80,15 +80,19 @@ func TestNewBranchRequiresOwnDecision(t *testing.T) {
 		}
 	}
 }
-func BenchmarkDeepSheet(b *testing.B) {
+func BenchmarkGeneratedSheet(b *testing.B) {
 	w := load(b)
-	req := scene.Request{Kind: scene.Document, ID: "D-0001I24V"}
-	l := new(scene.Ledger)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		if _, e := w.Prepare(l, req, 0); e != nil {
-			b.Fatal(e)
-		}
+	for _, station := range []int{1, 12, 23, 24} {
+		b.Run(fmt.Sprintf("station-%02d", station), func(b *testing.B) {
+			req := scene.Request{Kind: scene.Document, ID: fmt.Sprintf("D-0001I%02dT", station)}
+			l := new(scene.Ledger)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				if _, e := w.Prepare(l, req, 0); e != nil {
+					b.Fatal(e)
+				}
+			}
+		})
 	}
 }
