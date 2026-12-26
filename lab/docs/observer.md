@@ -1,15 +1,17 @@
 # 观测链路的传输成本
 
-[结果](../results/observer.md) · [可复算记录](../results/observer.csv) · [接口](../../docs/protocol.md)
+[v0.6.0 结果](../results/observer-v6.md) · [原始记录](../results/observer-v6.csv) · [v0.5.0 结果](../results/observer.md) · [旧记录](../results/observer.csv) · [接口](../../docs/protocol.md)
 
 **研发问题。** 离线生成单张资料的耗时很低。如果观察者每次都取走完整会话和事件，传输量会有多大？按序号只取新信号，多久读一次会发生缺失？
 
 ## 固定工作负载
 
-- 使用 Go 1.27.5、Linux amd64、v0.5.0、workshop-v4。单个临时子进程，GOMAXPROCS=2。保留默认 128 会话槽位、1,024 条普通事件、256 条信号。会话在这次短测中不失效。
+- 使用 Go 1.27.5、Linux amd64、workshop-v4。分别对 v0.5.0 和 v0.6.0 独立测量。单个临时子进程，GOMAXPROCS=2。保留默认 128 会话槽位、1,024 条普通事件、256 条信号。会话在这次短测中不失效。
 - 合成清单前 128 张原单各开独立会话。依次执行[核对后办理](baseline.md)，按真实差额决定是否申请复测，每次核对来源。单次会话完成后才开始下一次。只测本机 HTTP 正文，不接入第三方服务或模型。
 - 每完成一个会话读取完整快照，随即使用同一 ETag 再读，核对第二次返回 304 和零字节。另设 5 个独立游标，分别每 1、4、16、64、128 个会话读取新增信号。所有游标共享同一批状态，按各自上次确认的信号序号继续。在同一点也验证最新游标返回空列表。
 - 逐点核对计数、事件尾部和信号证据。每个游标的新增内容与高频读取得到的序列末段逐项相同，缺失数与窗口范围相符。结束后按完整路径核对每个证据点、触发事件、会话、计费步骤和成功正文。导出表里不保存观测端的访问值、ETag、时间、会话标签和业务内容。
+
+- v0.6.0 在同一游标上加做一次增量读取。首次请求当前最新序号得到空列表和对应的 ETag，第二次发送 If-None-Match。确认响应为 304，ETag 仍属于同一序号，正文为零。每个会话完成后做一次，共 128 次。原始表格的最后三列记录这次核对。同一时点多行共用相同取样，统计时不能重复求和。
 
 ## 如何使用
 
@@ -21,12 +23,15 @@
 
 ## 重测与复算
 
-在 lab 目录运行。第一条只重算随附记录，第二条做新的测量。新文件请使用未占用的名称。
+在 lab 目录运行。前两条只重算随附记录，第三条做新的测量。新文件请使用未占用的名称。
 
 ```sh
+go run ./cmd/baseline -observer-report results/observer-v6.csv
 go run ./cmd/baseline -observer-report results/observer.csv
 go run ./cmd/baseline -format observer -binary ../bin/ouroboros > local-observer.csv
 go run ./cmd/baseline -observer-report local-observer.csv
 ```
 
-原始测量记录的 SHA-256 为 `a6af71676c63488985dc1895b193d3945ceb670395cfbd62b3252437db36c058`。产品二进制为 `6adaee96f8b8ea3436bd81836bcf39575116819ecd5e62a8ce53ea2f670092b9`。测量程序为 `bab118e06e61a3ba40332ceaa40a2d237e42be04b5de997ec9b98293f98735b7`。
+v0.6.0 记录的 SHA-256 为 `3c8aa32dc88632d1d2863f799d95740711e02957d1c4484409c31e395cb1a876`。产品二进制为 `8ff61c3030e4bfa5584bdd0e1bd378b62bd4dcd75bc9759334aaf76b4fcbb0bf`。测量程序为 `ae57f0578323acd66957129c9d2fd0aec0b37bd801857b6fbef5651ebe2becff`。
+
+v0.5.0 原始测量记录的 SHA-256 为 `a6af71676c63488985dc1895b193d3945ceb670395cfbd62b3252437db36c058`。产品二进制为 `6adaee96f8b8ea3436bd81836bcf39575116819ecd5e62a8ce53ea2f670092b9`。测量程序为 `bab118e06e61a3ba40332ceaa40a2d237e42be04b5de997ec9b98293f98735b7`。

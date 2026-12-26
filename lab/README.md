@@ -121,6 +121,6 @@ go run ./cmd/decision -report results/decision/*.jsonl
 
 ## 观测端的正文开销
 
-[固定任务与校验方法](docs/observer.md) · [增量与完整快照对照](results/observer.md) · [原始字节记录](results/observer.csv)
+[固定任务与校验方法](docs/observer.md) · [增量与完整快照对照](results/observer-v6.md) · [原始字节记录](results/observer-v6.csv) · [v0.5.0 归档](results/observer.md)
 
-运行 `go run ./cmd/baseline -observer-report results/observer.csv` 核对已有测量和普通任务记录。每个游标都从同一批业务操作中接收数据。每个会话完成时做一次读取的成本和全部会话结束才读取一次的证据完整性需要分别考虑。
+运行 `go run ./cmd/baseline -observer-report results/observer-v6.csv` 核对已有测量和普通任务记录。每个游标都从同一批业务操作中接收数据。每个会话完成时做一次读取的成本和全部会话结束才读取一次的证据完整性需要分别考虑。

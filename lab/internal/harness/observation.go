@@ -27,9 +27,9 @@ func (p *Product) MeasureSnapshot(ctx context.Context, tag string) (Window, Meas
 	m, e := p.readObservation(ctx, "snapshot", tag, &x)
 	return x, m, e
 }
-func (p *Product) MeasureSignals(ctx context.Context, after uint64) (SignalFeed, Measurement, error) {
+func (p *Product) MeasureSignals(ctx context.Context, after uint64, tag string) (SignalFeed, Measurement, error) {
 	var x SignalFeed
-	m, e := p.readObservation(ctx, "signals?after="+strconv.FormatUint(after, 10), "", &x)
+	m, e := p.readObservation(ctx, "signals?after="+strconv.FormatUint(after, 10), tag, &x)
 	return x, m, e
 }
 func (p *Product) readObservation(ctx context.Context, resource, prior string, dst any) (Measurement, error) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"reflect"
+	"strings"
 
 	"github.com/chuali-zi/Ouroboros/lab/internal/harness"
 )
@@ -20,12 +21,22 @@ var intervals = []int{1, 4, 16, 64, 128}
 
 const measurementHeader = "through_sessions,every_sessions,steps,visitor_bytes,full_bytes,unchanged_status,unchanged_bytes,signals_total,received,missing,delta_bytes,empty_delta_bytes"
 
+// v0.5.0 published 12 fields. Later measurements include the product
+// and a conditional read on the same idle delta. Never rewrite old data.
+const conditionalHeader = measurementHeader + ",idle_delta_status,idle_delta_bytes,product"
+const observerBuild = "v0.6.0"
+
 type measurement struct {
 	through, every, steps, visitor, full, status, repeat, total, received, missing, delta, empty int
+	idleStatus, idleBytes                                                                        int
 }
 
 func (m measurement) write(w io.Writer) error {
-	_, e := fmt.Fprintf(w, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d\n", m.through, m.every, m.steps, m.visitor, m.full, m.status, m.repeat, m.total, m.received, m.missing, m.delta, m.empty)
+	suffix := ""
+	if m.idleStatus != 0 {
+		suffix = fmt.Sprintf(",%d,%d,%s", m.idleStatus, m.idleBytes, observerBuild)
+	}
+	_, e := fmt.Fprintf(w, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d%s\n", m.through, m.every, m.steps, m.visitor, m.full, m.status, m.repeat, m.total, m.received, m.missing, m.delta, m.empty, suffix)
 	return e
 }
 
@@ -44,6 +55,11 @@ func measure(ctx context.Context, binary string, out io.Writer) (err error) {
 		return e
 	}
 	defer func() { err = errors.Join(err, p.Close()) }()
+	version := strings.Fields(p.Version)
+	if len(version) < 2 || version[0] != "Ouroboros" || (version[1] != observerBuild && version[1] != "v0.5.0") || !strings.Contains(p.Version, "workshop-v4 [d5e84ee8708c0783]") {
+		return errors.New("expected released v0.5.0 or v0.6.0 with the reference fixture")
+	}
+	conditional := version[1] == observerBuild
 	var paths []trace
 	var complete harness.Snapshot
 	var history harness.SignalFeed
@@ -86,7 +102,7 @@ func measure(ctx context.Context, binary string, out io.Writer) (err error) {
 				continue
 			}
 			after := cursors[every]
-			f, b, e := p.MeasureSignals(ctx, after)
+			f, b, e := p.MeasureSignals(ctx, after, "")
 			if e != nil {
 				return e
 			}
@@ -110,17 +126,32 @@ func measure(ctx context.Context, binary string, out io.Writer) (err error) {
 			if f.Missing != uint64(from)-after || !reflect.DeepEqual(history.Items[from:], f.Items) {
 				return errors.New("signal evidence did not match its retained suffix")
 			}
-			logs = append(logs, measurement{i, every, int(snap.Total.Steps), int(snap.Total.Bytes), body.Bytes, same.Status, same.Bytes, int(f.Latest), len(f.Items), int(f.Missing), b.Bytes, 0})
+			logs = append(logs, measurement{i, every, int(snap.Total.Steps), int(snap.Total.Bytes), body.Bytes, same.Status, same.Bytes, int(f.Latest), len(f.Items), int(f.Missing), b.Bytes, 0, 0, 0})
 		}
-		empty, b, e := p.MeasureSignals(ctx, history.Latest)
+		empty, b, e := p.MeasureSignals(ctx, history.Latest, "")
 		if e != nil {
 			return e
 		}
 		if empty.Latest != history.Latest || len(empty.Items) != 0 || empty.Reset || empty.Missing != 0 || b.Status != 200 || b.Bytes <= 0 {
 			return errors.New("unexpected no-change delta")
 		}
+		var idle harness.Measurement
+		if conditional {
+			if b.Tag == "" {
+				return errors.New("no validator for idle cursor")
+			}
+			_, idle, e = p.MeasureSignals(ctx, history.Latest, b.Tag)
+			if e != nil {
+				return e
+			}
+			if idle.Status != 304 || idle.Bytes != 0 || idle.Tag != b.Tag {
+				return errors.New("unexpected conditional signal transfer")
+			}
+		}
 		for j := len(logs) - 1; j >= 0 && logs[j].through == i; j-- {
 			logs[j].empty = b.Bytes
+			logs[j].idleStatus = idle.Status
+			logs[j].idleBytes = idle.Bytes
 		}
 	}
 	// Recompose only the validated suffixes, then reuse the independent
@@ -128,7 +159,11 @@ func measure(ctx context.Context, binary string, out io.Writer) (err error) {
 	if e = validate(paths, complete, history); e != nil {
 		return e
 	}
-	if _, e = fmt.Fprintln(out, measurementHeader); e != nil {
+	header := measurementHeader
+	if conditional {
+		header = conditionalHeader
+	}
+	if _, e = fmt.Fprintln(out, header); e != nil {
 		return e
 	}
 	for _, m := range logs {
