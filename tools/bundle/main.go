@@ -3,8 +3,6 @@
 package main
 
 import (
-	"archive/zip"
-	"bytes"
 	"crypto/sha256"
 	"debug/buildinfo"
 	"encoding/hex"
@@ -16,7 +14,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
-	"time"
+
+	"github.com/chuali-zi/Ouroboros/tools/internal/artifact"
 )
 
 var targets = []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64"}
@@ -57,32 +56,6 @@ func validate(platform, path string) error {
 }
 func checksum(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
 
-type file struct {
-	name string
-	data []byte
-	mode os.FileMode
-}
-
-func pack(files []file) ([]byte, error) {
-	var buf bytes.Buffer
-	w := zip.NewWriter(&buf)
-	for _, f := range files {
-		h := &zip.FileHeader{Name: f.name, Method: zip.Deflate}
-		h.SetMode(f.mode)
-		h.Modified = time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
-		dst, e := w.CreateHeader(h)
-		if e != nil {
-			return nil, e
-		}
-		if _, e = dst.Write(f.data); e != nil {
-			return nil, e
-		}
-	}
-	if err := w.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
-}
 func run(out string, all bool) error {
 	tmp, e := os.MkdirTemp("", "ouroboros-release-")
 	if e != nil {
@@ -106,15 +79,15 @@ func run(out string, all bool) error {
 	if e != nil {
 		return e
 	}
-	var common []file
+	var common []artifact.File
 	for _, pair := range [][2]string{{"docs/quickstart.md", "README.md"}, {"SECURITY.md", "SECURITY.md"}, {"config/workshop.json", "workshop.json"}} {
 		b, e := os.ReadFile(pair[0])
 		if e != nil {
 			return e
 		}
-		common = append(common, file{pair[1], b, 0644})
+		common = append(common, artifact.Regular(pair[1], b))
 	}
-	common = append(common, file{"observation.html", demo, 0644})
+	common = append(common, artifact.Regular("observation.html", demo))
 	list := []string{host}
 	if all {
 		list = targets
@@ -141,8 +114,8 @@ func run(out string, all bool) error {
 		}
 		id := "Ouroboros-" + parts[1] + "-" + p
 		description := fmt.Sprintf("%s\n%s\nCGO_ENABLED=0\n%s  %s\n", id, runtime.Version(), checksum(b), name)
-		files := append([]file{{name, b, 0755}, {"BUILD.txt", []byte(description), 0644}}, common...)
-		archive, e := pack(files)
+		files := append([]artifact.File{{Name: name, Data: b, Mode: 0755}, artifact.Regular("BUILD.txt", []byte(description))}, common...)
+		archive, e := artifact.Pack(files)
 		if e != nil {
 			return e
 		}

@@ -4,7 +4,7 @@
 
 **阶段**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
-[架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [实验](lab/README.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
+[架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [实验](lab/README.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
 
 ## 三分钟体验
 
@@ -32,6 +32,10 @@ go build -trimpath -o ouroboros ./cmd/ouroboros
 ```
 
 导出的 HTML 自带样例，双击即可，不含真实会话和控制台访问值。为避免覆盖已有文件，输出名必须是新文件。改规则时先复制 [workshop.json](config/workshop.json)，然后用 `check -scenario 路径` 检查、用 `serve -scenario 路径` 运行。所有限制均可用 `serve -h` 查看。
+
+## 离线场景工作台
+
+从源码根目录运行 `go run ./tools/studio -out studio.html`，用新版浏览器打开文件。试走“仪表复核”“天文影像”或“馆藏影印”，可调整复测轮数和每轮清点量。导出后用 `check -scenario scenario.json` 核对文件指纹。只读需额外指定 `-writes 0`。工作台使用与服务相同的 Go 场景编译与账本代码，预览不接入实时会话。[模板与操作说明](docs/scenarios.md)
 
 ## 项目边界
 
