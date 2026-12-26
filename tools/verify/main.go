@@ -161,6 +161,7 @@ func verify(ctx context.Context, engineering bool) error {
 		{"choice", "report", "-format", []string{"md", "csv"}},
 		{"reading", "reading", "-report", []string{"md", "csv"}},
 		{"decision", "decision", "-report", []string{"md"}},
+		{"workflow", "workflow", "-report", []string{"md"}},
 	} {
 		files, e := logs(spec.study, 3)
 		if e != nil {
@@ -168,7 +169,7 @@ func verify(ctx context.Context, engineering bool) error {
 		}
 		for _, kind := range spec.formats {
 			args := []string{"./cmd/" + spec.tool, "-binary", binary, spec.option}
-			if spec.study != "decision" {
+			if spec.study == "choice" || spec.study == "reading" {
 				args = append(args, kind)
 			}
 			if e = report(ctx, spec.study+"."+kind, append(args, files...)...); e != nil {

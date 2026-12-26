@@ -117,6 +117,17 @@ go run ./cmd/decision -check
 go run ./cmd/decision -report results/decision/*.jsonl
 ```
 
+## 试验 04　重算按数办结
+
+[规程](docs/workflow-protocol.md) · [研发判断](docs/workflow-findings.md) · [结果](results/workflow.md)
+
+每款模型有 96 张原单、6 种顺序、2 种呈现，共 1,152 条路径。先从合成产品核对 192 张原单及其必要复测，选前半组重建题面。每一次选择都核对是否允许出现以及任务是否已经停止。不会补上模型未到达的步骤。
+
+```sh
+go run ./cmd/workflow -check
+go run ./cmd/workflow -report results/workflow/*.jsonl
+```
+
 ## 平台说明
 
 本次本机实验使用 Linux amd64。复算时程序只关闭自己启动的临时子进程。类 Unix 系统发送中断并等待退出。Windows 的 Go 运行时不支持向子进程发送该中断，实验程序在完成观测后结束自己创建的进程并等待回收。此逻辑不用于启动或关闭独立的产品服务。Windows 现阶段只做了交叉编译和静态检查，实际运行结果尚待验证。需要重新推理时使用[本地推理说明](docs/inference.md)中的 Linux 环境。
