@@ -1,0 +1,114 @@
+// Package console is the operator-only, read-only observer. It deliberately
+// has no handler that can perform visitor actions or manage a host.
+package console
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/replay"
+)
+
+//go:embed page.html
+var page []byte
+
+//go:embed style.css
+var style []byte
+
+//go:embed app.js
+var script []byte
+
+type initData struct {
+	Example replay.Example `json:"example"`
+	Desk    string         `json:"desk"`
+	Build   string         `json:"build"`
+}
+
+func Document(desk, build string) ([]byte, error) {
+	demo, err := replay.Build()
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal(initData{demo, desk, build})
+	if err != nil {
+		return nil, err
+	}
+	// JSON escapes HTML delimiters by default. Only the static, embedded JS and
+	// CSS are inserted as code; the document never contains live session data.
+	b := bytes.Replace(page, []byte("@@STYLE@@"), style, 1)
+	b = bytes.Replace(b, []byte("@@SCRIPT@@"), script, 1)
+	b = bytes.Replace(b, []byte("@@DATA@@"), data, 1)
+	return b, nil
+}
+
+type Console struct {
+	store  *engine.Store
+	hash   [32]byte
+	html   []byte
+	policy string
+}
+
+func New(s *engine.Store, desk, key, build string) (*Console, error) {
+	if s == nil || len(key) < 32 || len(key) > 128 || strings.ContainsAny(key, " \t\n\r") {
+		return nil, errors.New("invalid console configuration")
+	}
+	b, err := Document(desk, build)
+	if err != nil {
+		return nil, err
+	}
+	digest := sha256.Sum256(script)
+	csp := "default-src 'none'; connect-src 'self'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(digest[:]) + "'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+	return &Console{store: s, hash: sha256.Sum256([]byte("Bearer " + key)), html: b, policy: csp}, nil
+}
+func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Cache-Control", "private, no-store")
+	h.Set("Cross-Origin-Resource-Policy", "same-origin")
+	h.Set("Content-Security-Policy", c.policy)
+	if r.Method != "GET" {
+		h.Set("Allow", "GET")
+		w.WriteHeader(405)
+		return
+	}
+	if r.URL.RawQuery != "" || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+		w.WriteHeader(400)
+		return
+	}
+	switch r.URL.Path {
+	case "/":
+		h.Set("Content-Type", "text/html; charset=utf-8")
+		w.Write(c.html)
+	case "/control/snapshot":
+		if origin := r.Header.Get("Origin"); origin != "" && origin != "http://"+r.Host {
+			w.WriteHeader(403)
+			return
+		}
+		if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+			w.WriteHeader(403)
+			return
+		}
+		supplied := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(c.hash[:], supplied[:]) != 1 {
+			h.Set("WWW-Authenticate", `Bearer realm="Ouroboros"`)
+			w.WriteHeader(401)
+			return
+		}
+		h.Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(c.store.Snapshot())
+	case "/favicon.ico":
+		w.WriteHeader(204)
+	default:
+		w.WriteHeader(404)
+	}
+}

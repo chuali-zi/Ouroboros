@@ -1,0 +1,13 @@
+/bin/
+/dist/
+/tmp/
+/local/
+*.out
+*.prof
+*.test
+*.exe
+*.key
+*.log
+.env
+.env.*
+.DS_Store

@@ -1,0 +1,52 @@
+# Ouroboros · 衔尾蛇蜜罐
+
+用有限的规则和少量会话状态，按需生成能被再次核对的合成工单。访客可以查看、复核、回查或离开，防守方可以观察交互顺序和成本。产品采用 Go 标准库，运行时无需模型、数据库、容器或外部网络服务。
+
+**阶段**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
+
+[架构和设计](docs/architecture.md) · [访客 API](docs/protocol.md) · [实验](lab/README.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
+
+## 三分钟体验
+
+使用 Go 1.22 或更新版本和支持端口回环的本地环境，进入仓库根目录。
+
+```sh
+go run ./cmd/ouroboros check
+go run ./cmd/ouroboros serve
+```
+
+1. 打开启动终端打印的 **Observer (private)** 完整地址。访问值在 # 后面，只供本次进程使用，不能分享。默认观测端口为 8081。可切换“示例回放”查看由实际处理器录制的 16 步演示。
+2. 在实时模式点“打开工单台”，或打开 http://127.0.0.1:8080/desk 。在第一项点“标记复测”，然后点“查看交接工单”。
+3. 在下游工单的上批交接区域点“查看回执”。回到观测台，数秒内可看到一条闭环。单纯重复查看、翻页或重放同一笔提交，均不会额外计成闭环。
+4. 终端按 Ctrl+C 退出。会话与近期事件保存在内存，进程退出后清空。
+
+只有本机授权用户可接触运行环境。默认控制台地址含随机访问值，避免把终端输出转发至共享日志。多用户主机上用 `-key-file` 指向仅所有者可读的随机值文件，或用 `-console off`。不能把这两个端口直接映射到公网。
+
+## 离线回放与构建
+
+```sh
+go build -trimpath -o ouroboros ./cmd/ouroboros
+./ouroboros demo -out observation.html
+./ouroboros serve -listen 127.0.0.1:8090 -console 127.0.0.1:8091
+```
+
+导出的 HTML 自带样例，双击即可，不含真实会话和控制台访问值。为避免覆盖已有文件，输出名必须是新文件。改规则时先复制 [workshop.json](config/workshop.json)，然后用 `check -scenario 路径` 检查、用 `serve -scenario 路径` 运行。所有限制均可用 `serve -h` 查看。
+
+## 项目边界
+
+| 模块 | 内容 |
+| --- | --- |
+| 根目录 Go 模块 | 产品。配置编译、按需生成、会话状态、HTTP / JSON、观测台 |
+| [lab](lab/README.md) | 独立 Go 实验模块。通过临时进程和公开协议验证功能与选择行为。实验模型和评分不进入产品 |
+| [research](research/docs/method.md) | 独立 Go 调研模块。42 份文献记录、28 个固定提交的仓库、10 组公开数据复算 |
+
+```sh
+go test -race ./...
+go vet ./...
+(cd lab && go test ./... && go vet ./...)
+(cd research && go test ./... && go run ./cmd/review -check)
+```
+
+历史调研中的[原型前实验建议](research/docs/experiment.md)和[交互报告](research/index.html)保留原有时间口径。既有研究支持提出假设。产品观察到的闭环只能说明访问顺序，无法直接判断客户端身份、信念、攻击意图或是否已保护真实目标。
+
+当前保留在本地开发阶段，尚未选择对外发布许可。外部工作只作设计对照，研究数据的出处和许可见[资料说明](research/docs/method.md#rights)。
