@@ -176,3 +176,11 @@ footer{padding:24px 0 28px;font-size:11px;flex-wrap:wrap}
 @media(max-width:960px){.signalRow{grid-template-columns:146px 1fr 68px}.signalSeq{font-size:11px}.signalTile{padding:14px}}
 @media(max-width:850px){.signalRow{grid-template-columns:1fr auto;gap:12px}.points{grid-row:2;grid-column:1/3}.signalMeta{flex-direction:row;flex-wrap:wrap;gap:6px 15px;align-items:center}}
 @media(max-width:660px){nav{justify-content:space-between;gap:2px}button.nav{font-size:13px;padding-inline:3px}.signalTile{padding:13px;gap:3px}.signalTile small{font-size:11px}.signalTile strong{font-size:23px}.points{display:grid;grid-template-columns:1fr 1fr}.points i{display:none}.signalMeta{gap:3px 10px}.signalRow{padding:14px 0}}
+#transport{padding:12px 18px;margin:0 0 16px}
+.streamTop{display:flex;align-items:center;flex-wrap:wrap;gap:6px 20px;font-size:13px}
+.streamTop b{background:var(--tile);color:var(--green);padding:3px 9px;border-radius:20px}
+.streamTop #transfer{margin-left:auto}
+.streamTop .textbtn{padding:5px}
+#gap,#inspection{color:var(--copper);background:#fff4e2;margin:10px 0 0;padding:10px 14px;font-size:13px;border-radius:8px}
+@media(max-width:830px){.streamTop{column-gap:9px}.streamTop #transfer{order:4;width:100%}.streamTop button{margin-left:auto}}
+@media(max-width:510px){.streamTop #cursor{order:3;width:100%}#transport{padding:12px 14px;margin-bottom:10px}}

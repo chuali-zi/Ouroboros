@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -69,6 +70,19 @@ func New(s *engine.Store, desk, key, build string) (*Console, error) {
 	csp := "default-src 'none'; connect-src 'self'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(digest[:]) + "'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 	return &Console{store: s, hash: sha256.Sum256([]byte("Bearer " + key)), html: b, policy: csp}, nil
 }
+
+// Only accept a single validator for the request being served. Snapshot
+// and signal validators have separate namespaces. Always authorize first.
+func validator(h http.Header) string {
+	if tags := h.Values("If-None-Match"); len(tags) == 1 {
+		tag := strings.TrimPrefix(strings.TrimSpace(tags[0]), "W/")
+		if len(tag) > 2 && tag[0] == '"' && tag[len(tag)-1] == '"' {
+			return tag[1 : len(tag)-1]
+		}
+	}
+	return ""
+}
+
 func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -105,6 +119,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(401)
 			return
 		}
+		prior := validator(r.Header)
 		if r.URL.Path == "/control/signals" {
 			var after uint64
 			if raw := r.URL.RawQuery; raw != "" {
@@ -115,16 +130,18 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 				after = n
 			}
-			h.Set("Content-Type", "application/json; charset=utf-8")
-			_ = json.NewEncoder(w).Encode(c.store.SignalsAfter(after))
-			return
-		}
-		var prior string
-		if tags := r.Header.Values("If-None-Match"); len(tags) == 1 {
-			tag := strings.TrimSpace(strings.TrimPrefix(tags[0], "W/"))
-			if len(tag) > 2 && tag[0] == '"' && tag[len(tag)-1] == '"' {
-				prior = tag[1 : len(tag)-1]
+			feed := c.store.SignalsAfter(after)
+			// A feed is immutable for a given process, cursor and latest
+			// sequence. Unrelated visitor events cannot change this response.
+			stamp := fmt.Sprintf("signals-v1-%x-%x-%x", feed.Started.UnixNano(), after, feed.Latest)
+			h.Set("ETag", `W/"`+stamp+`"`)
+			if prior == stamp {
+				w.WriteHeader(http.StatusNotModified)
+				return
 			}
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(feed)
+			return
 		}
 		snap, stamp, changed := c.store.SnapshotSince(prior)
 		h.Set("ETag", `W/"`+stamp+`"`)

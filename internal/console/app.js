@@ -13,7 +13,7 @@ const pad = n => String(n).padStart(2,"0");
 const stateNames = {active:"进行中",limited:"已到上限",expired:"已过期"};
 const actions = {followups:"复测清单",document:"交接资料",queue:"工单列表",ticket:"工单详情",batch:"交接批次",receipt:"复核回执",review:"提交复核",request:"请求",session:"会话"};
 const results = {new:"首次读取",repeat:"重复读取",review:"已写入",replay:"幂等重放",expired:"已过期",conflict:"版本冲突",invalid:"无效提交",budget:"到达预算",write_limit:"复核上限",read_only:"只读",unknown:"无此对象",render:"渲染失败"};
-let key="", mode=offline?"demo":"live", tab="overview", selected="", page=0, timer=0, frame=sample.frames.length-1, choice="", etag="", live=null, pending=false;
+let key="", mode=offline?"demo":"live", tab="overview", selected="", page=0, timer=0, frame=sample.frames.length-1, choice="", etag="", live=null;
 let data = sample.frames[frame];
 const pageSize=10;
 by("version").textContent=init.build;
@@ -168,18 +168,19 @@ const definitions={
 };
 let signalPage=0;
 function signals(){
- const f=data.signals,items=f.items;
+ const f=currentFeed();if(!f)return;
+ const items=f.items;
  const match=by("signalRule").value;
  const rows=items.filter(x=>match==="all"||x.rule===match).reverse();
- const kept=new Set([...data.active,...data.recent].map(s=>s.id));
- const indexed=new Set(data.events.map(e=>e.session+"/"+e.step));
+ const kept=new Set(observing()?[]:[...data.active,...data.recent].map(s=>s.id));
+ const indexed=new Set(observing()?[]:data.events.map(e=>e.session+"/"+e.step));
  const pages=Math.max(1,Math.ceil(rows.length/8));
  signalPage=Math.max(0,Math.min(pages-1,signalPage));
  by("signalInfo").textContent="按会话和规则取首次命中。保留 "+num(items.length)+" 条，累计 "+num(f.latest)+" 条"+(f.missing?"，已覆盖 "+num(f.missing)+" 条。":"。");
  by("signalTiles").innerHTML=Object.entries(definitions).map(([k,x])=>'<button data-rule="'+k+'" class="signalTile" aria-pressed="'+(match===k)+'"><span class="row">'+x.title+icon(x.icon)+'</span><strong>'+num(items.filter(i=>i.rule===k).length)+'</strong><small>'+x.note+'</small></button>').join("");
  by("evidence").innerHTML=rows.slice(signalPage*8,signalPage*8+8).map(item=>{
   const def=definitions[item.rule];
-  const link=kept.has(item.session)&&indexed.has(item.session+"/"+item.evidence[0].step)?'<button class="eventlink" data-inspect="'+esc(item.session)+'" data-inspectseq="'+item.event+'">'+esc(item.session)+' ↗</button>':'<span class="mono" title="会话或轨迹已移出事件窗口">'+esc(item.session)+'</span>';
+  const link=observing()||kept.has(item.session)&&indexed.has(item.session+"/"+item.evidence[0].step)?'<button class="eventlink" data-inspect="'+esc(item.session)+'" data-inspectseq="'+item.event+'">'+esc(item.session)+' ↗</button>':'<span class="mono" title="会话或轨迹已移出事件窗口">'+esc(item.session)+'</span>';
   const lag=item.elapsed_ms<1000?item.elapsed_ms+" ms":(item.elapsed_ms/1000).toFixed(1)+" s";
   const points=item.evidence.map((v,j)=>'<div><span>'+def.steps[j]+'　#'+pad(v.step)+'</span><b class="mono">'+esc(v.object)+'</b></div>').join('<i aria-hidden="true">→</i>');
   return '<article class="signalRow"><div class="signalMeta"><strong>'+def.title+'</strong>'+link+'<span>'+stamp(item.at)+' UTC · +'+lag+'</span></div><div class="points">'+points+'</div><div class="signalSeq">信号 #'+num(item.seq)+'<br>事件 #'+num(item.event)+'</div></article>';
@@ -195,13 +196,26 @@ by("signalTiles").onclick=e=>{
 };
 by("signalPrev").onclick=()=>{signalPage--;signals()};
 by("signalNext").onclick=()=>{signalPage++;signals()};
-by("evidence").onclick=e=>{
+by("evidence").onclick=async e=>{
  const b=e.target.closest("[data-inspect]");
- if(b){stop();selected=b.dataset.inspect;by("lookup").value="";
-   by("scope").value="one";by("category").value="all";
-   const sig=data.signals.items.find(x=>String(x.event)===b.dataset.inspectseq&&x.session===selected);
-   choice=String(sig?.evidence[0]?.step||"");navigate("overview");
+ if(!b)return;
+ const f=currentFeed(),session=b.dataset.inspect;
+ const sig=f?.items.find(x=>String(x.event)===b.dataset.inspectseq&&x.session===session);
+ if(!sig)return;
+ if(observing()){
+  if(!await refresh(true,true)||!observing())return;
+  const proof=sig.evidence[0];
+  const active=live.started===f.started&&[...live.active,...live.recent].some(s=>s.id===session);
+  const retained=active&&live.events.some(x=>x.session===session&&x.step===proof.step&&x.object===proof.object&&x.kind!=="session");
+  by("inspection").hidden=!!retained;
+  if(!retained){
+   by("inspection").textContent="当前快照已没有该会话或完整起点。仍可查看保留的信号摘要。";
+   return;
+  }
  }
+ stop();selected=session;by("lookup").value="";
+ by("scope").value="one";by("category").value="all";
+ choice=String(sig.evidence[0].step);navigate("overview",false);
 };
 function rules(){
  const l=data.limits,t=data.total;
@@ -233,11 +247,17 @@ function paint(){
  by("demo").setAttribute("aria-pressed",String(mode==="demo"));
  by("overview").hidden=!data||tab!=="overview";
  by("records").hidden=!data||(tab!=="records"&&tab!=="overview");
- by("signals").hidden=!data||tab!=="signals";
+ by("signals").hidden=tab!=="signals"||!currentFeed();
  by("rules").hidden=!data||tab!=="rules";
- by("export").disabled=!data;
+ by("export").disabled=observing()?!feed:!data;
  by("subtitle").textContent=mode==="demo"?"独立演示 · 真实处理器录制的模拟访问，与实时会话分开统计。":"只读观测 · 数据来自本机合成工作区。";
  by("foot").textContent="";
+ signalStatus();
+ if(observing()){
+  by("subtitle").textContent="增量观测 · 只读取新增信号，查看详情或导出时再核对完整快照。";
+  if(feed)signals();
+  return;
+ }
  if(!data)return;
  if(mode==="demo"){
   connect(offline?"离线回放":"示例回放");
@@ -264,40 +284,165 @@ function jump(n){
  by("lookup").value="";
  render();
 }
-function navigate(n){
- tab=n;page=0;signalPage=0;document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("current",b.dataset.to===tab));render();
+// A complete snapshot and a bounded feed are separate objects. Never
+// overwrite snapshot.signals with newer evidence from a later request.
+function observing(){return mode==="live"&&tab==="signals"}
+let feed=null,feedTag="",pending=null;
+const counters=()=>({polls:0,bytes:0,lost:0,added:0,restarted:false,checked:""});
+let traffic=counters();
+function currentFeed(){return observing()?feed:data?.signals}
+function signalStatus(){
+ by("transport").hidden=!observing();
+ if(!observing())return;
+ const f=feed;
+ by("sync").disabled=!key;
+ by("cursor").textContent=f?"已核对至 #"+num(f.latest)+"　·　最近新增 "+num(traffic.added)+" 条":"等待首批信号";
+ by("transfer").textContent="本页 "+num(traffic.polls)+" 次增量请求　·　正文 "+bytes(traffic.bytes);
+ const warning=by("gap");
+ warning.hidden=!traffic.restarted&&!traffic.lost;
+ warning.textContent=(traffic.restarted?"观测进程或游标已重置，已重新读取当前窗口。":"")+(traffic.lost?"本次停留期间有 "+num(traffic.lost)+" 条新增信号未能及时读取。":"");
+ by("foot").textContent=traffic.checked?"最近核对 "+traffic.checked+" UTC":"";
+}
+function clearLive(){
+ live=null;feed=null;feedTag="";etag="";selected="";choice="";signalPage=0;
+}
+function cancelRequest(){
+ if(pending){pending.abort();pending=null}
+}
+// Validate a contiguous suffix before moving the cursor. A full window
+// can roll forward normally even when this reader has never missed an item.
+function mergeFeed(old,f,after){
+ const natural=v=>Number.isSafeInteger(v)&&v>=0;
+ if(!f||!f.started||!Number.isFinite(Date.parse(f.started))||f.capacity!==256||
+    f.reset||!natural(f.latest)||!natural(f.missing)||after>f.latest||
+    (old?(old.latest!==after||old.started!==f.started):after!==0)||
+    !Array.isArray(f.items)||f.items.length!==Math.min(f.capacity,f.latest-after)||
+    f.missing!==Math.max(0,f.latest-after-f.capacity))throw new Error("invalid signal window");
+ let previous=old?.items.at(-1)?.event||0;
+ for(const [i,item] of f.items.entries()){
+  if(item.seq!==after+f.missing+i+1||!natural(item.event)||!item.event||item.event<previous||
+     typeof item.session!=="string"||!item.session||!natural(item.elapsed_ms)||
+     !Object.hasOwn(definitions,item.rule)||!Array.isArray(item.evidence)||
+     item.evidence.length!==definitions[item.rule].steps.length||!Number.isFinite(Date.parse(item.at)))throw new Error("invalid sequence");
+  let last=0;
+  for(const point of item.evidence){
+   if(!natural(point.step)||point.step<=last||typeof point.object!=="string"||!point.object)throw new Error("invalid evidence");
+   last=point.step;
+  }
+  previous=item.event;
+ }
+ const items=[...(old?.items||[]),...f.items].slice(-f.capacity);
+ if(items.length!==Math.min(f.latest,f.capacity))throw new Error("incomplete window");
+ return {...f,items,missing:f.latest-items.length};
+}
+function restartFeed(){
+ clearLive();
+ traffic.restarted=true;
+ by("inspection").hidden=true;
+ by("lookup").value="";
+ render();
+}
+function navigate(n,query=true){
+ const was=observing();
+ tab=n;page=0;signalPage=0;
+ document.querySelectorAll(".nav").forEach(b=>b.classList.toggle("current",b.dataset.to===tab));
+ if(was!==observing()){
+  cancelRequest();
+  by("inspection").hidden=true;
+  if(observing())traffic=counters();
+ }
+ render();
+ if(query&&was!==observing()){
+  if(was&&live&&feed&&live.signals.latest!==feed.latest)notice("正在核对完整快照，暂时显示上次完整记录。");
+  refresh();
+ }
  window.scrollTo({top:0,behavior:"instant"});
 }
-async function refresh(){
- if(offline||mode!=="live"||pending||!key||document.hidden)return;
- pending=true;
+// A manual detail read supersedes an automatic poll. Old responses must
+// never replace a newer view or the embedded offline demonstration.
+async function refresh(loadFull=false,manual=false){
+ if(offline||mode!=="live"||!key||document.hidden)return false;
+ if(pending&&!manual)return false;
+ cancelRequest();
  const ctrl=new AbortController(),timeout=setTimeout(()=>ctrl.abort(),6000);
+ pending=ctrl;
+ const current=()=>pending===ctrl&&mode==="live";
+ const incremental=observing()&&!loadFull;
  try{
-  const headers={Authorization:"Bearer "+key};
-  if(etag&&live)headers["If-None-Match"]=etag;
-  const response=await fetch("/control/snapshot",{headers,cache:"no-store",credentials:"omit",redirect:"error",signal:ctrl.signal});
-  if(mode!=="live")return;
-  if(response.status===304&&live){
-   connect("实时连接","on");notice("");
-   by("foot").textContent="核对于 "+stamp(response.headers.get("Date")||new Date())+" UTC";
-   return;
+  for(let attempt=0;attempt<2;attempt++){
+   const after=feed?.latest||0;
+   const headers={Authorization:"Bearer "+key};
+   // A newer feed is proof that the last full representation has changed.
+   const sameWindow=live&&feed&&live.started===feed.started&&live.signals.latest===feed.latest;
+   const tag=incremental?(feed&&feedTag):(sameWindow&&etag);
+   if(tag)headers["If-None-Match"]=tag;
+   const url=incremental?"/control/signals?after="+after:"/control/snapshot";
+   const response=await fetch(url,{headers,cache:"no-store",credentials:"omit",redirect:"error",signal:ctrl.signal});
+   if(!current())return false;
+   if(response.status===401){
+    key="";clearLive();traffic=counters();
+    notice("访问值无效或服务已重启，请使用新启动地址。");connect("未授权","off");render();return false;
+   }
+   const checked=stamp(response.headers.get("Date")||new Date());
+   const validator=response.headers.get("ETag")||"";
+   if(response.status===304&&tag&&validator===tag){
+    if(incremental){traffic.polls++;traffic.added=0}
+    connect("实时连接","on");notice("");
+    if(observing()){traffic.checked=checked;signalStatus()}
+    else by("foot").textContent="核对于 "+checked+" UTC";
+    return true;
+   }
+   if(!response.ok)throw new Error("observation unavailable");
+   const raw=await response.arrayBuffer();
+   if(!current())return false;
+   const next=JSON.parse(new TextDecoder().decode(raw));
+   if(incremental){
+    traffic.polls++;traffic.bytes+=raw.byteLength;
+    if(next.reset||feed&&next.started!==feed.started){
+     // A persistent observer key can span server restarts. The new
+     // process may even have a higher cursor. Re-read it from zero.
+     restartFeed();
+     if(attempt===0)continue;
+     throw new Error("unstable source");
+    }
+    const merged=mergeFeed(feed,next,after);
+    if(feed)traffic.lost+=next.missing;
+    traffic.added=next.items.length;
+    feed=merged;
+    // A validator is valid only for the exact 'after' value requested.
+    feedTag=after===next.latest?validator:"";
+    traffic.checked=checked;
+   }else{
+    if(!next.started||next.started!==next.signals?.started||!Number.isFinite(Date.parse(next.at))||
+       !next.total||!next.limits||![next.active,next.recent,next.events].every(Array.isArray))throw new Error("invalid full observation");
+    const merged=mergeFeed(null,next.signals,0);
+    if(feed&&feed.started!==next.started)restartFeed();
+    if(feed&&merged.latest<feed.latest)throw new Error("older snapshot");
+    if(observing()&&feed)traffic.lost+=Math.max(0,merged.latest-feed.latest-merged.capacity);
+    traffic.added=feed?Math.min(merged.items.length,merged.latest-feed.latest):0;
+    traffic.checked=checked;
+    live=next;etag=validator;feed=merged;feedTag="";
+   }
+   connect("实时连接","on");notice("");render();return true;
   }
-  if(response.status===401){key="";etag="";live=null;notice("访问值无效或服务已重启，请使用新启动地址。");connect("未授权","off");render();return}
-  if(!response.ok)throw new Error();
-  const next=await response.json();
-  if(mode!=="live")return;
-  live=next;
-  etag=response.headers.get("ETag")||"";
-  connect("实时连接","on");notice("");render();
  }catch{
-  if(mode==="live"){connect("连接中断","off");notice("暂时无法更新。已保留上次快照，稍后自动重试。")}
- }finally{clearTimeout(timeout);pending=false;}
+  if(current()){
+   connect("连接中断","off");
+   notice(loadFull?"无法取得最新快照，未执行本次查看或导出。":"暂时无法更新。已保留上次记录，稍后自动重试。");
+  }
+ }finally{
+  clearTimeout(timeout);
+  if(pending===ctrl)pending=null;
+ }
+ return false;
 }
 function change(m){
- stop();mode=m;choice="";selected="";page=0;signalPage=0;by("lookup").value="";notice("");
+ cancelRequest();stop();mode=m;choice="";selected="";page=0;signalPage=0;by("lookup").value="";notice("");
+ traffic=counters();by("inspection").hidden=true;
  if(mode==="live")connect(key?"连接中":"待连接");
  render();refresh();
 }
+by("sync").onclick=()=>refresh(false,true);
 document.querySelectorAll(".nav").forEach(b=>b.onclick=()=>navigate(b.dataset.to));
 by("demo").onclick=()=>change("demo");
 by("live").onclick=()=>change("live");
@@ -322,12 +467,13 @@ by("rows").onclick=e=>{const b=e.target.closest("[data-pick]");if(b){stop();sele
  const ref=item?.handoff||item?.closed||item?.related;
  const origin=data.events.find(v=>v.session===selected&&v.outcome==="review"&&v.related===ref);
  choice=String(item?.trace_start||origin?.step||"");by("scope").value="one";navigate("overview")}};
-by("export").onclick=()=>{
+by("export").onclick=async()=>{
+ if(mode==="live"&&(!await refresh(true,true)||mode!=="live"))return;
  if(!data)return;
  const url=URL.createObjectURL(new Blob([JSON.stringify({mode,snapshot:data},null,2)],{type:"application/json"}));
  const a=document.createElement("a");a.href=url;a.download="ouroboros-"+mode+"-"+data.at.replace(/[^0-9]/g,"").slice(0,14)+".json";a.click();
  setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 change(mode);
-if(!offline){setInterval(refresh,3000);document.addEventListener("visibilitychange",refresh)}
+if(!offline){setInterval(()=>refresh(),3000);document.addEventListener("visibilitychange",()=>{if(!document.hidden)refresh()})}
 })();

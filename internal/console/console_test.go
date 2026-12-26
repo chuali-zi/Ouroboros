@@ -186,3 +186,81 @@ func TestSignalCursor(t *testing.T) {
 		}
 	}
 }
+
+func TestSignalValidatorTracksCursorAndAuthorization(t *testing.T) {
+	c, s, now := example(t)
+	h := http.Header{"Authorization": {"Bearer " + secret}}
+	const zero = "/control/signals?after=0"
+	const one = "/control/signals?after=1"
+	observe := func(path string, code int) string {
+		t.Helper()
+		w := get(c, "GET", path, h)
+		tag := w.Header().Get("ETag")
+		if w.Code != code || tag == "" || w.Header().Get("Cache-Control") != "private, no-store" {
+			t.Fatalf("%s unexpected response %d", path, w.Code)
+		}
+		if code == 304 && w.Body.Len() != 0 || code == 200 && !json.Valid(w.Body.Bytes()) {
+			t.Fatal("unexpected response body")
+		}
+		return tag
+	}
+	initial := observe(zero, 200)
+	h.Set("If-None-Match", initial)
+	observe(zero, 304)
+	q := s.Do("", scene.Request{Kind: scene.Queue, Page: 1}, render)
+	*now = now.Add(time.Second)
+	observe(zero, 304)
+	observe(endpoint, 200)
+	if tag := observe(one, 200); tag == initial {
+		t.Fatal("cursor not represented in ETag")
+	}
+	v := s.Do(q.Cookie, scene.Request{Kind: scene.Review, ID: "W-750001", Revision: 1, Decision: "accepted", Key: "signal-etag-1"}, render)
+	if v.Status != 200 {
+		t.Fatal(v.Status)
+	}
+	next := observe(zero, 200)
+	if next == initial {
+		t.Fatal("missing change")
+	}
+	h.Set("If-None-Match", next)
+	observe(zero, 304)
+	fresh := observe(one, 200)
+	h.Set("If-None-Match", fresh)
+	observe(one, 304)
+	h.Set("If-None-Match", strings.TrimPrefix(fresh, "W/"))
+	observe(one, 304)
+	h.Add("If-None-Match", initial)
+	observe(one, 200)
+	h.Set("If-None-Match", fresh)
+	for _, x := range []http.Header{
+		{"If-None-Match": {fresh}},
+		{"Authorization": {"Bearer " + secret}, "If-None-Match": {fresh}, "Sec-Fetch-Site": {"cross-site"}},
+	} {
+		w := get(c, "GET", one, x)
+		if w.Code != 401 && w.Code != 403 || w.Header().Get("ETag") != "" {
+			t.Fatal("validator disclosed before authorization")
+		}
+	}
+	// The same cursor and sequence after a new boot require a fresh response.
+	other, err := engine.New(configured(t), engine.Defaults(), func() time.Time { return *now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err = New(other, "http://127.0.0.1:12344/desk", secret, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Set("If-None-Match", initial)
+	if observe(zero, 200) == initial {
+		t.Fatal("process identity was not changed")
+	}
+}
+
+func configured(t *testing.T) *scene.World {
+	t.Helper()
+	w, e := scene.Compile(config.Workshop)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return w
+}
