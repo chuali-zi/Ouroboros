@@ -208,3 +208,62 @@ func BenchmarkRead(b *testing.B) {
 		})
 	}
 }
+
+func TestDocumentReadbackWithoutWrites(t *testing.T) {
+	handler, store := app(t)
+	s := httptest.NewServer(handler)
+	defer s.Close()
+	c := client()
+	base := s.URL + "/desk/api"
+	q, _ := read(t, c, base)
+	ticket, _ := read(t, c, base+"/tickets/"+q.Listing.Items[0].ID)
+	root, _ := read(t, c, base+"/documents/"+ticket.Detail.Archive)
+	peer, _ := read(t, c, base+"/documents/"+root.Sheet.Peer)
+	next, _ := read(t, c, base+"/documents/"+peer.Sheet.Next)
+	if peer.Sheet.Type != "verification" || root.Sheet.Output != next.Sheet.Input || next.Sheet.Before != root.Sheet.After {
+		t.Fatal("document mismatch")
+	}
+	_, b := send(t, c, "GET", s.URL+"/desk/tickets/"+next.Sheet.Ticket, nil, "", 200)
+	if !bytes.Contains(b, []byte(root.ID)) {
+		t.Fatal("HTML link missing")
+	}
+	_, b = send(t, c, "GET", s.URL+"/desk/documents/"+root.ID, nil, "", 200)
+	for _, id := range []string{ticket.ID, peer.ID, next.ID, root.Sheet.Batch} {
+		if !bytes.Contains(b, []byte(id)) {
+			t.Fatal("missing reference", id)
+		}
+	}
+	x := store.Snapshot().Total
+	if x.Checks != 1 || x.Documents != 4 || x.Loops != 0 || x.Reviews != 0 {
+		t.Fatal(x)
+	}
+}
+func TestEarlyRejectionsHaveNoSessionSideEffects(t *testing.T) {
+	h, s := app(t)
+	const post = "/desk/api/tickets/W-750001/review"
+	const form = "/desk/tickets/W-750001/review"
+	const origin = "http://example.com"
+	for _, tc := range []struct {
+		path, body string
+		h          http.Header
+		code       int
+	}{
+		{post, `{}`, http.Header{"Sec-Fetch-Site": {"same-origin", "cross-site"}}, 403},
+		{post, `{}`, http.Header{"Origin": {origin, origin}}, 403},
+		{post, `{}`, http.Header{"Content-Type": {"application/json"}, "Content-Encoding": {""}}, 415},
+		{form, "key=test-id-1&decision=accepted&revision=01", http.Header{"Origin": {origin}, "Content-Type": {"application/x-www-form-urlencoded"}}, 400},
+		{"/desk/restart", "unused=1", http.Header{"Origin": {origin}}, 400},
+		{"/desk/restart", "", http.Header{"Origin": {origin}}, 303},
+	} {
+		r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
+		r.Header = tc.h
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != tc.code {
+			t.Errorf("%s got %d want %d", tc.path, w.Code, tc.code)
+		}
+	}
+	if s.Snapshot().Total != (engine.Counters{}) {
+		t.Fatal("rejection recorded as visit")
+	}
+}

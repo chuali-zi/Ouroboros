@@ -57,7 +57,9 @@ type names struct {
 
 func validText(s string, max int) bool {
 	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= max &&
-		!strings.ContainsAny(s, "<>&") && strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) }) < 0
+		!strings.ContainsAny(s, "<>&") && strings.IndexFunc(s, func(r rune) bool {
+		return r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+	}) < 0
 }
 func Compile(raw []byte) (*World, error) {
 	if len(raw) > MaxConfigBytes {

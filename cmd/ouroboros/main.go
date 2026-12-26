@@ -162,7 +162,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return server.Run(ctx, store.Sweep, endpoints...)
 }
 func boundedFile(path string, limit int64, private bool) ([]byte, error) {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return nil, err
 	}
@@ -177,6 +177,16 @@ func boundedFile(path string, limit int64, private bool) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Size() > limit {
+		return nil, errors.New("input changed while opening")
+	}
+	if private && runtime.GOOS != "windows" && opened.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("key file must have owner-only permissions")
+	}
 	b, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err

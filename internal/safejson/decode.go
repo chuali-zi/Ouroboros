@@ -5,9 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -16,6 +14,10 @@ import (
 func Decode(b []byte, dst any) error {
 	if !utf8.Valid(b) {
 		return errors.New("invalid UTF-8")
+	}
+	b = bytes.Trim(b, " \r\n\t")
+	if len(b) == 0 || b[0] != '{' {
+		return errors.New("expected JSON object")
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
@@ -38,6 +40,8 @@ func walk(d *json.Decoder, depth int) error {
 		return err
 	}
 	switch tok {
+	case nil:
+		return errors.New("null is not supported")
 	case json.Delim('{'):
 		names := map[string]bool{}
 		for d.More() {
@@ -49,8 +53,8 @@ func walk(d *json.Decoder, depth int) error {
 			if !ok {
 				return errors.New("expected key")
 			}
-			if name != strings.ToLower(name) || names[name] {
-				return fmt.Errorf("invalid or duplicate field %q", name)
+			if !field(name) || names[name] {
+				return errors.New("invalid or duplicate field")
 			}
 			names[name] = true
 			if e = walk(d, depth+1); e != nil {
@@ -68,4 +72,18 @@ func walk(d *json.Decoder, depth int) error {
 	}
 	_, err = d.Token()
 	return err
+}
+
+// Restrict keys to the actual spelling of this schema. Go's default
+// case-insensitive field lookup also recognizes Unicode folds.
+func field(k string) bool {
+	if k == "" {
+		return false
+	}
+	for _, c := range k {
+		if c != '_' && (c < 'a' || c > 'z') {
+			return false
+		}
+	}
+	return true
 }

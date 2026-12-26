@@ -160,7 +160,7 @@ func token(r *http.Request) (string, error) {
 	return current, nil
 }
 func sameOrigin(r *http.Request, required bool) bool {
-	if v := r.Header.Get("Sec-Fetch-Site"); v != "" && v != "same-origin" && v != "none" {
+	if values := r.Header.Values("Sec-Fetch-Site"); len(values) > 1 || len(values) == 1 && values[0] != "same-origin" && values[0] != "none" {
 		return false
 	}
 	values := r.Header.Values("Origin")
@@ -181,7 +181,7 @@ func parseReview(w http.ResponseWriter, r *http.Request, req *scene.Request, api
 	if r.ContentLength > maxInput {
 		return 413, "large"
 	}
-	if len(r.Header.Values("Content-Type")) != 1 || r.Header.Get("Content-Encoding") != "" {
+	if len(r.Header.Values("Content-Type")) != 1 || len(r.Header.Values("Content-Encoding")) != 0 {
 		return 415, "media"
 	}
 	media, params, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -224,7 +224,7 @@ func parseReview(w http.ResponseWriter, r *http.Request, req *scene.Request, api
 		req.Key = vals.Get("key")
 		req.Decision = vals.Get("decision")
 		req.Revision, err = strconv.Atoi(vals.Get("revision"))
-		if err != nil {
+		if err != nil || strconv.Itoa(req.Revision) != vals.Get("revision") {
 			return 400, "invalid"
 		}
 	}
@@ -241,7 +241,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	p, q := r.URL.Path, r.URL.RawQuery
 	api := p == "/desk/api" || strings.HasPrefix(p, "/desk/api/")
-	if len(r.RequestURI) > 512 || r.URL.RawPath != "" || r.URL.IsAbs() || strings.Contains(p, "//") || strings.Contains(r.RequestURI, "%") || r.Host == "" {
+	if len(r.RequestURI) > 512 || r.URL.ForceQuery || r.URL.RawPath != "" || r.URL.IsAbs() || strings.Contains(p, "//") || strings.Contains(r.RequestURI, "%") || r.Host == "" {
 		reject(w, api, 400, "invalid")
 		return
 	}
@@ -267,6 +267,10 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if p == "/desk/restart" && r.Method == "POST" && q == "" {
 		if !sameOrigin(r, true) {
 			reject(w, false, 403, "origin")
+			return
+		}
+		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+			reject(w, false, 400, "invalid")
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/desk", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1, Secure: r.TLS != nil})
