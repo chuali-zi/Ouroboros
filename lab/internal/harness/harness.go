@@ -242,6 +242,15 @@ func (p *Product) control(ctx context.Context, resource string, dst any) error {
 func (c *Client) Followups(ctx context.Context, page, status int) (View, error) {
 	return c.send(ctx, "/followups?page="+strconv.Itoa(page), "", "", status)
 }
+
+// StartExpect verifies a single expected admission or expiry response.
+func (c *Client) StartExpect(ctx context.Context, status int) error {
+	if status != 410 && status != 503 {
+		return errors.New("unexpected boundary check")
+	}
+	_, e := c.send(ctx, "?page=1", "", "", status)
+	return e
+}
 func (c *Client) Queue(ctx context.Context, page int) (View, error) {
 	return c.send(ctx, "?page="+strconv.Itoa(page), "", "", 200)
 }

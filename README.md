@@ -4,7 +4,7 @@
 
 **阶段**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
-[架构和设计](docs/architecture.md) · [访客 API](docs/protocol.md) · [实验](lab/README.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
+[架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [实验](lab/README.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
 
 ## 三分钟体验
 
