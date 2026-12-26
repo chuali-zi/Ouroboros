@@ -91,3 +91,15 @@ go run ./cmd/report -format csv results/choice/*.jsonl
 go run ./cmd/reading -report md results/reading/*.jsonl
 go run ./cmd/reading -report csv results/reading/*.jsonl
 ```
+
+## 普通任务会触发哪些信号
+
+[方法和解释](docs/baseline.md) · [汇总](results/baseline.md) · [逐条记录](results/baseline.csv)
+
+以下命令从 lab 目录运行。默认检查三份随附场景，也可以读取场景工作台刚导出的文件。自定义场景若需只读，请显式加 `-readonly`。工具仅启动本机临时进程。仪表复核、天文影像、馆藏影印合计 976 次普通合成任务。四类信号同时出现也能来自按数办理和资料核对，不能单独作为封禁理由。
+
+```sh
+go run ./cmd/baseline
+go run ./cmd/baseline -format csv
+go run ./cmd/baseline -scenario ../config/reading-room.json -readonly
+```
