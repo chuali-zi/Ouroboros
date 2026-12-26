@@ -80,3 +80,14 @@ go run ./cmd/report -format csv results/choice/*.jsonl
 4. 等待空闲期结束，检查 128 个槽位全部释放，旧会话返回 410，后续新会话可接纳。
 
 [三个独立进程](results/capacity.md)与[同一进程反复使用](results/reuse.md)均完成预设核对。重复使用时，12 次回收后进程驻留内存的最小采样值为 17.2 MiB，最大为 25.5 MiB，首末轮分别为 22.9 和 23.3 MiB。Go 运行时和进程可能保留已申请的内存。槽位清零不能证明宿主立即回收内存，这些有限的采样也不能排除缓慢增长。
+
+## 重算允许退出的三步选择
+
+[研发判断](docs/path-findings.md) · [逐模型计数](results/reading.md) · [位置与批次](results/reading.csv)
+
+从 lab 目录运行。程序使用 workshop-v2 重新生成题面，逐项核对选择记录和哈希，并且只回放实际发生的选择。不同条件的产品回查记录按各自的业务关系核验。
+
+```sh
+go run ./cmd/reading -report md results/reading/*.jsonl
+go run ./cmd/reading -report csv results/reading/*.jsonl
+```
