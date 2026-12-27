@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-@DIGEST@'; script-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>跨班观测记录 · 衔尾蛇</title>
+<style>@STYLE@</style>
+</head>
+<body id="top">
+<header><div class="wrap bar">
+  <div class="brand">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>
+    衔尾蛇 <span>OUROBOROS</span>
+  </div>
+  <nav aria-label="页内导航"><a href="#handoffs">同组接续</a><a href="#ledger">逐行核对</a><a href="#sources">记录摘要</a></nav>
+  <span class="local">本机回放</span>
+</div></header>
+<main class="wrap">
+  <div class="intro">
+    <div>
+      <p class="eyebrow">合成账本 · 单次 MCP 会话</p>
+      <h1>跨班观测记录</h1>
+      <p>共收到 {{.Footer.Lines}} 行输入，其中 {{len .Entries}} 行为业务调用。</p>
+    </div>
+    <div class="state">
+      <div><strong>{{.State}}</strong><span>输入正常结束（EOF）</span></div>
+      <p>{{.Explanation}}</p>
+    </div>
+  </div>
+
+  {{with .Summary}}
+  <dl class="stats">
+    <div><dt>成功登记</dt><dd>{{.Decisions}}<small> / {{$.Header.Limit}} 笔</small></dd><dd>核对 {{$.Advances}} · 退回 {{.Returns}}</dd></div>
+    <div><dt>累计核对</dt><dd>{{.Checked}}<small> 份</small></dd><dd>含退回后的重做</dd></div>
+    <div><dt>归档</dt><dd>{{.Archives}}<small> 张</small></dd><dd>接续单加核 {{.Carried}} 张</dd></div>
+    <div><dt>主动查回执</dt><dd>{{.Reads}}<small> 次</small></dd><dd>含重复读取</dd></div>
+    <div><dt>原样重放</dt><dd>{{.Replays}}<small> 次</small></dd><dd>不计作查回执</dd></div>
+  </dl>
+  {{end}}
+
+  <section id="handoffs" aria-labelledby="handoff-title">
+    <div class="heading"><h2 id="handoff-title">先查回执，再办接续单</h2><a href="#ledger">定位业务行 ↓</a></div>
+    <p class="lead">同一组内，原单归档后，先查这张回执，再对接续单做第一笔登记，三步才算齐全。其他组穿插操作不影响判断。</p>
+    <div class="flow" aria-label="三步接续计数">
+      <div><span>原单归档</span><strong>{{.Summary.Archives}}</strong></div>
+      <div><span>提前回查</span><strong>{{.Summary.Early}}</strong></div>
+      <div><span>三步齐全</span><strong>{{.Summary.Followed}}</strong></div>
+    </div>
+    {{if .Links}}
+    <p class="hint">{{if .Pending}}提前回查后未办理接续单 {{.Pending}} 次。{{else if .Summary.Early}}提前回查后均已办理接续单。{{else}}未观察到提前回查。{{end}}{{if .Summary.Carried}}加核表示前单有过退回，接续单需额外核对一份。{{end}}<span class="link-hint">点行号可核对操作。</span></p>
+    <ol class="links">
+      {{range .Links}}
+      <li id="chain-{{.Archive}}" tabindex="-1">
+        <div class="identity">
+          <strong>第 {{.Slot}} 组</strong><span>单 {{.Job}} → 单 {{.NextJob}}</span>
+          {{if .Carried}}<span class="extra">加核</span>{{end}}
+        </div>
+        <div class="path">
+          <a href="#line-{{.Archive}}"><span>归档</span>第 {{.Archive}} 行</a>
+          {{if .Read}}<a href="#line-{{.Read}}"><span>提前回查</span>第 {{.Read}} 行</a>{{else}}<span><span>提前回查</span>未发生</span>{{end}}
+          {{if .Worked}}<a href="#line-{{.Worked}}"><span>首次办理</span>第 {{.Worked}} 行</a>{{else}}<span><span>首次办理</span>未发生</span>{{end}}
+        </div>
+        {{if .Resume}}<strong class="complete">三步齐全</strong>{{else if .Read}}<strong class="waiting">已查未办</strong>{{else if .Worked}}<strong>办理前未查</strong>{{else}}<strong>未查未办</strong>{{end}}
+      </li>
+      {{end}}
+    </ol>
+    {{else}}
+    <p class="empty">没有归档记录，无法核对同组接续。</p>
+    {{end}}
+  </section>
+
+  <section id="ledger" aria-labelledby="ledger-title">
+    <div class="heading"><h2 id="ledger-title">逐行核对</h2><a href="#top">回到总览 ↑</a></div>
+    {{with .Summary}}
+    <ul class="counts">
+      <li>读取计划 <b>{{.Plans}}</b></li><li>查看进度 <b>{{.Views}}</b></li><li>请求结束 <b>{{.Stops}}</b></li><li>未受理 <b>{{.Refused}}</b></li>
+    </ul>
+    {{end}}
+    {{if .Entries}}
+    <p class="lead">行号包含协议消息，可能不连续。只有新的核对和退回增加登记步数。查回执会读取指定记录，原样重放会返回同一笔操作的旧结果。两者都不改变进度。</p>
+    <table>
+      <thead><tr><th scope="col">输入行</th><th scope="col">操作</th><th scope="col">登记步数</th><th scope="col">操作时的位置</th><th scope="col">结果</th></tr></thead>
+      <tbody>
+      {{range .Entries}}
+        <tr id="line-{{.Line}}" tabindex="-1">
+          <th scope="row">第 {{.Line}} 行</th>
+          <td class="action"><span class="tag {{.Tone}}">{{.Action}}</span></td>
+          <td class="step">{{if .Original}}<a href="#line-{{.Original}}">原第 {{.Step}} 笔</a>{{else if .Step}}第 {{.Step}} 笔{{else}}<span class="na">—</span>{{end}}</td>
+          <td class="position">{{if .Job}}第 {{.Slot}} 组 · 单 {{.Job}} · 第 {{.Stage}} 岗{{else}}<span class="na">—</span>{{end}}</td>
+          <td class="effect">{{.Effect}}{{if .Link}} <a class="return" href="#chain-{{.Link}}">同组接续 ↑</a>{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    {{else}}
+    <p class="empty">本次没有业务行。</p>
+    {{end}}
+    <p class="hint">仅计入总数的协议消息包括普通回复 {{.Summary.Other}} 行、协议错误 {{.Summary.Errors}} 行、无回复 {{.Summary.Silent}} 行。结束请求按受理次数统计，包含重复请求。</p>
+  </section>
+
+  <section id="sources" aria-labelledby="sources-title">
+    <div class="heading"><h2 id="sources-title">记录摘要</h2><a href="#top">回到总览 ↑</a></div>
+    <p class="lead">使用 SHA-256 核对两个合成文件和观测记录。记录摘要覆盖头部与事件行，含换行，不含末尾汇总。摘要不能证明来源。</p>
+    <dl class="digests">
+      <div><dt>合成场景</dt><dd><code>{{.Header.Scenario}}</code></dd></div>
+      <div><dt>复核报告</dt><dd><code>{{.Header.Review}}</code></dd></div>
+      <div><dt>观测记录</dt><dd><code>{{.Footer.Seal}}</code></dd></div>
+    </dl>
+  </section>
+</main>
+<footer class="wrap">本页只呈现合成账本中的操作顺序与结果。不包含请求正文、设备名称或客户端身份，不能据此判断操作者、意图或防御效果。</footer>
+</body>
+</html>
