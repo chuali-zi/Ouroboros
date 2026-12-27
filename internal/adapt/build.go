@@ -214,6 +214,13 @@ func synthesize(p pattern, variant int) (Output, error) {
 		if retry {
 			continue
 		}
+		covered, e := represented(w, s.Lines)
+		if e != nil {
+			return Output{}, e
+		}
+		if !covered {
+			continue
+		}
 		r.Example = example
 		r.Scenario = w.ID()
 		r.Roots = scene.Lanes * w.Count()

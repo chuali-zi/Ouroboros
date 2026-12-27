@@ -92,3 +92,35 @@ func exercise(w *scene.World, delta int) (Example, bool, error) {
 	}
 	return ex, false, nil
 }
+
+// A category in the profile must also be discoverable in the visitor's
+// queue. Lines for a supported category are emitted in pairs. Groups A and
+// B are synthetic labels, so either counts. The single-category case is
+// already witnessed by exercise, and defaults do not assert observations.
+func represented(w *scene.World, lines []string) (bool, error) {
+	if len(lines) <= 2 {
+		return true, nil
+	}
+	if len(lines)%2 != 0 || len(lines) > 2*maxAssets {
+		return false, ErrInternal
+	}
+	masks := make(map[string]uint16, len(lines))
+	for i, s := range lines {
+		masks[s] = 1 << (i / 2)
+	}
+	missing := uint16(1<<(len(lines)/2) - 1)
+	var ledger scene.Ledger
+	for page := 1; page <= w.Pages(); page++ {
+		r, e := w.Prepare(&ledger, scene.Request{Kind: scene.Queue, Page: page}, 24)
+		if e != nil || r.View.Listing == nil {
+			return false, ErrInternal
+		}
+		for _, item := range r.View.Listing.Items {
+			missing &^= masks[item.Asset]
+		}
+		if missing == 0 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
