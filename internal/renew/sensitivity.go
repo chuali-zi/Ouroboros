@@ -65,13 +65,13 @@ func difference(full, subset batch) Sensitivity {
 	return d
 }
 
-func (r *Report) checkSensitivity(raw []byte, opt Options, items []adapt.Template, full batch) error {
+func (r *Report) checkSensitivity(history *intake.History, variant int, items []adapt.Template, full batch) error {
 	if r.Status == "review" {
 		r.Sensitivity = &Sensitivity{State: "deferred"}
 		return nil
 	}
 	var s Sensitivity
-	complete, err := intake.CheckRemovals(raw, opt.Mapping, func(subset []adapt.Template, e error) error {
+	complete, err := history.CheckRemovals(func(subset []adapt.Template, e error) error {
 		switch e {
 		case adapt.ErrWeak, adapt.ErrFragmented, adapt.ErrConflict:
 			s.Insufficient = true
@@ -85,7 +85,7 @@ func (r *Report) checkSensitivity(raw []byte, opt Options, items []adapt.Templat
 		if slices.Equal(items, subset) {
 			return nil
 		}
-		alternative, err := render(subset, opt.Variant)
+		alternative, err := render(subset, variant)
 		if err != nil {
 			return err
 		}

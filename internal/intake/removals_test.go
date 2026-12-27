@@ -61,7 +61,7 @@ func TestAllRemovalsComparedWithReimport(t *testing.T) {
 			expected = append(expected, items)
 		}
 		var got [][]adapt.Template
-		ok, e := CheckRemovals([]byte(raw), nil, func(s []adapt.Template, e error) error {
+		ok, e := checkRemovalsFromFile([]byte(raw), nil, func(s []adapt.Template, e error) error {
 			got = append(got, s)
 			return e
 		})
@@ -107,7 +107,7 @@ func TestRemovalShapeCoverage(t *testing.T) {
 			continue
 		}
 		calls := 0
-		done, e := CheckRemovals([]byte(table.String()), nil, func(s []adapt.Template, e error) error {
+		done, e := checkRemovalsFromFile([]byte(table.String()), nil, func(s []adapt.Template, e error) error {
 			calls++
 			return e
 		})
@@ -126,14 +126,22 @@ func TestRemovalFailure(t *testing.T) {
 		{nil, nil}, {seq, []byte{}}, {[]byte(basic + ticket("DEMO")), nil},
 		{[]byte(basic + ticket("A") + ticket("B")), nil}, {[]byte("LOCAL_PRIVATE"), sampleBook(t)},
 	} {
-		if done, e := CheckRemovals(item.raw, item.book, visit); done || e == nil || count != 0 {
+		if done, e := checkRemovalsFromFile(item.raw, item.book, visit); done || e == nil || count != 0 {
 			t.Fatal("unexpected visit", e)
 		}
 	}
 	cases := []struct{ raw, book []byte }{{seq, nil}, {[]byte(fixture(t, "codes")), sampleBook(t)}}
 	for i, v := range cases {
-		if done, e := CheckRemovals(v.raw, v.book, visit); done || e != stop || count != i+1 {
+		if done, e := checkRemovalsFromFile(v.raw, v.book, visit); done || e != stop || count != i+1 {
 			t.Fatal(done, e, count)
 		}
 	}
+}
+
+func checkRemovalsFromFile(raw, profile []byte, visit func([]adapt.Template, error) error) (bool, error) {
+	h, _, e := Prepare(raw, profile, false)
+	if e != nil {
+		return false, e
+	}
+	return h.CheckRemovals(visit)
 }

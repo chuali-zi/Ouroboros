@@ -1,6 +1,10 @@
 package intake
 
-import "github.com/chuali-zi/Ouroboros/internal/adapt"
+import (
+	"maps"
+
+	"github.com/chuali-zi/Ouroboros/internal/adapt"
+)
 
 // Never sample a subset of different order shapes in a safety check.
 const maxShapes = 32
@@ -26,36 +30,19 @@ func (o *order) shape() (shape, bool) {
 }
 
 // CheckRemovals is for a previously accepted, complete event history.
-// It reopens the same in-memory input to keep the lifetime of private data
-// independent of the caller's comparison steps. A nil profile selects the
-// standard columns. No orders or keys cross the package boundary.
+// It receives only local numbers and controlled categories. A fresh
+// shallow copy keeps the original keys and validated records immutable.
 //
 // Two identical shapes contribute identical normalized events. Removing
 // either member leaves the same multiset up to a bijection of temporary
 // integers. The common adapter is invariant to that bijection and input
 // order. One representative per shape is thus exhaustive. If the work
 // bound would be exceeded, return false without calling visit at all.
-func CheckRemovals(raw, profile []byte, visit func([]adapt.Template, error) error) (bool, error) {
-	var mapping *codebook
-	var err error
-	if profile != nil {
-		mapping, err = parseMapping(profile)
-		if err != nil {
-			return false, err
-		}
-		defer clear(mapping.heads)
-	}
-	b, err := readBatch(raw, mapping)
-	if err != nil {
-		return false, err
-	}
-	q, err := b.validate()
-	if err != nil {
-		return false, err
-	}
-	if q != (Quality{}) || len(b.orders) < 2 || visit == nil {
+func (h *History) CheckRemovals(visit func([]adapt.Template, error) error) (bool, error) {
+	if h == nil || h.quality != (Quality{}) || len(h.batch.orders) < 2 || visit == nil {
 		return false, adapt.ErrOption
 	}
+	b := batch{domain: h.batch.domain, orders: maps.Clone(h.batch.orders)}
 	representatives := make(map[shape]key)
 	for k, o := range b.orders {
 		s, ok := o.shape()

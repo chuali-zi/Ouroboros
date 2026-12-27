@@ -15,6 +15,8 @@ type Options struct {
 	Events  bool
 	// Optional whole-order sensitivity check for complete event inputs.
 	Sensitivity bool
+	// Drop only explicitly recognized ancillary fields from a closed history.
+	Minimize bool
 	// Only valid with Events. Non-nil always requires a valid local codebook.
 	Mapping []byte
 	// Optional full batch digest from a separately trusted local record.
@@ -29,18 +31,19 @@ type Match struct {
 }
 
 type Report struct {
-	Schema       string          `json:"schema"`
-	Status       string          `json:"status"`
-	Exportable   bool            `json:"exportable"`
-	Source       string          `json:"source"`
-	Quality      *intake.Quality `json:"quality,omitempty"`
-	Sensitivity  *Sensitivity    `json:"sensitivity,omitempty"`
-	Reasons      []string        `json:"reasons"`
-	Before       []Flow          `json:"before"`
-	After        []Flow          `json:"after"`
-	Matches      []Match         `json:"matches"`
-	BaselineSHA  string          `json:"baseline_sha256"`
-	CandidateSHA string          `json:"candidate_sha256"`
+	Schema       string               `json:"schema"`
+	Status       string               `json:"status"`
+	Exportable   bool                 `json:"exportable"`
+	Source       string               `json:"source"`
+	Quality      *intake.Quality      `json:"quality,omitempty"`
+	Sensitivity  *Sensitivity         `json:"sensitivity,omitempty"`
+	Minimization *intake.Minimization `json:"minimization,omitempty"`
+	Reasons      []string             `json:"reasons"`
+	Before       []Flow               `json:"before"`
+	After        []Flow               `json:"after"`
+	Matches      []Match              `json:"matches"`
+	BaselineSHA  string               `json:"baseline_sha256"`
+	CandidateSHA string               `json:"candidate_sha256"`
 }
 
 func equivalent(a, b Flow) bool {
@@ -181,7 +184,7 @@ func (r *Report) compare(prior, normalized batch) {
 func Run(raw []byte, previous renewio.Files, opt Options) (Report, renewio.Files, error) {
 	var old batch
 	var e error
-	if opt.Variant < 0 || opt.Variant > 9999 || (opt.Mapping != nil || opt.Sensitivity) && !opt.Events {
+	if opt.Variant < 0 || opt.Variant > 9999 || (opt.Mapping != nil || opt.Sensitivity || opt.Minimize) && !opt.Events {
 		return Report{}, nil, adapt.ErrOption
 	}
 	if previous != nil {
@@ -199,14 +202,15 @@ func Run(raw []byte, previous renewio.Files, opt Options) (Report, renewio.Files
 	out := Report{Schema: "ouroboros-renew-v1", Status: "initial", Source: "adapter",
 		Reasons: []string{}, Before: append([]Flow{}, old.flows...), BaselineSHA: old.digest}
 	var items []adapt.Template
+	var history *intake.History
 	if opt.Events {
 		out.Source = "events"
 		var q intake.Quality
-		if opt.Mapping != nil {
-			items, q, e = intake.MappedEvents(raw, opt.Mapping)
-		} else {
-			items, q, e = intake.Events(raw)
+		history, out.Minimization, e = intake.Prepare(raw, opt.Mapping, opt.Minimize)
+		if e != nil {
+			return Report{}, nil, e
 		}
+		items, q, e = history.Analyze()
 		out.Quality = &q
 	} else {
 		items, e = adapt.AnalyzeAll(raw, "auto")
@@ -238,7 +242,7 @@ func Run(raw []byte, previous renewio.Files, opt Options) (Report, renewio.Files
 		out.hold("同一变体的合成批次内容不一致，请重新核对全部文件。")
 	}
 	if opt.Sensitivity {
-		if e = out.checkSensitivity(raw, opt, items, candidate); e != nil {
+		if e = out.checkSensitivity(history, opt.Variant, items, candidate); e != nil {
 			return Report{}, nil, e
 		}
 	}

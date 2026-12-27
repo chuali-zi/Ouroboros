@@ -118,6 +118,9 @@ func parseMapping(raw []byte) (*codebook, error) {
 	p := &codebook{bySource: make(map[string]string), tables: make(map[string]map[string]string)}
 	for role, v := range cols {
 		name := value(v)
+		if reservedSource(name) {
+			return nil, errReserved
+		}
 		if !roleName(role) || name == "" || p.bySource[name] != "" || roleName(name) && role != name {
 			return nil, errRoles
 		}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
@@ -132,7 +133,14 @@ func (b *batch) add(c columns, row []string) error {
 		return errOptional
 	}
 	switch e.shift {
-	case "", "早班", "中班", "夜班":
+	case "":
+		e.shift = ""
+	case "早班":
+		e.shift = "早班"
+	case "中班":
+		e.shift = "中班"
+	case "夜班":
+		e.shift = "夜班"
 	default:
 		return errOptional
 	}
@@ -151,7 +159,8 @@ func (b *batch) add(c columns, row []string) error {
 	o := b.orders[k]
 	if o == nil {
 		o = &order{object: object}
-		b.orders[k] = o
+		// Detach the tuple from encoding/csv's shared backing string.
+		b.orders[key{strings.Clone(k.partition), strings.Clone(k.id)}] = o
 	}
 	if object != o.object {
 		return errObject
@@ -237,40 +246,88 @@ func (b *batch) project() ([]adapt.Template, error) {
 	return adapt.AnalyzeAll(normalized.Bytes(), "auto")
 }
 
+// History is a validated, ephemeral collection of ordered categorical
+// evidence. It cannot expose a source row, key, time or mapping. Its zero
+// value is invalid. Keep it local to preparation of a single candidate.
+type History struct {
+	batch   batch
+	quality Quality
+}
+
+// Prepare validates, orders and rekeys a local event file once. A non-nil
+// profile always requires a valid complete codebook. Nothing is persisted.
+func Prepare(raw, profile []byte, minimize bool) (*History, *Minimization, error) {
+	var mapping *codebook
+	var err error
+	if profile != nil {
+		mapping, err = parseMapping(profile)
+		if err != nil {
+			return nil, nil, err
+		}
+		defer func() { clear(mapping.heads) }()
+	}
+	var receipt *Minimization
+	if minimize {
+		receipt = &Minimization{LocalKeys: true}
+	}
+	b, err := readBatch(raw, mapping, receipt)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer clear(b.orders)
+	q, err := b.validate()
+	if err != nil {
+		return nil, nil, err
+	}
+	// Replace private partition/ID tuples AFTER checking original keys and
+	// the order of every case. Ordinal gaps and times have no meaning after
+	// sorting. Keep only a fresh local numbering of orders and events.
+	h := &History{batch: batch{domain: b.domain, orders: make(map[key]*order, len(b.orders))}, quality: q}
+	for _, o := range b.orders {
+		for i, v := range o.events {
+			o.events[i] = event{ordinal: uint64(i + 1), stage: v.stage, load: v.load, shift: v.shift}
+		}
+		h.batch.orders[key{id: strconv.Itoa(len(h.batch.orders) + 1)}] = o
+	}
+	return h, receipt, nil
+}
+
+// Analyze applies the common adapter's support and grouping rules.
+func (h *History) Analyze() ([]adapt.Template, Quality, error) {
+	if h == nil || len(h.batch.orders) == 0 {
+		return nil, Quality{}, adapt.ErrOption
+	}
+	templates, err := h.batch.project()
+	if err != nil {
+		return nil, Quality{}, err
+	}
+	return templates, h.quality, nil
+}
+
 // Events validates every order before using the common adapter's support,
 // grouping and privacy rules. The caller owns raw and controls its lifetime.
 func Events(raw []byte) ([]adapt.Template, Quality, error) {
-	return events(raw, nil)
+	h, _, e := Prepare(raw, nil, false)
+	if e != nil {
+		return nil, Quality{}, e
+	}
+	return h.Analyze()
 }
 
 // MappedEvents translates declared labels in memory. Nothing outside this
 // package can request the intermediate rows or private lookup tables.
 func MappedEvents(raw, profile []byte) ([]adapt.Template, Quality, error) {
-	mapping, err := parseMapping(profile)
-	if err != nil {
-		return nil, Quality{}, err
+	if profile == nil {
+		return nil, Quality{}, errProfile
 	}
-	defer func() { clear(mapping.heads) }()
-	return events(raw, mapping)
+	h, _, e := Prepare(raw, profile, false)
+	if e != nil {
+		return nil, Quality{}, e
+	}
+	return h.Analyze()
 }
 
-func events(raw []byte, mapping *codebook) ([]adapt.Template, Quality, error) {
-	b, err := readBatch(raw, mapping)
-	if err != nil {
-		return nil, Quality{}, err
-	}
-	q, err := b.validate()
-	if err != nil {
-		return nil, Quality{}, err
-	}
-	templates, err := b.project()
-	if err != nil {
-		return nil, Quality{}, err
-	}
-	return templates, q, nil
-}
-
-func readBatch(raw []byte, mapping *codebook) (*batch, error) {
+func readBatch(raw []byte, mapping *codebook, receipt *Minimization) (*batch, error) {
 	if err := bound(raw); err != nil {
 		return nil, err
 	}
@@ -279,6 +336,17 @@ func readBatch(raw []byte, mapping *codebook) (*batch, error) {
 	names, err := r.Read()
 	if err != nil {
 		return nil, errCSV
+	}
+	var keep []int
+	if receipt != nil {
+		keep, err = receipt.selectColumns(names)
+		if err != nil {
+			return nil, err
+		}
+		names, err = selected(names, keep)
+		if err != nil {
+			return nil, err
+		}
 	}
 	var c columns
 	if mapping == nil {
@@ -309,8 +377,17 @@ func readBatch(raw []byte, mapping *codebook) (*batch, error) {
 		if count >= adapt.MaxRows {
 			return nil, adapt.ErrLimit
 		}
+		if receipt != nil {
+			row, err = selected(row, keep)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if mapping != nil {
 			if err := mapping.apply(c, row); err != nil {
+				if receipt != nil && errors.Is(err, errUnknown) {
+					return nil, errUnknown
+				}
 				return nil, err
 			}
 		}
