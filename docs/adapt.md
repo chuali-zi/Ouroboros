@@ -1,6 +1,6 @@
 # 让衔尾蛇适配本地业务
 
-[产品入口](../README.md) · [合成输入](../examples/adapt) · [适配器](../cmd/adapt/main.go) · [行业词表](../internal/adapt/catalog.go) · [场景引擎](architecture.md)
+[产品入口](../README.md) · [事件日志与隐私调研](adaptation-research.md) · [合成输入](../examples/adapt) · [适配器](../cmd/adapt/main.go) · [行业词表](../internal/adapt/catalog.go) · [场景引擎](architecture.md)
 
 适配器 v0.3.1 先在本机提取受控的业务结构，再让 v0.6.0 以合成工单运行。企业原表只交给本机的适配器。访客端只需读取输出中的 scenario.json，复核报告留给防守方。适配器不扫描网络、不读取数据库、没有运行时推理请求，不会自动开通任何访问端口。
 
