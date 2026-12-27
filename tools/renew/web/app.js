@@ -1,4 +1,80 @@
 "use strict";
+
+// Use this page's immutable, hash-pinned script in a one-shot local worker.
+// Never interpolate a filename, field, command or uploaded byte into code.
+async function startEngine(onExit) {
+  const bytes = Uint8Array.from(atob(moduleGzip), ch => ch.charCodeAt(0));
+  // Feeding bytes directly avoids a second, opaque-origin Blob load in
+  // file-backed WebKit workers. Both the page and worker use this path.
+  const data = new ReadableStream({
+    start(controller) {
+      controller.enqueue(bytes);
+      controller.close();
+    }
+  }).pipeThrough(new DecompressionStream("gzip"));
+  const go = new Go();
+  const {instance} = await WebAssembly.instantiate(await new Response(data).arrayBuffer(), go.importObject);
+  go.run(instance).then(onExit, onExit);
+  if (!globalThis.renewInit(templates)) throw new Error();
+  for (const key of ["renewCompare","renewAccept","renewClear","renewZip","renewExample","renewPreview"]) {
+    if (typeof globalThis[key] !== "function") throw new Error();
+  }
+}
+
+function wipe(buffers) {
+  for (const a of buffers) if (a instanceof Uint8Array && a.byteLength) a.fill(0);
+}
+
+if (typeof document === "undefined") {
+  // No window, file picker, storage or network. Transfer the script's
+  // own canonical output once. The parent owns cancellation and teardown.
+  self.onmessage = async ({data}) => {
+    self.onmessage = null;
+    const failed = () => self.postMessage(null);
+    try {
+      if (!Array.isArray(data) || data.length < 6 || data.length > 9) throw new Error();
+      await startEngine(failed);
+      const message = globalThis.renewCompare(...data);
+      const archive = globalThis.renewZip();
+      globalThis.renewClear();
+      self.postMessage({message,archive}, [archive.buffer]);
+    } catch { failed(); }
+    finally { if (Array.isArray(data)) wipe(data); }
+  };
+  return;
+}
+
+const packagedScript = document.currentScript.textContent;
+let cancelWork = null;
+
+function background(args) {
+  return new Promise((resolve,reject) => {
+    let worker, url, timer;
+    let done = false;
+    const finish = value => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (worker) worker.terminate();
+      if (url) URL.revokeObjectURL(url);
+      cancelWork = null;
+      if (value && typeof value.message === "string" && value.message.length <= 256 * 1024 &&
+          value.archive instanceof Uint8Array && value.archive.byteLength <= limits.old) resolve(value);
+      else reject(new Error());
+    };
+    try {
+      cancelWork = () => finish(null);
+      url = URL.createObjectURL(new Blob([packagedScript], {type:"text/javascript"}));
+      worker = new Worker(url);
+      worker.onmessage = e => finish(e.data);
+      worker.onmessageerror = () => finish(null);
+      worker.onerror = e => {e.preventDefault(); finish(null);};
+      timer = setTimeout(cancelWork, 120000);
+      worker.postMessage(args, args.filter(a => a instanceof Uint8Array).map(a => a.buffer));
+    } catch { finish(null); }
+  });
+}
+
 const el = id => document.getElementById(id);
 const text = (id, value) => {el(id).textContent = value;};
 const show = (id, yes = true) => {el(id).hidden = !yes;};
@@ -129,6 +205,7 @@ function pending(title, message, warning = "") {
 // A late File.arrayBuffer result has no authority over a newer run.
 function invalidate() {
   revision++;
+  if (cancelWork) cancelWork();
   busy = false;
   for (const key of downloads.keys()) revoke(key);
   text("kitStatus", "");
@@ -300,7 +377,8 @@ async function compare(manual = false) {
   busy = true;
   inputs();
   pending("正在复核", sensitivity ? "在本机复核整批工单。大表检查可能耗时较长，请稍候。" : "在本机计算合成流程与两个批次的对应关系。");
-  let old = empty(), raw = empty(), mapping = empty();
+  let old = empty(), raw = empty(), mapping = empty(), archive = empty();
+  let offloaded = false;
   try {
     if (zip) old = new Uint8Array(await prior.arrayBuffer());
     if (token !== revision) return;
@@ -318,7 +396,18 @@ async function compare(manual = false) {
     if (mapped || sensitivity || minimize) args.push(mapped ? mapping : null);
     if (sensitivity || minimize) args.push(sensitivity);
     if (minimize) args.push(true);
-    const result = JSON.parse(globalThis.renewCompare(...args));
+    // Keep interactive controls responsive while larger local histories
+    // are processed. Built-in demos and small samples avoid worker startup.
+    offloaded = upload && (raw.byteLength > 65536 || (sensitivity && raw.byteLength > 16384));
+    let message;
+    if (offloaded) {
+      pending("正在后台复核", "大表在本机处理。清空或切换样本可取消，不会保留上次下载。");
+      ({message, archive} = await background(args));
+    } else {
+      message = globalThis.renewCompare(...args);
+    }
+    if (token !== revision) return;
+    const result = JSON.parse(message);
     if (token !== revision) return;
     if (label(result.error)) {
       invalidate();
@@ -332,18 +421,23 @@ async function compare(manual = false) {
       return;
     }
     if (!valid(result.report, base !== "none", eventMode, sensitivity, minimize)) throw new Error();
+    if (offloaded) {
+      if (result.report.exportable) {
+        if (!globalThis.renewAccept(new TextEncoder().encode(message), archive)) throw new Error();
+      } else if (archive.byteLength) throw new Error();
+    }
     draw(result.report, token, manual);
   } catch {
     if (token !== revision) return;
     invalidate();
     if (ready) {
       inputs();
-      pending("复核未完成", "文件读取或结果检查失败。请核实来源并重新选择本机文件。");
+      pending("复核未完成", offloaded ?
+        "本机后台计算或交接核验未完成，已撤销本次结果。可改用本机 renew 命令复核。" :
+        "文件读取或结果检查失败。请核实来源并重新选择本机文件。");
     }
   } finally {
-    old.fill(0);
-    raw.fill(0);
-    mapping.fill(0);
+    wipe([old, raw, mapping, archive]);
     if (token === revision) {
       busy = false;
       inputs();
@@ -795,15 +889,7 @@ window.addEventListener("pagehide", clear);
 
 async function boot() {
   for (const control of document.querySelectorAll("button,select,input")) control.disabled = true;
-  const bytes = Uint8Array.from(atob(moduleGzip), ch => ch.charCodeAt(0));
-  const data = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-  const go = new Go();
-  const {instance} = await WebAssembly.instantiate(await new Response(data).arrayBuffer(), go.importObject);
-  go.run(instance).then(runtimeError, runtimeError);
-  if (!globalThis.renewInit(templates)) throw new Error();
-  for (const key of ["renewCompare", "renewClear", "renewZip", "renewExample", "renewPreview"]) {
-    if (typeof globalThis[key] !== "function") throw new Error();
-  }
+  await startEngine(runtimeError);
   ready = true;
   reset();
   for (const control of document.querySelectorAll("button,select,input")) control.disabled = false;

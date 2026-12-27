@@ -114,6 +114,24 @@ func compare(_ js.Value, a []js.Value) any {
 	return string(b)
 }
 
+func accept(_ js.Value, args []js.Value) any {
+	session.Clear()
+	if session == nil || len(args) != 2 {
+		return false
+	}
+	message, ok := view(args[0], 256<<10)
+	if !ok {
+		return false
+	}
+	defer clear(message)
+	archive, ok := view(args[1], 600<<10)
+	if !ok {
+		return false
+	}
+	defer clear(archive)
+	return session.Accept(message, archive)
+}
+
 func preview(_ js.Value, args []js.Value) any {
 	if len(args) != 1 || args[0].Type() != js.TypeNumber {
 		return failure(desk.ErrPreview)
@@ -143,6 +161,7 @@ func main() {
 	g := js.Global()
 	g.Set("renewInit", js.FuncOf(initDesk))
 	g.Set("renewCompare", js.FuncOf(compare))
+	g.Set("renewAccept", js.FuncOf(accept))
 	g.Set("renewPreview", js.FuncOf(preview))
 	g.Set("renewExample", js.FuncOf(func(_ js.Value, args []js.Value) any {
 		if len(args) != 1 || args[0].Type() != js.TypeString {
