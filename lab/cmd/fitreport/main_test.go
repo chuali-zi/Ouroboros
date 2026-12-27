@@ -120,3 +120,24 @@ func TestQualificationControl(t *testing.T) {
 		t.Fatal("wrong first count")
 	}
 }
+
+func TestDocumentGuards(t *testing.T) {
+	rows, base := fixture()
+	for i := range rows {
+		rows[i].GuardSets = i + 1
+	}
+	if _, e := read(data(rows), base, false); e != nil {
+		t.Fatal(e)
+	}
+	for j := range rows {
+		x := append([]point(nil), rows...)
+		x[j].GuardSets--
+		if _, e := read(data(x), base, false); e == nil {
+			t.Fatalf("lost guard set at %d", j)
+		}
+	}
+	rows[0].GuardSets = 2
+	if _, e := read(data(rows), base, false); e == nil {
+		t.Fatal("wrong first count")
+	}
+}

@@ -30,6 +30,9 @@ func report(w io.Writer, items []result, partial bool) error {
 		start := p.Begin.In(time.FixedZone("UTC+8", 8*60*60))
 		fmt.Fprintf(&b, "## %d　%s、%s\n\n", i+1, r.sources[0].name, r.sources[1].name)
 		fmt.Fprintf(&b, "%s。北京时间 %s 开始，计划活跃 %s，间隔 %s，含回收实际记录 %.3f 秒。%d 个检查点均另测行业冲突样本，全部拒绝并且标准输出为空。\n\n", status, start.Format("2006-01-02 15:04:05"), time.Duration(p.Target)*time.Millisecond, time.Duration(p.Tick)*time.Millisecond, float64(p.Elapsed)/1000, p.Rejected)
+		if p.GuardSets != 0 {
+			fmt.Fprintf(&b, "%d 个检查点还逐项复测同号入库单与出库单、三种不匹配的设备共用排水环节、院区表内出现井下泵站。共 %d 次导入均按对应原因停止，标准输出为空，错误信息未带出合成编号标记。\n\n", p.GuardSets, 3*p.GuardSets)
+		}
 		if p.Ambiguous != 0 {
 			fmt.Fprintf(&b, "两组设备各自从 1 号开始，三对编号重复。每次编译都换一组匿名工单分区。另在 %d 个检查点去掉分区，保留不同的合成站点，全部因跨站重号停止，标准输出为空。\n\n", p.Ambiguous)
 		}

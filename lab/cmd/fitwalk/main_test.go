@@ -74,3 +74,12 @@ func TestSiteControlDiffersOnlyByPartition(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardInputs(t *testing.T) {
+	a, b := guardInputs(1), guardInputs(200)
+	for i := range a {
+		if a[i].reason == "" || b[i].reason != a[i].reason || !strings.Contains(a[i].input, "CONTROL-1") || strings.ReplaceAll(a[i].input, "CONTROL-1", "CONTROL-200") != b[i].input {
+			t.Fatalf("bad control %d", i+1)
+		}
+	}
+}

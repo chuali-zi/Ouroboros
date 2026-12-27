@@ -49,6 +49,7 @@ type point struct {
 	Product   string    `json:"product_sha256"`
 	Rejected  int       `json:"rejected_mixed"`
 	Ambiguous int       `json:"rejected_ambiguous,omitempty"`
+	GuardSets int       `json:"guard_sets,omitempty"`
 	Two       [2]counts `json:"scenarios"`
 }
 
@@ -157,6 +158,9 @@ func (r *result) accept(p point, idx int, base map[string]*group) error {
 	f := r.first
 	if (f.Ambiguous != 0 && f.Ambiguous != 1) || p.Ambiguous != f.Ambiguous*idx {
 		return errors.New("site collision check count changed")
+	}
+	if (f.GuardSets != 0 && f.GuardSets != 1) || p.GuardSets != f.GuardSets*idx {
+		return errors.New("document and equipment control count changed")
 	}
 	if p.Begin != f.Begin || p.Target != f.Target || p.Tick != f.Tick || p.Adapter != f.Adapter || p.Product != f.Product || p.Rejected != idx || p.Elapsed < 0 || p.Elapsed > p.Target+60000 || p.Two[0].Pairs != p.Two[1].Pairs {
 		return errors.New("run identity or control total changed")
