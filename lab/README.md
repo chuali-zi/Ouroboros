@@ -21,7 +21,7 @@ go run ./cmd/walk -duration 30m -interval 2s -depth 7 -report 1m -drain -out run
 
 用[选择对照台](docs/compare.md)逐对核实同一任务的不同选项顺序，逐步查看实际题面、选择和原始行号。该页面与产品、推理程序完全分开。
 
-[首次选择的预设规程](docs/choice-protocol.md)区分相关性、选项位置和终止。试验仅使用本地的合成工单语境。独立运行器不会把模型的自由文本执行为 URL、命令或真实操作。八项试验的输入文件、版本、预设数量与运行参数见[本地推理与审计](docs/inference.md)。
+[首次选择的预设规程](docs/choice-protocol.md)区分相关性、选项位置和终止。试验仅使用本地的合成工单语境。独立运行器不会把模型的自由文本执行为 URL、命令或真实操作。各项试验的输入文件、版本、预设数量与运行参数见[本地推理与审计](docs/inference.md)。
 
 ## 多轮派单检查
 
@@ -225,6 +225,19 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 [适配评测](docs/fitmatrix.md)独立检查 240 个手工标注的输入条件，每个条件做六种导入。[独立边界](docs/fitguards.md)另测 40 条编号、设备、提示与附件档条件。另可用[生成成本记录](results/adapt-cost.md)分开核对读取、规则生成和联合路径。
 
 [编号范围独立对照](results/numbering.md)用四个行业的合成数据逐项检查 360 种重号情形。测试临时全局编号、仅用局部编号、显式匿名分区三种输入，另核对合法跨站移动和两份无法区分的事件表。复算命令见[试验说明](docs/numbering.md)。
+
+## 试验 09　看到事实和主动查询
+
+[规程](docs/handover-protocol.md) · [主要发现](docs/handover-findings.md) · [计分](results/handover.md) · [答卷](results/handover/) · [逐组复核](docs/handoverboard.md)
+
+九份流程、两种相反规则和六种选项排列。两段历史恰好要求相反动作。Qwen3 1.7B 在直显时做对 62/108 对，在需要选择查看时做对 1/108 对。回查时有 97/216 条路径连续查看两次。命令中的产品程序按下节构建。
+
+```sh
+go run ./cmd/handover -check
+go run ./cmd/handover -report results/handover/*.jsonl
+go run ./cmd/handoverboard -check
+go run ./cmd/handoverboard -out handover.html
+```
 
 ## 跨班账本和本机工具
 

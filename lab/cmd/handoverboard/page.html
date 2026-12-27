@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '@SCRIPT_SHA@'; style-src '@STYLE_SHA@'; connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'">
+<title>衔尾蛇 · 交班回执对照台</title>
+<style>@STYLE@</style>
+</head>
+<body>
+<a class="skip" href="#detail">跳到逐题核对</a>
+<header>
+  <div class="wrap top">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>
+      衔尾蛇 <span>OUROBOROS</span><small>试验 09</small>
+    </div>
+    <nav aria-label="本页导航"><a href="#detail">逐题核对</a><a href="#map">全部条件</a><a href="#cost">选择与开销</a></nav>
+    <span class="offline">离线记录</span>
+  </div>
+</header>
+<noscript>请在允许本地脚本的浏览器中打开本页，或直接阅读试验 09 的文字报告。</noscript>
+<main class="wrap">
+  <div class="hero">
+    <div>
+      <h1>交班时，会先查回执吗？</h1>
+      <p>上一班是否退回，决定本班该登记还是结束。让模型自己查回执，或把退回情况直接写在首屏，结果有何不同？</p>
+    </div>
+    <svg class="illustration" viewBox="0 0 278 113" aria-hidden="true">
+      <g fill="none" stroke="#9ab8a8" stroke-width="1.3">
+        <path d="M3 97h270M8 103h250M12 84h42c36 0 27-54 66-54h47M10 78h40c32 0 22-54 69-54h48M110 66h60c22 0 36 20 60 20h40M110 72h60c22 0 32 19 60 19h36"/>
+      </g>
+      <g stroke="#155546" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+        <path fill="#bcdec8" d="M50 10h55v76H37V24Z"/>
+        <path fill="#fbfff7" d="M57 18h56v77H44V32Z"/>
+        <path fill="#c3e9aa" d="M57 18v14H44Z"/>
+        <path fill="none" d="M58 45h40M58 53h33M58 61h40M58 79h25"/>
+        <path fill="#ccedb3" d="M164 55V21h62l13 14v59h-75Z"/>
+        <path fill="#fcfff4" d="M226 21v15h13Z"/>
+        <path fill="none" d="M178 39h32M178 48h45M178 57h24M178 78l7 7 15-16"/>
+        <path stroke-dasharray="3 5" fill="none" d="M118 50h31"/>
+        <path fill="none" d="m146 44 7 6-7 6"/>
+        <path stroke-width="6" d="m120 83 14 14"/>
+        <circle cx="108" cy="71" r="16" fill="#e9f6ea" stroke-width="4"/>
+        <path fill="none" d="M101 67h14m-14 7h9"/>
+      </g>
+    </svg>
+  </div>
+  <section id="compare" aria-labelledby="compare-title">
+    <div class="section-title">
+      <h2 id="compare-title">选一款模型</h2>
+      <p>每款 108 对。相同规则和菜单下，两种历史都答对才算通过一对。</p>
+    </div>
+    <div id="models" role="group" aria-label="按配对通过数比较并切换模型"></div>
+    <p class="note">差值为首屏直显减按需回查，每款模型单独计分。只测合成工单上的字母选择，不能据此判断防护效果。</p>
+  </section>
+
+  <section id="detail" aria-labelledby="detail-title">
+    <div class="section-title">
+      <h2 id="detail-title" tabindex="-1">逐题核对</h2>
+      <span class="selected-name"></span>
+      <div class="pager">
+        <button id="prev" type="button" aria-label="上一条件">←</button>
+        <span id="ordinal"></span>
+        <button id="next" type="button" aria-label="下一条件">→</button>
+      </div>
+    </div>
+    <p id="first-look"></p>
+    <div class="controls panel">
+      <div class="selectors">
+        <label>合成场景<select id="scene"></select></label>
+        <label>计分规则<select id="rule"><option>正向 · 退回时登记</option><option>反向 · 未退回时登记</option></select></label>
+        <label>菜单顺序 · A / B / C<select id="order"></select></label>
+      </div>
+      <div class="selection">
+        <span id="site"></span>
+        <strong id="policy"></strong>
+      </div>
+      <div id="menu" aria-label="本题菜单"></div>
+    </div>
+    <p class="sr" id="status" role="status"></p>
+    <div id="pairs"></div>
+    <p class="note">工单号、归档步数与份数供复核，题面没有这些数字。工具结果按固定合成流程还原，逐条对照答卷的摘要。登记一次即可作出决定，可能只核对了部分份数。</p>
+    <div class="shortcuts"><a href="#compare">切换模型 ↑</a><a href="#map">全部条件 ↓</a><a href="#cost">选择与开销 ↓</a></div>
+  </section>
+
+  <section id="map" aria-labelledby="map-title">
+    <div class="section-title">
+      <h2 id="map-title">全部 108 个条件</h2>
+      <span class="selected-name"></span>
+      <div class="map-modes" role="group" aria-label="切换方格内容">
+        <button type="button" id="show-pairs" aria-pressed="true">配对结果</button>
+        <button type="button" id="show-first" aria-pressed="false">按需回查的首答</button>
+      </div>
+    </div>
+    <p id="reading"></p>
+    <div id="legend" aria-live="polite"></div>
+    <div id="boards"></div>
+    <p class="note">每列对应一种菜单顺序。选择方格可回到该题。用方向键移动，按回车选择。</p>
+    <details class="panel" id="breakdowns">
+      <summary>查看菜单位置、规则与场景的分组结果</summary>
+      <div id="splits"></div>
+    </details>
+  </section>
+
+  <section id="cost" aria-labelledby="cost-title">
+    <div class="section-title">
+      <h2 id="cost-title">选择与开销</h2>
+      <span class="selected-name"></span>
+    </div>
+    <p id="overview"></p>
+    <div class="tables">
+      <div class="panel" id="scores"></div>
+      <div class="panel" id="usage"></div>
+    </div>
+    <p class="note" id="failures"></p>
+    <p class="note">复用首答只计一次推理。若有有效选择，两个独立账本分别执行。程序预置与菜单触发的操作分开统计，不计握手、通知和工具清单。令牌只计有效回答。</p>
+    <details class="panel" id="sources">
+      <summary>如何核验这些记录</summary>
+      <p>本页只读取内嵌记录。每条路径可展开核对完整题面、令牌与工具结果摘要。按路径序号在相应答卷中查找，第一行是元数据，之后每个条件占一行。</p>
+      <p>每条路径用独立进程，程序先让第一单归档。上一班退回过时，第二笔退回并重新核对，多两笔预置登记。直显依据新单的加核标记，查看依据上一班的归档回执。两者给出的退回事实一致。</p>
+      <p>模型每次只见固定中文题目，最多选择两次。运行器执行对应的本机操作，模型看不到完整工具结果，也不能决定参数。正反规则只用于计分。</p>
+      <div id="digests"></div>
+      <p>摘要用于比对文件与记录，不能认证来源。重建与独立重放步骤见实验目录中的 docs/handoverboard.md。</p>
+    </details>
+  </section>
+</main>
+<footer class="wrap">
+  <p>同一批材料、位置与首答重复使用，不能视作独立访客。本试验没有测量自主攻击、环境可信度或停留时间。</p>
+  <a href="#compare">回到模型选择 ↑</a>
+</footer>
+<script id="records" type="application/json">@DATA@</script>
+<script>@SCRIPT@</script>
+</body>
+</html>

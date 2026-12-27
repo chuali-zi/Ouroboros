@@ -315,6 +315,18 @@ func verify(ctx context.Context, engineering bool) error {
 		return e
 	}
 	fmt.Println("OK contextfit paired review")
+	files, e = logs("handover", 3)
+	if e != nil {
+		return e
+	}
+	rotation := filepath.Join(filepath.Dir(binary), "rotation"+filepath.Ext(binary))
+	if e = report(ctx, "handover.md", append([]string{"./cmd/handover", "-binary", rotation, "-adapter", adapter, "-report"}, files...)...); e != nil {
+		return e
+	}
+	if _, e = command(ctx, "lab", "run", "./cmd/handoverboard", "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK handover paired review")
 	if _, e = command(ctx, "lab", "run", "./cmd/compare", "-check"); e != nil {
 		return e
 	}
