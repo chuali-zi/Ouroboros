@@ -121,9 +121,20 @@ func runAll(ctx context.Context) error {
 	bin := flag.String("binary", "../bin/ouroboros", "trusted local product binary")
 	sc := flag.String("scenario", "", "custom local JSON file, by default evaluate the three supplied scenarios")
 	ro := flag.Bool("readonly", false, "use -writes 0 with a custom scenario")
-	format := flag.String("format", "md", "md, csv, depth, depth-csv or observer (fixed workshop)")
+	adapter := flag.String("adapter", "../bin/adapt", "trusted local adapter for -format adapted")
+	adaptCSV := flag.String("save-adapted", "", "new CSV for -format adapted")
+	format := flag.String("format", "md", "md, csv, depth, depth-csv, adapted or observer (fixed workshop)")
 	observe := flag.String("observer-report", "", "check the given observer CSV against results/baseline.csv and print a summary")
 	flag.Parse()
+	if *format == "adapted" {
+		if flag.NArg() != 0 || *ro || *sc != "" || *observe != "" {
+			return errors.New("adapted mode uses pinned synthetic fixtures only")
+		}
+		return adapted(ctx, *adapter, *bin, *adaptCSV, os.Stdout)
+	}
+	if *adaptCSV != "" {
+		return errors.New("use -save-adapted with -format adapted")
+	}
 	if *observe != "" {
 		if flag.NArg() != 0 || *sc != "" || *ro || *format != "md" {
 			return errors.New("use -observer-report with one previously measured CSV")

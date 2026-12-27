@@ -189,3 +189,9 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 ## 四站周转的独立核对
 
 [机制预览](docs/relay.md)的每步都有两处库存变化。三条各一百万步的固定脚本分别只出现 4、324、23,902 种不同库存。[逐段结果](results/relay.md)列出库存重复和回到起点的时间，去除编号后比较。用根目录的 `go run ./tools/verify -engineering` 可以通过本地子进程重新执行三条路径。该预览未并入 v0.6.0，也没有调用模型。
+
+## 行业适配与访客分开复算
+
+[六套受控场景](results/adapted.md)由独立程序基于 [合成输入](../examples/adapt) 生成。实验端只把生成的配置交给本机服务，要求预览的首单、设备交接关系和全部原单的结局可以核实。原始逐会话表在 [adapted.csv](results/adapted.csv)。只使用固定脚本，和模型选择试验分开。
+
+在源码根目录分别构建 `go build -o bin/adapt ./cmd/adapt` 与 `go build -o bin/ouroboros ./cmd/ouroboros`。进入 lab 后用 `go run ./cmd/baseline -format adapted -save-adapted new.csv` 复算。另有 `go run ./cmd/fitwalk -duration 15s -interval 1s` 对两种矿业业务做反复导入与双访客对照，仅接受已锁定的合成样例。

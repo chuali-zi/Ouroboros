@@ -109,6 +109,28 @@ func checkPlan(ctx context.Context, dir string) error {
 	return same("scenario selection", got, want)
 }
 
+// Recompile the local adapter, consume the pinned fixtures, and verify both
+// the synthetic HTTP exercises and their per-session rows.
+func checkAdapted(ctx context.Context, binary string) error {
+	adapter := filepath.Join(filepath.Dir(binary), "adapt"+filepath.Ext(binary))
+	rows := filepath.Join(filepath.Dir(binary), "adapted.csv")
+	if _, e := command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", adapter, "./cmd/adapt"); e != nil {
+		return e
+	}
+	if e := report(ctx, "adapted.md", "./cmd/baseline", "-format", "adapted", "-binary", binary, "-adapter", adapter, "-save-adapted", rows); e != nil {
+		return e
+	}
+	got, e := os.ReadFile(rows)
+	if e != nil {
+		return e
+	}
+	want, e := os.ReadFile("lab/results/adapted.csv")
+	if e != nil {
+		return e
+	}
+	return same("adapted.csv", got, want)
+}
+
 func verify(ctx context.Context, engineering bool) error {
 	raw, e := os.ReadFile("config/workshop.json")
 	if e != nil {
@@ -170,6 +192,10 @@ func verify(ctx context.Context, engineering bool) error {
 	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", binary, "./cmd/ouroboros"); e != nil {
 		return e
 	}
+	if e = checkAdapted(ctx, binary); e != nil {
+		return e
+	}
+	fmt.Println("OK adapted.csv")
 	relay := filepath.Join(filepath.Dir(binary), "relay"+filepath.Ext(exe))
 	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", relay, "./tools/relay"); e != nil {
 		return e
