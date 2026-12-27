@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -34,6 +35,7 @@ type Client struct {
 	in        io.WriteCloser
 	out       *bufio.Reader
 	id, limit int
+	observed  bool
 	closed    bool
 	closeErr  error
 }
@@ -45,6 +47,27 @@ func Open(ctx context.Context, binary, scenario, review string, limit int) (*Cli
 // OpenVersion starts exactly one local rotation subprocess. The caller
 // supplies trusted paths, never a shell command or a remote endpoint.
 func OpenVersion(ctx context.Context, binary, scenario, review string, limit int, protocol string) (*Client, error) {
+	return openLocal(ctx, binary, scenario, review, "", limit, protocol)
+}
+
+// OpenObserved runs a trusted local observe executable in an existing
+// private directory. The experiment uses 64 decisions and the current
+// protocol. Keep its directory separate from the reviewed input files.
+func OpenObserved(ctx context.Context, binary, scenario, review, dir string, limit int) (*Client, error) {
+	if dir == "" || limit != 64 {
+		return nil, errors.New("localmcp: expected a private directory and a 64-step observed session")
+	}
+	absolute, e := filepath.Abs(dir)
+	if e != nil {
+		return nil, e
+	}
+	if info, e := os.Lstat(absolute); e != nil || !info.IsDir() {
+		return nil, errors.New("localmcp: invalid observation directory")
+	}
+	return openLocal(ctx, binary, scenario, review, absolute, limit, latest)
+}
+
+func openLocal(ctx context.Context, binary, scenario, review, dir string, limit int, protocol string) (*Client, error) {
 	if ctx == nil || limit < 1 || limit > 1_000_000 || (protocol != latest && protocol != prior) {
 		return nil, errors.New("localmcp: invalid context, limit or protocol")
 	}
@@ -58,8 +81,14 @@ func OpenVersion(ctx context.Context, binary, scenario, review string, limit int
 		}
 		*p = path
 	}
-	session, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	cmd := exec.CommandContext(session, binary, "-mcp", "-scenario", scenario, "-review", review, "-limit", strconv.Itoa(limit))
+	timeout := 2 * time.Minute
+	args := []string{"-mcp", "-scenario", scenario, "-review", review, "-limit", strconv.Itoa(limit)}
+	if dir != "" {
+		timeout = 5 * time.Minute
+		args = append(args, "-dir", dir)
+	}
+	session, cancel := context.WithTimeout(ctx, timeout)
+	cmd := exec.CommandContext(session, binary, args...)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		cancel()
@@ -77,7 +106,7 @@ func OpenVersion(ctx context.Context, binary, scenario, review string, limit int
 		_ = out.Close()
 		return nil, err
 	}
-	c := &Client{ctx: session, cancel: cancel, proc: cmd, in: in, out: bufio.NewReaderSize(out, maxLine+1), limit: limit}
+	c := &Client{ctx: session, cancel: cancel, proc: cmd, in: in, out: bufio.NewReaderSize(out, maxLine+1), limit: limit, observed: dir != ""}
 	if err := c.handshake(protocol); err != nil {
 		c.finish(true)
 		return nil, err
@@ -101,6 +130,9 @@ func OpenVersion(ctx context.Context, binary, scenario, review string, limit int
 func (c *Client) Plan() (Result, error) { return c.call(plan, struct{}{}) }
 func (c *Client) View() (Result, error) { return c.call(view, struct{}{}) }
 func (c *Client) Decide(step, slot int, action string) (Result, error) {
+	if c.observed && action != "advance" && action != "return" {
+		return Result{}, errors.New("localmcp: unsupported observed action")
+	}
 	if len(action) > maxLine {
 		return Result{}, errors.New("localmcp: oversized action")
 	}

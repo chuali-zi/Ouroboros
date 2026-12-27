@@ -1,0 +1,9 @@
+dispatch-v1
+Go 1.27.5 linux/amd64, CGO_ENABLED=0 -trimpath -buildvcs=false
+9 plans, 36 triples, 108 initial prompts and grammar, SHA-256 3e7db0418b7f598057638f6598456b5a2d7a95828618baded7be85d786dde8e0
+SHA-256
+5d38767acc6d704831d006e0b136aefc59db1ef524ab373548a896d9a8f7d110  docs/dispatch-protocol.md
+e4ca11f0604c67b5272e38a9879b07995e12c1ece92de7d6a5b5d73bc0df95a5  dispatch-v1
+9e2fed007267dc3fdf5f0fdd87f62db036caa6de7febbd3a67db739958852f87  adapt-v0.4.0
+43a13658a88799e1b509affa6a4c8db071e0d1a61160afccd93fe96d5638c58f  observe-v0.1.0
+39e2a9e1c86f2ded3ec28cd4ae7c76e143491e6ba351a58c7be7d576a4262119  ../inference/llama-b13718/llama-server
