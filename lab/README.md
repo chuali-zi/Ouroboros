@@ -222,6 +222,21 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 
 在源码根目录分别构建 `go build -o bin/adapt ./cmd/adapt` 与 `go build -o bin/ouroboros ./cmd/ouroboros`。进入 lab 后用 `go run ./cmd/baseline -format adapted -save-adapted new.csv` 复算。另有 `go run ./cmd/fitwalk -duration 15s -interval 1s` 对两种矿业业务做反复导入与双访客对照，仅接受已锁定的合成样例。加 `-branches` 切换到同表双流程组。加 `-loads` 验证相同环节顺序下的两种设备和附件档。后两组可另加 `-partition` 让两个虚构站点各自从 1 号开始，每次重新生成分区与编号。每个检查点再撤去分区，要求适配器明确拒绝跨站重号。
 
-[适配评测](docs/fitmatrix.md)独立检查 240 个手工标注的输入条件，每个条件做六种导入。另可用[生成成本记录](results/adapt-cost.md)分开核对读取、规则生成和联合路径。
+[适配评测](docs/fitmatrix.md)独立检查 240 个手工标注的输入条件，每个条件做六种导入。[独立边界](docs/fitguards.md)另测 40 条编号、设备、提示与附件档条件。另可用[生成成本记录](results/adapt-cost.md)分开核对读取、规则生成和联合路径。
 
 [编号范围独立对照](results/numbering.md)用四个行业的合成数据逐项检查 360 种重号情形。测试临时全局编号、仅用局部编号、显式匿名分区三种输入，另核对合法跨站移动和两份无法区分的事件表。复算命令见[试验说明](docs/numbering.md)。
+
+## 跨班账本和本机工具
+
+先在源码根目录运行 `go build -o bin/rotation ./cmd/rotation`，并按上节构建适配器。在 lab 目录运行以下命令。
+
+```sh
+go run ./cmd/fitguards -adapter ../bin/adapt -check
+go run ./cmd/rotcheck -adapter ../bin/adapt -binary ../bin/rotation -check
+go run ./cmd/toolcheck -adapter ../bin/adapt -binary ../bin/rotation -check
+go run ./cmd/rotcost results/rotation-cost.txt
+```
+
+- [跨班核对](docs/rotcheck.md)用每张单的累计清点量独立判断预期结果。在 [184 组三路对照](results/rotcheck.md)中分开统计上一班的退回、下一班的额外材料和额外操作。三种 8,192 步脚本另测相邻变化和非相邻重复。
+- [协议核对](docs/toolcheck.md)逐笔比较 MCP 和普通行命令。Go 核对器只使用标准库。另存的官方 Python SDK 摘要作为独立客户端记录，日常复算不要求安装该 SDK。
+- [成本复算](results/rotation-cost.md)读取原始计时。内存中计算、普通行协议和包含协议握手的 MCP 各自计时。不要用每笔的摊销数值预测端到端延迟。

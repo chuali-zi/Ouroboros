@@ -2,9 +2,9 @@
 
 从本机的行业表头或小份工单样本提取业务结构，自动生成与流程相符的合成场景。访客每次作出决定，有限的规则和少量会话状态就能生成可回查的后续工单。访客可以查看、复核、回查或离开，防守方可以观察交互顺序和成本。产品采用 Go 标准库，运行时无需模型、数据库、容器或外部网络服务。
 
-**行业适配器 v0.3.1 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
+**行业适配器 v0.4.0 · 跨班循环 v0.1.0 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。样例数据全部合成。跨班循环可在浏览器或标准输入输出上运行。HTTP 访客与观测端只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
-[产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [流程与隐私补充调研](docs/adaptation-research.md) · [证据索引](research/docs/evidence.md)
+[适配器](docs/adapt.md) · [跨班循环与本机 MCP](docs/rotation.md) · [产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [流程与隐私补充调研](docs/adaptation-research.md) · [证据索引](research/docs/evidence.md)
 
 ## 先适配自己的行业
 
@@ -12,20 +12,29 @@
 
 - **只给表头**　先打开“仅字段”，看哪些列可省略，下载不含记录的空白 CSV。识别实际顺序需要工单号、环节和环节序号。不同矿区会重号时，用匿名的“工单分区”区分。同一分区内的工单号须指向同一张单。
 - **同矿区也要区分业务**　点“用本批作对照”，再选“同序不同档”。泵组和矿卡虽然经过相同三个环节，泵组每次最多补核两份，矿卡一份。点击“换一批合成编号”可观察只改合成批次的区别。
-- **复核后试走**　选择场景和同目录的复核报告，在验收单核对两个摘要与业务依据。访客端只接收选定的场景，验收单不会启动服务。
+- **复核后试走**　选择场景和同目录的复核报告，在验收单核对两个摘要与业务依据。访客端只接收合成业务内容。验收单不会启动服务。
 
 ```sh
 go run ./cmd/adapt -input examples/adapt/mine-fields.json -columns
 go run ./cmd/adapt -input examples/adapt/mine-branches.csv -out fitted
+printf '%s\n' plan '1 1 advance' '2 1 return' '3 1 advance' '4 1 advance' '5 1 advance' '6 1 advance' 'read 6' stop | go run ./cmd/rotation -scenario fitted/flow-01/scenario.json
 go run ./cmd/ouroboros check -scenario fitted/flow-01/scenario.json
 go run ./cmd/ouroboros serve -scenario fitted/flow-01/scenario.json
 ```
 
-[本地适配器 v0.3.1](docs/adapt.md) 在导入阶段处理样本。运行中的 v0.6.0 只接收合成规则。原始行、姓名、原工单号、站点值和备注不传给场景生成器。行业和典型流程本身仍可能敏感，需要复核。当前覆盖矿业、仓储物流、制造业和医疗设备后勤。
+[本地适配器 v0.4.0](docs/adapt.md) 在导入阶段处理样本。运行中的 v0.6.0 只接收合成规则。原始行、姓名、原工单号、站点值和备注不传给场景生成器。行业和典型流程本身仍可能敏感，需要复核。当前覆盖矿业、仓储物流、制造业和医疗设备后勤。
 
-[本机试用包说明](docs/adaptive-quickstart.md) · [业务复核清单](docs/field-assessment.md)。运行 `go run ./tools/bundle -adaptive -out adaptive-dist` 可离线打包当前平台的两个程序、适配台、可打印验收单和九个合成样本。加 `-all` 可生成 Linux、macOS、Windows 的 amd64 和 arm64 包。
+[本机试用包说明](docs/adaptive-quickstart.md) · [业务复核清单](docs/field-assessment.md)。运行 `go run ./tools/bundle -adaptive -out adaptive-dist` 可离线打包当前平台的三个程序、适配台、可打印验收单和九个合成样本。加 `-all` 可生成 Linux、macOS、Windows 的 amd64 和 arm64 包。
 
-[输入边界](lab/results/fitmatrix.md)覆盖四个行业的 240 个合成条件和 1,440 次导入。[逐单核查](lab/results/adapted.md)在十套场景里检查了 1,968 张原单和 7,872 个正常任务会话。[生成成本](lab/results/adapt-cost.md)分别记录导入、编译与联合耗时。这些数据不代表真实企业的适配准确率。
+[输入边界](lab/results/fitmatrix.md)覆盖四个行业的 240 个合成条件和 1,440 次导入。另用[40 组边界输入](lab/results/fitguards.md)核对误合并、设备错配和复核提示。[逐单核查](lab/results/adapted.md)在十套场景里检查了 1,968 张原单和 7,872 个正常任务会话。[生成成本](lab/results/adapt-cost.md)分别记录导入、编译与联合耗时。这些数据不代表真实企业的适配准确率。
+
+## 退回一张单，看看下一班
+
+在 **adapt.html** 选择默认“同矿双流程”的排水组，切到“跨班循环”。访客 A 前进一岗，退回，再逐岗办完第一张单。访客 B 从头直接办完。两人拿到的下一张都是第 3 号工单，A 每岗核 2 份，其中 1 份来自上一班的退回。B 每岗只核 1 份。两边这次都正常归档，下一轮差异消失。
+
+每个设备组保有一张活动单，归档时接续下一张。只读、查看回执、原样重试均不推进。默认 64 笔后结束，最近 8 笔可查。浏览器与 [rotation 命令行](docs/rotation.md)使用同一套规则。命令行另支持 5 个 MCP 工具，启用时须同时校验获准的完整场景和复核报告，使用独立的标准输入输出进程。HTTP 的“试走首单”有独立的进度和额度。
+
+[184 组跨班对照](lab/results/rotcheck.md)中，退回都让下一张单每岗多核 1 份，只有 97 组因此需要额外操作。去掉编号后，固定顺序的进度会重复。[本机成本](lab/results/rotation-cost.md)与[两种协议核对](lab/results/toolcheck.md)分别记录处理开销和结果一致性。业务变化不代表一定能让访客继续。
 
 ## 免安装体验
 
@@ -87,7 +96,7 @@ go build -trimpath -o ouroboros ./cmd/ouroboros
 
 | 模块 | 内容 |
 | --- | --- |
-| 根目录 Go 模块 | 产品。配置编译、按需生成、会话状态、HTTP / JSON、观测台 |
+| 根目录 Go 模块 | 产品。行业适配、配置编译、跨班账本、本机 MCP、HTTP / JSON、观测台 |
 | [lab](lab/README.md) | 独立 Go 实验模块。通过临时进程和公开协议验证功能与选择行为。实验模型和评分不进入产品 |
 | [research](research/docs/method.md) | 独立 Go 调研模块。42 份文献记录、28 个固定提交的仓库、10 组公开数据复算 |
 
@@ -104,7 +113,7 @@ go vet ./...
 
 ## 一条命令检查和复算
 
-在源码根目录运行 `go run ./tools/verify`。程序对三个模块做测试和静态检查，核对文献索引，构建临时的 Go 服务，在本机重新执行附件、全量单据、64 轮边界和普通任务对照检查。它还核验已存稳定性日志，从原始选择重建模型结果表，并逐字节与仓库内的报告对比。可加 `-engineering` 跳过模型选择表的重建。
+在源码根目录运行 `go run ./tools/verify`。程序对三个模块做测试和静态检查，核对文献索引，构建临时的 Go 服务，在本机重新执行行业分组与编号、跨班决定与工具一致性、附件、全量单据、64 轮边界和普通任务对照检查。它还核验已存稳定性日志，从原始选择重建模型结果表，并逐字节与仓库内的报告对比。可加 `-engineering` 跳过模型选择表的重建。
 
 复算不调用模型，不使用外部网络或密钥。需要可运行受信任的本地 Go 程序及访问回环端口。命令不重新测量历史延迟、内存、容量或推理性能，也不复现模型生成过程。带竞态检测的命令见上节。
 

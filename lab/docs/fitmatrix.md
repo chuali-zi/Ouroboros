@@ -104,6 +104,8 @@ go run ./cmd/fitmatrix -sample ids-mining-private | ../bin/adapt -preview
 
 ## 修正前后的复现
 
+v0.4.0 保留全部 240 个条件和原有标签。另用[40 份新样本](fitguards.md)检查设备证据、单据重号、占位编号和复核提示，两组不合并估计成功率。
+
 v0.3.1 在原有 200 例后追加 40 个编号条件。原有 1,200 条逐输入 CSV 记录未变。额外在 v0.3.0 上重跑完整的 240 个条件。单独取新增 40 例，按每个基准条件统计。
 
 | 版本 | 编号条件 | 符合标签 | 分组或规则不符 | 按新规则应停止却生成 |
@@ -140,4 +142,4 @@ git archive 2e1ad63 | tar -xf - -C "$d"
 (cd lab && go run ./cmd/fitmatrix -adapter "$d/adapt-old")
 ```
 
-本次 Linux amd64 参考运行使用 Go 1.27.5。v0.2.0 程序 SHA-256 为 31a73ab2c1a016c00b50196b8016d6d4f860a6be3d3040299cdd5a63d33fbd9a，v0.2.2 为 ddd93e4f34bf74902ca72ee95a4358deb39e1ec01952dcfe49ed073a831a8447，v0.3.0 为 cba09bd3b874668ddcc2335c203e7a4136c9a6e9bfc79797cc7aa28a5979267f，v0.3.1 为 fdbe449027b8f95328a0a750b83aaa8faff60ae7f983cdd53f301fe534aea48d。程序摘要随构建环境和编译选项变化，不写入需要跨平台重算的结果。
+本次 Linux amd64 参考运行使用 Go 1.27.5。v0.2.0 程序 SHA-256 为 31a73ab2c1a016c00b50196b8016d6d4f860a6be3d3040299cdd5a63d33fbd9a，v0.2.2 为 ddd93e4f34bf74902ca72ee95a4358deb39e1ec01952dcfe49ed073a831a8447，v0.3.0 为 cba09bd3b874668ddcc2335c203e7a4136c9a6e9bfc79797cc7aa28a5979267f，v0.3.1 为 fdbe449027b8f95328a0a750b83aaa8faff60ae7f983cdd53f301fe534aea48d，v0.4.0 为 9e2fed007267dc3fdf5f0fdd87f62db036caa6de7febbd3a67db739958852f87。程序摘要随构建环境和编译选项变化，不写入需要跨平台重算的结果。
