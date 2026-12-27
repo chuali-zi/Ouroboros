@@ -25,7 +25,7 @@ func executable(platform string) string {
 }
 func build(platform, path string) error { return buildCommand(platform, path, "ouroboros") }
 func buildCommand(platform, path, name string) error {
-	if name != "ouroboros" && name != "adapt" && name != "rotation" && name != "observe" {
+	if name != "ouroboros" && name != "adapt" && name != "rotation" && name != "observe" && name != "renew" {
 		return errors.New("unexpected release command")
 	}
 	goos, arch, ok := strings.Cut(platform, "-")
