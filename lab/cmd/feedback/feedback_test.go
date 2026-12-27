@@ -195,3 +195,42 @@ func TestReplayTableIntegrity(t *testing.T) {
 		}
 	}
 }
+
+func TestImmutablePrefix(t *testing.T) {
+	list, d := fixture(t)
+	h := metadata{design, "recording.gguf", d, d, d, d, len(list), 2, time.Now().UTC()}
+	var raw bytes.Buffer
+	enc := json.NewEncoder(&raw)
+	if err := enc.Encode(h); err != nil {
+		t.Fatal(err)
+	}
+	for i, x := range list[:4] {
+		v := answers(x, result{follow, receipt})
+		if i == 0 {
+			v.Steps[1].Choice = ""
+			v.Steps[1].Failed = true
+		}
+		if err := enc.Encode(v); err != nil {
+			t.Fatal(err)
+		}
+		n, failed, err := resume(raw.Bytes(), list, h)
+		if i%2 == 0 && err == nil {
+			t.Fatal("unpaired condition accepted")
+		}
+		if i%2 == 1 && (err != nil || n != i+1 || failed != 1) {
+			t.Fatal(n, failed, err)
+		}
+	}
+	if _, err := decode(bytes.NewReader(raw.Bytes()), list, d); err == nil {
+		t.Fatal("partial log accepted as report")
+	}
+	for _, bad := range [][]byte{nil, raw.Bytes()[:raw.Len()-1], bytes.Replace(raw.Bytes(), []byte(`"pair":2`), []byte(`"pair":1`), 1), bytes.Replace(raw.Bytes(), []byte("recording.gguf"), []byte("other.gguf"), 1)} {
+		if _, _, err := resume(bad, list, h); err == nil {
+			t.Fatal("bad prefix")
+		}
+	}
+	h.Runtime = strings.Repeat("0", 64)
+	if _, _, err := resume(raw.Bytes(), list, h); err == nil {
+		t.Fatal("runtime changed")
+	}
+}

@@ -144,7 +144,16 @@ func (d *study) add(u, h attempt) error {
 }
 
 func decode(in io.Reader, tasks []task, deck string) (study, error) {
+	return decodeRows(in, tasks, deck, len(tasks))
+}
+
+// A restart can validate a prefix of complete pairs. Reports always
+// require the whole frozen deck and never extrapolate missing choices.
+func decodeRows(in io.Reader, tasks []task, deck string, n int) (study, error) {
 	var d study
+	if n <= 0 || n > len(tasks) || n%2 != 0 {
+		return d, errors.New("expected complete pairs")
+	}
 	scan := bufio.NewScanner(in)
 	read := func(v any) error {
 		if !scan.Scan() {
@@ -167,7 +176,7 @@ func decode(in io.Reader, tasks []task, deck string) (study, error) {
 		return d, errors.New("invalid experiment metadata")
 	}
 	var u, v attempt
-	for i, t := range tasks {
+	for i, t := range tasks[:n] {
 		var r row
 		if e := read(&r); e != nil {
 			return d, fmt.Errorf("row %d: %w", i+1, e)
