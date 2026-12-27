@@ -82,6 +82,33 @@ func report(ctx context.Context, name string, args ...string) error {
 	return nil
 }
 
+// Check the bounded scenario search and the exact output bytes. The
+// independent HTTP run for the selected rule also appears in depth.csv.
+func checkPlan(ctx context.Context, dir string) error {
+	selected := filepath.Join(dir, "selected.json")
+	got, err := command(ctx, ".", "run", "./tools/plan", "-scenario", "lab/scenarios/archive-one.json",
+		"-steps", "18", "-writes", "6", "-bytes", "24576", "-min-rounds", "4", "-min-roots", "40", "-format", "csv", "-out", selected)
+	if err != nil {
+		return err
+	}
+	want, err := os.ReadFile("lab/results/budget.csv")
+	if err != nil {
+		return err
+	}
+	if err = same("scenario budget", got, want); err != nil {
+		return err
+	}
+	got, err = os.ReadFile(selected)
+	if err != nil {
+		return err
+	}
+	want, err = os.ReadFile("lab/scenarios/archive-three.json")
+	if err != nil {
+		return err
+	}
+	return same("scenario selection", got, want)
+}
+
 func verify(ctx context.Context, engineering bool) error {
 	raw, e := os.ReadFile("config/workshop.json")
 	if e != nil {
@@ -117,6 +144,10 @@ func verify(ctx context.Context, engineering bool) error {
 		return e
 	}
 	defer os.RemoveAll(dir)
+	if e = checkPlan(ctx, dir); e != nil {
+		return e
+	}
+	fmt.Println("OK scenario budget and selected JSON")
 	exe := "ouroboros"
 	if runtime.GOOS == "windows" {
 		exe += ".exe"

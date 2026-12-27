@@ -64,14 +64,16 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 		f.Name = "product/" + f.Name
 		files = append(files, f)
 	}
-	// Audit is a review-time companion. It does not change the smaller
-	// four-page offline product distribution.
-	cycles, err := buildPage(tmp, "cycles", "cycles.html")
-	if err != nil {
-		return nil, err
+	// Review companions do not change the smaller four-page offline
+	// distribution or introduce any dependency on the research modules.
+	for _, item := range [][2]string{{"cycles", "cycles.html"}, {"plan/page", "plan.html"}} {
+		page, err := buildPage(tmp, item[0], item[1])
+		if err != nil {
+			return nil, err
+		}
+		page.Name = "product/" + page.Name
+		files = append(files, page)
 	}
-	cycles.Name = "product/" + cycles.Name
-	files = append(files, cycles)
 	for _, path := range []string{"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv"} {
 		b, err := fs.ReadFile(disk, path)
 		if err != nil {

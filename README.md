@@ -4,7 +4,7 @@
 
 **v0.6.0**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
-[产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
+[产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
 
 ## 免安装体验
 
@@ -43,6 +43,8 @@ go build -trimpath -o ouroboros ./cmd/ouroboros
 ## 离线场景工作台
 
 从源码根目录运行 `go run ./tools/studio -out studio.html`，用新版浏览器打开文件。试走“仪表复核”“天文影像”或“馆藏影印”，可调整复测轮数和每轮清点量。导出后用 `check -scenario scenario.json` 核对文件指纹。只读需额外指定 `-writes 0`。工作台使用与服务相同的 Go 场景编译与账本代码，预览不接入实时会话。[模板与操作说明](docs/scenarios.md)
+
+需要在有限预算下覆盖多轮变化时，可以在评审包中打开 `product/plan.html`，或运行 `go run ./tools/plan -min-rounds 2 -min-roots 62`。工具逐单重算所有补核粒度，先要求全部原单核齐并读回，再挑选满足变化目标且总请求最少的方案。[选择规则与限制](docs/plan.md)
 
 ## 离线复盘
 
@@ -90,6 +92,7 @@ go vet ./...
 | 位置 | 用途 |
 | --- | --- |
 | product/Ouroboros.html | 两个独立的合成访客。另有同目录的场景编辑、回放和复盘工具 |
+| product/plan.html | 设定步数、登记和正文预算，比较补核粒度并下载一份可在体验台导入的场景 |
 | product/cycles.html | 用原场景重算快照，检查各轮是否有新的清点结果，哪些复测单被实际打开 |
 | lab/compare.html | 选择模型、任务、选项顺序和对照，核对实际消息、动作与停止位置 |
 | lab/scenarios 和 lab/results | 两份长循环配置、逐单成本和三项实验的原始选择文件 |

@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '@SCRIPT_HASH@' 'wasm-unsafe-eval'; style-src '@CSS_HASH@'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>场景预算试算 · 衔尾蛇</title>
+<style>@CSS@</style></head>
+<body>
+<header><div class="wrap row">
+ <div class="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>衔尾蛇<small>OUROBOROS</small></div>
+ <div class="row"><span id="offline" role="status">正在载入本地试算</span><button id="reset">恢复示例</button><button id="open" class="accent">导入场景</button></div>
+</div></header>
+<main class="wrap">
+ <input type="file" hidden id="file" accept=".json,application/json">
+ <div class="intro row"><div><h1>场景预算试算</h1><p>在所有原单都能核齐并读回的前提下，找出满足复测目标、请求最少的单轮补核量。</p></div><span id="source"></span></div>
+ <div class="layout">
+ <section class="panel controls">
+ <h2>希望看到多少变化</h2>
+ <div class="two">
+ <label>至少几张原单<input type="number" id="roots" min="1" max="1024" value="62" required></label>
+ <label>每张至少几轮<input type="number" id="rounds" min="1" max="64" value="2" required></label>
+ </div>
+ <p class="hint">只计已核份数实际增加的轮次。每张原单使用一个新会话。</p>
+ <div class="row subhead"><h2>单会话预算</h2><button class="link" id="defaults">用服务默认值</button></div>
+ <div class="two">
+ <label>最多请求步数<input type="number" id="steps" min="1" max="4096" value="18" required></label>
+ <label>最多登记笔数<input type="number" id="writes" min="1" max="256" value="6" required></label>
+ </div>
+ <label class="wide">成功正文字节上限<input type="number" id="bytes" min="16384" max="33554432" value="24576" required></label>
+ <p class="hint">16 KiB 至 32 MiB。预算仅用于本次试算，不会写入场景文件。</p>
+ <div class="actions"><button id="run">试算全部候选</button><button id="cancel" hidden>停止</button></div>
+ <div class="progress" id="busy" hidden><progress id="progress" max="1"></progress><p id="tick" role="status"></p></div>
+ <div id="error" role="alert" hidden></div>
+ </section>
+ <section class="panel result">
+ <div id="placeholder" role="status">正在逐单核对清点与预算。</div>
+ <div id="output" hidden>
+ <div class="row"><h2>试算结果</h2><div class="row"><button id="csv" disabled>导出对照表</button><button id="save" disabled>下载选用配置</button></div></div>
+ <div id="overview" role="status"></div>
+ <div class="row table-title"><h3>各方案对照</h3><span id="profile"></span></div>
+ <p class="hint">选择一行查看具体开销。下载始终使用标为“选用”的方案。</p>
+ <div id="comparison" role="group" aria-label="单轮补核量">
+ <div class="grid grid-head"><span>每轮</span><span>核齐读回</span><span>达标张数</span><span>总请求</span><span>结论</span></div>
+ <div id="rows"></div>
+ </div>
+ <div id="picked"></div>
+ </div>
+ </section>
+ </div>
+ <section class="panel notes">
+ <h2>如何使用结果</h2>
+ <div class="explain">
+ <div><h3>01　试走同一条路径</h3><p>查看清单、工单与交接依据。缺多少就按规则复测，核齐即通过，最后回看原单。所有数据均为合成记录。这里只模拟成功 JSON 正文和请求步骤。</p></div>
+ <div><h3>02　核对计数与代价</h3><p>达标的原单需要核齐读回，且有足够多轮清点变化。请求量相同时，依次优先选正文字节少、保留原配置、每轮补核量小的方案。预算不足的方案不参与选择。</p></div>
+ <div><h3>03　带回体验台复核</h3><p>下载的 JSON 只调整 <code>inventory.per_check</code>。到体验台“切换场景”中导入，或在服务启动时指定配置与相同预算。浏览器体验台使用固定预算。</p></div>
+ </div>
+ </section>
+ <footer><details><summary>计算边界与 Go 许可</summary><p>只处理本地启用清点的场景配置，最大 32 KiB。测试各自独立的会话，没有设置用户等待和会话内时间流逝。没有运行网络请求、模型推理或真实人员实验。结果仅用于选择合成规则，无法估计防守收益。浏览器需支持 WebAssembly 和 DecompressionStream。</p><pre>@GO@
+@NOTICE@</pre></details></footer>
+</main>
+<script>@JS@</script>
+</body></html>
