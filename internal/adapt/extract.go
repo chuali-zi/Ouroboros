@@ -5,7 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"math/bits"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -32,6 +32,7 @@ type pattern struct {
 	HasKey      bool
 	Partitioned bool
 	Omitted     bool
+	Unlinked    bool
 }
 
 const (
@@ -45,6 +46,7 @@ type event [len(library)]uint8
 
 type observation struct {
 	types   [len(library)]uint16
+	paths   [len(library)]route
 	events  map[uint8]event
 	invalid bool
 	load    uint8
@@ -57,6 +59,7 @@ type analysis struct {
 	heads    [len(library)]uint8
 	columns  [fieldCount]bool
 	rows     int
+	unlinked bool
 	explicit uint8
 	hint     uint8
 }
@@ -89,6 +92,7 @@ func (a *analysis) observe(r record) error {
 		}
 	}
 	if r[reference] == "" {
+		a.unlinked = true
 		return nil
 	}
 	// The random key lives only during extraction. Equal case references
@@ -142,9 +146,15 @@ func (a *analysis) observe(r record) error {
 	for i := range library {
 		ev[i] = index.steps[i][v]
 	}
-	if prev, exists := o.events[k]; exists && prev != ev {
-		o.invalid = true
-		return nil
+	if prev, exists := o.events[k]; exists {
+		// A generic synonym may belong to several domains. Duplicated
+		// imports must agree on the stage within a domain, not on its
+		// spelling or the set of unrelated domains that also use it.
+		for i := range ev {
+			if ev[i] != prev[i] {
+				ev[i] = 0
+			}
+		}
 	}
 	o.events[k] = ev
 	if len(o.events) > maxPath {
@@ -153,34 +163,62 @@ func (a *analysis) observe(r record) error {
 	return nil
 }
 
-func (o *observation) path(d int) route {
-	if o.invalid || len(o.events) < 3 {
-		return route{}
-	}
-	var ordered []int
-	for pos := range o.events {
-		ordered = append(ordered, int(pos))
-	}
-	sort.Ints(ordered)
-	var p route
-	var seen uint16
-	for j, k := range ordered {
-		stageID := o.events[uint8(k)][d]
-		if stageID == 0 || seen&(1<<(stageID-1)) != 0 {
-			return route{}
+// Inventory all domains before choosing one. Computing each order once is
+// important for the 4,096-row case and keeps grouping and validation aligned.
+type support struct {
+	byPath  map[route]int
+	covered int
+}
+
+func (a *analysis) routes() [len(library)]support {
+	var out [len(library)]support
+	for _, o := range a.cases {
+		if o.invalid || len(o.events) < 3 || len(o.events) > maxPath {
+			continue
 		}
-		p[j] = stageID
-		seen |= 1 << (stageID - 1)
+		var keys [maxPath]uint8
+		ordered := keys[:0]
+		for pos := range o.events {
+			ordered = append(ordered, pos)
+		}
+		slices.Sort(ordered)
+		first, last := o.events[ordered[0]], o.events[ordered[len(ordered)-1]]
+		for d := range library {
+			if first[d] != 1 || int(last[d]) != len(library[d].steps) {
+				continue
+			}
+			var path route
+			var seen uint16
+			for i, k := range ordered {
+				stageID := o.events[k][d]
+				if stageID == 0 || seen&(1<<(stageID-1)) != 0 {
+					path = route{}
+					break
+				}
+				path[i] = stageID
+				seen |= 1 << (stageID - 1)
+			}
+			if path != (route{}) {
+				o.paths[d] = path
+				if out[d].byPath == nil {
+					out[d].byPath = make(map[route]int)
+				}
+				out[d].byPath[path]++
+			}
+		}
 	}
-	if p[0] != 1 || int(p[len(ordered)-1]) != len(library[d].steps) {
-		return route{}
+	for d, stats := range out {
+		for _, n := range stats.byPath {
+			if n >= MinCases {
+				out[d].covered += n
+			}
+		}
 	}
-	return p
+	return out
 }
 
 func (a *analysis) summarize(d int) pattern {
-	p := pattern{Sector: uint8(d + 1), Shape: a.rows == 0, HasKey: a.columns[reference]}
-	paths := map[route]int{}
+	p := pattern{Sector: uint8(d + 1), Shape: a.rows == 0, HasKey: a.columns[reference], Unlinked: a.unlinked && a.columns[reference]}
 	var types [maxAssets]int
 	var loads, shifts [3]int
 	for _, o := range a.cases {
@@ -198,18 +236,10 @@ func (a *analysis) summarize(d int) pattern {
 				loads[i]++
 			}
 		}
-		if v := o.path(d); v != (route{}) {
-			paths[v]++
-		}
 	}
-	// All distinct cases stay in the denominator. At most one route or
-	// attachment-size bin can meet both conditions, regardless of map order.
+	// All distinct cases stay in the denominator. At most one attachment
+	// bin can meet both conditions, regardless of map order.
 	clearMajority := func(n int) bool { return n >= MinCases && 3*n >= 2*len(a.cases) }
-	for v, n := range paths {
-		if clearMajority(n) {
-			p.Stages = v
-		}
-	}
 	for i, n := range types {
 		if n >= MinCases {
 			p.Assets |= 1 << i
@@ -236,7 +266,7 @@ type Options struct {
 	Variant int
 }
 
-func (a *analysis) choose(request string) (pattern, error) {
+func (a *analysis) choose(request string, evidence [len(library)]support) (pattern, error) {
 	selected := a.explicit
 	for i, h := range a.heads {
 		if h == 0 {
@@ -264,6 +294,21 @@ func (a *analysis) choose(request string) (pattern, error) {
 		}
 		selected = n
 	}
+	// Three different orders with the same complete path count as
+	// contradictory evidence even if that path is a minority, or the
+	// operator manually chose a different industry. A path alone without
+	// an independent cue is not an automatic positive identification.
+	var inferred uint8
+	for d, e := range evidence {
+		if e.covered == 0 {
+			continue
+		}
+		n := uint8(d + 1)
+		if (selected != 0 && selected != n) || (inferred != 0 && inferred != n) {
+			return pattern{}, ErrMixed
+		}
+		inferred = n
+	}
 	if selected == 0 {
 		return pattern{}, ErrWeak
 	}
@@ -274,7 +319,7 @@ func (a *analysis) choose(request string) (pattern, error) {
 		p.Basis = declared
 	case bits.OnesCount8(a.heads[i]) >= 2:
 		p.Basis = headers
-	case (a.heads[i] != 0 || a.hint != 0) && (p.Assets != 0 || p.Stages != (route{})):
+	case (a.heads[i] != 0 || a.hint != 0) && (p.Assets != 0 || evidence[i].covered > 0 && 3*evidence[i].covered >= 2*len(a.cases)):
 		p.Basis = supported
 	case forced && (a.heads[i] != 0 || a.columns[phase] || a.columns[equipment] || a.columns[reference]):
 		p.Basis = manual
@@ -296,11 +341,12 @@ func AnalyzeAll(raw []byte, sector string) ([]Template, error) {
 	if e := a.read(raw); e != nil {
 		return nil, e
 	}
-	p, e := a.choose(strings.TrimSpace(sector))
+	evidence := a.routes()
+	p, e := a.choose(strings.TrimSpace(sector), evidence)
 	if e != nil {
 		return nil, e
 	}
-	return a.groups(p)
+	return a.groups(p, evidence[p.Sector-1])
 }
 
 func extract(raw []byte, opts Options) (pattern, error) {

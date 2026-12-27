@@ -191,7 +191,19 @@ func (a *analysis) objects(d *json.Decoder) error {
 				value = x
 			case json.Number:
 				value = x.String()
-			case bool, nil:
+				// Preserve integer precision. Alternative JSON number
+				// representations must not turn one order into many.
+				if index.fields[normalized(k)] == reference && strings.ContainsAny(value, "-.eE") {
+					return ErrFormat
+				}
+			case bool:
+				switch index.fields[normalized(k)] {
+				case industry:
+					return ErrUnsupported
+				case reference:
+					return ErrFormat
+				}
+			case nil:
 			default:
 				return ErrFormat
 			}

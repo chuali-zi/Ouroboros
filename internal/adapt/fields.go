@@ -83,10 +83,10 @@ func indexLibrary() dictionary {
 var strong = func() map[string]uint8 {
 	m := map[string]uint8{}
 	for i, s := range []string{
-		"矿卡|矿用运输车|矿用卡车|矿用自卸车|矿山运输车|矿用皮带机|矿用输送机|井下排水泵|矿用排水泵|矿用通风机|矿井提升机|井下通风机|mine pump|mine fan|mine truck|mine hoist|矿卡交接|采装交接",
-		"拣货复核|拣配复核|上架复核|拣配波次单|零拣货架",
-		"首件检验|首件确认|生产领料|首检|注塑机|数控车床|cnc lathe",
-		"科室领用|器械领用|医疗设备|医疗器械|医用设备|院内设备柜|医学装备",
+		"矿卡|矿用运输车|矿用卡车|矿用自卸车|矿山运输车|矿用皮带机|矿用输送机|井下排水泵|矿用排水泵|矿用通风机|矿井提升机|井下通风机|mine pump|mine fan|mine truck|mine hoist|矿卡交接|采装交接|矿石输送线|矿石输送机|自卸矿车|矿井提升设备|采矿挖掘机|mining shovel|haul truck|haulage handover",
+		"拣货复核|拣配复核|上架复核|拣配波次单|零拣货架|picking rack|putaway",
+		"首件检验|首件确认|生产领料|首检|注塑机|注塑设备|数控车床|cnc lathe|first article|injection molding machine",
+		"科室领用|器械领用|医疗设备|医疗器械|医用设备|院内设备柜|医学装备|medical equipment",
 	} {
 		register(m, s, uint8(i+1))
 	}

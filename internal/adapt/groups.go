@@ -55,26 +55,27 @@ func (t Template) Choice(index int) Choice {
 // an inference of engineering compatibility beyond the curated examples.
 func compatible(p pattern) bool {
 	d := library[p.Sector-1]
-	if d.code != "mining" || p.Assets == 0 {
+	if d.code != "mining" {
 		return true
 	}
+	// Check the intersection even when no equipment crossed the privacy
+	// threshold. Never infer an actual equipment class from this check.
+	allowed := uint16(1<<len(d.assets) - 1)
 	for _, id := range p.Stages {
 		if id == 0 {
 			break
 		}
-		switch d.steps[id-1].label {
-		case "排水复核", "通风复核", "采装复核", "运输交接":
-			for j, a := range d.assets {
-				if p.Assets&(1<<j) == 0 {
-					continue
-				}
-				if !mineEquipment[d.steps[id-1].label][a.label] {
-					return false
-				}
+		choices, specific := mineEquipment[d.steps[id-1].label]
+		if !specific {
+			continue
+		}
+		for j, asset := range d.assets {
+			if !choices[asset.label] {
+				allowed &^= 1 << j
 			}
 		}
 	}
-	return true
+	return allowed != 0 && p.Assets&^allowed == 0
 }
 
 var mineEquipment = map[string]map[string]bool{
@@ -87,20 +88,13 @@ var mineEquipment = map[string]map[string]bool{
 // Split by supported, ordered paths BEFORE selecting equipment, shift and
 // attachment categories. Minority observations cannot leak into another
 // path's profile. The main path is never silently chosen among several.
-func (a *analysis) groups(p pattern) ([]Template, error) {
+func (a *analysis) groups(p pattern, evidence support) ([]Template, error) {
 	d := int(p.Sector - 1)
-	count := map[route]int{}
-	for _, o := range a.cases {
-		if r := o.path(d); r != (route{}) {
-			count[r]++
-		}
-	}
 	var trusted []route
-	covered := 0
-	for r, n := range count {
+	covered := evidence.covered
+	for r, n := range evidence.byPath {
 		if n >= MinCases {
 			trusted = append(trusted, r)
-			covered += n
 		}
 	}
 	if len(trusted) > MaxFlows || len(trusted) > 1 && covered*3 < 2*len(a.cases) {
@@ -118,7 +112,7 @@ func (a *analysis) groups(p pattern) ([]Template, error) {
 		parts[r] = &analysis{cases: make(map[[32]byte]*observation), columns: a.columns, rows: a.rows}
 	}
 	for id, o := range a.cases {
-		if g := parts[o.path(d)]; g != nil {
+		if g := parts[o.paths[d]]; g != nil {
 			g.cases[id] = o
 		}
 	}
@@ -126,11 +120,10 @@ func (a *analysis) groups(p pattern) ([]Template, error) {
 	for _, r := range trusted {
 		local := parts[r].summarize(d)
 		local.Basis = p.Basis
+		local.Unlinked = p.Unlinked
 		local.Partitioned = len(trusted) > 1
 		local.Omitted = covered < len(a.cases)
-		if local.Stages != r {
-			return nil, ErrInternal
-		}
+		local.Stages = r
 		if !compatible(local) {
 			return nil, ErrConflict
 		}

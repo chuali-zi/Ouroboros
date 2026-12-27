@@ -12,20 +12,21 @@ import (
 // Report describes the synthesis choices. Its identifier comes only from the
 // public synthetic config. There is intentionally no identity for a sample.
 type Report struct {
-	Schema    string   `json:"schema"`
-	Industry  string   `json:"industry"`
-	Code      string   `json:"code"`
-	Basis     string   `json:"basis"`
-	Assets    string   `json:"assets"`
-	Process   string   `json:"process"`
-	Load      string   `json:"load"`
-	Shifts    string   `json:"shifts"`
-	Summary   []string `json:"summary"`
-	Variant   int      `json:"variant"`
-	Scenario  string   `json:"scenario_id"`
-	Roots     int      `json:"synthetic_tickets"`
-	Documents int      `json:"initial_documents"`
-	Example   Example  `json:"example"`
+	Schema      string   `json:"schema"`
+	Industry    string   `json:"industry"`
+	Code        string   `json:"code"`
+	Basis       string   `json:"basis"`
+	Assets      string   `json:"assets"`
+	Process     string   `json:"process"`
+	Load        string   `json:"load"`
+	Shifts      string   `json:"shifts"`
+	Summary     []string `json:"summary"`
+	ReviewNotes []string `json:"review_notes,omitempty"`
+	Variant     int      `json:"variant"`
+	Scenario    string   `json:"scenario_id"`
+	Roots       int      `json:"synthetic_tickets"`
+	Documents   int      `json:"initial_documents"`
+	Example     Example  `json:"example"`
 }
 
 type Example struct {
@@ -68,8 +69,11 @@ func compose(p pattern, variant int) (scene.Profile, Report, error) {
 	if p.Partitioned {
 		r.Summary = append(r.Summary, "已分开生成多条业务流程。本场景的对象、班次与附件档只由同组工单决定。")
 	}
+	if p.Unlinked {
+		r.ReviewNotes = append(r.ReviewNotes, "存在无法关联到工单的记录，这些记录没有参与流程分组。")
+	}
 	if p.Omitted {
-		r.Summary = append(r.Summary, "部分工单未形成有充分支持的完整顺序，未纳入本场景。")
+		r.ReviewNotes = append(r.ReviewNotes, "部分工单未形成有充分支持的完整顺序，未纳入本场景。")
 	}
 	if p.Shape {
 		r.Summary = append(r.Summary, "仅使用字段名，未读取业务记录。")
@@ -79,6 +83,7 @@ func compose(p pattern, variant int) (scene.Profile, Report, error) {
 	if p.Assets == 0 {
 		s.Lines = append(s.Lines, d.defaults[:]...)
 		r.Assets = "行业通用对象"
+		r.ReviewNotes = append(r.ReviewNotes, "采用行业通用对象，请核对设备是否适用。")
 	} else {
 		if p.Assets>>len(d.assets) != 0 {
 			return scene.Profile{}, Report{}, ErrInternal
@@ -94,6 +99,7 @@ func compose(p pattern, variant int) (scene.Profile, Report, error) {
 	if ids == (route{}) {
 		copy(ids[:], d.standard)
 		r.Process = "行业基础流程"
+		r.ReviewNotes = append(r.ReviewNotes, "采用行业基础流程，请核对实际交接顺序。")
 	} else {
 		r.Process = "多张工单一致的环节顺序"
 	}
