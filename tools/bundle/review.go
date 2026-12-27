@@ -81,7 +81,13 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	files = append(files, items...)
 	files = append(files, artifact.Regular("report/assessment.html", assessment))
 	for _, path := range []string{
-		"docs/field-assessment.md", "lab/results/adapted.csv", "lab/results/adapted.md",
+		"docs/field-assessment.md", "docs/rotation.md",
+		"lab/docs/fitmatrix.md", "lab/docs/numbering.md", "lab/docs/fitguards.md",
+		"lab/results/fitguards.md", "lab/results/fitguards.csv", "lab/docs/rotcheck.md",
+		"lab/results/rotcheck.md", "lab/results/rotcheck.csv", "lab/results/rotation-cost.md",
+		"lab/results/rotation-cost.txt", "lab/docs/toolcheck.md", "lab/results/toolcheck.md",
+		"lab/results/sdk-sample.json", "lab/results/sdk-tools.json", "lab/docs/contextfit-findings.md",
+		"lab/results/adapted.csv", "lab/results/adapted.md",
 		"lab/results/numbering.md", "lab/results/numbering.csv", "lab/results/fitmatrix.md", "lab/results/fitmatrix.csv", "lab/results/adapt-cost.md", "lab/results/adapt-cost.txt",
 		"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv",
 		"lab/scenarios/archive-deep.json", "lab/docs/rounds.md", "lab/results/rounds-v6.md", "lab/results/rounds-v6.jsonl"} {
@@ -91,32 +97,79 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 		}
 		files = append(files, artifact.Regular(path, b))
 	}
-	// The viewer is built inside the independent lab module. In particular,
-	// the product never imports an experiment package.
-	sdk := "go"
-	if runtime.GOOS == "windows" {
-		sdk += ".exe"
-	}
-	dest, err := filepath.Abs(filepath.Join(tmp, "compare.html"))
-	if err != nil {
-		return nil, err
-	}
-	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", sdk), "run", "-buildvcs=false", "./cmd/compare", "-out", dest)
-	cmd.Dir = "lab"
-	cmd.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off", "GOFLAGS=")
-	cmd.Stderr = os.Stderr
-	if err = cmd.Run(); err != nil {
-		return nil, err
-	}
-	compare, err := os.ReadFile(dest)
+	compare, err := labView(tmp, "compare", "compare")
 	if err != nil {
 		return nil, err
 	}
 	for _, f := range records[1:] {
-		if !bytes.Contains(compare, []byte(checksum(f.Data))) {
+		if !bytes.Contains(compare.Data, []byte(checksum(f.Data))) {
 			return nil, fmt.Errorf("viewer and original differ: %s", f.Name)
 		}
 	}
-	files = append(files, artifact.Regular("lab/compare.html", compare))
-	return append(files, records...), nil
+	files = append(files, compare)
+	files = append(files, records...)
+	for _, view := range []struct{ cmd, name, study string }{
+		{"contextboard", "context", "contextfit"},
+	} {
+		web, err := labView(tmp, view.cmd, view.name)
+		if err != nil {
+			return nil, err
+		}
+		data, err := studyFiles(disk, view.study, web.Data)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, web)
+		files = append(files, data...)
+	}
+	return files, nil
+}
+
+// These independent viewers pin every source digest in their own code.
+// Verify the exact bytes also made it into the archive. Unknown files,
+// alternative names and private recordings must never be discovered via glob.
+func studyFiles(disk fs.FS, study string, page []byte) ([]artifact.File, error) {
+	if study != "contextfit" {
+		return nil, errors.New("unknown review study")
+	}
+	paths := []string{"lab/docs/" + study + "-protocol.md", "lab/results/" + study + ".md"}
+	for _, m := range []string{"Qwen3-0.6B-Q8_0", "Qwen3-1.7B-Q8_0", "qwen2.5-1.5b-instruct-q4_k_m"} {
+		paths = append(paths, "lab/results/"+study+"/"+study+"-"+m+".jsonl")
+	}
+	var files []artifact.File
+	for _, name := range paths {
+		raw, err := fs.ReadFile(disk, name)
+		if err != nil {
+			return nil, err
+		}
+		if len(raw) == 0 || !bytes.Contains(page, []byte(checksum(raw))) {
+			return nil, fmt.Errorf("viewer and original differ: %s", name)
+		}
+		files = append(files, artifact.Regular(name, raw))
+	}
+	return files, nil
+}
+
+// Build in the independent lab module. The product never imports it.
+func labView(tmp, tool, name string) (artifact.File, error) {
+	sdk := "go"
+	if runtime.GOOS == "windows" {
+		sdk += ".exe"
+	}
+	dest, err := filepath.Abs(filepath.Join(tmp, name+".html"))
+	if err != nil {
+		return artifact.File{}, err
+	}
+	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", sdk), "run", "-buildvcs=false", "./cmd/"+tool, "-out", dest)
+	cmd.Dir = "lab"
+	cmd.Env = append(os.Environ(), "GOOS="+runtime.GOOS, "GOARCH="+runtime.GOARCH, "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOPROXY=off", "GOSUMDB=off", "GOWORK=off", "GOFLAGS=")
+	cmd.Stderr = os.Stderr
+	if err = cmd.Run(); err != nil {
+		return artifact.File{}, err
+	}
+	body, err := os.ReadFile(dest)
+	if err != nil {
+		return artifact.File{}, err
+	}
+	return artifact.Regular("lab/"+name+".html", body), nil
 }

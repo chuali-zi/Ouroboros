@@ -138,7 +138,8 @@ go vet ./...
 | product/plan.html | 设定步数、登记和正文预算，比较补核粒度并下载一份可在体验台导入的场景 |
 | product/cycles.html | 用原场景重算快照，检查各轮是否有新的清点结果，哪些复测单被实际打开 |
 | lab/compare.html | 选择模型、任务、选项顺序和对照，核对实际消息、动作与停止位置 |
-| lab/scenarios 和 lab/results | 三份循环配置、逐单与逐轮成本和四项实验的原始选择文件 |
+| lab/context.html | 逐题查看泵房单、运输单和资料不足的选择，切换菜单次序 |
+| lab/scenarios 和 lab/results | 三份循环配置、逐单与逐轮成本、跨班对照和五项实验的原始选择文件 |
 | docs/brief.html | 原型架构、工程指标与受控选择实验 |
 | research/index.html | 前置文献和开源项目调研，外部原文链接需联网 |
 | SHA256SUMS | 解压目录内的校验值，不提供发布者签名 |
