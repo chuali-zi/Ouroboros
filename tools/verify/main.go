@@ -139,6 +139,13 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK renewcheck.csv + renewcheck.md")
+	if _, e = command(ctx, "lab", "run", "./cmd/mapcheck", "-binary", renew, "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK mapcheck.csv + mapcheck.md")
+	if e = report(ctx, "mapping-cost.md", "./cmd/fitcost", "-mapping", "results/mapping-cost.txt"); e != nil {
+		return e
+	}
 	if e = report(ctx, "renew-cost.md", "./cmd/fitcost", "-renew", "results/renew-cost.txt"); e != nil {
 		return e
 	}

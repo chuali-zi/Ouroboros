@@ -1,0 +1,30 @@
+goos: linux
+goarch: amd64
+pkg: github.com/chuali-zi/Ouroboros/internal/renew
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkMapping/three_direct         	     571	   2456993 ns/op	         0 book-B/op	       587.0 data-B/op	         1.000 flows/op	  492075 B/op	    5807 allocs/op
+BenchmarkMapping/three_direct         	     489	   2599344 ns/op	         0 book-B/op	       587.0 data-B/op	         1.000 flows/op	  492075 B/op	    5807 allocs/op
+BenchmarkMapping/three_direct         	     457	   2814265 ns/op	         0 book-B/op	       587.0 data-B/op	         1.000 flows/op	  492075 B/op	    5807 allocs/op
+BenchmarkMapping/three_direct         	     534	   2392322 ns/op	         0 book-B/op	       587.0 data-B/op	         1.000 flows/op	  492075 B/op	    5807 allocs/op
+BenchmarkMapping/three_direct         	     568	   2814528 ns/op	         0 book-B/op	       587.0 data-B/op	         1.000 flows/op	  492075 B/op	    5807 allocs/op
+BenchmarkMapping/three_mapped         	     363	   3381064 ns/op	       605.0 book-B/op	       347.0 data-B/op	         1.000 flows/op	  517721 B/op	    6273 allocs/op
+BenchmarkMapping/three_mapped         	     441	   3072796 ns/op	       605.0 book-B/op	       347.0 data-B/op	         1.000 flows/op	  517720 B/op	    6273 allocs/op
+BenchmarkMapping/three_mapped         	     439	   2949013 ns/op	       605.0 book-B/op	       347.0 data-B/op	         1.000 flows/op	  517721 B/op	    6273 allocs/op
+BenchmarkMapping/three_mapped         	     512	   3345024 ns/op	       605.0 book-B/op	       347.0 data-B/op	         1.000 flows/op	  517721 B/op	    6273 allocs/op
+BenchmarkMapping/three_mapped         	     469	   2752627 ns/op	       605.0 book-B/op	       347.0 data-B/op	         1.000 flows/op	  517721 B/op	    6273 allocs/op
+BenchmarkMapping/full_direct          	      24	  50840814 ns/op	         0 book-B/op	    216131 data-B/op	         8.000 flows/op	 9639857 B/op	  100294 allocs/op
+BenchmarkMapping/full_direct          	      25	  44165885 ns/op	         0 book-B/op	    216131 data-B/op	         8.000 flows/op	 9639770 B/op	  100294 allocs/op
+BenchmarkMapping/full_direct          	      37	  47080933 ns/op	         0 book-B/op	    216131 data-B/op	         8.000 flows/op	 9639311 B/op	  100290 allocs/op
+BenchmarkMapping/full_direct          	      39	  42998673 ns/op	         0 book-B/op	    216131 data-B/op	         8.000 flows/op	 9640338 B/op	  100296 allocs/op
+BenchmarkMapping/full_direct          	      26	  50959245 ns/op	         0 book-B/op	    216131 data-B/op	         8.000 flows/op	 9639939 B/op	  100295 allocs/op
+BenchmarkMapping/full_mapped          	      40	  54154097 ns/op	       542.0 book-B/op	    102451 data-B/op	         8.000 flows/op	 9578692 B/op	  100999 allocs/op
+BenchmarkMapping/full_mapped          	      37	  57563624 ns/op	       542.0 book-B/op	    102451 data-B/op	         8.000 flows/op	 9578557 B/op	  100999 allocs/op
+BenchmarkMapping/full_mapped          	      36	  74837612 ns/op	       542.0 book-B/op	    102451 data-B/op	         8.000 flows/op	 9579719 B/op	  101004 allocs/op
+BenchmarkMapping/full_mapped          	      21	  55664808 ns/op	       542.0 book-B/op	    102451 data-B/op	         8.000 flows/op	 9579032 B/op	  101001 allocs/op
+BenchmarkMapping/full_mapped          	      25	  42346611 ns/op	       542.0 book-B/op	    102451 data-B/op	         8.000 flows/op	 9579673 B/op	  101005 allocs/op
+BenchmarkMapping/full_256             	      36	  57433608 ns/op	      5866 book-B/op	    102451 data-B/op	         8.000 flows/op	10127524 B/op	  109984 allocs/op
+BenchmarkMapping/full_256             	      22	  46242048 ns/op	      5866 book-B/op	    102451 data-B/op	         8.000 flows/op	10128371 B/op	  109990 allocs/op
+BenchmarkMapping/full_256             	      37	  52627142 ns/op	      5866 book-B/op	    102451 data-B/op	         8.000 flows/op	10128413 B/op	  109988 allocs/op
+BenchmarkMapping/full_256             	      37	  56377673 ns/op	      5866 book-B/op	    102451 data-B/op	         8.000 flows/op	10127342 B/op	  109983 allocs/op
+BenchmarkMapping/full_256             	      18	  61239560 ns/op	      5866 book-B/op	    102451 data-B/op	         8.000 flows/op	10127593 B/op	  109985 allocs/op
+PASS

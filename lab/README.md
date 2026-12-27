@@ -248,6 +248,8 @@ go run ./cmd/renewcheck -check
 go run ./cmd/fitcost -renew results/renew-cost.txt
 ```
 
+[企业编码](docs/mapcheck.md)用同一组虚构工单的标准表与带码表版本，比较复核报告、ZIP 和旧批内容。63 个[固定条件](results/mapcheck.md)含原先 61 组及两组补充的行业冲突。另有[码表和完整复核计时](results/mapping-cost.md)，覆盖 3 张运输单、4,096 行八流程和 256 个码。
+
 [跨批复核](docs/renewcheck.md)的 [39 组条件](results/renewcheck.md)里有 19 组暂停、8 组拒绝。3 组虽然整批合成摘要相同，逐单检查仍识别了缺项、跨档或跨班。37 组带旧批的对照均未改动原文件。[成本记录](results/renew-cost.md)测量完整的内存内导入、旧批核验和比较，另列 4,096 行与八条业务线同时达到上限时的结果。
 
 ## 跨班账本和本机工具
