@@ -25,7 +25,7 @@ func executable(platform string) string {
 }
 func build(platform, path string) error { return buildCommand(platform, path, "ouroboros") }
 func buildCommand(platform, path, name string) error {
-	if name != "ouroboros" && name != "adapt" {
+	if name != "ouroboros" && name != "adapt" && name != "rotation" {
 		return errors.New("unexpected release command")
 	}
 	goos, arch, ok := strings.Cut(platform, "-")
@@ -133,7 +133,7 @@ func main() {
 	out := flag.String("out", "dist", "new output folder")
 	all := flag.Bool("all", false, "also cross-compile Linux, macOS and Windows for amd64 and arm64")
 	offline := flag.Bool("offline", false, "package the four offline browser pages and three presets without a native executable")
-	adaptive := flag.Bool("adaptive", false, "bundle the offline adaptation desk, native adapter and service for each target")
+	adaptive := flag.Bool("adaptive", false, "bundle the offline adaptation desk, native adapter, handover tools and service for each target")
 	review := flag.Bool("review", false, "include architecture, paired results, longer scenarios and the reference survey in an offline review kit")
 	flag.Parse()
 	if flag.NArg() != 0 || (*adaptive && (*offline || *review)) || (*offline && *all) || (*review && (*all || *offline)) {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -60,6 +61,7 @@ func adaptiveFiles(tmp string) ([]artifact.File, error) {
 	for _, f := range [][2]string{
 		{"docs/adaptive-quickstart.md", "README.md"},
 		{"docs/field-assessment.md", "field-assessment.md"},
+		{"docs/rotation.md", "rotation.md"},
 		{"SECURITY.md", "SECURITY.md"},
 		{filepath.Join(runtime.GOROOT(), "LICENSE"), "Go-LICENSE.txt"},
 	} {
@@ -76,9 +78,9 @@ func adaptiveFiles(tmp string) ([]artifact.File, error) {
 	return append(common, items...), nil
 }
 
-func nativePair(tmp, platform string) ([]artifact.File, error) {
-	var pair []artifact.File
-	for _, name := range []string{"adapt", "ouroboros"} {
+func nativePrograms(tmp, platform string) ([]artifact.File, error) {
+	var programs []artifact.File
+	for _, name := range []string{"adapt", "ouroboros", "rotation"} {
 		dst := filepath.Join(tmp, platform+"-"+releaseFile(platform, name))
 		if e := buildCommand(platform, dst, name); e != nil {
 			return nil, e
@@ -90,16 +92,20 @@ func nativePair(tmp, platform string) ([]artifact.File, error) {
 		if e != nil {
 			return nil, e
 		}
-		pair = append(pair, artifact.File{Name: releaseFile(platform, name), Mode: 0755, Data: raw})
+		programs = append(programs, artifact.File{Name: releaseFile(platform, name), Mode: 0755, Data: raw})
 	}
-	return pair, nil
+	return programs, nil
 }
 
 func smoke(tmp, host string) error {
 	adapter := filepath.Join(tmp, host+"-"+releaseFile(host, "adapt"))
 	binary := filepath.Join(tmp, host+"-"+releaseFile(host, "ouroboros"))
+	hand := filepath.Join(tmp, host+"-"+releaseFile(host, "rotation"))
+	if v, e := exec.Command(hand, "-version").Output(); e != nil || strings.TrimSpace(string(v)) != "Ouroboros Rotation v0.1.0" {
+		return errors.New("unexpected handover version")
+	}
 	a, e := exec.Command(adapter, "-version").Output()
-	if e != nil || strings.TrimSpace(string(a)) != "Ouroboros Adapt v0.3.1" {
+	if e != nil || strings.TrimSpace(string(a)) != "Ouroboros Adapt v0.4.0" {
 		return errors.New("unexpected adapter version")
 	}
 	b, e := exec.Command(binary, "version").Output()
@@ -115,6 +121,56 @@ func smoke(tmp, host string) error {
 		if e = exec.Command(binary, "check", "-scenario", path).Run(); e != nil {
 			return e
 		}
+		if e = smokeHandover(hand, path, filepath.Join(dest, branch, "review.json")); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
+// Test the actual host executable and a paired export before archiving.
+// An initialized notification must not produce a fourth response.
+func smokeHandover(hand, scenario, review string) error {
+	cmd := exec.Command(hand, "-mcp", "-scenario", scenario, "-review", review)
+	cmd.Stdin = strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"release-check","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":1,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"handover_stop"}}
+`)
+	out, e := cmd.Output()
+	if e != nil {
+		return e
+	}
+	lines := bytes.Split(bytes.TrimSpace(out), []byte{'\n'})
+	bad := errors.New("handover executable failed the local protocol check")
+	if len(lines) != 3 {
+		return bad
+	}
+	for i, line := range lines {
+		var r struct {
+			ID     int
+			Result struct {
+				ProtocolVersion   string
+				IsError           bool
+				StructuredContent struct {
+					Status string
+					View   struct{ Step int }
+				}
+			}
+		}
+		if json.Unmarshal(line, &r) != nil || r.ID != i+1 || r.Result.IsError {
+			return bad
+		}
+		if i == 0 {
+			if r.Result.ProtocolVersion != "2025-11-25" {
+				return bad
+			}
+			continue
+		}
+		x := r.Result.StructuredContent
+		if x.Status != []string{"", "ok", "stopped"}[i] || x.View.Step != 1 {
+			return bad
+		}
 	}
 	return nil
 }
@@ -126,7 +182,7 @@ func runAdaptive(out string, all bool) error {
 	}
 	defer os.RemoveAll(tmp)
 	host := runtime.GOOS + "-" + runtime.GOARCH
-	local, e := nativePair(tmp, host)
+	local, e := nativePrograms(tmp, host)
 	if e != nil {
 		return e
 	}
@@ -146,19 +202,19 @@ func runAdaptive(out string, all bool) error {
 	}
 	var checks strings.Builder
 	for _, platform := range list {
-		pair := local
+		programs := local
 		if platform != host {
-			pair, e = nativePair(tmp, platform)
+			programs, e = nativePrograms(tmp, platform)
 			if e != nil {
 				return e
 			}
 		}
-		name := "Ouroboros-adaptive-v0.3.1-" + platform
-		desc := fmt.Sprintf("%s\nOuroboros Adapt v0.3.1\nOuroboros v0.6.0\n%s\nCGO_ENABLED=0\n", name, runtime.Version())
-		for _, f := range pair {
+		name := "Ouroboros-adaptive-v0.4.0-" + platform
+		desc := fmt.Sprintf("%s\nOuroboros Adapt v0.4.0\nOuroboros Rotation v0.1.0\nOuroboros v0.6.0\n%s\nCGO_ENABLED=0\n", name, runtime.Version())
+		for _, f := range programs {
 			desc += fmt.Sprintf("%s  %s\n", checksum(f.Data), f.Name)
 		}
-		files := append(pair, artifact.Regular("BUILD.txt", []byte(desc)))
+		files := append(programs, artifact.Regular("BUILD.txt", []byte(desc)))
 		body, e := packWithChecks(append(files, common...))
 		if e != nil {
 			return e

@@ -30,7 +30,7 @@ func TestAdaptivePagesAndPlatforms(t *testing.T) {
 		t.Fatal("bad native layout")
 	}
 	for _, os := range targets {
-		for _, app := range []string{"adapt", "ouroboros"} {
+		for _, app := range []string{"adapt", "ouroboros", "rotation"} {
 			got := releaseFile(os, app)
 			if strings.TrimSuffix(got, ".exe") != app || strings.HasPrefix(os, "windows-") != strings.HasSuffix(got, ".exe") {
 				t.Fatal(os, got)
