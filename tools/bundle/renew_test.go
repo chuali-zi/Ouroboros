@@ -14,7 +14,7 @@ import (
 func TestFittedSubsetAndBaseline(t *testing.T) {
 	disk := os.DirFS("../..")
 	examples, e := renewalExamples(disk)
-	if e != nil || len(examples) != 6 {
+	if e != nil || len(examples) != 8 {
 		t.Fatal(e)
 	}
 	base, e := renewio.Unpack(examples[0].Data)
@@ -32,7 +32,7 @@ func TestFittedSubsetAndBaseline(t *testing.T) {
 		t.Fatal(e)
 	}
 	root := fstest.MapFS{}
-	for _, name := range []string{"examples/adapt/mine-branches.csv", "examples/adapt/mine-loads.csv", "examples/adapt/mixed-fields.json", examples[1].Name, examples[2].Name, examples[3].Name, examples[4].Name, examples[5].Name} {
+	for _, name := range []string{"examples/adapt/mine-branches.csv", "examples/adapt/mine-loads.csv", "examples/adapt/mixed-fields.json", examples[1].Name, examples[2].Name, examples[3].Name, examples[4].Name, examples[5].Name, examples[6].Name, examples[7].Name} {
 		raw, e := fs.ReadFile(disk, name)
 		if e != nil {
 			t.Fatal(e)

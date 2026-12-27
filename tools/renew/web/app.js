@@ -12,6 +12,13 @@ const pickErrors = {
 };
 const uploadMode = sample => sample === "upload" || sample === "mapped";
 const codeMode = sample => sample === "codes" || sample === "mapped";
+const pairedSample = sample => sample === "nine" || sample === "twelve";
+const eventSample = sample => pairedSample(sample) || codeMode(sample) || sample === "sequence" ||
+  sample === "time" || (sample === "upload" && el("events").checked);
+const impacts = {
+  paths: "设备与流程覆盖", shifts: "交接班次", load: "附件档与清点规则",
+  order: "批内序号", evidence: "复核依据与合成文件", insufficient: "工单支持不足"
+};
 const unavailable = "未能载入本地规则。请使用支持 WebAssembly 和 DecompressionStream 的新版浏览器。";
 const verdicts = {
   same: "内容一致", variant: "仅变体变化", changed: "对应有变",
@@ -59,6 +66,16 @@ function inputs() {
   el("picks").classList.toggle("mapped", mapped);
   el("csvExample").disabled = el("mapExample").disabled = busy || !ready;
   const event = mapped || el("events").checked;
+  const pair = pairedSample(sample), eligible = eventSample(sample);
+  show("trySensitivity", !zip && !local && !pair);
+  show("sensitivityPanel", eligible || local);
+  el("sensitivity").disabled = !ready || !eligible;
+  text("sensitivityHelp", pair ? "早班排水、夜班排水、早班运输各" + (sample === "nine" ? "三" : "四") +
+    "单。两份完整样例在同一变体下摘要相同。勾选后，少一单有变化就暂停下载。" :
+    eligible ? "勾选后，每次移除一张完整工单再生成。结果变化或检查超限时暂停下载。" :
+    "仅适用于闭单事件。请勾选“使用标准闭单事件表”，或改用“本机表＋码表”。");
+  show("switchSample", pair);
+  text("switchSample", sample === "nine" ? "改看补充样例" : "改看临界样例");
   text("newTitle", mapped ? "本批闭单事件" : "本批授权小样");
   text("chooseNew", mapped ? "选择事件 CSV" : "选择新样本");
   el("newFile").accept = event ? ".csv,text/csv" : ".csv,.json,text/csv,application/json";
@@ -78,7 +95,7 @@ function inputs() {
   run.disabled = !ready || busy || missingFiles().length !== 0;
   run.textContent = busy ? "正在复核…" : "生成并复核";
   const noBase = el("base").value === "none";
-  show("scope", noBase || zip || local);
+  show("scope", (noBase && !pair) || zip || local);
   if (noBase) text("scope", "首次建批没有旧版对照。已有基准时，请改选本机 ZIP，避免漏查变动。");
   else if (zip && local) text("scope", "每个区域可拖入一份文件。页面不显示文件名。复核前请确认来源和权限。");
   else if (zip || local) text("scope", "本次对照包含内置样例，仅供练习。正式复核请同时选用本机 ZIP 和本机输入。");
@@ -123,6 +140,8 @@ function reset() {
   el("variant").value = "0";
   el("variant").removeAttribute("aria-invalid");
   el("events").checked = false;
+  el("sensitivity").checked = false;
+  text("sensitivityNote", "");
 }
 
 function clear() {
@@ -203,7 +222,7 @@ function flow(f, i) {
 
 // Validate the display contract. Only Go decides correspondence and release
 // eligibility. Neither position nor a matching digest grants permission.
-function valid(r, hasOld, eventMode) {
+function valid(r, hasOld, eventMode, sensitivity) {
   if (!r || r.schema !== "ouroboros-renew-v1" || !["initial", "same", "variant", "review"].includes(r.status) ||
     r.source !== (eventMode ? "events" : "adapter") || r.exportable !== (r.status !== "review") ||
     !labels(r.reasons) || !digest(r.candidate_sha256) ||
@@ -214,6 +233,13 @@ function valid(r, hasOld, eventMode) {
     !between(r.matches.length, 1, 16)) return false;
   if (eventMode && (!r.quality || typeof r.quality.missing_load !== "boolean" ||
     typeof r.quality.missing_shift !== "boolean")) return false;
+  if (sensitivity) {
+    const s = r.sensitivity, keys = Object.keys(impacts);
+    if (!eventMode || !s || !["stable", "changed", "limited", "deferred"].includes(s.state) ||
+        !keys.every(k => typeof s[k] === "boolean") ||
+        (s.state === "changed") !== keys.some(k => s[k]) ||
+        (s.state === "stable") !== r.exportable || (!r.exportable && !r.reasons.length)) return false;
+  } else if (r.sensitivity !== undefined) return false;
   if (r.exportable && (r.reasons.length || (r.status === "initial") === hasOld ||
     (eventMode && (r.quality.missing_load || r.quality.missing_shift)))) return false;
   const old = new Set(), current = new Set();
@@ -246,8 +272,7 @@ async function compare(manual = false) {
   }
   el("variant").removeAttribute("aria-invalid");
   const zip = base === "zip", upload = uploadMode(sample), mapped = sample === "mapped";
-  const eventMode = codeMode(sample) || sample === "sequence" || sample === "time" ||
-    (upload && el("events").checked);
+  const eventMode = eventSample(sample), sensitivity = el("sensitivity").checked;
   if (missingFiles().length) { changed(); return; }
   const prior = selected.old, next = selected.new, book = selected.map;
   if (upload) {
@@ -272,7 +297,8 @@ async function compare(manual = false) {
     }
     // Omitting the optional mapping is different from a selected empty file.
     const args = [base, old, upload ? "upload" : sample, raw, Number(v), upload && eventMode];
-    if (mapped) args.push(mapping);
+    if (sensitivity) args.push(mapped ? mapping : null, true);
+    else if (mapped) args.push(mapping);
     const result = JSON.parse(globalThis.renewCompare(...args));
     if (token !== revision) return;
     if (label(result.error)) {
@@ -284,7 +310,7 @@ async function compare(manual = false) {
       }
       return;
     }
-    if (!valid(result.report, base !== "none", eventMode)) throw new Error();
+    if (!valid(result.report, base !== "none", eventMode, sensitivity)) throw new Error();
     draw(result.report, token, manual);
   } catch {
     if (token !== revision) return;
@@ -361,8 +387,18 @@ function summarize(r) {
   const gap = r.quality && (r.quality.missing_load || r.quality.missing_shift);
   const hasOld = r.before.length > 0;
   const equipment = f => f.equipment.length === 1 ? f.equipment[0] : "多类设备";
+  if (r.sensitivity && r.sensitivity.state === "changed") return [
+    hasOld ? "暂停换批" : "暂停建批",
+    (hasOld ? "完整样本能与上批对应。" : "完整样本能生成流程。") + "少一张工单，结果就可能变化。",
+    "先核实取样范围", "请补充同一业务范围内的独立闭单记录，再用完整样本复核。不要复制已有工单。"
+  ];
+  if (r.sensitivity && r.sensitivity.state === "limited") return [
+    hasOld ? "暂停换批" : "暂停建批", "工单结构超出本机检查范围，不能确认少一张时结果是否一致。",
+    "请核实业务边界", "由业务负责人确认是否存在可独立复核的范围。请勿删单凑数。"
+  ];
   if (r.status === "initial") return [
-    "首批已生成", "当前没有上批基准。候选包可供首次人工验收。",
+    "首批已生成", r.sensitivity ? "逐一移除一张工单，合成文件均不变。候选包可供首次人工验收。" :
+      "当前没有上批基准。候选包可供首次人工验收。",
     "先核对，再留存", "请逐条确认行业、设备、交接顺序与隐私范围。验收后保留完整 ZIP 和独立记录的批次摘要。"
   ];
   if (r.status === "same") return [
@@ -391,6 +427,14 @@ function summarize(r) {
     todo = "展开对应项核对有变化的规则和复核依据，再交由业务负责人确认。";
   }
   return [hasOld ? "暂停换批" : "暂停建批", lead, missing ? "先核实未见的流程" : "需要人工核实", todo];
+}
+
+function sensitivityDetail(s) {
+  if (!s) return "未启用";
+  if (s.state === "stable") return "每种情形下合成文件均不变，仍需核实样本覆盖范围。";
+  if (s.state === "limited") return "超出检查上限，未作抽样推断。";
+  if (s.state === "deferred") return "常规复核已暂停，暂未执行此项检查。";
+  return "可能受影响的项目 · " + Object.keys(impacts).filter(k => s[k]).map(k => impacts[k]).join("、");
 }
 
 function toggle(button, panel, openLabel, closeLabel) {
@@ -591,7 +635,8 @@ function draw(r, token, manual) {
   const [title, lead, action, instruction] = summarize(r);
   const base = el("base").value, sample = el("sample").value;
   const origin = base === "none" ? "首次建批" : base === "zip" ? "本机 ZIP" : "同矿样例";
-  const input = uploadMode(sample) ? "本机样本" : "合成样例";
+  const input = sample === "nine" ? "临界样例" : sample === "twelve" ? "补充样例" :
+    uploadMode(sample) ? "本机样本" : "合成样例";
   const how = codeMode(sample) ? "企业编码" : r.source === "events" ? "标准事件表" : "普通适配";
   el("output").replaceChildren(el("result").content.cloneNode(true));
   el("conclusion").classList.toggle("hold", !r.exportable);
@@ -606,8 +651,12 @@ function draw(r, token, manual) {
   text("next", instruction);
   if (r.source === "events") {
     const condition = missing => missing ? "有缺失或冲突" : "每单均有可用值";
-    text("quality", "附件档" + condition(r.quality.missing_load) + " · 班次" + condition(r.quality.missing_shift));
+    el("quality").replaceChildren(node("span", "附件档" + condition(r.quality.missing_load)), node("span", " · "),
+      node("span", "班次" + condition(r.quality.missing_shift)));
     show("quality");
+    text("sensitivityDetail", sensitivityDetail(r.sensitivity));
+    el("sensitivityResult").classList.toggle("checked", !!r.sensitivity);
+    show("sensitivityResult");
   }
   if (r.reasons.length) {
     for (const reason of r.reasons) el("reasons").append(node("li", reason));
@@ -630,7 +679,7 @@ function draw(r, token, manual) {
   text("resultNote", (demo ? "含内置样例，仅供练习。" : "") + "本次仅在本机复核。不会替换旧文件或更新运行中的蜜罐。");
   show("waiting", false);
   show("output");
-  text("live", title + "。" + lead);
+  text("live", title + "。" + lead + (r.sensitivity ? " 少一张会怎样。" + sensitivityDetail(r.sensitivity) : ""));
   if (manual) el("verdict").focus();
 }
 
@@ -642,15 +691,43 @@ el("csvExample").addEventListener("click", () => example(true));
 el("mapExample").addEventListener("click", () => example(false));
 el("clear").addEventListener("click", clear);
 el("demo").addEventListener("click", () => {reset(); changed(true);});
-el("base").addEventListener("change", () => {selected.old = null; changed(true);});
-el("sample").addEventListener("change", () => {
+el("base").addEventListener("change", () => {
+  selected.old = null;
+  text("sensitivityNote", "");
+  changed(true);
+});
+function selectSample() {
   selected.new = selected.map = null;
   processed = false;
   el("codeHelp").open = false;
   el("events").checked = false;
+  const pair = pairedSample(el("sample").value);
+  // These two examples share an event baseline, not the regular demo.
+  // Never discard a selected local baseline to run the exercise.
+  const switchBase = pair && el("base").value === "demo";
+  if (switchBase) el("base").value = "none";
+  el("sensitivity").checked = pair;
+  text("sensitivityNote", pair ? (switchBase ? "已切到首次建批并勾选，可取消勾选。" : "样例已自动勾选检查，可取消勾选。") : "");
+  changed(true);
+}
+el("sample").addEventListener("change", selectSample);
+el("trySensitivity").addEventListener("click", () => {
+  el("sample").value = "nine";
+  selectSample();
+  el("sensitivity").focus();
+});
+el("switchSample").addEventListener("click", () => {
+  el("sample").value = el("sample").value === "nine" ? "twelve" : "nine";
+  selectSample();
+});
+el("events").addEventListener("change", () => {
+  el("sensitivity").checked = false;
+  changed();
+});
+el("sensitivity").addEventListener("change", () => {
+  text("sensitivityNote", "");
   changed(true);
 });
-el("events").addEventListener("change", () => changed());
 el("compare").addEventListener("click", () => compare(true));
 el("variant").addEventListener("input", () => {
   el("variant").removeAttribute("aria-invalid");

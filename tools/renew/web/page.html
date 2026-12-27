@@ -50,6 +50,10 @@
             <option value="mixed">跨行业冲突</option>
             <option value="codes">企业编码</option>
           </optgroup>
+          <optgroup label="少一张会怎样">
+            <option value="nine">临界样例</option>
+            <option value="twelve">补充样例</option>
+          </optgroup>
           <optgroup label="本机导入">
             <option value="upload">本机样本</option>
             <option value="mapped">本机表＋码表</option>
@@ -84,7 +88,18 @@
     </div>
     <div class="row control-note">
       <p id="variantHelp">变体填 0 沿用上批，首次建批用 1。变体决定合成编号。</p>
-      <button class="link" id="demo" disabled>恢复同矿示例</button>
+      <div class="row shortcuts">
+        <button class="link" id="trySensitivity" disabled>试试“少一张会怎样”</button>
+        <button class="link" id="demo" disabled>恢复同矿示例</button>
+      </div>
+    </div>
+    <div id="sensitivityPanel" hidden>
+      <div class="row">
+        <label class="switch"><input type="checkbox" id="sensitivity" aria-describedby="sensitivityHelp" autocomplete="off" disabled>少一张会怎样</label>
+        <p id="sensitivityHelp"></p>
+        <button class="link" id="switchSample" hidden></button>
+      </div>
+      <p id="sensitivityNote" role="status"></p>
     </div>
     <p id="scope" hidden></p>
     <div id="localRun" hidden></div>
@@ -127,10 +142,11 @@
       <p>标准闭单事件表只收 CSV。必须有行业、工单号、设备类型、环节，再选事件序号或事件时间其中一列。可另加工单分区、附件数、班次。每单完整闭合，排序不得并列，同一编号跨范围复用时每行都需填写匿名分区。</p>
       <p>事件序号用正整数。时间须有明确时区。附件数用非负整数，班次选早班、中班或夜班。单内缺乏可用档位或档位冲突会暂停换批。</p>
       <p>使用自定义列名或环节代码时，可先选“企业编码”查看范本。选“本机表＋码表”后，页面按你的码表在本机转换并校验闭单记录。不会输出中间表。</p>
+      <p>闭单事件可选“少一张会怎样”。按同一变体模拟每次移除一整张工单，比较本批合成文件和复核依据。相同结构只需试一次。超过 32 种结构时暂停，不抽样推断。检查无法证明取样完整或数据已匿名。</p>
       <p>浏览器和系统可能保留操作痕迹。清空后，已经下载的文件仍在原处。打印时请检查浏览器是否附带本机路径。</p>
     </details>
     <details><summary>运行环境与 Go 许可</summary>
-      <p>跨批复核台 v0.2.0 需要支持 WebAssembly 和 DecompressionStream 的浏览器。</p>
+      <p>跨批复核台 v0.3.0 需要支持 WebAssembly 和 DecompressionStream 的浏览器。</p>
       <pre>@GO@
 @NOTICE@</pre>
     </details>
@@ -155,6 +171,7 @@
         <h3 id="nextTitle"></h3>
         <p id="next"></p>
         <p id="quality" hidden></p>
+        <p id="sensitivityResult" hidden><strong>少一张会怎样</strong><span id="sensitivityDetail"></span></p>
         <button class="link" id="why" aria-controls="reasons" aria-expanded="false" hidden></button>
         <ul id="reasons" class="reveal" hidden></ul>
       </div>

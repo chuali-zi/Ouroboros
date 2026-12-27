@@ -6,8 +6,9 @@
 
 1. **先打开 adapt.html**，选择“同矿双流程”。切换排水泵组和矿用运输车，检查两套不同的交接环节。进入“跨班循环”，让访客 A 前进一岗再退回，接着核到归档。访客 B 直接核到归档。两人的进度独立。上一张退回过，下一张每岗多一份。
 2. **再打开 renew.html**。默认例子里，上批 01 是排水，新批 01 是矿卡。程序把它与上批 02 对应。本次样本中只有一张排水单，无法支持排水流程，因而暂停换批。上批完整合成文件保持不变。
-3. 把本批改成“双流程不变”，查看通过后的接续演示。两种操作历史都在本机从候选包重建。排水线第一岗核 1 份或 2 份都只需一次。运输线每次核 1 份，额外一份就要多一次。也可以选择首次生成，分别试用大序号、时间和企业编码。三份样本使用不同的列或排序依据，得到相同的矿卡交接流程。二者的合成内容应相同。
-4. 完整候选 ZIP 只交给复核人员。解压后在 **assessment.html** 选择同一子目录里的 scenario.json 和 review.json，完成业务检查。涉及真实业务的更新仍需授权负责人确认。试用包不会自动上线或替换服务。
+3. 把本批改成“双流程不变”，查看通过后的接续演示。两种操作历史都在本机从候选包重建。排水线第一岗核 1 份或 2 份都只需一次。运输线每次核 1 份，额外一份就要多一次。也可以选择首次生成，分别试用大序号、时间和企业编码。三份样本使用不同的列或排序依据，得到相同的矿卡交接流程。
+4. 在复核台试试[少一张会怎样](docs/sensitivity.md)。九单和十二单样例生成相同文件，只有十二单样例在每次少一整单时仍保持不变。
+5. 完整候选 ZIP 只交给复核人员。解压后在 **assessment.html** 选择同一子目录里的 scenario.json 和 review.json，完成业务检查。涉及真实业务的更新仍需授权负责人确认。试用包不会自动上线或替换服务。
 
 打开上述 HTML 需要支持 WebAssembly、Web Crypto 和 DecompressionStream 的新版浏览器。具体步骤见 [跨批复核台](docs/renew-desk.md)、[事件表格式](docs/intake.md)、[本机码表](docs/mapping.md)、[适配台和本机命令](adaptive-quickstart.md)、[业务检查表](field-assessment.md)。
 
@@ -20,6 +21,7 @@ Linux 与 macOS 用户在解压目录里执行以下命令。输出位置必须�
 ./renew -base examples/renew/mine-baseline.zip -input examples/mine-branches.csv -variant 2 -out candidate
 ./renew -events -input examples/intake/mine-time.csv -out events.zip -zip
 ./renew -events -mapping examples/intake/mine-mapping.json -input examples/intake/mine-codes.csv -base events.zip -json
+./renew -events -sensitivity -input examples/intake/mine-twelve.csv -out stable.zip -zip
 ./ouroboros check -scenario candidate/flow-01/scenario.json
 printf '%s\n' plan '1 1 advance' '2 1 return' '3 1 advance' '4 1 advance' '5 1 advance' '6 1 advance' 'read 6' stop | ./rotation -scenario candidate/flow-01/scenario.json
 ```
@@ -31,9 +33,12 @@ Windows PowerShell 用户在解压目录里执行以下命令。
 .\renew.exe -base examples\renew\mine-baseline.zip -input examples\mine-branches.csv -variant 2 -out candidate
 .\renew.exe -events -input examples\intake\mine-time.csv -out events.zip -zip
 .\renew.exe -events -mapping examples\intake\mine-mapping.json -input examples\intake\mine-codes.csv -base events.zip -json
+.\renew.exe -events -sensitivity -input examples\intake\mine-twelve.csv -out stable.zip -zip
 .\ouroboros.exe check -scenario candidate\flow-01\scenario.json
 'plan','1 1 advance','2 1 return','3 1 advance','4 1 advance','5 1 advance','6 1 advance','read 6','stop' | .\rotation.exe -scenario candidate\flow-01\scenario.json
 ```
+
+想验证少一张的风险，执行 `./renew -events -sensitivity -input examples/intake/mine-nine.csv -base stable.zip -json`，预期显示 `changed` 并返回 3。
 
 要试暂停条件，将第一条命令的本批输入换成 `examples/renew/mine-limited.csv`。预期返回 3，表示需要复核。0 表示允许准备本机候选，1 为数据或读写错误，2 为参数问题。`-out` 只会创建新的位置。没有这个选项时仅在终端展示结果。`-base` 接受完整合成目录或 ZIP，省略表示首次生成。可用 `-expect` 附上前一次独立记录的完整 `candidate_sha256`。这项摘要按合成成员计算，与 ZIP 外层文件的校验值不同。
 

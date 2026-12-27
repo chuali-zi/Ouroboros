@@ -28,6 +28,8 @@ var files = [...]struct {
 	{"time", "intake/mine-time.csv", "83189f15518da07b1cedb08c5eb02dbc6173130f49818f26d5e1302b65665e7f", true},
 	{"codes", "intake/mine-codes.csv", "bbb67be091b6a07bb60076b9312fc536cf1c37e949eb3bb378c8cf7d2aa17fa6", true},
 	{"mapping", "intake/mine-mapping.json", "47e12521b200ed0fe81e0212d7502a0ff18190faf5f45f0a404b1fdabd80a102", false},
+	{"nine", "intake/mine-nine.csv", "b71397263230d8681a5f10b67e1cedb9f3b462c3a809f85eea06a1ffd8a69d6c", true},
+	{"twelve", "intake/mine-twelve.csv", "83b9bfbc935d7c98a10221c6b87ba1fc9e42d8dc7d0e8eb273015c77034b43ac", true},
 }
 
 const Examples = len(files)
@@ -97,22 +99,27 @@ func (d *Desk) Example(key string) []byte {
 }
 
 func (d *Desk) Compare(base string, old []byte, sample string, raw []byte, variant int, events bool) (renew.Report, error) {
-	return d.compare(base, old, sample, raw, variant, events, nil)
+	return d.Review(base, old, sample, raw, renew.Options{Variant: variant, Events: events})
 }
 
 // CompareMapped always consumes a local CSV and a non-empty local codebook
 // together. A missing codebook must not fall back to the regular adapter.
 func (d *Desk) CompareMapped(base string, old, raw, mapping []byte, variant int) (renew.Report, error) {
-	if len(mapping) == 0 || len(mapping) > intake.MaxMapping {
+	if mapping == nil {
 		d.Clear()
 		return renew.Report{}, ErrInput
 	}
-	return d.compare(base, old, "upload", raw, variant, true, mapping)
+	return d.Review(base, old, "upload", raw, renew.Options{Variant: variant, Events: true, Mapping: mapping})
 }
 
-func (d *Desk) compare(base string, old []byte, sample string, raw []byte, variant int, events bool, mapping []byte) (renew.Report, error) {
+// Review uses the same input, including any local codebook, for the full
+// batch and the optional whole-order check. Presets own their input mode.
+func (d *Desk) Review(base string, old []byte, sample string, raw []byte, opt renew.Options) (renew.Report, error) {
 	d.Clear()
 	if d == nil || len(d.samples) != Examples || len(raw) > adapt.MaxBytes || len(old) > 600<<10 {
+		return renew.Report{}, ErrInput
+	}
+	if opt.Mapping != nil && (sample != "upload" || !opt.Events || len(opt.Mapping) == 0 || len(opt.Mapping) > intake.MaxMapping) {
 		return renew.Report{}, ErrInput
 	}
 	var prior renewio.Files
@@ -139,18 +146,18 @@ func (d *Desk) compare(base string, old []byte, sample string, raw []byte, varia
 		for i, f := range files {
 			if sample == f.key {
 				raw = d.samples[i]
-				events = f.events
+				opt.Events = f.events
 				if sample == "codes" {
-					mapping = d.Example("mapping")
+					opt.Mapping = d.Example("mapping")
 				}
 				break
 			}
 		}
 	}
-	if len(raw) == 0 {
+	if len(raw) == 0 || opt.Sensitivity && !opt.Events {
 		return renew.Report{}, ErrInput
 	}
-	r, generated, e := renew.Run(raw, prior, renew.Options{Events: events, Variant: variant, Mapping: mapping})
+	r, generated, e := renew.Run(raw, prior, opt)
 	if e != nil {
 		return renew.Report{}, e
 	}

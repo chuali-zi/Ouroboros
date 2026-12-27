@@ -2,7 +2,7 @@
 
 从本机的行业表头或小份工单样本提取业务结构，自动生成与流程相符的合成场景。访客每次作出决定，有限的规则和少量会话状态就能生成可回查的后续工单。访客可以查看、复核、回查或离开，防守方可以观察交互顺序和成本。产品采用 Go 标准库，运行时无需模型、数据库、容器或外部网络服务。
 
-**行业适配器 v0.4.0 · 跨批复核 v0.2.0 · 跨班循环与可选观测 v0.1.0 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。样例数据全部合成。跨班循环可在浏览器或标准输入输出上运行。HTTP 访客与观测端只监听回环地址。尚未接入真实业务或验证生产防护效果。
+**行业适配器 v0.4.0 · 跨批复核 v0.3.0 · 跨班循环与可选观测 v0.1.0 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。样例数据全部合成。跨班循环可在浏览器或标准输入输出上运行。HTTP 访客与观测端只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
 [适配器](docs/adapt.md) · [跨班循环与本机 MCP](docs/rotation.md) · [防守方观测](docs/observe.md) · [产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [流程与隐私补充调研](docs/adaptation-research.md) · [证据索引](research/docs/evidence.md)
 
@@ -11,7 +11,7 @@
 在离线评审包打开 **Start.html**，选择行业适配台。使用本机试用包时直接打开 **adapt.html**。默认显示“同矿双流程”。同一份事件表中有泵房巡检和矿卡交班两条流程。引擎会分别生成对应的设备、岗位、复查依据和补核量，点“试走首单”可选一条流程亲自核对。只给表头时先生成行业基础场景。若提供获准的 CSV 或扁平 JSON 事件表，规则可按不同工单支持的对象类别和典型环节顺序生成场景。识别出行业冲突时停止生成。
 
 - **只给表头**　先打开“仅字段”，看哪些列可省略，下载不含记录的空白 CSV。识别实际顺序需要工单号、环节和环节序号。不同矿区会重号时，用匿名的“工单分区”区分。同一分区内的工单号须指向同一张单。
-- **按完整工单取样**　先确认需要保留的设备类别、环节顺序和班次，每类保留足够的独立闭单。两份虚构表各有九张单，[逐张抽取](lab/results/subsets.md)发现只少一张也可能影响整条业务线。
+- **按完整工单取样**　先确认需要保留的设备类别、环节顺序和班次，每类保留足够的独立闭单。两份虚构表各有九张单，[逐张抽取](lab/results/subsets.md)发现只少一张也可能影响整条业务线。可在[跨批复核台](docs/renew-desk.md)试用[少一张会怎样](docs/sensitivity.md)。九张和十二张矿业工单生成的文件完全一致，逐单检查后只有第二份稳定。
 - **同矿区也要区分业务**　点“用本批作对照”，再选“同序不同档”。泵组和矿卡虽然经过相同三个环节，泵组每次最多补核两份，矿卡一份。点击“换一批合成编号”可观察只改合成批次的区别。
 - **企业使用内部编码**　在跨批复核台选择“首次建批”和“企业编码”，再与大序号样本对照。自动转换所需的[本机码表](docs/mapping.md)只指定列名和受控类别。`B32` 在这份样例里表示运输交接。未声明的码会停止导入。
 - **更新旧版**　在[跨批复核台](docs/renew-desk.md)打开旧合成包，用下一批样本核对。旧版第 1 条是排水，新版第 1 条可能是矿卡。业务线失配、档位依据变动或闭单资料不足都会暂停，不会覆盖旧文件。大序号、带时区的时间和分区重号见[闭单事件入口](docs/intake.md)。
@@ -24,6 +24,8 @@ printf '%s\n' plan '1 1 advance' '2 1 return' '3 1 advance' '4 1 advance' '5 1 a
 go run ./cmd/ouroboros check -scenario fitted/flow-01/scenario.json
 go run ./cmd/ouroboros serve -scenario fitted/flow-01/scenario.json
 ```
+
+闭单入口支持可选的逐单检查。构建 `go build -o renew ./cmd/renew` 后，运行 `./renew -events -sensitivity -input examples/intake/mine-nine.csv` 可看到暂停，换 `mine-twelve.csv` 可看到通过。无需保留删单后的明细表，详见[检查范围和边界](docs/sensitivity.md)与[本机耗时](lab/results/sensitivity-cost.md)。另有 [22 组独立删单验证](lab/results/dropcheck.md)。
 
 有旧批时，使用 `go run ./cmd/renew -base fitted -input examples/adapt/mine-branches.csv -json` 查看比较结果。把新样本换成 `examples/renew/mine-limited.csv` 可复现缺少排水线时的暂停。工具只用旧合成文件，不要求保留原始业务表。见[跨批规则和退出码](docs/renew.md)。
 

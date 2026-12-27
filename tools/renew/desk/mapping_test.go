@@ -22,7 +22,7 @@ func mappingExercise(t *testing.T) (*Desk, []byte, []byte) {
 		t.Fatal(err)
 	}
 	csv, book := d.Example("codes"), d.Example("mapping")
-	if len(data) != 8 || !bytes.Equal(csv, data[6]) || !bytes.Equal(book, data[7]) {
+	if len(data) != Examples || !bytes.Equal(csv, data[6]) || !bytes.Equal(book, data[7]) {
 		t.Fatal("incorrect pinned mapping exercise")
 	}
 	return d, csv, book

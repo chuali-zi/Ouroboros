@@ -60,11 +60,16 @@ func failure(e error) string {
 
 func compare(_ js.Value, a []js.Value) any {
 	session.Clear()
-	if session == nil || (len(a) != 6 && len(a) != 7) || a[0].Type() != js.TypeString || a[2].Type() != js.TypeString || a[4].Type() != js.TypeNumber || a[5].Type() != js.TypeBoolean {
+	if session == nil || len(a) < 6 || len(a) > 8 || a[0].Type() != js.TypeString || a[2].Type() != js.TypeString || a[4].Type() != js.TypeNumber || a[5].Type() != js.TypeBoolean {
+		return failure(desk.ErrInput)
+	}
+	// A seven-argument call still requires a real codebook. Only the new
+	// eight-argument form accepts null for events with standard columns.
+	if len(a) == 8 && a[7].Type() != js.TypeBoolean {
 		return failure(desk.ErrInput)
 	}
 	base, sample, events := a[0].String(), a[2].String(), a[5].Bool()
-	mapped := len(a) == 7
+	mapped := len(a) == 7 || len(a) == 8 && a[6].Type() != js.TypeNull
 	if mapped && (sample != "upload" || !events) {
 		return failure(desk.ErrInput)
 	}
@@ -82,18 +87,16 @@ func compare(_ js.Value, a []js.Value) any {
 		return failure(desk.ErrInput)
 	}
 	defer clear(raw)
-	var report renew.Report
-	var e error
+	opt := renew.Options{Variant: int(n), Events: events, Sensitivity: len(a) == 8 && a[7].Bool()}
 	if mapped {
 		mapping, ok := view(a[6], intake.MaxMapping)
 		if !ok {
 			return failure(desk.ErrInput)
 		}
 		defer clear(mapping)
-		report, e = session.CompareMapped(base, old, raw, mapping, int(n))
-	} else {
-		report, e = session.Compare(base, old, sample, raw, int(n), events)
+		opt.Mapping = mapping
 	}
+	report, e := session.Review(base, old, sample, raw, opt)
 	if e != nil {
 		return failure(e)
 	}

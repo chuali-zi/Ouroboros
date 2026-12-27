@@ -42,6 +42,8 @@ func renewalExamples(disk fs.FS) ([]artifact.File, error) {
 		artifact.Regular("examples/intake/mine-time.csv", items[5]),
 		artifact.Regular("examples/intake/mine-codes.csv", items[6]),
 		artifact.Regular("examples/intake/mine-mapping.json", items[7]),
+		artifact.Regular("examples/intake/mine-nine.csv", items[8]),
+		artifact.Regular("examples/intake/mine-twelve.csv", items[9]),
 	}, nil
 }
 
@@ -49,7 +51,7 @@ func smokeRenew(tmp, host string, examples []artifact.File) error {
 	exe := filepath.Join(tmp, host+"-"+releaseFile(host, "renew"))
 	hand := filepath.Join(tmp, host+"-"+releaseFile(host, "rotation"))
 	failed := errors.New("host batch comparison differs from the pinned synthetic files")
-	if v, e := exec.Command(exe, "-version").Output(); e != nil || strings.TrimSpace(string(v)) != "Ouroboros Renew v0.2.0" {
+	if v, e := exec.Command(exe, "-version").Output(); e != nil || strings.TrimSpace(string(v)) != "Ouroboros Renew v0.3.0" {
 		return failed
 	}
 	zip := filepath.Join(tmp, "old.zip")
@@ -120,6 +122,18 @@ func smokeRenew(tmp, host string, examples []artifact.File) error {
 			return failed
 		}
 	}
+	// The complete files agree. Only single-order sensitivity separates
+	// these two event samples. Ensure the native command withholds the
+	// first export and can still carry the stable one across a ZIP.
+	stableName := filepath.Join(tmp, "sufficient.zip")
+	stable, e := check("", stableName, "initial", examples[7].Data, "-events", "-sensitivity", "-zip")
+	if e != nil || stable.Sensitivity == nil || stable.Sensitivity.State != "stable" || stable.CandidateSHA != "ab5d64365fe6f64171f68827257ac7caa035bfa4ea71a6c7d27a56f61098bd59" {
+		return failed
+	}
+	held, e := check(stableName, filepath.Join(tmp, "must-not-export.zip"), "review", examples[6].Data, "-events", "-sensitivity", "-zip", "-expect", stable.CandidateSHA)
+	if e != nil || held.Sensitivity == nil || held.Sensitivity.State != "changed" || !held.Sensitivity.Paths || !held.Sensitivity.Shifts || held.CandidateSHA != stable.CandidateSHA {
+		return failed
+	}
 	return smokeHandover(hand, filepath.Join(b, "scenario.json"), filepath.Join(b, "review.json"))
 }
 
@@ -148,7 +162,7 @@ func addRenewal(tmp, host string, common []artifact.File) ([]artifact.File, erro
 		return nil, e
 	}
 	common = append(common, page, artifact.Regular("README.md", intro))
-	for _, name := range []string{"docs/intake.md", "docs/renew-desk.md", "docs/mapping.md"} {
+	for _, name := range []string{"docs/intake.md", "docs/renew-desk.md", "docs/mapping.md", "docs/sensitivity.md"} {
 		b, e := os.ReadFile(name)
 		if e != nil {
 			return nil, e
