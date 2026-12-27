@@ -12,6 +12,7 @@
 
 - **只给表头**　先打开“仅字段”，看哪些列可省略，下载不含记录的空白 CSV。识别实际顺序需要工单号、环节和环节序号。不同矿区会重号时，用匿名的“工单分区”区分。同一分区内的工单号须指向同一张单。
 - **同矿区也要区分业务**　点“用本批作对照”，再选“同序不同档”。泵组和矿卡虽然经过相同三个环节，泵组每次最多补核两份，矿卡一份。点击“换一批合成编号”可观察只改合成批次的区别。
+- **更新旧版**　在[跨批复核台](docs/renew-desk.md)打开旧合成包，用下一批样本核对。旧版第 1 条是排水，新版第 1 条可能是矿卡。业务线失配、档位依据变动或闭单资料不足都会暂停，不会覆盖旧文件。大序号、带时区的时间和分区重号见[闭单事件入口](docs/intake.md)。
 - **复核后试走**　选择场景和同目录的复核报告，在验收单核对两个摘要与业务依据。访客端只接收合成业务内容。验收单不会启动服务。
 
 ```sh
@@ -21,6 +22,8 @@ printf '%s\n' plan '1 1 advance' '2 1 return' '3 1 advance' '4 1 advance' '5 1 a
 go run ./cmd/ouroboros check -scenario fitted/flow-01/scenario.json
 go run ./cmd/ouroboros serve -scenario fitted/flow-01/scenario.json
 ```
+
+有旧批时，使用 `go run ./cmd/renew -base fitted -input examples/adapt/mine-branches.csv -json` 查看比较结果。把新样本换成 `examples/renew/mine-limited.csv` 可复现缺少排水线时的暂停。工具只用旧合成文件，不要求保留原始业务表。见[跨批规则和退出码](docs/renew.md)。
 
 [本地适配器 v0.4.0](docs/adapt.md) 在导入阶段处理样本。运行中的 v0.6.0 只接收合成规则。原始行、姓名、原工单号、站点值和备注不传给场景生成器。行业和典型流程本身仍可能敏感，需要复核。当前覆盖矿业、仓储物流、制造业和医疗设备后勤。
 

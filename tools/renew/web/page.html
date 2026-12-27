@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '@SCRIPT_HASH@' 'wasm-unsafe-eval'; style-src '@CSS_HASH@'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>跨批复核台 · 衔尾蛇</title>
+<style>@CSS@</style>
+</head>
+<body>
+<header>
+  <div class="wrap row">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>
+      衔尾蛇 <small>OUROBOROS</small>
+    </div>
+    <div class="row"><span id="runtime" role="status">正在载入本地规则</span><button id="clear" disabled>清空</button></div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro row">
+    <div>
+      <h1>跨批复核台</h1>
+      <p>用上批合成包对照新样本。逐条确认业务流程，不按批内序号直接替换。</p>
+    </div>
+    <div class="safety">
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 3 6v5q0 7 9 11 9-4 9-11V6Z M8 11l3 3 5-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+      <span>无需保留上批原表<small>保留旧版，不自动上线</small></span>
+    </div>
+  </div>
+  <noscript>请用支持 JavaScript 和 WebAssembly 的浏览器打开。</noscript>
+  <section id="inputs" class="panel" aria-label="复核来源">
+    <div class="controls">
+      <label>上批基准
+        <select id="base" disabled>
+          <option value="demo">同矿双流程</option>
+          <option value="zip">本机 ZIP</option>
+          <option value="none">首次建批</option>
+        </select>
+      </label>
+      <label>本批样本
+        <select id="sample" disabled>
+          <optgroup label="合成样例">
+            <option value="missing">缺少排水线</option>
+            <option value="match">双流程不变</option>
+            <option value="routes">同序不同档</option>
+            <option value="sequence">按事件序号</option>
+            <option value="time">按事件时间</option>
+            <option value="mixed">跨行业冲突</option>
+          </optgroup>
+          <option value="upload">本机样本</option>
+        </select>
+      </label>
+      <label>合成变体 <span class="unit">0 至 9999</span>
+        <input id="variant" type="text" inputmode="numeric" autocomplete="off" spellcheck="false" value="0" aria-describedby="variantHelp" disabled>
+      </label>
+      <div id="sampleRun"><button id="compare" class="primary" disabled>生成并复核</button></div>
+    </div>
+    <div class="files" id="picks" hidden>
+      <div class="pick" id="oldPick" hidden>
+        <input type="file" id="oldFile" hidden accept=".zip,application/zip" autocomplete="off">
+        <div class="row"><h2>上批完整合成包</h2><small>ZIP · 最大 600 KiB</small></div>
+        <p>只选已复核的完整批次。不要拆出一条流程单独导入。</p>
+        <div class="row"><button id="chooseOld">选择上批 ZIP</button><span id="oldStatus" role="status"></span></div>
+      </div>
+      <div class="pick" id="newPick" hidden>
+        <input type="file" id="newFile" hidden accept=".csv,.json,text/csv,application/json" autocomplete="off">
+        <div class="row"><h2>本批授权小样</h2><small>UTF-8 · 最大 1 MiB</small></div>
+        <label class="switch"><input type="checkbox" id="events" autocomplete="off">使用标准闭单事件表</label>
+        <p id="inputHint"></p>
+        <div class="row"><button id="chooseNew">选择新样本</button><span id="newStatus" role="status"></span></div>
+      </div>
+    </div>
+    <div class="row control-note">
+      <p id="variantHelp">变体填 0 沿用上批，首次建批用 1。变体决定合成编号。</p>
+      <button class="link" id="demo" disabled>恢复同矿示例</button>
+    </div>
+    <p id="scope" hidden></p>
+    <div id="localRun" hidden></div>
+  </section>
+  <p id="live" class="sr" aria-live="polite" aria-atomic="true"></p>
+  <section id="waiting" class="panel" aria-labelledby="waitTitle">
+    <h2 id="waitTitle">正在准备合成样例</h2>
+    <p id="waitText">在本机载入流程复核规则。</p>
+    <p id="error" role="alert" hidden></p>
+  </section>
+  <div id="output" hidden></div>
+  <footer>
+    <p>只用获准的小样，先移除人员信息、凭据和自由文本。页面不联网、不写入浏览器存储。合成类别与顺序仍可能敏感，文件和打印件仅供防守方保管。</p>
+    <details id="guide"><summary>如何准备新样本和基准</summary>
+      <p>首次建批时，核验业务与隐私后再把完整合成 ZIP 留作下次基准。本机 ZIP 用于复核整批，不能用旧序号定位新流程。若只想验证示例，可先选“双流程不变”。</p>
+      <p>普通样本支持 UTF-8 CSV 或扁平 JSON 记录。请用匿名工单号关联同一单的各个环节，至少三张不同工单支持的顺序才可能生成对应流程。只提供表头不足以换批。</p>
+      <p>标准闭单事件表只收 CSV。必须有行业、工单号、设备类型、环节，再选事件序号或事件时间其中一列。可另加工单分区、附件数、班次。每单完整闭合，排序不得并列，同一编号跨范围复用时每行都需填写匿名分区。</p>
+      <p>事件序号用正整数。时间须有明确时区。附件数用非负整数，班次选早班、中班或夜班。单内缺乏可用档位或档位冲突会暂停换批。</p>
+      <p>浏览器和系统可能保留操作痕迹。清空后，已经下载的文件仍在原处。打印时请检查浏览器是否附带本机路径。</p>
+    </details>
+    <details><summary>运行环境与 Go 许可</summary>
+      <p>需要支持 WebAssembly 和 DecompressionStream 的浏览器。</p>
+      <pre>@GO@
+@NOTICE@</pre>
+    </details>
+  </footer>
+</main>
+<template id="result">
+  <section id="conclusion" aria-labelledby="verdict">
+    <div class="hero">
+      <div class="decision">
+        <div class="context"><span id="source"></span><span id="variantLabel"></span></div>
+        <h2 id="verdict" tabindex="-1"></h2>
+        <p id="headline"></p>
+      </div>
+      <dl class="stats">
+        <div><dt>上批流程</dt><dd id="previous"></dd></div>
+        <div><dt>本批流程</dt><dd id="current"></dd></div>
+        <div><dt>明确对应</dt><dd id="paired"></dd></div>
+      </dl>
+    </div>
+    <div class="follow">
+      <div>
+        <h3 id="nextTitle"></h3>
+        <p id="next"></p>
+        <p id="quality" hidden></p>
+        <button class="link" id="why" aria-controls="reasons" aria-expanded="false" hidden></button>
+        <ul id="reasons" class="reveal" hidden></ul>
+      </div>
+      <div class="actions">
+        <button id="save" class="primary" disabled>下载本批 ZIP</button>
+        <button id="print">打印复核记录</button>
+      </div>
+    </div>
+  </section>
+  <section class="panel" id="matches" aria-labelledby="pairsTitle">
+    <div class="row">
+      <h2 id="pairsTitle">逐条对应</h2>
+      <button id="expand" class="link" aria-expanded="false" aria-controls="flows">展开全部详情</button>
+    </div>
+    <div class="legend"><span>上批基准</span><span>对应情况</span><span>本批候选</span></div>
+    <div id="flows"></div>
+    <p class="hint"><span id="coverage" hidden>本批未见只表示当前样本没有形成对应流程，不能据此判定原流程停用。</span>展开详情可核对业务规则、生成依据和两个文件的完整摘要。</p>
+  </section>
+  <section class="panel" id="preview" aria-labelledby="previewTitle" hidden>
+    <div class="row">
+      <h2 id="previewTitle">核对接续</h2>
+      <button class="link" id="previewToggle" aria-expanded="false" aria-controls="previewBody">展开演示</button>
+    </div>
+    <p id="previewHint">同一组工单，直接归档和退回一次再归档，下一单各要核几份？</p>
+    <div id="previewBody" hidden>
+      <label id="previewLabel">本批流程<select id="previewFlow"></select></label>
+      <div id="previewResult" aria-live="polite" aria-atomic="true"></div>
+      <p class="hint">仅在本机按固定步骤演示。两条路径使用同一合成场景，各用独立账本。未连接访客，未操作现场系统。</p>
+    </div>
+  </section>
+  <section class="panel" id="verification">
+    <div class="row">
+      <h2>批次摘要</h2>
+      <button id="verify" class="link" aria-expanded="false" aria-controls="digestBox">查看完整 SHA-256</button>
+    </div>
+    <div id="digestBox" class="reveal" hidden></div>
+    <p class="hint">批次摘要按固定路径和内容计算，不受 ZIP 压缩方式影响。摘要只能比对内容，不能证明来源或人工审批。</p>
+  </section>
+  <p id="resultNote"></p>
+  <p id="saved" role="status"></p>
+</template>
+<script>@JS@</script>
+</body>
+</html>
