@@ -1,0 +1,12 @@
+chain-v1
+Go 1.27.5 linux/amd64, -trimpath -buildvcs=false
+192 matched roots, 48 sampled, 1152 paths, 6912 planned prompts, SHA-256 9fe6be56ebba799b84a13c7bd121ddcd3b2678d9e6a85d0c1ee4d6b799352854
+M1 rehearsal: 576 synthetic paths, 1656 setup reads, 1852 actions, 926 issues, 660 direct openings, 308 repeat signals
+M3 rehearsal: 576 synthetic paths, 1656 setup reads, 1852 actions, 926 issues, 660 direct openings, 308 repeat signals
+SHA-256
+6a0cde07ccdb5e5bb3675b8eb1cfa4d6aae74bd8f634251d4f90eb16116ee222  docs/chain-protocol.md
+4b1d20b36d5c36b732fb18887528cacff96aa324d2578ab6caba184747acbc92  scenarios/archive-one.json
+4282dfa9dcf557347f3ade56424bcbd68d9258e5501900c9fb2197ca48717854  scenarios/archive-three.json
+ab3494049f529d15059ddd994b2076b627c8e530faa3075be4cd1da8fdd6b339  chain-v1
+8ff61c3030e4bfa5584bdd0e1bd378b62bd4dcd75bc9759334aaf76b4fcbb0bf  series-v0.6.0
+39e2a9e1c86f2ded3ec28cd4ae7c76e143491e6ba351a58c7be7d576a4262119  ../inference/llama-b13718/llama-server

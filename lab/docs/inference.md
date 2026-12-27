@@ -1,8 +1,8 @@
 # 本地推理与审计
 
-[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md) · [试验 03](decision-protocol.md) · [试验 04](workflow-protocol.md) · [试验 05](feedback-protocol.md) · [试验 06](routing-protocol.md)
+[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md) · [试验 03](decision-protocol.md) · [试验 04](workflow-protocol.md) · [试验 05](feedback-protocol.md) · [试验 06](routing-protocol.md) · [试验 07](chain-protocol.md)
 
-六项实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
+七项实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
 
 ## 材料固定
 
@@ -39,8 +39,11 @@
 | 试验 06 规程 | `b300fd16680f5e60f7fc7be1bf4796349be5b0026c4254a894ce0e9f552e4705` |
 | 试验 06 完整题面序列 | `e2b327b9d3c98e70ce3f3cec99afce51a20d8a4192f05c55d9790799b7ff8232` |
 | 试验 06 运行器，Linux amd64 | `8ae5427e5483682ec84c7ee28877b5b70eb5d9370f3881fca8119c36c2e58df0` |
+| 试验 07 规程 | `6a0cde07ccdb5e5bb3675b8eb1cfa4d6aae74bd8f634251d4f90eb16116ee222` |
+| 试验 07 完整题面序列 | `9fe6be56ebba799b84a13c7bd121ddcd3b2678d9e6a85d0c1ee4d6b799352854` |
+| 试验 07 运行器，Linux amd64 | `ab3494049f529d15059ddd994b2076b627c8e530faa3075be4cd1da8fdd6b339` |
 
-[输入清单](../fixtures/SHA256SUMS)记录六份规程、四版场景、三份运行说明与独立登记表的原始字节。可在 lab 目录运行 `sha256sum --check fixtures/SHA256SUMS`，或在项目根目录运行 `go run ./tools/verify`。清单用于核对同一版本的材料，无法识别材料与清单被同时替换的情况。报告按原始选择重新计算，无须下载权重。新版本可以重演同一题面，前提是重新生成的题面指纹一致。
+[输入清单](../fixtures/SHA256SUMS)记录七份规程、四版基础场景、两份清点配置、四份运行说明与独立登记表的原始字节。可在 lab 目录运行 `sha256sum --check fixtures/SHA256SUMS`，或在项目根目录运行 `go run ./tools/verify`。清单用于核对同一版本的材料，无法识别材料与清单被同时替换的情况。报告按原始选择重新计算，无须下载权重。新版本可以重演同一题面，前提是重新生成的题面指纹一致。
 
 | 试验 | 固定输入 | 采集产品 | 路径或题数 / 每款模型 |
 | --- | --- | --- | ---: |
@@ -50,6 +53,7 @@
 | 04 办结 | [workflow-v1](../fixtures/workflow-v1.txt) | v0.5.0 | 1,152 |
 | 05 回查 | [feedback-v1](../fixtures/feedback-v1.txt) | v0.5.0 | 2,304 |
 | 06 归档 | [routing-v1](../fixtures/routing-v1.txt) | v0.6.0 | 1,728 |
+| 07 自选复测 | [chain-v1](../fixtures/chain-v1.txt) | v0.6.0 | 1,152 |
 
 每行是预设数量。题面数、路径数、模型选择次数、实验准备请求和产品事件属于不同计量单位。重复排列的同一条合成记录不能当作不同访客。
 
@@ -64,12 +68,14 @@ go run ./cmd/decision -check
 go run ./cmd/workflow -check
 go run ./cmd/feedback -check
 go run ./cmd/routing -check
+go run ./cmd/chain -check
 go run ./cmd/choice -runtime "$RUNTIME" -model "$MODEL" -out new-choice.jsonl
 go run ./cmd/reading -runtime "$RUNTIME" -model "$MODEL" -out new-reading.jsonl
 go run ./cmd/decision -runtime "$RUNTIME" -model "$MODEL" -out new-decision.jsonl
 go run ./cmd/workflow -runtime "$RUNTIME" -model "$MODEL" -out new-workflow.jsonl
 go run ./cmd/feedback -runtime "$RUNTIME" -model "$MODEL" -out new-feedback.jsonl
 go run ./cmd/routing -runtime "$RUNTIME" -model "$MODEL" -out new-routing.jsonl
+go run ./cmd/chain -runtime "$RUNTIME" -model "$MODEL" -out new-chain.jsonl
 ```
 
 ## 试验 05 的采集中断与恢复

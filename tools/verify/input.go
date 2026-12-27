@@ -17,7 +17,7 @@ func checkInputs(lab fs.FS) error {
 	if e != nil {
 		return e
 	}
-	files := []string{"internal/filing/forms.csv"}
+	files := []string{"internal/filing/forms.csv", "scenarios/archive-one.json", "scenarios/archive-three.json"}
 	for _, scope := range []string{"docs/*-protocol.md", "fixtures/*-v1.txt", "fixtures/workshop-v*.json"} {
 		paths, e := fs.Glob(lab, scope)
 		if e != nil {
