@@ -113,6 +113,22 @@ func (d *Desk) CompareMapped(base string, old, raw, mapping []byte, variant int)
 	return d.Review(base, old, "upload", raw, renew.Options{Variant: variant, Events: true, Mapping: mapping})
 }
 
+func (d *Desk) baseline(base string, old []byte) (renewio.Files, error) {
+	if base != "zip" && len(old) != 0 {
+		return nil, ErrInput
+	}
+	switch base {
+	case "none":
+		return nil, nil
+	case "demo":
+		return d.base, nil
+	case "zip":
+		return renewio.Unpack(old)
+	default:
+		return nil, ErrInput
+	}
+}
+
 // Review uses the same input, including any local codebook, for the full
 // batch and the optional whole-order check. Presets own their input mode.
 func (d *Desk) Review(base string, old []byte, sample string, raw []byte, opt renew.Options) (renew.Report, error) {
@@ -123,22 +139,9 @@ func (d *Desk) Review(base string, old []byte, sample string, raw []byte, opt re
 	if opt.Mapping != nil && (sample != "upload" || !opt.Events || len(opt.Mapping) == 0 || len(opt.Mapping) > intake.MaxMapping) {
 		return renew.Report{}, ErrInput
 	}
-	var prior renewio.Files
-	var e error
-	if base != "zip" && len(old) != 0 {
-		return renew.Report{}, ErrInput
-	}
-	switch base {
-	case "demo":
-		prior = d.base
-	case "zip":
-		prior, e = renewio.Unpack(old)
-		if e != nil {
-			return renew.Report{}, e
-		}
-	case "none":
-	default:
-		return renew.Report{}, ErrInput
+	prior, e := d.baseline(base, old)
+	if e != nil {
+		return renew.Report{}, e
 	}
 	if sample != "upload" {
 		if len(raw) > 0 || sample == "mapping" {

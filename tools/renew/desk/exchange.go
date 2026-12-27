@@ -8,12 +8,13 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/renewio"
 )
 
-// Accept receives the worker's exact public JSON and canonical ZIP. No
-// reference to an upload or to a browser File crosses this interface.
+// Accept receives the worker's exact public JSON and canonical ZIP.
+// The baseline and requested variant come from the parent. Raw events,
+// codebooks and browser File handles stay out of this interface.
 // A held report deliberately has no archive and never calls Accept.
-func (d *Desk) Accept(message, archive []byte) bool {
+func (d *Desk) Accept(message, archive []byte, base string, old []byte, variant int) bool {
 	d.Clear()
-	if d == nil || len(d.samples) != Examples || len(message) == 0 || len(message) > 256<<10 || len(archive) == 0 || len(archive) > 600<<10 {
+	if d == nil || len(d.samples) != Examples || len(old) > 600<<10 || len(message) == 0 || len(message) > 256<<10 || len(archive) == 0 || len(archive) > 600<<10 {
 		return false
 	}
 	var result struct {
@@ -26,8 +27,12 @@ func (d *Desk) Accept(message, archive []byte) bool {
 	if err != nil || !bytes.Equal(expected, message) {
 		return false
 	}
+	previous, err := d.baseline(base, old)
+	if err != nil {
+		return false
+	}
 	files, err := renewio.Unpack(archive)
-	if err != nil || !result.Report.MatchesExport(files) {
+	if err != nil || !result.Report.MatchesExport(files, previous, variant) {
 		return false
 	}
 	// Aliases, trailing bytes and metadata cannot enter a later download.

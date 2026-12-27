@@ -70,7 +70,9 @@ function background(args) {
       worker.onmessageerror = () => finish(null);
       worker.onerror = e => {e.preventDefault(); finish(null);};
       timer = setTimeout(cancelWork, 120000);
-      worker.postMessage(args, args.filter(a => a instanceof Uint8Array).map(a => a.buffer));
+      // Transfer the raw input and codebook, keeping only the selected
+      // baseline in the parent for an independent comparison on return.
+      worker.postMessage(args, args.filter((a,i) => i !== 1 && a instanceof Uint8Array).map(a => a.buffer));
     } catch { finish(null); }
   });
 }
@@ -423,7 +425,7 @@ async function compare(manual = false) {
     if (!valid(result.report, base !== "none", eventMode, sensitivity, minimize)) throw new Error();
     if (offloaded) {
       if (result.report.exportable) {
-        if (!globalThis.renewAccept(new TextEncoder().encode(message), archive)) throw new Error();
+        if (!globalThis.renewAccept(new TextEncoder().encode(message), archive, base, old, Number(v))) throw new Error();
       } else if (archive.byteLength) throw new Error();
     }
     draw(result.report, token, manual);

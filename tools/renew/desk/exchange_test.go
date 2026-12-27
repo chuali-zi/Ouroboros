@@ -47,7 +47,11 @@ func TestWorkerExportTransfer(t *testing.T) {
 				}
 			}
 			raw, z := wire(r), worker.ZIP()
-			if !ui.Accept(raw, z) {
+			base, prior := "none", []byte(nil)
+			if mode != "initial" {
+				base, prior = "zip", old
+			}
+			if !ui.Accept(raw, z, base, prior, opts.Variant) {
 				t.Fatal("refused valid result", which, mode)
 			}
 			clear(z)
@@ -80,10 +84,10 @@ func TestNoStaleWorkerExport(t *testing.T) {
 	z, raw := d.ZIP(), wire(r)
 	reject := func(text, archive []byte) {
 		t.Helper()
-		if !d.Accept(raw, z) {
+		if !d.Accept(raw, z, "none", nil, 0) {
 			t.Fatal("restore")
 		}
-		if d.Accept(text, archive) || len(d.ZIP()) != 0 {
+		if d.Accept(text, archive, "none", nil, 0) || len(d.ZIP()) != 0 {
 			t.Fatal("stale or wrong download")
 		}
 		if _, e := d.Preview(1); e == nil {
@@ -133,5 +137,78 @@ func TestNoStaleWorkerExport(t *testing.T) {
 		}
 		change(&v.Report)
 		reject(wire(v.Report), z)
+	}
+}
+
+func TestWorkerExportBoundToParentSelection(t *testing.T) {
+	data, err := Load(os.DirFS("../../../examples"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := New(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := New(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := func(base string, prev []byte, sample string, v int) (renew.Report, []byte) {
+		t.Helper()
+		r, err := w.Review(base, prev, sample, nil, renew.Options{Variant: v})
+		if err != nil || !r.Exportable {
+			t.Fatal(base, sample, v, err)
+		}
+		return r, w.ZIP()
+	}
+	_, prev := review("none", nil, "match", 3)
+	_, other := review("none", nil, "routes", 3)
+	same, identical := review("zip", prev, "match", 0)
+	first, _ := review("none", nil, "match", 3)
+	demo, example := review("demo", nil, "match", 4)
+	r, output := review("zip", prev, "match", 4)
+	if !d.Accept(wire(demo), example, "demo", nil, 4) || !d.Accept(wire(same), identical, "zip", prev, 0) {
+		t.Fatal("valid built-in or inherited result rejected")
+	}
+	reject := func(report renew.Report, archive []byte, base string, old []byte, variant int) {
+		t.Helper()
+		if !d.Accept(wire(r), output, "zip", prev, 4) {
+			t.Fatal("failed to restore")
+		}
+		if d.Accept(wire(report), archive, base, old, variant) || len(d.ZIP()) != 0 {
+			t.Fatal("stale or misbound result")
+		}
+	}
+	reject(first, identical, "none", nil, 0)
+	reject(first, identical, "zip", prev, 3)
+	reject(r, output, "zip", prev, 0)
+	reject(r, output, "zip", prev, -1)
+	reject(r, output, "zip", prev, 10000)
+	reject(r, output, "zip", other, 4)
+	reject(r, output, "demo", nil, 4)
+	reject(r, output, "none", nil, 4)
+	reject(r, output, "zip", nil, 4)
+	reject(r, output, "zip", make([]byte, (600<<10)+1), 4)
+	reject(r, output, "zip", prev[1:], 4)
+	reject(r, output, "demo", prev, 4)
+	reject(r, output, "zipx", prev, 4)
+	for _, change := range []func(*renew.Report){
+		func(x *renew.Report) { x.Before[0].ScenarioSHA = x.After[0].ScenarioSHA },
+		func(x *renew.Report) { x.Before[0].Variant++ },
+		func(x *renew.Report) { x.Before[0].Load = "local-only" },
+		func(x *renew.Report) { x.BaselineSHA = demo.BaselineSHA },
+		func(x *renew.Report) { x.Matches[0].Changes[0] = "unexpected note" },
+		func(x *renew.Report) { x.Matches[0].From = 2 },
+		func(x *renew.Report) { x.Matches[0].Verdict = "same" },
+		func(x *renew.Report) { x.Status = "same" },
+	} {
+		var copy struct {
+			Report renew.Report `json:"report"`
+		}
+		if err := json.Unmarshal(wire(r), &copy); err != nil {
+			t.Fatal(err)
+		}
+		change(&copy.Report)
+		reject(copy.Report, output, "zip", prev, 4)
 	}
 }

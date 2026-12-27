@@ -10,7 +10,7 @@ import (
 // MatchesExport binds a synthetic file set to a completed local comparison.
 // It is used across the offline worker boundary. It verifies file contents,
 // not the origin of the caller, coverage of the input or human approval.
-func (r Report) MatchesExport(files renewio.Files) bool {
+func (r Report) MatchesExport(files, previous renewio.Files, variant int) bool {
 	if r.Schema != "ouroboros-renew-v1" || !r.Exportable || len(r.Reasons) != 0 || len(r.After) == 0 || len(r.Matches) != len(r.After) {
 		return false
 	}
@@ -27,35 +27,49 @@ func (r Report) MatchesExport(files renewio.Files) bool {
 	default:
 		return false
 	}
-	switch r.Status {
-	case "initial":
-		if len(r.Before) != 0 || r.BaselineSHA != "" {
-			return false
-		}
-	case "same", "variant":
-		if len(r.Before) != len(r.After) || len(r.BaselineSHA) != 64 || (r.Status == "same") != (r.CandidateSHA == r.BaselineSHA) {
-			return false
-		}
-	default:
+	if variant < 0 || variant > 9999 {
 		return false
 	}
-	for i, m := range r.Matches {
-		if m.To != i+1 || m.Verdict != r.Status {
+	var old batch
+	var err error
+	if previous != nil {
+		old, err = inspect(previous, true)
+		if err != nil {
 			return false
 		}
-		if r.Status == "initial" {
-			if m.From != 0 {
-				return false
-			}
-		} else if m.From != i+1 || !equivalent(r.Before[i], r.After[i]) {
-			return false
-		}
+	}
+	if variant == 0 {
+		variant = max(1, old.variant)
 	}
 	b, err := inspect(files, true)
-	if err != nil || b.digest != r.CandidateSHA || !reflect.DeepEqual(b.flows, r.After) {
+	if err != nil || b.variant != variant || b.digest != r.CandidateSHA || !reflect.DeepEqual(b.flows, r.After) ||
+		old.digest != r.BaselineSHA || !reflect.DeepEqual(append([]Flow{}, old.flows...), r.Before) {
 		return false
 	}
-	check := Report{Before: r.Before, After: b.flows}
+	// Both sets of files have passed independent regeneration. A supported
+	// comparison can only change the variant and the two file digests. Every
+	// visible business property, index and change notice must still agree.
+	status := "initial"
+	if previous != nil {
+		status = "same"
+		if old.variant != variant {
+			status = "variant"
+		}
+		if (status == "same") != (b.digest == old.digest) || len(b.flows) != len(old.flows) {
+			return false
+		}
+		for i, f := range b.flows {
+			a := old.flows[i]
+			f.Variant, f.ScenarioSHA, f.ReviewSHA = a.Variant, a.ScenarioSHA, a.ReviewSHA
+			if !reflect.DeepEqual(f, a) {
+				return false
+			}
+		}
+	}
+	check := Report{Status: status, Before: old.flows, After: b.flows}
 	check.evidence()
-	return check.Status != "review"
+	// On an approved variant change the normalized bytes have to be
+	// identical to the old batch. Re-derive the expected match notices.
+	check.compare(old, old)
+	return check.Status == status && r.Status == status && reflect.DeepEqual(check.Matches, r.Matches)
 }

@@ -116,7 +116,7 @@ func compare(_ js.Value, a []js.Value) any {
 
 func accept(_ js.Value, args []js.Value) any {
 	session.Clear()
-	if session == nil || len(args) != 2 {
+	if session == nil || len(args) != 5 || args[2].Type() != js.TypeString || args[4].Type() != js.TypeNumber {
 		return false
 	}
 	message, ok := view(args[0], 256<<10)
@@ -129,7 +129,16 @@ func accept(_ js.Value, args []js.Value) any {
 		return false
 	}
 	defer clear(archive)
-	return session.Accept(message, archive)
+	old, ok := view(args[3], 600<<10)
+	if !ok {
+		return false
+	}
+	defer clear(old)
+	v := args[4].Float()
+	if v < 0 || v > 9999 || float64(int(v)) != v {
+		return false
+	}
+	return session.Accept(message, archive, args[2].String(), old, int(v))
 }
 
 func preview(_ js.Value, args []js.Value) any {
