@@ -200,8 +200,20 @@ func (o *order) check(stages []string, q *Quality) error {
 	return nil
 }
 
-func (b *batch) analyze() ([]adapt.Template, Quality, error) {
+func (b *batch) validate() (Quality, error) {
 	var q Quality
+	for _, o := range b.orders {
+		if err := o.check(b.domain.stages, &q); err != nil {
+			return Quality{}, err
+		}
+	}
+	return q, nil
+}
+
+// project is only called after validation. Its output depends on the
+// multiset of ordered, canonical events and their partition into orders.
+// Identifiers and clock values have no influence beyond that partition and order.
+func (b *batch) project() ([]adapt.Template, error) {
 	var normalized bytes.Buffer
 	defer func() { clear(normalized.Bytes()) }()
 	normalized.WriteString("行业,工单号,设备类型,环节,序号,附件数,班次\n")
@@ -210,26 +222,19 @@ func (b *batch) analyze() ([]adapt.Template, Quality, error) {
 	// Their assignment order cannot become business evidence or a seed.
 	number := 0
 	for _, o := range b.orders {
-		if err := o.check(b.domain.stages, &q); err != nil {
-			return nil, Quality{}, err
-		}
 		number++
 		id := strconv.Itoa(number)
 		for i, e := range o.events {
 			if err := w.Write([]string{label(b.domain.name), id, o.object, e.stage, strconv.Itoa(i + 1), e.load, e.shift}); err != nil {
-				return nil, Quality{}, adapt.ErrInternal
+				return nil, adapt.ErrInternal
 			}
 		}
 	}
 	w.Flush()
 	if w.Error() != nil {
-		return nil, Quality{}, adapt.ErrInternal
+		return nil, adapt.ErrInternal
 	}
-	templates, err := adapt.AnalyzeAll(normalized.Bytes(), "auto")
-	if err != nil {
-		return nil, Quality{}, err
-	}
-	return templates, q, nil
+	return adapt.AnalyzeAll(normalized.Bytes(), "auto")
 }
 
 // Events validates every order before using the common adapter's support,
@@ -250,14 +255,30 @@ func MappedEvents(raw, profile []byte) ([]adapt.Template, Quality, error) {
 }
 
 func events(raw []byte, mapping *codebook) ([]adapt.Template, Quality, error) {
-	if err := bound(raw); err != nil {
+	b, err := readBatch(raw, mapping)
+	if err != nil {
 		return nil, Quality{}, err
+	}
+	q, err := b.validate()
+	if err != nil {
+		return nil, Quality{}, err
+	}
+	templates, err := b.project()
+	if err != nil {
+		return nil, Quality{}, err
+	}
+	return templates, q, nil
+}
+
+func readBatch(raw []byte, mapping *codebook) (*batch, error) {
+	if err := bound(raw); err != nil {
+		return nil, err
 	}
 	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf})))
 	r.ReuseRecord = true
 	names, err := r.Read()
 	if err != nil {
-		return nil, Quality{}, errCSV
+		return nil, errCSV
 	}
 	var c columns
 	if mapping == nil {
@@ -266,35 +287,35 @@ func events(raw []byte, mapping *codebook) ([]adapt.Template, Quality, error) {
 		c, err = mapping.bind(names)
 	}
 	if err != nil {
-		return nil, Quality{}, err
+		return nil, err
 	}
 	b := batch{orders: make(map[key]*order)}
 	for count := 0; ; count++ {
 		row, err := r.Read()
 		if err == io.EOF {
 			if count == 0 {
-				return nil, Quality{}, errCSV
+				return nil, errCSV
 			}
 			if mapping != nil {
 				if err := mapping.checkIndustry(b.domain); err != nil {
-					return nil, Quality{}, err
+					return nil, err
 				}
 			}
-			return b.analyze()
+			return &b, nil
 		}
 		if err != nil {
-			return nil, Quality{}, errCSV
+			return nil, errCSV
 		}
 		if count >= adapt.MaxRows {
-			return nil, Quality{}, adapt.ErrLimit
+			return nil, adapt.ErrLimit
 		}
 		if mapping != nil {
 			if err := mapping.apply(c, row); err != nil {
-				return nil, Quality{}, err
+				return nil, err
 			}
 		}
 		if err := b.add(c, row); err != nil {
-			return nil, Quality{}, err
+			return nil, err
 		}
 	}
 }

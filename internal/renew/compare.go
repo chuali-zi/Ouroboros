@@ -13,6 +13,8 @@ type Options struct {
 	// A zero Variant inherits the old one (or 1 without a baseline).
 	Variant int
 	Events  bool
+	// Optional whole-order sensitivity check for complete event inputs.
+	Sensitivity bool
 	// Only valid with Events. Non-nil always requires a valid local codebook.
 	Mapping []byte
 	// Optional full batch digest from a separately trusted local record.
@@ -32,6 +34,7 @@ type Report struct {
 	Exportable   bool            `json:"exportable"`
 	Source       string          `json:"source"`
 	Quality      *intake.Quality `json:"quality,omitempty"`
+	Sensitivity  *Sensitivity    `json:"sensitivity,omitempty"`
 	Reasons      []string        `json:"reasons"`
 	Before       []Flow          `json:"before"`
 	After        []Flow          `json:"after"`
@@ -178,7 +181,7 @@ func (r *Report) compare(prior, normalized batch) {
 func Run(raw []byte, previous renewio.Files, opt Options) (Report, renewio.Files, error) {
 	var old batch
 	var e error
-	if opt.Variant < 0 || opt.Variant > 9999 || opt.Mapping != nil && !opt.Events {
+	if opt.Variant < 0 || opt.Variant > 9999 || (opt.Mapping != nil || opt.Sensitivity) && !opt.Events {
 		return Report{}, nil, adapt.ErrOption
 	}
 	if previous != nil {
@@ -233,6 +236,11 @@ func Run(raw []byte, previous renewio.Files, opt Options) (Report, renewio.Files
 	// Also check the entire file set, including the multi-flow index.
 	if previous != nil && out.Status != "review" && old.digest != normal.digest {
 		out.hold("同一变体的合成批次内容不一致，请重新核对全部文件。")
+	}
+	if opt.Sensitivity {
+		if e = out.checkSensitivity(raw, opt, items, candidate); e != nil {
+			return Report{}, nil, e
+		}
 	}
 	if out.Status == "review" {
 		return out, nil, nil

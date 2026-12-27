@@ -20,15 +20,16 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/renewio"
 )
 
-const version = "Ouroboros Renew v0.2.0"
+const version = "Ouroboros Renew v0.3.0"
 
-const usage = `衔尾蛇 · 跨批复核 v0.2.0
-  renew -input 新样本 [-base 旧批目录或ZIP] [-expect 旧批完整摘要] [-events [-mapping 码表.json]]
+const usage = `衔尾蛇 · 跨批复核 v0.3.0
+  renew -input 新样本 [-base 旧批目录或ZIP] [-expect 旧批完整摘要] [-events [-mapping 码表.json] [-sensitivity]]
         [-variant 合成变体] [-json] [-out 新目录或配合-zip的新文件] [-zip]
 
 输入 - 表示从标准输入读取。默认仅在本地复核，未提供旧批时按首批准备。
 -events 使用完整闭单事件 CSV，支持事件时间或大序号。
 -mapping 配合 -events 使用。本机码表将指定列名和类别编码精确对应到标准词。
+-sensitivity 配合 -events 使用。少任一整单导致变化或检查超限时，暂停导出。
 变体 0 继承旧批，首批默认 1。仅写新位置。退出码 3 表示暂停沿用。
 请先确认同一业务来源。输出仅供授权人员复核，不会自动上线。`
 
@@ -57,6 +58,7 @@ func parse(args []string) (options, error) {
 	fs.BoolVar(&opt.json, "json", false, "")
 	fs.BoolVar(&opt.zip, "zip", false, "")
 	fs.BoolVar(&opt.Events, "events", false, "")
+	fs.BoolVar(&opt.Sensitivity, "sensitivity", false, "")
 	if e := fs.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
 			return options{}, flag.ErrHelp
@@ -72,12 +74,12 @@ func parse(args []string) (options, error) {
 			return options{}, errArgs
 		}
 		seen[k] = true
-		if !hasValue && k != "events" && k != "zip" && k != "json" {
+		if !hasValue && k != "events" && k != "sensitivity" && k != "zip" && k != "json" {
 			i++
 		}
 	}
 	if fs.NArg() != 0 || opt.input == "" || seen["base"] && opt.base == "" || seen["out"] && opt.out == "" ||
-		seen["mapping"] && (!opt.Events || opt.mapping == "" || opt.mapping == "-") ||
+		seen["sensitivity"] && !opt.Events || seen["mapping"] && (!opt.Events || opt.mapping == "" || opt.mapping == "-") ||
 		opt.zip && opt.out == "" || seen["expect"] && (opt.base == "" || len(opt.Expect) != 64) {
 		return options{}, errArgs
 	}
@@ -209,6 +211,9 @@ func exportZip(name string, files renewio.Files) error {
 func summary(r renew.Report) []byte {
 	var out bytes.Buffer
 	fmt.Fprintf(&out, "跨批复核 · %s\n", map[string]string{"initial": "已准备首批，需人工复核", "same": "合成文件一致", "variant": "仅更换合成变体", "review": "暂停沿用，旧批保持不变"}[r.Status])
+	if s := r.Sensitivity; s != nil {
+		fmt.Fprintln(&out, "少一张会怎样 ·", s.Summary())
+	}
 	for _, s := range r.Reasons {
 		fmt.Fprintf(&out, "· %s\n", s)
 	}
