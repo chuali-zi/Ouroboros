@@ -161,6 +161,13 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK toolcheck.md")
+	observer := filepath.Join(filepath.Dir(binary), "observe"+filepath.Ext(binary))
+	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", observer, "./cmd/observe"); e != nil {
+		return e
+	}
+	if e = report(ctx, "observecheck.md", "./cmd/observecheck", "-adapter", adapter, "-binary", rotation, "-observer", observer); e != nil {
+		return e
+	}
 	return nil
 }
 
