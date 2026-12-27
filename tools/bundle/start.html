@@ -21,17 +21,17 @@ nav{gap:22px}
 a{color:var(--leaf);font-weight:650;text-underline-offset:4px}
 a:hover{color:#004235;text-decoration-thickness:2px}
 a:focus-visible{outline:3px solid #d16b15;outline-offset:4px;border-radius:4px}
-.hero{border-radius:20px;background:var(--pine);color:#fcfff8;display:grid;grid-template-columns:1.36fr 1fr;gap:30px;padding:43px 50px;align-items:center}
-.over{font-weight:700;letter-spacing:1.9px;font-size:13px;color:var(--leaf)}
+.hero{border-radius:20px;background:var(--pine);color:#fcfff8;display:grid;grid-template-columns:1.12fr 1fr;gap:28px;padding:39px 42px;align-items:center}
+.over{font-weight:700;letter-spacing:1.2px;font-size:13px;color:var(--leaf)}
 .hero .over{color:#9de6c2}
-h1{font-size:clamp(34px,4vw,53px);letter-spacing:-2px;line-height:1.28;margin:12px 0}
-.hero p{max-width:500px;color:#d7ebe4;font-size:16px}
+h1{font-size:clamp(27px,3.58vw,47px);letter-spacing:-2px;line-height:1.28;margin:12px 0;text-wrap:balance}
+.hero p{max-width:500px;color:#d7ebe4;font-size:16px;line-height:1.8}
 .buttons{margin-top:23px}
-.buttons a{display:inline-flex;align-items:center;gap:18px;padding:11px 21px;background:var(--lime);border-radius:10px;color:var(--pine);text-decoration:none}
+.buttons a{display:inline-flex;align-items:center;gap:18px;padding:11px 18px;background:var(--lime);border-radius:10px;color:var(--pine);text-decoration:none}
 .buttons a+a{background:transparent;border:1px solid #82aaa0;color:white}
 .buttons a:hover{background:white;color:var(--pine)}
-.hero svg{width:100%;max-height:245px;display:block}
-.title{margin-top:26px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.hero svg{width:100%;max-height:285px;display:block}
+.title{margin-top:28px;display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
 h2{font-size:22px;line-height:1.5}
 h3{font-size:18px;margin:6px 0}
 .title p,.tile p,footer,.extra p{color:var(--dim);font-size:14px}
@@ -46,17 +46,26 @@ h3{font-size:18px;margin:6px 0}
 code{font:13px var(--mono);overflow-wrap:anywhere;color:#174e44}
 footer{padding:19px 0 35px;font-size:13px}
 footer p+p{margin-top:6px}
+h1 span{display:block}.name b{font-weight:700;letter-spacing:.04em;font-size:16px}
+.tile{min-width:0}.tile h3{margin:5px 0 2px}.tile p{margin-bottom:6px}
+.evidence{display:flex;justify-content:space-between;align-items:stretch;gap:12px;margin-top:16px;flex-wrap:wrap;margin-bottom:16px}
+.evidence div{flex:1;border-left:3px solid #9ecca4;padding:2px 0 2px 13px;min-width:185px}
+.evidence b{font-size:22px;line-height:1.3;font-feature-settings:"tnum";color:#076451;display:block}
+.evidence span{font-size:13px;line-height:1.4;color:var(--dim)}
 @media(max-width:930px){
- .hero{padding:28px;grid-template-columns:1.2fr 1fr;gap:10px}
+ .buttons a{padding:10px 13px;gap:10px}.buttons{gap:10px}.hero p{font-size:15px}.top nav{font-size:12px}
+ .hero{padding:28px;grid-template-columns:1fr 1fr;gap:10px}
  .tile{padding:16px}.panels{gap:10px}
  .top{gap:7px}
  nav{gap:12px}
 }
 @media(max-width:740px){
+ h1{font-size:clamp(27px,7.6vw,39px)}.name b{font-size:14px}
+ .evidence div{min-width:40%}.evidence b{font-size:20px}.evidence{gap:14px}.buttons{margin-top:17px}.title h2{font-size:20px}
  .hero,.panels,.extra{grid-template-columns:1fr}
  .hero{padding:26px 22px;gap:23px}
- .hero svg{max-height:180px}
- .buttons a{flex:1;justify-content:center;gap:9px;padding:10px;font-size:14px}
+ .hero svg{max-height:230px}
+ .buttons a{flex:0 1 auto;justify-content:center;gap:9px;padding:10px;font-size:14px}
  .top{padding:15px 0}
  .tag{margin-left:auto}nav{order:2;width:100%}
  .name{gap:6px;font-size:13px;letter-spacing:1.5px}
@@ -65,52 +74,73 @@ footer p+p{margin-top:6px}
  .title{gap:4px}
 }
 @media(max-width:460px){nav{width:100%}.hero p{font-size:15px}.hero{padding:20px 17px}.tag{font-size:12px;gap:6px}.buttons a{padding:10px 6px}.tile{padding:17px}.top{gap:7px}.title{margin-top:20px}}
+@media(max-width:410px){.name>span{display:none}.buttons a{padding:10px}.buttons{gap:9px}.hero .over{font-size:12px}.hero{gap:13px} .hero p{font-size:14px}.evidence span{font-size:12px}.evidence div{padding-left:8px}}
 </style>
 </head>
 <body>
 <main>
 <header class="top">
- <div class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#09755e" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#148461"/><circle cx="28" cy="10" r="1.25" fill="#e6ffcc"/></svg>OUROBOROS</div>
- <nav aria-label="资料"><a href="docs/brief.html">架构报告</a><a href="lab/compare.html">选择对照</a><a href="research/index.html">文献与项目</a></nav>
- <span class="tag">v0.6.0 · 离线评审</span>
+ <div class="name"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#09755e" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#148461"/><circle cx="28" cy="10" r="1.25" fill="#e6ffcc"/></svg><b>衔尾蛇</b><span>OUROBOROS</span></div>
+ <nav aria-label="资料"><a href="docs/brief.html">架构报告</a><a href="lab/compare.html">模型实验</a><a href="research/index.html">文献与项目</a></nav>
+ <span class="tag">离线评审 · Go 本机原型</span>
 </header>
 <section class="hero">
  <div>
-  <div class="over">本机防御研究原型</div>
-  <h1>衔尾蛇蜜罐</h1>
-  <p>同一张工单，访客 A 选择复测，B 直接通过。亲手核对新派单、首次回执和最新结果，看看一条规则如何带来下一轮交互。</p>
-  <div class="buttons"><a href="product/Ouroboros.html">打开体验台 <span aria-hidden="true">→</span></a><a href="docs/brief.html">先看架构</a></div>
+  <div class="over">防御研究　/　动态适配蜜罐</div>
+  <h1><span>一份矿业工单表</span>两条能试走的循环</h1>
+  <p>给出一份合成事件表，在本机生成泵房巡检和矿卡交班两套规则。试着派一张复测单，再从原单回查，看看哪些业务事实发生了变化。</p>
+  <div class="buttons"><a href="product/adapt.html">打开行业适配台 <span aria-hidden="true">→</span></a><a href="docs/brief.html">先看架构</a></div>
  </div>
- <svg role="img" aria-label="示例工单 W-420002，登记 49 份。初始已核 46，第一次复测后 48，第二次达到 49。回到原单仍能看到首次记录。" viewBox="0 0 420 224">
-  <g fill="#c2e3d5" font-family="Arial,sans-serif" font-size="16"><text x="15" y="21" letter-spacing="1.5">W-420002</text><text x="406" y="21" text-anchor="end">登记 49 份</text></g>
-  <path d="M15 38H406" stroke="#578279"/>
-  <g stroke="#80bfa5" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round">
-   <path d="M103 101h53m-8-6 8 6-8 6m114-6h53m-8-6 8 6-8 6M362 149v28q0 15-15 15h-70M141 192H73q-15 0-15-15v-28m-6 7 6-7 6 7"/>
+ <svg role="img" aria-label="同一份九张工单的合成表。泵房巡检生成 W-120001，已核数依次为 18、20、22、23 份。矿卡交班生成 W-390001，依次为 7、8、9、10 份。" viewBox="0 0 454 267">
+  <g fill="#afd9ca" font-size="15"><text x="13" y="22">同矿双流程</text><text x="440" y="22" text-anchor="end">变体 1　·　已核附件数</text></g>
+  <path d="M13 37H441" stroke="#507a73"/>
+  <g fill="#d9f2e4" font-size="17" font-weight="600">
+   <text x="14" y="70">泵房巡检</text><text x="14" y="179">矿卡交班</text>
   </g>
-  <g fill="#194b43" stroke="#69ae9b"><circle cx="58" cy="101" r="43"/><circle cx="210" cy="101" r="43"/></g>
-  <circle cx="362" cy="101" r="43" fill="#cdf686"/>
-  <g font-family="Arial,sans-serif" font-size="32" font-weight="bold" fill="white" text-anchor="middle">
-   <text x="58" y="103">46</text><text x="210" y="103">48</text><text x="362" y="103" fill="#133c35">49</text>
+  <g fill="#b1dbca" font-size="15" font-family="Arial,sans-serif" text-anchor="end" letter-spacing="1.2">
+   <text x="439" y="70">W-120001</text><text x="439" y="179">W-390001</text>
   </g>
-  <g fill="#c8e8dc" text-anchor="middle" font-size="15">
-   <text x="58" y="124">原单</text><text x="210" y="124">复测 1</text><text x="362" y="124" fill="#163f35">复测 2</text><text x="210" y="198">读回首次记录</text>
+  <g stroke="#83bba8" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round">
+   <path d="M71 111H131m-7-6 7 6-7 6M188 111H249m-7-6 7 6-7 6M306 111H367m-7-6 7 6-7 6"/>
+   <path d="M71 220H131m-7-6 7 6-7 6M188 220H249m-7-6 7 6-7 6M306 220H367m-7-6 7 6-7 6"/>
+  </g>
+  <g fill="#164e45" stroke="#6aab94">
+   <circle cx="45" cy="111" r="26"/><circle cx="164" cy="111" r="26"/><circle cx="282" cy="111" r="26"/>
+   <circle cx="45" cy="220" r="26"/><circle cx="164" cy="220" r="26"/><circle cx="282" cy="220" r="26"/>
+  </g>
+  <circle cx="402" cy="111" r="28" fill="#cdf686"/><circle cx="402" cy="220" r="28" fill="#91e1c6"/>
+  <g fill="#fff" font-family="Arial,sans-serif" font-weight="700" font-size="24" text-anchor="middle">
+   <text x="45" y="119">18</text><text x="164" y="119">20</text><text x="282" y="119">22</text><text x="402" y="119" fill="#133c35">23</text>
+   <text x="45" y="228">7</text><text x="164" y="228">8</text><text x="282" y="228">9</text><text x="402" y="228" fill="#133c35">10</text>
+  </g>
+  <g fill="#a4d6c5" font-family="Arial,sans-serif" font-size="15" text-anchor="middle">
+   <text x="104" y="101">+2</text><text x="223" y="101">+2</text><text x="341" y="101">+1</text>
+   <text x="104" y="210">+1</text><text x="223" y="210">+1</text><text x="341" y="210">+1</text>
   </g>
  </svg>
 </section>
-<div class="title"><h2>从一次复测到可核对的证据</h2><p>先完整解压。每个页面均可单独打开。</p></div>
+<div class="title"><h2>企业试用时，先核对三件事</h2><p>用内置合成样本就能完成，不需要企业原表。</p></div>
 <div class="panels">
- <article class="tile"><div class="over">01　/　产品</div><h3>看三条示例路径</h3><p>在预录会话里选择 DEMO-03，逐步核对复测、回填和最初的回执。所有资料均为合成数据。</p><a href="product/observation.html">查看示例回放 →</a></article>
- <article class="tile"><div class="over">02　/　复盘</div><h3>核对自己的操作</h3><p>先在体验台导出快照。分别核对新派了几张单、哪些详情被打开、哪些轮次清点有进展。</p><a href="product/cycles.html">逐轮核验派单 →</a></article>
- <article class="tile"><div class="over">03　/　独立实验</div><h3>换一个按钮顺序</h3><p>从四项实验中选择一项，切换同一任务的六种顺序。选“07　续单”，查看派单和实际打开的次数。</p><a href="lab/compare.html">查看选择对照 →</a></article>
+ <article class="tile"><div class="over">01　/　业务适配</div><h3>两种设备会混用吗</h3><p>在“同矿双流程”点“用本批作对照”，再选“同序不同档”。步骤相同的泵组和矿卡，附件量和复测节奏仍有区别。</p><a href="product/adapt.html">切换样本和流程 →</a></article>
+ <article class="tile"><div class="over">02　/　交互核验</div><h3>复测真的产生了新单吗</h3><p>在适配台试走首单并导出快照和场景。在“自定义场景”导入两份文件，核对派单、打开详情和补核进展。切换访客确认两本账互不影响。</p><a href="product/cycles.html">逐轮核验 →</a></article>
+ <article class="tile"><div class="over">03　/　人工验收</div><h3>这份场景可以用于演练吗</h3><p>选同一条流程的场景与复核报告。检查岗位、单据和证据覆盖。换文件后需要重新核对，确认后打印留存。</p><a href="report/assessment.html">填写离线验收单 →</a></article>
 </div>
 <section class="extra">
- <div><h3>同一份清单，12 轮或 4 轮核齐</h3><p>在体验台点“切换场景”，从 <code>lab/scenarios</code> 导入 <code>archive-one.json</code> 或 <code>archive-three.json</code> 并取消只读。首单都从 33 / 45 开始，每轮分别最多补 1 份或 3 份。重新开始前请先导出要保留的记录。</p>
- <div class="files"><a href="product/plan.html">试算单轮成本 →</a><a href="product/studio.html">编辑场景规则 →</a><a href="docs/brief.html#depth">查看循环深度图 →</a></div></div>
- <div><h3>这批数据能说明什么</h3><p>可以验证业务事实的一致性、交互开销和选择顺序。普通工作流也会触发全部信号。当前证据不足以判断访客身份、恶意或对真实目标的防护效果。</p>
- <div class="files"><a href="product/cycles.html#deep">64 轮示例 →</a><a href="product/recap.html">复盘行为信号 →</a><a href="research/index.html">42 篇文献与 28 个仓库 →</a></div></div>
+ <div><h3>只有表头也能开始</h3><p>在适配台选“仅字段”，试填 <code>矿区,井筒,工单号</code>。仅字段会生成基础预览。要识别真实顺序，还需环节与环节序号。跨站点可能重号时，先分配匿名工单分区。</p>
+ <div class="files"><a href="product/Ouroboros.html">载入合成场景 →</a><a href="product/observation.html">查看示例回放 →</a><a href="product/recap.html">复盘行为信号 →</a></div></div>
+ <div><h3>用同一份清单量成本</h3><p>每次最多补 1 份还是 3 份，会改变清点所需的轮数。用相同的起点、预算和结束条件做比较，再单看 64 轮的扩展示例。</p>
+ <div class="files"><a href="product/plan.html">试算成本 →</a><a href="product/studio.html">编辑规则 →</a><a href="docs/brief.html#depth">深度图 →</a><a href="product/cycles.html#deep">64 轮 →</a></div></div>
 </section>
-<footer><p>推荐使用支持 WebAssembly 和 DecompressionStream 的新版浏览器。若文件跳转受限制，请手动打开 <code>product/Ouroboros.html</code>。逐单计数表在 <code>lab/results/depth.csv</code>。浏览器工具无需安装、密钥或联网，刷新体验页会清空会话。</p>
-<p>本包仅供本机评审。报告中引用的外部原文需要联网查看。请勿输入真实凭据或业务资料。源码、原生程序及正式发布许可另行管理。</p></footer>
+<div class="title"><h2>已经核对的合成任务</h2><p>固定规则能产生进展，模型仍可以随时离开。</p></div>
+<div class="evidence">
+ <div><b>1,440</b><span>次导入，240 项手工条件</span></div>
+ <div><b>10</b><span>套自动生成的可运行场景</span></div>
+ <div><b>1,968</b><span>张原单逐一办理</span></div>
+ <div><b>7,872</b><span>个独立正常任务会话</span></div>
+</div>
+<div class="files"><a href="lab/compare.html">核对四项模型实验 →</a><a href="research/index.html">查阅 42 篇文献与 28 个项目 →</a></div>
+<footer><p>请完整解压，使用支持 WebAssembly、DecompressionStream 和 Web Crypto 的新版浏览器。若文件跳转受限，请手动打开 <code>product/adapt.html</code>。离线工具不依赖外部模型，行业适配器 v0.3.1 搭配访客服务 v0.6.0。</p>
+<p>只在授权范围内评审。原始身份与备注不会进入生成的场景，行业、业务顺序与档位仍可能敏感。此处没有测量真实攻击拦截率。外部文献链接需要联网。</p></footer>
 </main>
 </body>
 </html>

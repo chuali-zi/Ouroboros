@@ -66,7 +66,7 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	}
 	// Review companions do not change the smaller four-page offline
 	// distribution or introduce any dependency on the research modules.
-	for _, item := range [][2]string{{"cycles", "cycles.html"}, {"plan/page", "plan.html"}} {
+	for _, item := range [][2]string{{"adapt", "adapt.html"}, {"cycles", "cycles.html"}, {"plan/page", "plan.html"}} {
 		page, err := buildPage(tmp, item[0], item[1])
 		if err != nil {
 			return nil, err
@@ -74,7 +74,16 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 		page.Name = "product/" + page.Name
 		files = append(files, page)
 	}
-	for _, path := range []string{"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv",
+	items, err := sharedExamples("examples/adapt/")
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, items...)
+	files = append(files, artifact.Regular("report/assessment.html", assessment))
+	for _, path := range []string{
+		"docs/field-assessment.md", "lab/results/adapted.csv", "lab/results/adapted.md",
+		"lab/results/fitmatrix.md", "lab/results/fitmatrix.csv", "lab/results/adapt-cost.md", "lab/results/adapt-cost.txt",
+		"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv",
 		"lab/scenarios/archive-deep.json", "lab/docs/rounds.md", "lab/results/rounds-v6.md", "lab/results/rounds-v6.jsonl"} {
 		b, err := fs.ReadFile(disk, path)
 		if err != nil {
