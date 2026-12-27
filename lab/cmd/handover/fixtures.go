@@ -1,0 +1,15 @@
+package main
+
+// Both sides of the adapter are fixed. The test program accepts only these
+// controlled synthetic inputs, with the same variant and paired review.
+var profiles = [...]fixture{
+	{"井下排水", "mine-drainage.csv", "", "daa00d6f27f44a0d904a092e45027824a970bbd84a269f7860faf3a8ae39cb23", "1b9737ead92a4f6c638d554b63c3f167de5a3ab00599d9ca5aad1f9e196966e5", "51bc4c085ce0c8f33399ef92ac56ec825df641584723a238f54484878167c1dc"},
+	{"露天运输", "mine-haulage.csv", "", "66d8da985d30739882588803f5cae9d554753d2cd418ba06c832437776510efc", "c3310366b4701cb9a43046c53a1af0761ba2cc37190f1344811ebc859833efbe", "d5b38e00556fcec166c63927169da72a49cd15bf150dba68057ff2c0ded8d39c"},
+	{"仓储拣配", "warehouse.csv", "", "b40126c4e8d19b15dd7186738f0ba88a718a53961e2991fc3b469ca25e6b06da", "5289551aa78fed0d17c159cc51a5cbf5077554b7e1c73058ca773ccf5dae1c29", "2df2ed3a57ae35729608ac31c7ebf28b331a382180710638cc333b4a560d63dc"},
+	{"制造工序", "factory.csv", "", "9d25e9ff6357b7aaedc5a44fbf7630d0abf084c1b5e37a2756dffa33c62a9453", "b1a59bd27be13b6c0fab94d0843a27ebaedbf4eb3c0cdd434b8dba90e73e5151", "bd1fc501c82cdc269c5c949fbdc502fd3d3ade9d82219f2744d132aa54d0ef03"},
+	{"设备后勤", "equipment.json", "", "99fb756bbbea886007f87b72d9de1f1a577d75e83c2a17cd2dd38b85ec7197c8", "6c4801ae4699cadfed1003a2c3e699c6728d267928375ee9b3b3897b937ee774", "4b2e50b0688e2240f829e37b1b1210876183b27a94fbed4e48698f19f5e7aede"},
+	{"同矿排水", "mine-branches.csv", "flow-01", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "33cb69bcc1e70b812381a7eafb96c52f95ad1ebd6b6da6ce47fd29a9b22b5abc", "47dae8d27f2051acc73cbd17c800da3f211b6b94878c1d095e83ea7bd9bbf41e"},
+	{"同矿运输", "mine-branches.csv", "flow-02", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "eef14882eec2b327b00c4928512c46d4bc896ad3d807fb10787d03db2a442052", "f03f32853b2553c366193954868d7d8ca67b6fff04fa0b3d54b8b0f2c0983403"},
+	{"同序泵组", "mine-loads.csv", "flow-01", "737e3ce140ed8bee001907b4de93f4f4725b666d9cad449bbe5c97eae67685a0", "6221e3af5d24b9204a4b3c4c374322ff980da77423422d7a1b4ae6a7104a7cdf", "b4735f76236aab267b202fcece02c6c97d7358e7ec7f876636980089d6d690ef"},
+	{"同序矿卡", "mine-loads.csv", "flow-02", "737e3ce140ed8bee001907b4de93f4f4725b666d9cad449bbe5c97eae67685a0", "93cd2da58ece8e41d98c2534e6b2009b3322ce06c408eecf4c69622259b47517", "620f3d5122d902ffd0bfcde17239b10a260dde0b5ace6eea25f7239c36e68450"},
+}

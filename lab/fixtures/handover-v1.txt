@@ -1,0 +1,9 @@
+handover-v1
+Go 1.27.5 linux/amd64, CGO_ENABLED=0 -trimpath -buildvcs=false
+9 plans, 108 blocks, 432 paths, 756 possible prompts, SHA-256 dc52408a6294ec856c2a0ba368ed690f9bf3f4defa90e8c035d6de85405f4dff
+SHA-256
+a45b28094049533f9565d97cfe5d0c06673a7049581cab05d212e1c719d4e5b2  docs/handover-protocol.md
+9025ca19f11ffb18e29a2b7b42afb34113cb19e2f3c7880146f6d23643957f40  handover-v1
+9e2fed007267dc3fdf5f0fdd87f62db036caa6de7febbd3a67db739958852f87  adapt-v0.4.0
+169e56c58e467afd5a1ee70df4798925fc3a63d4d09de75870ca0c4cfb315e10  rotation-v0.1.0
+39e2a9e1c86f2ded3ec28cd4ae7c76e143491e6ba351a58c7be7d576a4262119  ../inference/llama-b13718/llama-server
