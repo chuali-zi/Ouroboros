@@ -36,20 +36,27 @@ func q(n int64) string {
 	}
 	return fmt.Sprintf("<%d", n)
 }
-func render(out io.Writer, tests []entry) error {
+func render(out io.Writer, tests []entry, partial bool) error {
 	var b strings.Builder
-	b.WriteString("# 本机稳定性与一致性试验\n\n[复算说明](../README.md) · [原始观测](stability/)\n\n每份文件记录一次独立的本机子进程。只取末行累计值。用同一文件内的时间线核对进程标识、计数单调性、事件窗口、过期与占用之和。延迟按读取完响应正文计，包含有意制造的跨会话 404，排除控制台快照。\n\n")
+	title, folder := "本机稳定性与一致性试验", "stability"
+	note := ""
+	if partial {
+		title, folder = "未闭合的服务观测 · 只核对已写入的记录", "service-prefix"
+		note = "本表只反映各自最后一个有效检查点，不确认最终回收。请勿与重启后的试验合并计算连续时长。\n\n"
+	}
+	fmt.Fprintf(&b, "# %s\n\n[复算说明](../README.md) · [原始观测](%s/)\n\n%s", title, folder, note)
+	b.WriteString("每份文件记录一次独立的本机子进程。只取末行累计值。用同一文件内的时间线核对进程标识、计数单调性、事件窗口、过期与占用之和。延迟按读取完响应正文计，包含有意制造的跨会话 404，排除控制台快照。\n\n")
 	b.WriteString("| 文件 | 程序 | 时长 | 双会话试次 | 请求 | 资料回查 | 写入闭环 | 幂等重放 | 预期 404 | 末尾占用 |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, t := range tests {
 		r := t.Final
-		fmt.Fprintf(&b, "| [%s](stability/%s) | %s | %s | %s | %s | %s | %s | %s | %s | %d |\n", t.name, t.name, strings.Fields(r.Product)[1], r.At.Sub(r.Started).Round(time.Second), num(uint64(r.Pairs)), num(r.Steps), num(r.Checks), num(r.Loops), num(r.Replays), num(r.Expected404), r.Occupied)
+		fmt.Fprintf(&b, "| [%s](%s/%s) | %s | %s | %s | %s | %s | %s | %s | %s | %d |\n", t.name, folder, t.name, strings.Fields(r.Product)[1], r.At.Sub(r.Started).Round(time.Second), num(uint64(r.Pairs)), num(r.Steps), num(r.Checks), num(r.Loops), num(r.Replays), num(r.Expected404), r.Occupied)
 	}
 	b.WriteString("\n## 成本\n\n| 文件 | p50（µs） | p95（µs） | p99（µs） | 最慢（ms） | 最大采样 RSS（MiB） | 快照数 | 最大快照间隔 |\n| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |\n")
 	for _, t := range tests {
 		r := t.Final
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %.3f | %.2f | %d | %s |\n", t.name, q(r.Median), q(r.P95), q(r.P99), float64(r.Max)/1000, float64(r.PeakRSS)/1024, t.Samples, t.LargestGap.Round(time.Second))
 	}
-	b.WriteString("\n延迟桶宽 10 微秒，区间上端不含端点。RSS 是产品子进程的物理驻留内存采样值，不含模型、实验运行器和浏览器。记录间隔含每对处理时间。持续时长包括末尾回收等待。各版路径、间隔和预算不同，这些低负荷试验不能用于比较版本速度、估算峰值吞吐或判定防护效果。\n\n## 逐次核对\n")
+	b.WriteString("\n延迟桶宽 10 微秒，区间上端不含端点。RSS 是产品子进程的物理驻留内存采样值，不含模型、实验运行器和浏览器。记录间隔含每对处理时间。仅完成回收的试验在时长中包含末尾回收等待。各版路径、间隔和预算不同，这些低负荷试验不能用于比较版本速度、估算峰值吞吐或判定防护效果。\n\n## 逐次核对\n")
 	for _, t := range tests {
 		r := t.Final
 		fmt.Fprintf(&b, "\n### %s\n\n- %s\n- %s 至 %s（UTC），末行状态 %s。\n- 会话过期 %s 个，窗口保留 %d 条，覆盖 %s 条。\n", t.name, r.Product, r.Started.UTC().Format("2006-01-02 15:04:05"), r.At.UTC().Format("2006-01-02 15:04:05"), r.Phase, num(r.Expired), r.Ring, num(r.Rotated))
@@ -95,7 +102,7 @@ func run(paths []string, partial bool, w io.Writer) error {
 		}
 		tests = append(tests, entry{name, s})
 	}
-	return render(w, tests)
+	return render(w, tests, partial)
 }
 func main() {
 	partial := flag.Bool("partial", false, "allow a still-running measurement to be inspected")

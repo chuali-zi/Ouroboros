@@ -16,7 +16,7 @@ func report(w io.Writer, items []result, partial bool) error {
 	}
 	var b bytes.Buffer
 	if partial {
-		fmt.Fprint(&b, "# 进行中 · 只供检查\n\n")
+		fmt.Fprint(&b, "# 未闭合的适配观测 · 只核对已写入的记录\n\n[原始观测](fit-prefix/) · 本表不确认最终回收。请勿与重启后的试验合并计算连续时长。\n\n")
 	} else {
 		fmt.Fprint(&b, "# 矿业场景 · 反复适配、派生与工作区回收\n\n")
 	}
@@ -25,11 +25,11 @@ func report(w io.Writer, items []result, partial bool) error {
 		p := r.last
 		status := "已结束"
 		if p.Phase != "done" {
-			status = "尚未结束"
+			status = "未记录结束状态"
 		}
 		start := p.Begin.In(time.FixedZone("UTC+8", 8*60*60))
 		fmt.Fprintf(&b, "## %d　%s、%s\n\n", i+1, r.sources[0].name, r.sources[1].name)
-		fmt.Fprintf(&b, "%s。北京时间 %s 开始，计划活跃 %s，间隔 %s，含回收实际记录 %.3f 秒。%d 个检查点均另测行业冲突样本，全部拒绝并且标准输出为空。\n\n", status, start.Format("2006-01-02 15:04:05"), time.Duration(p.Target)*time.Millisecond, time.Duration(p.Tick)*time.Millisecond, float64(p.Elapsed)/1000, p.Rejected)
+		fmt.Fprintf(&b, "%s。北京时间 %s 开始，计划活跃 %s，间隔 %s，实际记录 %.3f 秒。%d 个检查点均另测行业冲突样本，全部拒绝并且标准输出为空。\n\n", status, start.Format("2006-01-02 15:04:05"), time.Duration(p.Target)*time.Millisecond, time.Duration(p.Tick)*time.Millisecond, float64(p.Elapsed)/1000, p.Rejected)
 		if p.GuardSets != 0 {
 			fmt.Fprintf(&b, "%d 个检查点还逐项复测同号入库单与出库单、三种不匹配的设备共用排水环节、院区表内出现井下泵站。共 %d 次导入均按对应原因停止，标准输出为空，错误信息未带出合成编号标记。\n\n", p.GuardSets, 3*p.GuardSets)
 		}
@@ -43,7 +43,7 @@ func report(w io.Writer, items []result, partial bool) error {
 		}
 		fmt.Fprintf(&b, "\n- 适配器 SHA-256 为 %s。\n- 服务 SHA-256 为 %s。\n- 日志 SHA-256 为 %s。\n\n", p.Adapter, p.Product, r.hash)
 	}
-	fmt.Fprintln(&b, "每组首次编译一次，以后每对工作区在操作前重新生成一次。访客 A 每次复核后以相同参数重放。访客 B 读取 A 的回执及新单都应得到 404，随后再次确认自己的原单没有变化。最后等待空闲回收再关闭进程。此处空闲为 5 秒，累计寿命为 30 秒，属于缩短时限的功能检查。")
+	fmt.Fprintln(&b, "每组首次编译一次，以后每对工作区在操作前重新生成一次。访客 A 每次复核后以相同参数重放。访客 B 读取 A 的回执及新单都应得到 404，随后再次确认自己的原单没有变化。完整试验最后等待空闲回收再关闭进程。此处空闲为 5 秒，累计寿命为 30 秒，属于缩短时限的功能检查。")
 	fmt.Fprintln(&b, "\n试走时逐项核对本机接口响应和服务的步数、成功正文、重放、已派单、错误及过期计数。离线核对使用独立普通任务的逐单缺口与派单数，按清单顺序推导检查点累积数。成功正文字节为运行时测量，离线只检查合理范围与增长。固定脚本无法代表智能体的自主选择，也不估计生产防御效果。")
 	_, e := w.Write(b.Bytes())
 	return e
