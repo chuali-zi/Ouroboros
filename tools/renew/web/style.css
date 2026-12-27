@@ -74,6 +74,7 @@ input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:var(--jad
 .control-note p { margin:0 }
 #scope { padding:7px 11px; background:var(--soft); border-radius:6px; margin-bottom:5px }
 .files { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,365px),1fr)); gap:13px; margin-top:15px }
+.files.mapped { grid-template-columns:repeat(auto-fit,minmax(min(100%,305px),1fr)) }
 .pick { padding:15px 18px; background:#f7faf7; border:1px dashed #98bcb0; border-radius:10px; display:flex; flex-direction:column }
 .pick.drag { background:var(--mint); border-color:var(--jade) }
 .pick .row { gap:5px }
@@ -83,6 +84,18 @@ input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:var(--jad
 .pick button { padding:8px 10px }
 .switch { margin-top:8px; font-size:.89rem; cursor:pointer; gap:7px }
 #localRun { width:min(100%,210px); margin:14px 0 4px auto }
+#codeKit { margin-top:11px; padding:15px 17px; background:#f1f7f3; border-radius:10px }
+.kitTop,.kitButtons { display:flex; align-items:center; gap:10px }
+.kitTop { justify-content:space-between; gap:18px }
+.kitTop h2 { font-size:1rem }
+.kitButtons { flex-shrink:0 }
+.kitButtons button { font-size:.86rem; padding:8px 12px }
+#codeKit p,#codeHelp { font-size:.85rem }
+#codeKit p { margin-top:4px; max-width:48em }
+#kitStatus:empty { display:none }
+#kitStatus { color:var(--jade) }
+#codeHelp ol { margin:7px 0 0; padding-left:1.45em; color:var(--dim) }
+#codeHelp li+li { margin-top:5px }
 #waiting { text-align:center; padding:48px 20px; margin-top:17px }
 #error { margin:13px auto 0; padding:10px 13px; border-radius:9px; color:var(--amber); background:var(--warm); width:fit-content }
 #output>section { margin-top:17px }
@@ -102,6 +115,7 @@ input[type=checkbox] { width:17px; height:17px; margin:0; accent-color:var(--jad
 .hold #nextTitle { color:var(--amber) }
 #next { margin-top:4px }
 #quality { font-size:.84rem; font-weight:600 }
+#quality,#previewResult .group,#previewResult h3 { text-wrap:balance }
 .actions { flex-shrink:0 }
 #why { margin-top:3px }
 .link[aria-expanded]::after { content:" ＋" }
@@ -161,6 +175,10 @@ footer p { font-size:.86rem }
 details { margin-top:9px }
 summary { color:var(--jade); font-weight:600; width:fit-content }
 pre { font:.81rem/1.6 var(--mono); white-space:pre-wrap; margin-top:11px }
+@media (max-width:1080px) {
+  .files.mapped { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .files.mapped #oldPick { grid-column:1/-1 }
+}
 @media (max-width:960px) {
   .wrap { width:94% }
   .controls { gap:13px; grid-template-columns:1fr 1fr 1fr .8fr }
@@ -189,6 +207,11 @@ pre { font:.81rem/1.6 var(--mono); white-space:pre-wrap; margin-top:11px }
   .control-note { margin-top:7px }
   .control-note p,#scope,.hint,.pick p { font-size:.82rem }
   #localRun { width:100% }
+  .files.mapped { grid-template-columns:minmax(0,1fr) }
+  .kitTop { display:block }
+  .kitButtons { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px; margin-top:11px }
+  .kitButtons button { padding-inline:3px }
+  #codeKit { padding:13px }
   .hero,.follow { display:block }
   #headline { font-size:.94rem }
   #verdict { font-size:1.4rem }
@@ -232,6 +255,7 @@ pre { font:.81rem/1.6 var(--mono); white-space:pre-wrap; margin-top:11px }
   .extra { padding:8px }
   .detail { padding:10px 7px }
   .detail dl>div { padding-inline:4px }
+  .kitButtons button { font-size:.77rem }
   #output>section { margin-top:12px }
 }
 @media print {

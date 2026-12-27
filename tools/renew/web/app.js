@@ -4,15 +4,23 @@ const text = (id, value) => {el(id).textContent = value;};
 const show = (id, yes = true) => {el(id).hidden = !yes;};
 const number = n => String(n).padStart(2, "0");
 const empty = () => new Uint8Array(0);
-const zipLimit = 600 * 1024, sampleLimit = 1024 * 1024;
+const limits = {old: 600 * 1024, new: 1024 * 1024, map: 64 * 1024};
+const pickErrors = {
+  old: "请选择一份非空的上批 ZIP，最大 600 KiB。",
+  new: "请选择一份非空的新样本，最大 1 MiB。",
+  map: "请选择一份非空的码表 JSON，最大 64 KiB。"
+};
+const uploadMode = sample => sample === "upload" || sample === "mapped";
+const codeMode = sample => sample === "codes" || sample === "mapped";
 const unavailable = "未能载入本地规则。请使用支持 WebAssembly 和 DecompressionStream 的新版浏览器。";
 const verdicts = {
   same: "内容一致", variant: "仅变体变化", changed: "对应有变",
   missing: "本批未见", added: "本批新增", ambiguous: "对应不唯一", initial: "首次生成"
 };
 let ready = false, busy = false, revision = 0;
-let oldFile = null, newFile = null, processed = false;
-let downloadURL = null, timer = null;
+const selected = {old: null, new: null, map: null};
+const downloads = new Map();
+let processed = false;
 
 function node(tag, value, cls) {
   const n = document.createElement(tag);
@@ -21,37 +29,59 @@ function node(tag, value, cls) {
   return n;
 }
 
-function revoke() {
-  if (downloadURL) URL.revokeObjectURL(downloadURL);
-  clearTimeout(timer);
-  timer = downloadURL = null;
+function revoke(key) {
+  const entry = downloads.get(key);
+  if (!entry) return;
+  clearTimeout(entry.timer);
+  URL.revokeObjectURL(entry.url);
+  downloads.delete(key);
+}
+
+function missingFiles() {
+  const sample = el("sample").value;
+  const needs = [];
+  if (el("base").value === "zip" && !selected.old) needs.push("上批完整 ZIP");
+  if (uploadMode(sample) && !selected.new) needs.push(sample === "mapped" ? "本批事件 CSV" : "新样本");
+  if (sample === "mapped" && !selected.map) needs.push("配套码表 JSON");
+  return needs;
 }
 
 function inputs() {
   const zip = el("base").value === "zip";
-  const local = el("sample").value === "upload";
+  const sample = el("sample").value;
+  const local = uploadMode(sample), mapped = sample === "mapped";
   show("picks", zip || local);
   show("oldPick", zip);
   show("newPick", local);
-  const event = el("events").checked;
+  show("mapPick", mapped);
+  show("eventSwitch", !mapped);
+  show("codeKit", codeMode(sample));
+  el("picks").classList.toggle("mapped", mapped);
+  el("csvExample").disabled = el("mapExample").disabled = busy || !ready;
+  const event = mapped || el("events").checked;
+  text("newTitle", mapped ? "本批闭单事件" : "本批授权小样");
+  text("chooseNew", mapped ? "选择事件 CSV" : "选择新样本");
   el("newFile").accept = event ? ".csv,text/csv" : ".csv,.json,text/csv,application/json";
-  text("inputHint", event ? "闭单 CSV，使用事件序号或事件时间。每单应有可用的附件数和班次。" :
-    "普通 CSV 或扁平 JSON 记录。选定后只用于本次复核。");
-  text("oldStatus", oldFile ? "上批包已选择" : "待选择");
-  text("newStatus", newFile ? "新样本已选择" : processed ? "已读取，重跑请重选" : "待选择");
+  text("inputHint", mapped ? "只留码表指定的列。每行记录一个环节，每张单的事件须完整。" :
+    event ? "闭单 CSV，使用事件序号或事件时间。每单应有可用的附件数和班次。" :
+    "普通 CSV 或扁平 JSON。NaN 等占位符可能被当作有效工单号或分区。闭单请优先用事件表或“本机表＋码表”。");
+  text("oldStatus", selected.old ? "上批包已选择" : "待选择");
+  const prompt = processed ? "再次复核请重选" : "待选择";
+  text("newStatus", selected.new ? "新样本已选择" : prompt);
+  text("mapStatus", selected.map ? "码表已选择" : prompt);
   const run = el("compare");
   const slot = el(zip || local ? "localRun" : "sampleRun");
   if (run.parentNode !== slot) slot.append(run);
   show("localRun", zip || local);
   show("sampleRun", !zip && !local);
   el("inputs").classList.toggle("with-files", zip || local);
-  run.disabled = !ready || busy || (zip && !oldFile) || (local && !newFile);
+  run.disabled = !ready || busy || missingFiles().length !== 0;
   run.textContent = busy ? "正在复核…" : "生成并复核";
   const noBase = el("base").value === "none";
   show("scope", noBase || zip || local);
   if (noBase) text("scope", "首次建批没有旧版对照。已有基准时，请改选本机 ZIP，避免漏查变动。");
-  else if (zip && local) text("scope", "可以拖入单个文件。页面不显示文件名。复核前请确认来源和权限。");
-  else if (zip || local) text("scope", "本次对照包含内置样例，仅供练习。正式复核请同时选用本机 ZIP 和本机样本。");
+  else if (zip && local) text("scope", "每个区域可拖入一份文件。页面不显示文件名。复核前请确认来源和权限。");
+  else if (zip || local) text("scope", "本次对照包含内置样例，仅供练习。正式复核请同时选用本机 ZIP 和本机输入。");
   else text("scope", "");
 }
 
@@ -69,7 +99,8 @@ function pending(title, message, warning = "") {
 function invalidate() {
   revision++;
   busy = false;
-  revoke();
+  for (const key of downloads.keys()) revoke(key);
+  text("kitStatus", "");
   el("output").replaceChildren();
   show("output", false);
   if (ready) {
@@ -80,10 +111,13 @@ function invalidate() {
 }
 
 function reset() {
-  oldFile = newFile = null;
+  for (const key of Object.keys(selected)) {
+    selected[key] = null;
+    el(key + "File").value = "";
+    el(key + "Pick").classList.remove("drag");
+  }
   processed = false;
-  for (const id of ["oldFile", "newFile"]) el(id).value = "";
-  for (const id of ["oldPick", "newPick"]) el(id).classList.remove("drag");
+  el("codeHelp").open = false;
   el("base").value = "demo";
   el("sample").value = "missing";
   el("variant").value = "0";
@@ -114,43 +148,33 @@ function changed(auto = false) {
   invalidate();
   if (!ready) return;
   inputs();
-  if (auto && el("base").value !== "zip" && el("sample").value !== "upload") {
+  if (auto && el("base").value !== "zip" && !uploadMode(el("sample").value)) {
     compare();
     return;
   }
-  const needs = [];
-  if (el("base").value === "zip" && !oldFile) needs.push("上批完整 ZIP");
-  if (el("sample").value === "upload" && !newFile) needs.push("新样本");
+  const needs = missingFiles();
   pending(needs.length ? "等待本机文件" : "等待重新复核", needs.length ?
-    "请选择" + needs.join("和") + "，再点“生成并复核”。" : "点击“生成并复核”查看本次结果。");
+    "请选择" + needs.join("、") + "，再点“生成并复核”。" : "点击“生成并复核”查看本次结果。");
 }
 
-function acceptFile(isOld, files) {
-  if (!ready || (isOld ? el("base").value !== "zip" : el("sample").value !== "upload")) return;
+function acceptFile(key, files) {
+  if (!ready || el(key + "Pick").hidden) return;
   const file = files.length === 1 ? files[0] : null;
-  if (isOld) oldFile = null;
-  else { newFile = null; processed = false; }
-  const valid = file && file.size > 0 && file.size <= (isOld ? zipLimit : sampleLimit);
-  if (valid) {
-    if (isOld) oldFile = file;
-    else newFile = file;
-  }
+  const valid = file && file.size > 0 && file.size <= limits[key];
+  selected[key] = valid ? file : null;
   changed();
-  if (!valid && ready) {
-    const msg = isOld ? "请选择一份非空的上批 ZIP，最大 600 KiB。" : "请选择一份非空的新样本，最大 1 MiB。";
-    pending("文件未读取", "已撤销上次复核结果。", msg);
-  }
+  if (!valid && ready) pending("文件未读取", "已撤销上次复核结果。", pickErrors[key]);
 }
 
-function fileHandlers(isOld) {
-  const pick = el(isOld ? "oldPick" : "newPick");
-  const input = el(isOld ? "oldFile" : "newFile");
-  const choose = el(isOld ? "chooseOld" : "chooseNew");
+function fileHandlers(key, button) {
+  const pick = el(key + "Pick");
+  const input = el(key + "File");
+  const choose = el(button);
   choose.addEventListener("click", () => input.click());
   input.addEventListener("change", () => {
     const chosen = Array.from(input.files);
     input.value = "";
-    if (chosen.length) acceptFile(isOld, chosen);
+    acceptFile(key, chosen);
   });
   pick.addEventListener("dragover", e => {
     e.preventDefault();
@@ -160,7 +184,7 @@ function fileHandlers(isOld) {
   pick.addEventListener("drop", e => {
     e.preventDefault();
     pick.classList.remove("drag");
-    acceptFile(isOld, Array.from(e.dataTransfer.files));
+    acceptFile(key, Array.from(e.dataTransfer.files));
   });
 }
 
@@ -221,30 +245,42 @@ async function compare(manual = false) {
     return;
   }
   el("variant").removeAttribute("aria-invalid");
-  const zip = base === "zip", upload = sample === "upload";
-  const eventMode = upload ? el("events").checked : sample === "sequence" || sample === "time";
-  if ((zip && !oldFile) || (upload && !newFile)) { changed(); return; }
-  const prior = oldFile, next = newFile;
-  if (upload) {newFile = null; processed = false;}
+  const zip = base === "zip", upload = uploadMode(sample), mapped = sample === "mapped";
+  const eventMode = codeMode(sample) || sample === "sequence" || sample === "time" ||
+    (upload && el("events").checked);
+  if (missingFiles().length) { changed(); return; }
+  const prior = selected.old, next = selected.new, book = selected.map;
+  if (upload) {
+    selected.new = selected.map = null;
+    processed = false;
+  }
   busy = true;
   inputs();
   pending("正在复核", "在本机计算合成流程与两个批次的对应关系。");
-  let old = empty(), raw = empty();
+  let old = empty(), raw = empty(), mapping = empty();
   try {
     if (zip) old = new Uint8Array(await prior.arrayBuffer());
     if (token !== revision) return;
+    if (mapped) {
+      mapping = new Uint8Array(await book.arrayBuffer());
+      if (token !== revision) return;
+    }
     if (upload) {
       raw = new Uint8Array(await next.arrayBuffer());
       if (token !== revision) return;
       processed = true;
     }
-    const result = JSON.parse(globalThis.renewCompare(base, old, sample, raw, Number(v), upload && eventMode));
+    // Omitting the optional mapping is different from a selected empty file.
+    const args = [base, old, upload ? "upload" : sample, raw, Number(v), upload && eventMode];
+    if (mapped) args.push(mapping);
+    const result = JSON.parse(globalThis.renewCompare(...args));
     if (token !== revision) return;
     if (label(result.error)) {
       invalidate();
       if (ready) {
         inputs();
-        pending("未生成可用结果", "请检查来源、格式和流程范围，再重新复核。", result.error);
+        pending("未生成可用结果", mapped ? "请核对文件与码表，重新选择事件 CSV 和码表 JSON。" :
+          "请检查来源、格式和流程范围，再重新复核。", result.error);
       }
       return;
     }
@@ -255,15 +291,46 @@ async function compare(manual = false) {
     invalidate();
     if (ready) {
       inputs();
-      pending("复核未完成", "文件读取或结果检查失败。请重新选择完整的合成包和授权样本。");
+      pending("复核未完成", "文件读取或结果检查失败。请核实来源并重新选择本机文件。");
     }
   } finally {
     old.fill(0);
     raw.fill(0);
+    mapping.fill(0);
     if (token === revision) {
       busy = false;
       inputs();
     }
+  }
+}
+
+function offer(bytes, type, filename) {
+  revoke(filename);
+  const url = URL.createObjectURL(new Blob([bytes], {type}));
+  const timer = setTimeout(() => revoke(filename), 30000);
+  downloads.set(filename, {url, timer});
+  const a = node("a");
+  a.href = url;
+  a.download = filename;
+  document.body.append(a);
+  try { a.click(); }
+  finally { a.remove(); }
+}
+
+// The only input-like downloads are the two pinned public fixtures.
+function example(csv) {
+  if (!ready || busy || el("codeKit").hidden) return;
+  let bytes;
+  try {
+    bytes = globalThis.renewExample(csv ? "codes" : "mapping");
+    if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > limits.map) throw new Error();
+    if (csv) offer(bytes, "text/csv;charset=utf-8", "mine-codes.csv");
+    else offer(bytes, "application/json", "mine-mapping.json");
+    text("kitStatus", csv ? "已请求下载内置合成 CSV。" : "已请求下载内置码表 JSON。");
+  } catch {
+    text("kitStatus", "未能取得内置范本，请重新打开复核台。");
+  } finally {
+    if (bytes instanceof Uint8Array) bytes.fill(0);
   }
 }
 
@@ -272,16 +339,8 @@ function download(token) {
   let bytes;
   try {
     bytes = globalThis.renewZip();
-    if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > zipLimit) throw new Error();
-    revoke();
-    downloadURL = URL.createObjectURL(new Blob([bytes], {type:"application/zip"}));
-    const a = node("a");
-    a.href = downloadURL;
-    a.download = "ouroboros-renew.zip";
-    document.body.append(a);
-    a.click();
-    a.remove();
-    timer = setTimeout(revoke, 30000);
+    if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > limits.old) throw new Error();
+    offer(bytes, "application/zip", "ouroboros-renew.zip");
     text("saved", "已请求下载本批合成 ZIP。请人工核验并单独保管旧版。");
   } catch {
     invalidate();
@@ -532,8 +591,8 @@ function draw(r, token, manual) {
   const [title, lead, action, instruction] = summarize(r);
   const base = el("base").value, sample = el("sample").value;
   const origin = base === "none" ? "首次建批" : base === "zip" ? "本机 ZIP" : "同矿样例";
-  const input = sample === "upload" ? "本机样本" : "合成样例";
-  const how = r.source === "events" ? "标准事件表" : "普通适配";
+  const input = uploadMode(sample) ? "本机样本" : "合成样例";
+  const how = codeMode(sample) ? "企业编码" : r.source === "events" ? "标准事件表" : "普通适配";
   el("output").replaceChildren(el("result").content.cloneNode(true));
   el("conclusion").classList.toggle("hold", !r.exportable);
   text("source", origin + " → " + input + " · " + how);
@@ -567,7 +626,7 @@ function draw(r, token, manual) {
     if (typeof globalThis.renewPreview === "function") preview(r, token);
   } else save.textContent = "暂停下载";
   el("print").addEventListener("click", () => {if (token === revision) window.print();});
-  const demo = base === "demo" || sample !== "upload";
+  const demo = base === "demo" || !uploadMode(sample);
   text("resultNote", (demo ? "含内置样例，仅供练习。" : "") + "本次仅在本机复核。不会替换旧文件或更新运行中的蜜罐。");
   show("waiting", false);
   show("output");
@@ -576,14 +635,18 @@ function draw(r, token, manual) {
 }
 
 for (const name of ["dragover", "drop"]) window.addEventListener(name, e => e.preventDefault());
-fileHandlers(true);
-fileHandlers(false);
+fileHandlers("old", "chooseOld");
+fileHandlers("new", "chooseNew");
+fileHandlers("map", "chooseMap");
+el("csvExample").addEventListener("click", () => example(true));
+el("mapExample").addEventListener("click", () => example(false));
 el("clear").addEventListener("click", clear);
 el("demo").addEventListener("click", () => {reset(); changed(true);});
-el("base").addEventListener("change", () => {oldFile = null; changed(true);});
+el("base").addEventListener("change", () => {selected.old = null; changed(true);});
 el("sample").addEventListener("change", () => {
-  newFile = null;
+  selected.new = selected.map = null;
   processed = false;
+  el("codeHelp").open = false;
   el("events").checked = false;
   changed(true);
 });
@@ -606,7 +669,7 @@ async function boot() {
   const {instance} = await WebAssembly.instantiate(await new Response(data).arrayBuffer(), go.importObject);
   go.run(instance).then(runtimeError, runtimeError);
   if (!globalThis.renewInit(templates)) throw new Error();
-  for (const key of ["renewCompare", "renewClear", "renewZip"]) {
+  for (const key of ["renewCompare", "renewClear", "renewZip", "renewExample", "renewPreview"]) {
     if (typeof globalThis[key] !== "function") throw new Error();
   }
   ready = true;

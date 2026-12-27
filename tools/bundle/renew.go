@@ -40,6 +40,8 @@ func renewalExamples(disk fs.FS) ([]artifact.File, error) {
 		artifact.Regular("examples/renew/mine-limited.csv", items[3]),
 		artifact.Regular("examples/intake/mine-sequence.csv", items[4]),
 		artifact.Regular("examples/intake/mine-time.csv", items[5]),
+		artifact.Regular("examples/intake/mine-codes.csv", items[6]),
+		artifact.Regular("examples/intake/mine-mapping.json", items[7]),
 	}, nil
 }
 
@@ -47,7 +49,7 @@ func smokeRenew(tmp, host string, examples []artifact.File) error {
 	exe := filepath.Join(tmp, host+"-"+releaseFile(host, "renew"))
 	hand := filepath.Join(tmp, host+"-"+releaseFile(host, "rotation"))
 	failed := errors.New("host batch comparison differs from the pinned synthetic files")
-	if v, e := exec.Command(exe, "-version").Output(); e != nil || strings.TrimSpace(string(v)) != "Ouroboros Renew v0.1.0" {
+	if v, e := exec.Command(exe, "-version").Output(); e != nil || strings.TrimSpace(string(v)) != "Ouroboros Renew v0.2.0" {
 		return failed
 	}
 	zip := filepath.Join(tmp, "old.zip")
@@ -95,6 +97,15 @@ func smokeRenew(tmp, host string, examples []artifact.File) error {
 	if e != nil || second.CandidateSHA != first.CandidateSHA {
 		return failed
 	}
+	profile := filepath.Join(tmp, "book.json")
+	if e = os.WriteFile(profile, examples[5].Data, 0600); e != nil {
+		return e
+	}
+	c := filepath.Join(tmp, "events3")
+	third, e := check(a, c, "same", examples[4].Data, "-events", "-mapping", profile, "-expect", first.CandidateSHA)
+	if e != nil || third.CandidateSHA != first.CandidateSHA || third.Source != "events" {
+		return failed
+	}
 	for _, k := range []string{"scenario.json", "review.json"} {
 		x, e := os.ReadFile(filepath.Join(a, k))
 		if e != nil {
@@ -102,6 +113,10 @@ func smokeRenew(tmp, host string, examples []artifact.File) error {
 		}
 		y, e := os.ReadFile(filepath.Join(b, k))
 		if e != nil || !bytes.Equal(x, y) {
+			return failed
+		}
+		z, e := os.ReadFile(filepath.Join(c, k))
+		if e != nil || !bytes.Equal(x, z) {
 			return failed
 		}
 	}
@@ -133,7 +148,7 @@ func addRenewal(tmp, host string, common []artifact.File) ([]artifact.File, erro
 		return nil, e
 	}
 	common = append(common, page, artifact.Regular("README.md", intro))
-	for _, name := range []string{"docs/intake.md", "docs/renew-desk.md"} {
+	for _, name := range []string{"docs/intake.md", "docs/renew-desk.md", "docs/mapping.md"} {
 		b, e := os.ReadFile(name)
 		if e != nil {
 			return nil, e

@@ -8,6 +8,8 @@ import (
 	"syscall/js"
 
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
+	"github.com/chuali-zi/Ouroboros/internal/intake"
+	"github.com/chuali-zi/Ouroboros/internal/renew"
 	"github.com/chuali-zi/Ouroboros/tools/renew/desk"
 )
 
@@ -58,7 +60,12 @@ func failure(e error) string {
 
 func compare(_ js.Value, a []js.Value) any {
 	session.Clear()
-	if session == nil || len(a) != 6 || a[0].Type() != js.TypeString || a[2].Type() != js.TypeString || a[4].Type() != js.TypeNumber || a[5].Type() != js.TypeBoolean {
+	if session == nil || (len(a) != 6 && len(a) != 7) || a[0].Type() != js.TypeString || a[2].Type() != js.TypeString || a[4].Type() != js.TypeNumber || a[5].Type() != js.TypeBoolean {
+		return failure(desk.ErrInput)
+	}
+	base, sample, events := a[0].String(), a[2].String(), a[5].Bool()
+	mapped := len(a) == 7
+	if mapped && (sample != "upload" || !events) {
 		return failure(desk.ErrInput)
 	}
 	n := a[4].Float()
@@ -75,7 +82,18 @@ func compare(_ js.Value, a []js.Value) any {
 		return failure(desk.ErrInput)
 	}
 	defer clear(raw)
-	report, e := session.Compare(a[0].String(), old, a[2].String(), raw, int(n), a[5].Bool())
+	var report renew.Report
+	var e error
+	if mapped {
+		mapping, ok := view(a[6], intake.MaxMapping)
+		if !ok {
+			return failure(desk.ErrInput)
+		}
+		defer clear(mapping)
+		report, e = session.CompareMapped(base, old, raw, mapping, int(n))
+	} else {
+		report, e = session.Compare(base, old, sample, raw, int(n), events)
+	}
 	if e != nil {
 		return failure(e)
 	}
@@ -106,17 +124,26 @@ func preview(_ js.Value, args []js.Value) any {
 	return string(raw)
 }
 
+func array(b []byte) js.Value {
+	out := js.Global().Get("Uint8Array").New(len(b))
+	js.CopyBytesToJS(out, b)
+	return out
+}
+
 func main() {
 	g := js.Global()
 	g.Set("renewInit", js.FuncOf(initDesk))
 	g.Set("renewCompare", js.FuncOf(compare))
 	g.Set("renewPreview", js.FuncOf(preview))
+	g.Set("renewExample", js.FuncOf(func(_ js.Value, args []js.Value) any {
+		if len(args) != 1 || args[0].Type() != js.TypeString {
+			return array(nil)
+		}
+		return array(session.Example(args[0].String()))
+	}))
 	g.Set("renewClear", js.FuncOf(func(js.Value, []js.Value) any { session.Clear(); return nil }))
 	g.Set("renewZip", js.FuncOf(func(js.Value, []js.Value) any {
-		b := session.ZIP()
-		array := g.Get("Uint8Array").New(len(b))
-		js.CopyBytesToJS(array, b)
-		return array
+		return array(session.ZIP())
 	}))
 	select {}
 }

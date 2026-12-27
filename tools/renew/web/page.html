@@ -48,8 +48,12 @@
             <option value="sequence">按事件序号</option>
             <option value="time">按事件时间</option>
             <option value="mixed">跨行业冲突</option>
+            <option value="codes">企业编码</option>
           </optgroup>
-          <option value="upload">本机样本</option>
+          <optgroup label="本机导入">
+            <option value="upload">本机样本</option>
+            <option value="mapped">本机表＋码表</option>
+          </optgroup>
         </select>
       </label>
       <label>合成变体 <span class="unit">0 至 9999</span>
@@ -66,10 +70,16 @@
       </div>
       <div class="pick" id="newPick" hidden>
         <input type="file" id="newFile" hidden accept=".csv,.json,text/csv,application/json" autocomplete="off">
-        <div class="row"><h2>本批授权小样</h2><small>UTF-8 · 最大 1 MiB</small></div>
-        <label class="switch"><input type="checkbox" id="events" autocomplete="off">使用标准闭单事件表</label>
+        <div class="row"><h2 id="newTitle">本批授权小样</h2><small>UTF-8 · 最大 1 MiB</small></div>
+        <label class="switch" id="eventSwitch"><input type="checkbox" id="events" autocomplete="off">使用标准闭单事件表</label>
         <p id="inputHint"></p>
         <div class="row"><button id="chooseNew">选择新样本</button><span id="newStatus" role="status"></span></div>
+      </div>
+      <div class="pick" id="mapPick" hidden>
+        <input type="file" id="mapFile" hidden accept=".json,application/json" autocomplete="off">
+        <div class="row"><h2>本批码表</h2><small>UTF-8 · 最大 64 KiB</small></div>
+        <p>指定编号范围、列名与类别对应关系。此文件仅用于本次复核。</p>
+        <div class="row"><button id="chooseMap">选择码表 JSON</button><span id="mapStatus" role="status"></span></div>
       </div>
     </div>
     <div class="row control-note">
@@ -78,6 +88,29 @@
     </div>
     <p id="scope" hidden></p>
     <div id="localRun" hidden></div>
+    <section id="codeKit" aria-labelledby="kitTitle" hidden>
+      <div class="kitTop">
+        <div>
+          <h2 id="kitTitle">企业编码练习文件</h2>
+          <p>这对范本和“按事件序号”来自同一批合成运输单。上批基准与变体相同时，两种输入的复核结果一致。</p>
+        </div>
+        <div class="kitButtons">
+          <button id="csvExample">下载示例 CSV</button>
+          <button id="mapExample">下载示例码表</button>
+        </div>
+      </div>
+      <p id="kitStatus" role="status"></p>
+      <details id="codeHelp">
+        <summary>如何用自己的列名和编码</summary>
+        <p>先下载两份范本。选“本机表＋码表”，分别读入闭单 CSV 和配套 JSON。按钮始终下载内置范本。页面不保存你的码表。</p>
+        <ol>
+          <li>确认编号范围。工单号在整个来源内唯一时，scope 填 global。分区内唯一时填 partitioned，每行都要提供相应的匿名工单分区。</li>
+          <li>在 columns 中把标准列逐一对应到本机列名。表中各列必须恰好用一次。先移除无关列和自由文本。</li>
+          <li>如果行业、设备类型、环节或班次用自有编码，在 codes 中按类别列出编码和对应的标准词。已配置的类别必须覆盖该列所有非空值。</li>
+          <li>沿用闭单事件表的排序、完整性、附件与班次要求。先确认业务含义，无法对应时停止，不要把陌生环节归入相近类别。</li>
+        </ol>
+      </details>
+    </section>
   </section>
   <p id="live" class="sr" aria-live="polite" aria-atomic="true"></p>
   <section id="waiting" class="panel" aria-labelledby="waitTitle">
@@ -93,10 +126,11 @@
       <p>普通样本支持 UTF-8 CSV 或扁平 JSON 记录。请用匿名工单号关联同一单的各个环节，至少三张不同工单支持的顺序才可能生成对应流程。只提供表头不足以换批。</p>
       <p>标准闭单事件表只收 CSV。必须有行业、工单号、设备类型、环节，再选事件序号或事件时间其中一列。可另加工单分区、附件数、班次。每单完整闭合，排序不得并列，同一编号跨范围复用时每行都需填写匿名分区。</p>
       <p>事件序号用正整数。时间须有明确时区。附件数用非负整数，班次选早班、中班或夜班。单内缺乏可用档位或档位冲突会暂停换批。</p>
+      <p>使用自定义列名或环节代码时，可先选“企业编码”查看范本。选“本机表＋码表”后，页面按你的码表在本机转换并校验闭单记录。不会输出中间表。</p>
       <p>浏览器和系统可能保留操作痕迹。清空后，已经下载的文件仍在原处。打印时请检查浏览器是否附带本机路径。</p>
     </details>
     <details><summary>运行环境与 Go 许可</summary>
-      <p>需要支持 WebAssembly 和 DecompressionStream 的浏览器。</p>
+      <p>跨批复核台 v0.2.0 需要支持 WebAssembly 和 DecompressionStream 的浏览器。</p>
       <pre>@GO@
 @NOTICE@</pre>
     </details>

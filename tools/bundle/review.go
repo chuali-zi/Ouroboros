@@ -91,7 +91,8 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	}
 	files = append(files, captures...)
 	for _, path := range []string{
-		"docs/renew.md", "docs/renew-desk.md", "docs/intake.md",
+		"docs/renew.md", "docs/renew-desk.md", "docs/intake.md", "docs/mapping.md",
+		"lab/docs/mapcheck.md", "lab/results/mapcheck.md", "lab/results/mapcheck.csv", "lab/results/mapping-cost.md", "lab/results/mapping-cost.txt",
 		"lab/docs/renewcheck.md", "lab/results/renewcheck.md", "lab/results/renewcheck.csv", "lab/results/renew-cost.md", "lab/results/renew-cost.txt",
 		"lab/docs/handover-findings.md", "lab/docs/handoverboard.md",
 		"docs/observe.md", "docs/adaptive-quickstart.md", "lab/docs/observecheck.md", "lab/results/observecheck.md", "lab/results/sdk-observe.json",

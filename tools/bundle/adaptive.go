@@ -233,14 +233,14 @@ func runAdaptive(out string, all, observed, withRenew bool) error {
 			name = "Ouroboros-observed-v0.1.0-" + platform
 		}
 		if withRenew {
-			name = "Ouroboros-renew-v0.1.0-" + platform
+			name = "Ouroboros-renew-v0.2.0-" + platform
 		}
 		desc := fmt.Sprintf("%s\nOuroboros Adapt v0.4.0\nOuroboros Rotation v0.1.0\nOuroboros v0.6.0\n%s\nCGO_ENABLED=0\n", name, runtime.Version())
 		if observed {
 			desc += "Ouroboros Observe v0.1.0\n"
 		}
 		if withRenew {
-			desc += "Ouroboros Renew v0.1.0\n"
+			desc += "Ouroboros Renew v0.2.0\n"
 		}
 		for _, f := range programs {
 			desc += fmt.Sprintf("%s  %s\n", checksum(f.Data), f.Name)

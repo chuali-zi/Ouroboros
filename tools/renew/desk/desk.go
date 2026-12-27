@@ -11,6 +11,7 @@ import (
 	"io/fs"
 
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
+	"github.com/chuali-zi/Ouroboros/internal/intake"
 	"github.com/chuali-zi/Ouroboros/internal/renew"
 	"github.com/chuali-zi/Ouroboros/internal/renewio"
 )
@@ -25,6 +26,8 @@ var files = [...]struct {
 	{"missing", "renew/mine-limited.csv", "8a9eda810b9793a21289c0fe4c2e62f06cb081a7b41459cb7a65b2db232eac9f", false},
 	{"sequence", "intake/mine-sequence.csv", "205c9fde084fb1695d5c4e3c769a00b343fc615855fffdfbb810560b80ec31ae", true},
 	{"time", "intake/mine-time.csv", "83189f15518da07b1cedb08c5eb02dbc6173130f49818f26d5e1302b65665e7f", true},
+	{"codes", "intake/mine-codes.csv", "bbb67be091b6a07bb60076b9312fc536cf1c37e949eb3bb378c8cf7d2aa17fa6", true},
+	{"mapping", "intake/mine-mapping.json", "47e12521b200ed0fe81e0212d7502a0ff18190faf5f45f0a404b1fdabd80a102", false},
 }
 
 const Examples = len(files)
@@ -80,7 +83,34 @@ func New(all [][]byte) (*Desk, error) {
 	return &d, nil
 }
 
+// Example returns one of the two pinned public exercise files. It never
+// reads the current result, an imported CSV or a private mapping.
+func (d *Desk) Example(key string) []byte {
+	if d != nil && len(d.samples) == Examples && (key == "codes" || key == "mapping") {
+		for i, f := range files {
+			if f.key == key {
+				return bytes.Clone(d.samples[i])
+			}
+		}
+	}
+	return nil
+}
+
 func (d *Desk) Compare(base string, old []byte, sample string, raw []byte, variant int, events bool) (renew.Report, error) {
+	return d.compare(base, old, sample, raw, variant, events, nil)
+}
+
+// CompareMapped always consumes a local CSV and a non-empty local codebook
+// together. A missing codebook must not fall back to the regular adapter.
+func (d *Desk) CompareMapped(base string, old, raw, mapping []byte, variant int) (renew.Report, error) {
+	if len(mapping) == 0 || len(mapping) > intake.MaxMapping {
+		d.Clear()
+		return renew.Report{}, ErrInput
+	}
+	return d.compare(base, old, "upload", raw, variant, true, mapping)
+}
+
+func (d *Desk) compare(base string, old []byte, sample string, raw []byte, variant int, events bool, mapping []byte) (renew.Report, error) {
 	d.Clear()
 	if d == nil || len(d.samples) != Examples || len(raw) > adapt.MaxBytes || len(old) > 600<<10 {
 		return renew.Report{}, ErrInput
@@ -103,13 +133,16 @@ func (d *Desk) Compare(base string, old []byte, sample string, raw []byte, varia
 		return renew.Report{}, ErrInput
 	}
 	if sample != "upload" {
-		if len(raw) > 0 {
+		if len(raw) > 0 || sample == "mapping" {
 			return renew.Report{}, ErrInput
 		}
 		for i, f := range files {
 			if sample == f.key {
 				raw = d.samples[i]
 				events = f.events
+				if sample == "codes" {
+					mapping = d.Example("mapping")
+				}
 				break
 			}
 		}
@@ -117,7 +150,7 @@ func (d *Desk) Compare(base string, old []byte, sample string, raw []byte, varia
 	if len(raw) == 0 {
 		return renew.Report{}, ErrInput
 	}
-	r, generated, e := renew.Run(raw, prior, renew.Options{Events: events, Variant: variant})
+	r, generated, e := renew.Run(raw, prior, renew.Options{Events: events, Variant: variant, Mapping: mapping})
 	if e != nil {
 		return renew.Report{}, e
 	}
