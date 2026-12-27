@@ -23,7 +23,7 @@ func TestPinnedGrid(t *testing.T) {
 		t.Fatal(e)
 	}
 	set := cases()
-	if len(set) != 200 || len(rows) != 1+len(set)*len(modes) {
+	if len(set) != 240 || len(rows) != 1+len(set)*len(modes) {
 		t.Fatal("coverage changed")
 	}
 	seen := map[string]bool{}
@@ -31,6 +31,9 @@ func TestPinnedGrid(t *testing.T) {
 	for i, x := range set {
 		if seen[x.id] || (x.refusal != "") != (len(x.flows) == 0) {
 			t.Fatal("ambiguous label", x.id)
+		}
+		if x.equivalent != "" && !seen[x.equivalent] {
+			t.Fatal("unknown reference import", x.id)
 		}
 		if len(x.references) > 0 {
 			if len(x.references) != len(x.flows) {

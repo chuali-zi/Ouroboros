@@ -24,6 +24,7 @@ func refusal(stderr []byte) string {
 		{"出现多个行业的证据", mixed}, {"行业证据不足", weak}, {"行业列里有未支持的类别", foreign},
 		{"同一条流程内的设备与专用环节不相符", clash}, {"完整流程的支持不足或分支过多", fragmented},
 		{"无法读取样本", malformed},
+		{"同一工单编号下的站点信息不一致", stationConflict}, {"工单分区不完整", missingPartition},
 	} {
 		if bytes.HasPrefix(stderr, []byte(x[0])) {
 			return x[1]
@@ -127,6 +128,7 @@ func evaluate(ctx context.Context, adapter string) ([]measurement, error) {
 	}
 	defer os.RemoveAll(tmp)
 	standalone := map[string]string{}
+	controls := map[string]string{}
 	var rows []measurement
 	for _, tc := range cases() {
 		var base observed
@@ -143,6 +145,10 @@ func evaluate(ctx context.Context, adapter string) ([]measurement, error) {
 			hash := digest(data)
 			if i == 0 {
 				base, first = result, hash
+				controls[tc.id] = result.digest
+			}
+			if tc.equivalent != "" && controls[tc.equivalent] != result.digest {
+				result.issue("分区与全局唯一编号的输出不同")
 			}
 			stable := base.digest == result.digest
 			if !stable {

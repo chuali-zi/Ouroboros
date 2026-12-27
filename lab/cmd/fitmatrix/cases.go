@@ -66,6 +66,7 @@ var choices = []pair{
 }
 
 type trial struct {
+	equivalent             string // expected to match every output of this earlier reference
 	references             []string
 	id, area, reason       string
 	source                 *specimen
@@ -128,5 +129,6 @@ func cases() suite {
 	s.equipment(mine)
 	s.branchLimit(mine)
 	s.commonPaths()
+	s.identifiers()
 	return s
 }
