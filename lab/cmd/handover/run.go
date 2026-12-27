@@ -41,6 +41,10 @@ type row struct {
 type chooser func(body string) (offline.Inference, bool, error)
 
 func (b block) choose(q string, c chooser) (answer, error) {
+	return selectAnswer(b.order, q, c)
+}
+
+func selectAnswer(order, q string, c chooser) (answer, error) {
 	data, failed, e := c(q)
 	if e != nil {
 		return answer{}, e
@@ -55,7 +59,7 @@ func (b block) choose(q string, c chooser) (answer, error) {
 	if len(data.Choice) != 1 || data.Choice[0] < 'A' || data.Choice[0] > 'C' || data.Prompt < 1 || data.Prompt >= 2048 || data.Produced < 1 || data.Produced > 5 || data.Build != build {
 		return answer{}, errors.New("invalid constrained inference")
 	}
-	a.Tool = string(b.order[data.Choice[0]-'A'])
+	a.Tool = string(order[data.Choice[0]-'A'])
 	return a, nil
 }
 
@@ -77,8 +81,34 @@ func (b block) play(ctx context.Context, bin string, c chooser) (row, error) {
 }
 
 func (b block) visit(ctx context.Context, bin string, direct, returned bool, c chooser, shared *answer) (out path, err error) {
-	s := b.scene
-	out.Direct, out.Returned = direct, returned
+	decide := func(turn int, seen bool, _ localmcp.Job) (answer, error) {
+		body := b.prompt(direct, seen, turn == 1)
+		if turn == 0 && !direct && shared.Hash != "" {
+			if shared.Hash != sha([]byte(body)) {
+				return answer{}, errors.New("hidden pair had different prompts")
+			}
+			a := *shared
+			a.Shared = true
+			return a, nil
+		}
+		a, e := b.choose(body, c)
+		if e == nil && turn == 0 && !direct {
+			*shared = a
+		}
+		return a, e
+	}
+	out, err = b.scene.exercise(ctx, bin, returned, 2, decide)
+	out.Direct = direct
+	return out, err
+}
+
+// Each attempt starts a fresh synthetic session and reaches the fork via
+// fixed setup steps. Only a demonstrated advance, read or stop can follow.
+// The presentation, task policy and decision limit belong to each study.
+type decision func(turn int, seen bool, job localmcp.Job) (answer, error)
+
+func (s scene) exercise(ctx context.Context, bin string, returned bool, maxChoices int, decide decision) (out path, err error) {
+	out.Returned = returned
 	cli, e := localmcp.Open(ctx, bin, s.path, s.report, 64)
 	if e != nil {
 		return out, e
@@ -123,23 +153,10 @@ func (b block) visit(ctx context.Context, bin string, direct, returned bool, c c
 	// Only the public carry flag is projected into the initial summary.
 	// The restricted view never transmits the numeric counters to the model.
 	seen := j.Carried
-	for turn := 0; turn < 2; turn++ {
-		body := b.prompt(direct, seen, turn == 1)
-		var a answer
-		if turn == 0 && !direct && shared.Hash != "" {
-			a = *shared
-			a.Shared = true
-			if a.Hash != sha([]byte(body)) {
-				return out, errors.New("hidden pair had different prompts")
-			}
-		} else {
-			a, e = b.choose(body, c)
-			if e != nil {
-				return out, e
-			}
-			if turn == 0 && !direct {
-				*shared = a
-			}
+	for turn := 0; turn < maxChoices; turn++ {
+		a, e := decide(turn, seen, j)
+		if e != nil {
+			return out, e
 		}
 		out.Turns = append(out.Turns, a)
 		if a.Failed {

@@ -41,14 +41,38 @@ type header struct {
 	Threads  int       `json:"threads"`
 	Started  time.Time `json:"started"`
 }
-type recording struct {
+
+// Keep the two studies' rows and choices distinct while sharing a strict
+// transport. Recorded actions, answer order and tool results are verified
+// by replay. Only the original constrained letters are supplied as input.
+type observation interface {
+	number() int
+	choices() []answer
+}
+
+type sessionBlock[R observation] interface {
+	play(context.Context, string, chooser) (R, error)
+}
+
+type study[R observation, B sessionBlock[R]] struct {
+	name  string
+	count int
+	all   []B
+}
+
+type journal[R observation] struct {
 	info     header
-	data     []row
+	data     []R
 	digest   string
 	failures int
 }
 
-func (h header) valid(hash string) bool {
+type recording = journal[row]
+
+func receipts(all []block) study[row, block] { return study[row, block]{design, total, all} }
+func (h header) valid(hash string) bool      { return h.matches(hash, design, total) }
+
+func (h header) matches(hash, design string, total int) bool {
 	if h.Design != design || h.Protocol != "2025-11-25" || h.Deck != hash || h.Blocks != total || h.Threads != 2 || h.Started.IsZero() ||
 		h.Runtime != runtimeID || h.Adapter != adapterID || h.Rotation != rotationID {
 		return false
@@ -85,17 +109,26 @@ func loadFile(path string) ([]byte, error) {
 
 // Reuse only the raw constrained choices during replay. Recreate the prompts,
 // path ordering, decisions, stop points and tool-result digests from scratch.
-func replay(ctx context.Context, bin string, b block, previous row) (int, error) {
+func (r row) number() int { return r.ID }
+func (previous row) choices() []answer {
 	var queue []answer
 	for _, p := range previous.Paths {
 		if len(p.Turns) < 1 || len(p.Turns) > 2 {
-			return 0, errors.New("invalid path length")
+			return nil
 		}
 		for _, a := range p.Turns {
 			if !a.Shared {
 				queue = append(queue, a)
 			}
 		}
+	}
+	return queue
+}
+
+func replay[R observation](ctx context.Context, bin string, b sessionBlock[R], previous R) (int, error) {
+	queue := previous.choices()
+	if len(queue) == 0 {
+		return 0, errors.New("invalid path length")
 	}
 	count := 0
 	choice := func(q string) (offline.Inference, bool, error) {
@@ -120,18 +153,23 @@ func replay(ctx context.Context, bin string, b block, previous row) (int, error)
 }
 
 func verify(ctx context.Context, bin string, all []block, hash string, data []byte, partial bool) (recording, error) {
-	var t recording
+	return receipts(all).verify(ctx, bin, hash, data, partial)
+}
+
+func (s study[R, B]) verify(ctx context.Context, bin, hash string, data []byte, partial bool) (journal[R], error) {
+	var t journal[R]
+	total, all := s.count, s.all
 	lines := bytes.Split(data, []byte{'\n'})
 	n := len(lines) - 2
-	if n < 0 || n > total || partial != (n < total) || len(lines[len(lines)-1]) != 0 || !canonical(lines[0], &t.info) || !t.info.valid(hash) {
+	if len(all) != total || n < 0 || n > total || partial != (n < total) || len(lines[len(lines)-1]) != 0 || !canonical(lines[0], &t.info) || !t.info.matches(hash, s.name, total) {
 		return t, errors.New("unexpected study inputs or length")
 	}
 	for i := 0; i < n; i++ {
-		var r row
-		if !canonical(lines[i+1], &r) || r.ID != i+1 {
+		var r R
+		if !canonical(lines[i+1], &r) || r.number() != i+1 {
 			return t, fmt.Errorf("malformed block %d", i+1)
 		}
-		failures, e := replay(ctx, bin, all[i], r)
+		failures, e := replay[R](ctx, bin, all[i], r)
 		if e != nil {
 			return t, e
 		}
@@ -145,7 +183,11 @@ func verify(ctx context.Context, bin string, all []block, hash string, data []by
 	return t, nil
 }
 
-func capture(ctx context.Context, bin, adapter string, all []block, hash, run, model, out, prior string) (err error) {
+func (trial study[R, B]) capture(ctx context.Context, bin, adapter, hash, run, model, out, prior string) (err error) {
+	design, total, all := trial.name, trial.count, trial.all
+	if len(all) != total {
+		return errors.New("unexpected block count")
+	}
 	for _, f := range []struct{ path, want string }{{bin, rotationID}, {adapter, adapterID}, {run, runtimeID}} {
 		got, e := offline.Hash(f.path)
 		if e != nil || got != f.want {
@@ -153,14 +195,14 @@ func capture(ctx context.Context, bin, adapter string, all []block, hash, run, m
 		}
 	}
 	var old []byte
-	var verified recording
+	var verified journal[R]
 	if prior != "" {
 		var e error
 		old, e = loadFile(prior)
 		if e != nil {
 			return e
 		}
-		verified, e = verify(ctx, bin, all, hash, old, true)
+		verified, e = trial.verify(ctx, bin, hash, old, true)
 		if e != nil {
 			return e
 		}
@@ -171,7 +213,7 @@ func capture(ctx context.Context, bin, adapter string, all []block, hash, run, m
 	}
 	defer func() { err = errors.Join(err, s.Close()) }()
 	h := header{design, s.ModelName, s.ModelHash, s.RuntimeHash, adapterID, rotationID, "2025-11-25", hash, total, 2, time.Now().UTC()}
-	if !h.valid(hash) {
+	if !h.matches(hash, design, total) {
 		return errors.New("unexpected local model or runtime")
 	}
 	if prior != "" {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -95,15 +96,19 @@ func run(ctx context.Context) error {
 		return e
 	}
 	if write {
-		return capture(ctx, exe, ad, all, hash, *run, *model, *out, *prior)
+		return receipts(all).capture(ctx, exe, ad, hash, *run, *model, *out, *prior)
 	}
-	counts := make([]recording, len(models))
-	for _, name := range flag.Args() {
+	return receipts(all).report(ctx, exe, hash, flag.Args(), report)
+}
+
+func (trial study[R, B]) report(ctx context.Context, exe, hash string, logs []string, emit func(io.Writer, string, []journal[R]) error) error {
+	counts := make([]journal[R], len(models))
+	for _, name := range logs {
 		data, e := loadFile(name)
 		if e != nil {
 			return e
 		}
-		t, e := verify(ctx, exe, all, hash, data, false)
+		t, e := trial.verify(ctx, exe, hash, data, false)
 		if e != nil {
 			return e
 		}
@@ -116,7 +121,7 @@ func run(ctx context.Context) error {
 			}
 		}
 	}
-	return report(os.Stdout, hash, counts)
+	return emit(os.Stdout, hash, counts)
 }
 
 func main() {
