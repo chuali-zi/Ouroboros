@@ -30,6 +30,7 @@ var files = [...]struct {
 	{"mapping", "intake/mine-mapping.json", "47e12521b200ed0fe81e0212d7502a0ff18190faf5f45f0a404b1fdabd80a102", false},
 	{"nine", "intake/mine-nine.csv", "b71397263230d8681a5f10b67e1cedb9f3b462c3a809f85eea06a1ffd8a69d6c", true},
 	{"twelve", "intake/mine-twelve.csv", "83b9bfbc935d7c98a10221c6b87ba1fc9e42d8dc7d0e8eb273015c77034b43ac", true},
+	{"private", "intake/mine-private.csv", "dca77bc39d53ece9ebbfa26e4f4433c07bfe8ee88c74850dd6c30605d85c8764", true},
 }
 
 const Examples = len(files)
@@ -154,7 +155,7 @@ func (d *Desk) Review(base string, old []byte, sample string, raw []byte, opt re
 			}
 		}
 	}
-	if len(raw) == 0 || opt.Sensitivity && !opt.Events {
+	if len(raw) == 0 || (opt.Sensitivity || opt.Minimize) && !opt.Events {
 		return renew.Report{}, ErrInput
 	}
 	r, generated, e := renew.Run(raw, prior, opt)

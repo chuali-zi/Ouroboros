@@ -44,6 +44,7 @@ func renewalExamples(disk fs.FS) ([]artifact.File, error) {
 		artifact.Regular("examples/intake/mine-mapping.json", items[7]),
 		artifact.Regular("examples/intake/mine-nine.csv", items[8]),
 		artifact.Regular("examples/intake/mine-twelve.csv", items[9]),
+		artifact.Regular("examples/intake/mine-private.csv", items[10]),
 	}, nil
 }
 
@@ -51,7 +52,7 @@ func smokeRenew(tmp, host string, examples []artifact.File) error {
 	exe := filepath.Join(tmp, host+"-"+releaseFile(host, "renew"))
 	hand := filepath.Join(tmp, host+"-"+releaseFile(host, "rotation"))
 	failed := errors.New("host batch comparison differs from the pinned synthetic files")
-	if v, e := exec.Command(exe, "-version").Output(); e != nil || strings.TrimSpace(string(v)) != "Ouroboros Renew v0.3.0" {
+	if v, e := exec.Command(exe, "-version").Output(); e != nil || strings.TrimSpace(string(v)) != "Ouroboros Renew v0.4.0" {
 		return failed
 	}
 	zip := filepath.Join(tmp, "old.zip")
@@ -134,6 +135,18 @@ func smokeRenew(tmp, host string, examples []artifact.File) error {
 	if e != nil || held.Sensitivity == nil || held.Sensitivity.State != "changed" || !held.Sensitivity.Paths || !held.Sensitivity.Shifts || held.CandidateSHA != stable.CandidateSHA {
 		return failed
 	}
+	// Minimize a synthetically wide table, preserving distinct local
+	// partitions. No customer fields or extra reports belong in a ZIP.
+	cleanName := filepath.Join(tmp, "private-columns-omitted.zip")
+	clean, e := check(stableName, cleanName, "same", examples[8].Data, "-events", "-minimize", "-sensitivity", "-zip")
+	if e != nil || clean.Minimization == nil || !clean.Minimization.People || !clean.Minimization.Contact || !clean.Minimization.Notes || !clean.Minimization.LocalKeys || clean.Sensitivity == nil || clean.Sensitivity.State != "stable" || clean.CandidateSHA != stable.CandidateSHA {
+		return failed
+	}
+	x, e1 := os.ReadFile(stableName)
+	y, e2 := os.ReadFile(cleanName)
+	if e1 != nil || e2 != nil || !bytes.Equal(x, y) {
+		return failed
+	}
 	return smokeHandover(hand, filepath.Join(b, "scenario.json"), filepath.Join(b, "review.json"))
 }
 
@@ -162,7 +175,7 @@ func addRenewal(tmp, host string, common []artifact.File) ([]artifact.File, erro
 		return nil, e
 	}
 	common = append(common, page, artifact.Regular("README.md", intro))
-	for _, name := range []string{"docs/intake.md", "docs/renew-desk.md", "docs/mapping.md", "docs/sensitivity.md"} {
+	for _, name := range []string{"docs/intake.md", "docs/renew-desk.md", "docs/mapping.md", "docs/sensitivity.md", "docs/minimize.md"} {
 		b, e := os.ReadFile(name)
 		if e != nil {
 			return nil, e

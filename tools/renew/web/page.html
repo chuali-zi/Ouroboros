@@ -50,6 +50,9 @@
             <option value="mixed">跨行业冲突</option>
             <option value="codes">企业编码</option>
           </optgroup>
+          <optgroup label="自动去掉个人字段">
+            <option value="private">含个人字段</option>
+          </optgroup>
           <optgroup label="少一张会怎样">
             <option value="nine">临界样例</option>
             <option value="twelve">补充样例</option>
@@ -88,18 +91,40 @@
     </div>
     <div class="row control-note">
       <p id="variantHelp">变体填 0 沿用上批，首次建批用 1。变体决定合成编号。</p>
-      <div class="row shortcuts">
-        <button class="link" id="trySensitivity" disabled>试试“少一张会怎样”</button>
-        <button class="link" id="demo" disabled>恢复同矿示例</button>
+      <div class="row shortcuts" role="group" aria-label="内置练习">
+        <button class="link" id="tryMinimize" disabled>自动去掉个人字段</button>
+        <button class="link" id="trySensitivity" aria-label="试试“少一张会怎样”" disabled><span class="wide">试试“</span>少一张会怎样<span class="wide">”</span></button>
+        <button class="link" id="demo" aria-label="恢复同矿示例" disabled>恢复<span class="wide">同矿</span>示例</button>
       </div>
     </div>
-    <div id="sensitivityPanel" hidden>
-      <div class="row">
-        <label class="switch"><input type="checkbox" id="sensitivity" aria-describedby="sensitivityHelp" autocomplete="off" disabled>少一张会怎样</label>
-        <p id="sensitivityHelp"></p>
-        <button class="link" id="switchSample" hidden></button>
+    <div id="eventOptions" hidden>
+      <div class="option" id="minimizePanel">
+        <div class="row">
+          <label class="switch"><input type="checkbox" id="minimize" aria-describedby="minimizeHelp" autocomplete="off" disabled>自动去掉个人字段</label>
+          <p id="minimizeHelp">按列名移除人员、联系方式和备注列，并临时换号。仅限获准读取整表时使用。</p>
+          <button class="link" id="minimizeToggle" aria-controls="minimizeRules" aria-expanded="false">列名范围</button>
+        </div>
+        <p id="minimizeNote" class="option-note" role="status"></p>
+        <div id="minimizeRules" hidden>
+          <h3>只移除以下列名完全匹配的列</h3>
+          <dl>
+            <div><dt>人员</dt><dd>姓名、员工姓名、值班员工、值班人员、联系人、经办人、操作人、负责人、审核人</dd></div>
+            <div><dt>联系方式</dt><dd>电话、联系电话、手机、手机号、手机号码、邮箱、电子邮箱</dd></div>
+            <div><dt>备注</dt><dd>备注、工单备注、内部备注</dd></div>
+          </dl>
+          <p>不扫描正文，不从文字里推断人名。移除后只接受约定的事件列。码表只对应保留的业务列。未知列、重复列、额外的站点或地址列会被拒绝。</p>
+          <p>先确认来源与编号范围。跨站重号请逐行提供匿名工单分区。只用获准的最小副本，在来源端去掉密钥和无关自由文本。此项处理不保证匿名。</p>
+        </div>
       </div>
-      <p id="sensitivityNote" role="status"></p>
+      <div class="option" id="sensitivityPanel">
+        <div class="row">
+          <label class="switch"><input type="checkbox" id="sensitivity" aria-describedby="sensitivityHelp" autocomplete="off" disabled>少一张会怎样</label>
+          <p id="sensitivityHelp"></p>
+          <button class="link" id="switchSample" hidden></button>
+        </div>
+        <p id="sensitivityNote" class="option-note" role="status"></p>
+      </div>
+      <p id="eventPrompt" hidden>勾选“使用标准闭单事件表”或改用“本机表＋码表”后，可选用这两项。</p>
     </div>
     <p id="scope" hidden></p>
     <div id="localRun" hidden></div>
@@ -120,7 +145,7 @@
         <p>先下载两份范本。选“本机表＋码表”，分别读入闭单 CSV 和配套 JSON。按钮始终下载内置范本。页面不保存你的码表。</p>
         <ol>
           <li>确认编号范围。工单号在整个来源内唯一时，scope 填 global。分区内唯一时填 partitioned，每行都要提供相应的匿名工单分区。</li>
-          <li>在 columns 中把标准列逐一对应到本机列名。表中各列必须恰好用一次。先移除无关列和自由文本。</li>
+          <li>在 columns 中把标准列逐一对应到本机列名。保留的业务列必须恰好用一次。不要把人员、联系方式、备注或站点列用作业务字段。</li>
           <li>如果行业、设备类型、环节或班次用自有编码，在 codes 中按类别列出编码和对应的标准词。已配置的类别必须覆盖该列所有非空值。</li>
           <li>沿用闭单事件表的排序、完整性、附件与班次要求。先确认业务含义，无法对应时停止，不要把陌生环节归入相近类别。</li>
         </ol>
@@ -135,18 +160,19 @@
   </section>
   <div id="output" hidden></div>
   <footer>
-    <p>只用获准的小样，先移除人员信息、凭据和自由文本。页面不联网、不写入浏览器存储。合成类别与顺序仍可能敏感，文件和打印件仅供防守方保管。</p>
+    <p>只用获准的小样，先在来源端移除凭据、无关个人信息和自由文本。页面不联网、不写入浏览器存储。合成类别与顺序仍可能敏感，文件和打印件仅供防守方保管。</p>
     <details id="guide"><summary>如何准备新样本和基准</summary>
       <p>首次建批时，核验业务与隐私后再把完整合成 ZIP 留作下次基准。本机 ZIP 用于复核整批，不能用旧序号定位新流程。若只想验证示例，可先选“双流程不变”。</p>
       <p>普通样本支持 UTF-8 CSV 或扁平 JSON 记录。请用匿名工单号关联同一单的各个环节，至少三张不同工单支持的顺序才可能生成对应流程。只提供表头不足以换批。</p>
       <p>标准闭单事件表只收 CSV。必须有行业、工单号、设备类型、环节，再选事件序号或事件时间其中一列。可另加工单分区、附件数、班次。每单完整闭合，排序不得并列，同一编号跨范围复用时每行都需填写匿名分区。</p>
       <p>事件序号用正整数。时间须有明确时区。附件数用非负整数，班次选早班、中班或夜班。单内缺乏可用档位或档位冲突会暂停换批。</p>
       <p>使用自定义列名或环节代码时，可先选“企业编码”查看范本。选“本机表＋码表”后，页面按你的码表在本机转换并校验闭单记录。不会输出中间表。</p>
-      <p>闭单事件可选“少一张会怎样”。按同一变体模拟每次移除一整张工单，比较本批合成文件和复核依据。相同结构只需试一次。超过 32 种结构时暂停，不抽样推断。检查无法证明取样完整或数据已匿名。</p>
+      <p>闭单事件可选“自动去掉个人字段”。只按已知列名移除整列，不扫描备注内容或推断姓名。即使没有对应列，仍会使用本批临时编号关联工单。页面不会改写源文件，也不提供明细下载。</p>
+      <p>也可同时勾选“少一张会怎样”。按同一变体模拟每次移除一整张工单，比较本批合成文件和复核依据。相同结构只需试一次。超过 32 种结构时暂停，不抽样推断。大表复核时页面可能暂时无响应，可改用命令行。检查无法证明取样完整或数据已匿名。</p>
       <p>浏览器和系统可能保留操作痕迹。清空后，已经下载的文件仍在原处。打印时请检查浏览器是否附带本机路径。</p>
     </details>
     <details><summary>运行环境与 Go 许可</summary>
-      <p>跨批复核台 v0.3.0 需要支持 WebAssembly 和 DecompressionStream 的浏览器。</p>
+      <p>跨批复核台 v0.4.0 需要支持 WebAssembly 和 DecompressionStream 的浏览器。</p>
       <pre>@GO@
 @NOTICE@</pre>
     </details>
@@ -171,7 +197,8 @@
         <h3 id="nextTitle"></h3>
         <p id="next"></p>
         <p id="quality" hidden></p>
-        <p id="sensitivityResult" hidden><strong>少一张会怎样</strong><span id="sensitivityDetail"></span></p>
+        <p class="event-result" id="minimizeResult" hidden><strong>个人字段处理</strong><span id="minimizeDetail"></span></p>
+        <p class="event-result" id="sensitivityResult" hidden><strong>少一张会怎样</strong><span id="sensitivityDetail"></span></p>
         <button class="link" id="why" aria-controls="reasons" aria-expanded="false" hidden></button>
         <ul id="reasons" class="reveal" hidden></ul>
       </div>

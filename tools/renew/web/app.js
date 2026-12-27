@@ -13,8 +13,9 @@ const pickErrors = {
 const uploadMode = sample => sample === "upload" || sample === "mapped";
 const codeMode = sample => sample === "codes" || sample === "mapped";
 const pairedSample = sample => sample === "nine" || sample === "twelve";
-const eventSample = sample => pairedSample(sample) || codeMode(sample) || sample === "sequence" ||
+const eventSample = sample => pairedSample(sample) || codeMode(sample) || sample === "private" || sample === "sequence" ||
   sample === "time" || (sample === "upload" && el("events").checked);
+const families = {people: "人员", contact: "联系方式", notes: "备注"};
 const impacts = {
   paths: "设备与流程覆盖", shifts: "交接班次", load: "附件档与清点规则",
   order: "批内序号", evidence: "复核依据与合成文件", insufficient: "工单支持不足"
@@ -53,6 +54,27 @@ function missingFiles() {
   return needs;
 }
 
+function eventOptions(sample, zip) {
+  const local = uploadMode(sample), eligible = eventSample(sample), pair = pairedSample(sample);
+  const shortcut = !zip && !local && !eligible;
+  show("tryMinimize", shortcut);
+  show("trySensitivity", shortcut);
+  show("eventOptions", eligible || local);
+  el("eventOptions").classList.toggle("locked", !eligible);
+  show("eventPrompt", !eligible);
+  show("minimizeToggle", eligible);
+  for (const key of ["minimize", "sensitivity"]) {
+    el(key).disabled = !ready || !eligible;
+    show(key + "Help", eligible);
+    el(key).setAttribute("aria-describedby", eligible ? key + "Help" : "eventPrompt");
+  }
+  text("sensitivityHelp", pair ? "早班排水、夜班排水、早班运输各" + (sample === "nine" ? "三" : "四") +
+    "单。两份完整样例在同一变体下摘要相同。勾选后，少一单有变化就暂停下载。" :
+    "勾选后，每次移除一张完整工单再生成。结果变化或检查超限时暂停下载。" + (local ? "大表复核可能耗时较长。" : ""));
+  show("switchSample", pair);
+  text("switchSample", sample === "nine" ? "改看补充样例" : "改看临界样例");
+}
+
 function inputs() {
   const zip = el("base").value === "zip";
   const sample = el("sample").value;
@@ -66,20 +88,12 @@ function inputs() {
   el("picks").classList.toggle("mapped", mapped);
   el("csvExample").disabled = el("mapExample").disabled = busy || !ready;
   const event = mapped || el("events").checked;
-  const pair = pairedSample(sample), eligible = eventSample(sample);
-  show("trySensitivity", !zip && !local && !pair);
-  show("sensitivityPanel", eligible || local);
-  el("sensitivity").disabled = !ready || !eligible;
-  text("sensitivityHelp", pair ? "早班排水、夜班排水、早班运输各" + (sample === "nine" ? "三" : "四") +
-    "单。两份完整样例在同一变体下摘要相同。勾选后，少一单有变化就暂停下载。" :
-    eligible ? "勾选后，每次移除一张完整工单再生成。结果变化或检查超限时暂停下载。" :
-    "仅适用于闭单事件。请勾选“使用标准闭单事件表”，或改用“本机表＋码表”。");
-  show("switchSample", pair);
-  text("switchSample", sample === "nine" ? "改看补充样例" : "改看临界样例");
+  eventOptions(sample, zip);
   text("newTitle", mapped ? "本批闭单事件" : "本批授权小样");
   text("chooseNew", mapped ? "选择事件 CSV" : "选择新样本");
   el("newFile").accept = event ? ".csv,text/csv" : ".csv,.json,text/csv,application/json";
-  text("inputHint", mapped ? "只留码表指定的列。每行记录一个环节，每张单的事件须完整。" :
+  text("inputHint", mapped && el("minimize").checked ? "码表只对应保留的业务列。待移除的附带列不得用作业务字段。" :
+    mapped ? "只留码表指定的列。每行记录一个环节，每张单的事件须完整。" :
     event ? "闭单 CSV，使用事件序号或事件时间。每单应有可用的附件数和班次。" :
     "普通 CSV 或扁平 JSON。NaN 等占位符可能被当作有效工单号或分区。闭单请优先用事件表或“本机表＋码表”。");
   text("oldStatus", selected.old ? "上批包已选择" : "待选择");
@@ -95,7 +109,7 @@ function inputs() {
   run.disabled = !ready || busy || missingFiles().length !== 0;
   run.textContent = busy ? "正在复核…" : "生成并复核";
   const noBase = el("base").value === "none";
-  show("scope", (noBase && !pair) || zip || local);
+  show("scope", (noBase && !pairedSample(sample) && sample !== "private") || zip || local);
   if (noBase) text("scope", "首次建批没有旧版对照。已有基准时，请改选本机 ZIP，避免漏查变动。");
   else if (zip && local) text("scope", "每个区域可拖入一份文件。页面不显示文件名。复核前请确认来源和权限。");
   else if (zip || local) text("scope", "本次对照包含内置样例，仅供练习。正式复核请同时选用本机 ZIP 和本机输入。");
@@ -140,8 +154,7 @@ function reset() {
   el("variant").value = "0";
   el("variant").removeAttribute("aria-invalid");
   el("events").checked = false;
-  el("sensitivity").checked = false;
-  text("sensitivityNote", "");
+  resetOptions();
 }
 
 function clear() {
@@ -222,7 +235,7 @@ function flow(f, i) {
 
 // Validate the display contract. Only Go decides correspondence and release
 // eligibility. Neither position nor a matching digest grants permission.
-function valid(r, hasOld, eventMode, sensitivity) {
+function valid(r, hasOld, eventMode, sensitivity, minimize) {
   if (!r || r.schema !== "ouroboros-renew-v1" || !["initial", "same", "variant", "review"].includes(r.status) ||
     r.source !== (eventMode ? "events" : "adapter") || r.exportable !== (r.status !== "review") ||
     !labels(r.reasons) || !digest(r.candidate_sha256) ||
@@ -233,6 +246,11 @@ function valid(r, hasOld, eventMode, sensitivity) {
     !between(r.matches.length, 1, 16)) return false;
   if (eventMode && (!r.quality || typeof r.quality.missing_load !== "boolean" ||
     typeof r.quality.missing_shift !== "boolean")) return false;
+  if (minimize) {
+    const m = r.minimization;
+    if (!eventMode || !m || m.local_keys !== true || Object.keys(m).length !== 4 ||
+      !Object.keys(families).every(k => typeof m[k] === "boolean")) return false;
+  } else if (r.minimization !== undefined) return false;
   if (sensitivity) {
     const s = r.sensitivity, keys = Object.keys(impacts);
     if (!eventMode || !s || !["stable", "changed", "limited", "deferred"].includes(s.state) ||
@@ -272,7 +290,7 @@ async function compare(manual = false) {
   }
   el("variant").removeAttribute("aria-invalid");
   const zip = base === "zip", upload = uploadMode(sample), mapped = sample === "mapped";
-  const eventMode = eventSample(sample), sensitivity = el("sensitivity").checked;
+  const eventMode = eventSample(sample), sensitivity = el("sensitivity").checked, minimize = el("minimize").checked;
   if (missingFiles().length) { changed(); return; }
   const prior = selected.old, next = selected.new, book = selected.map;
   if (upload) {
@@ -281,7 +299,7 @@ async function compare(manual = false) {
   }
   busy = true;
   inputs();
-  pending("正在复核", "在本机计算合成流程与两个批次的对应关系。");
+  pending("正在复核", sensitivity ? "在本机复核整批工单。大表检查可能耗时较长，请稍候。" : "在本机计算合成流程与两个批次的对应关系。");
   let old = empty(), raw = empty(), mapping = empty();
   try {
     if (zip) old = new Uint8Array(await prior.arrayBuffer());
@@ -297,20 +315,23 @@ async function compare(manual = false) {
     }
     // Omitting the optional mapping is different from a selected empty file.
     const args = [base, old, upload ? "upload" : sample, raw, Number(v), upload && eventMode];
-    if (sensitivity) args.push(mapped ? mapping : null, true);
-    else if (mapped) args.push(mapping);
+    if (mapped || sensitivity || minimize) args.push(mapped ? mapping : null);
+    if (sensitivity || minimize) args.push(sensitivity);
+    if (minimize) args.push(true);
     const result = JSON.parse(globalThis.renewCompare(...args));
     if (token !== revision) return;
     if (label(result.error)) {
       invalidate();
       if (ready) {
         inputs();
-        pending("未生成可用结果", mapped ? "请核对文件与码表，重新选择事件 CSV 和码表 JSON。" :
-          "请检查来源、格式和流程范围，再重新复核。", result.error);
+        pending("未生成可用结果", sample === "private" && !minimize && !zip ?
+          "此练习含额外的人员、联系方式和备注列。关闭自动去除时，标准事件表会拒绝这些列。" :
+          mapped ? "请核对文件与码表，重新选择事件 CSV 和码表 JSON。" :
+            "请检查来源、格式和流程范围，再重新复核。", result.error);
       }
       return;
     }
-    if (!valid(result.report, base !== "none", eventMode, sensitivity)) throw new Error();
+    if (!valid(result.report, base !== "none", eventMode, sensitivity, minimize)) throw new Error();
     draw(result.report, token, manual);
   } catch {
     if (token !== revision) return;
@@ -379,7 +400,7 @@ function download(token) {
   }
 }
 
-function summarize(r) {
+function summarize(r, sample) {
   const shifted = r.matches.find(m => m.from && m.to && m.from !== m.to);
   const missing = r.matches.some(m => m.verdict === "missing");
   const many = r.matches.some(m => m.verdict === "ambiguous");
@@ -398,7 +419,7 @@ function summarize(r) {
   ];
   if (r.status === "initial") return [
     "首批已生成", r.sensitivity ? "逐一移除一张工单，合成文件均不变。候选包可供首次人工验收。" :
-      "当前没有上批基准。候选包可供首次人工验收。",
+      sample === "private" ? "已移除附带列。不同分区的同号工单分开处理。" : "当前没有上批基准。候选包可供首次人工验收。",
     "先核对，再留存", "请逐条确认行业、设备、交接顺序与隐私范围。验收后保留完整 ZIP 和独立记录的批次摘要。"
   ];
   if (r.status === "same") return [
@@ -429,6 +450,12 @@ function summarize(r) {
   return [hasOld ? "暂停换批" : "暂停建批", lead, missing ? "先核实未见的流程" : "需要人工核实", todo];
 }
 
+function minimizeDetail(m) {
+  const removed = Object.keys(families).filter(k => m[k]).map(k => families[k]);
+  return (removed.length ? "已移除" + removed.join("、") + "列。" : "未匹配指定列。") +
+    "已用本批临时编号关联工单。";
+}
+
 function sensitivityDetail(s) {
   if (!s) return "未启用";
   if (s.state === "stable") return "每种情形下合成文件均不变，仍需核实样本覆盖范围。";
@@ -445,6 +472,7 @@ function toggle(button, panel, openLabel, closeLabel) {
   };
   display(false);
   button.addEventListener("click", () => display(panel.hidden));
+  return display;
 }
 
 function column(item, old, verdict) {
@@ -632,10 +660,10 @@ function preview(r, token) {
 }
 
 function draw(r, token, manual) {
-  const [title, lead, action, instruction] = summarize(r);
   const base = el("base").value, sample = el("sample").value;
+  const [title, lead, action, instruction] = summarize(r, sample);
   const origin = base === "none" ? "首次建批" : base === "zip" ? "本机 ZIP" : "同矿样例";
-  const input = sample === "nine" ? "临界样例" : sample === "twelve" ? "补充样例" :
+  const input = sample === "private" ? "字段样例" : sample === "nine" ? "临界样例" : sample === "twelve" ? "补充样例" :
     uploadMode(sample) ? "本机样本" : "合成样例";
   const how = codeMode(sample) ? "企业编码" : r.source === "events" ? "标准事件表" : "普通适配";
   el("output").replaceChildren(el("result").content.cloneNode(true));
@@ -654,6 +682,10 @@ function draw(r, token, manual) {
     el("quality").replaceChildren(node("span", "附件档" + condition(r.quality.missing_load)), node("span", " · "),
       node("span", "班次" + condition(r.quality.missing_shift)));
     show("quality");
+    if (r.minimization) {
+      text("minimizeDetail", minimizeDetail(r.minimization));
+      show("minimizeResult");
+    }
     text("sensitivityDetail", sensitivityDetail(r.sensitivity));
     el("sensitivityResult").classList.toggle("checked", !!r.sensitivity);
     show("sensitivityResult");
@@ -679,7 +711,8 @@ function draw(r, token, manual) {
   text("resultNote", (demo ? "含内置样例，仅供练习。" : "") + "本次仅在本机复核。不会替换旧文件或更新运行中的蜜罐。");
   show("waiting", false);
   show("output");
-  text("live", title + "。" + lead + (r.sensitivity ? " 少一张会怎样。" + sensitivityDetail(r.sensitivity) : ""));
+  text("live", title + "。" + lead + (r.minimization ? " " + minimizeDetail(r.minimization) : "") +
+    (r.sensitivity ? " 少一张会怎样。" + sensitivityDetail(r.sensitivity) : ""));
   if (manual) el("verdict").focus();
 }
 
@@ -691,8 +724,16 @@ el("csvExample").addEventListener("click", () => example(true));
 el("mapExample").addEventListener("click", () => example(false));
 el("clear").addEventListener("click", clear);
 el("demo").addEventListener("click", () => {reset(); changed(true);});
+const showRules = toggle(el("minimizeToggle"), el("minimizeRules"), "列名范围", "收起范围");
+function resetOptions() {
+  showRules(false);
+  el("minimize").checked = el("sensitivity").checked = false;
+  text("minimizeNote", "");
+  text("sensitivityNote", "");
+}
 el("base").addEventListener("change", () => {
   selected.old = null;
+  text("minimizeNote", "");
   text("sensitivityNote", "");
   changed(true);
 });
@@ -701,16 +742,28 @@ function selectSample() {
   processed = false;
   el("codeHelp").open = false;
   el("events").checked = false;
-  const pair = pairedSample(el("sample").value);
-  // These two examples share an event baseline, not the regular demo.
+  resetOptions();
+  const sample = el("sample").value;
+  const pair = pairedSample(sample), remove = sample === "private";
+  // These exercises share an event baseline, not the regular demo.
   // Never discard a selected local baseline to run the exercise.
-  const switchBase = pair && el("base").value === "demo";
+  const switchBase = (pair || remove) && el("base").value === "demo";
   if (switchBase) el("base").value = "none";
   el("sensitivity").checked = pair;
   text("sensitivityNote", pair ? (switchBase ? "已切到首次建批并勾选，可取消勾选。" : "样例已自动勾选检查，可取消勾选。") : "");
+  if (remove) {
+    el("minimize").checked = true;
+    text("minimizeNote", (switchBase ? "已切到首次建批并自动勾选。" : "练习已自动勾选。") +
+      "取消勾选可查看额外列为何被拒绝。");
+  }
   changed(true);
 }
 el("sample").addEventListener("change", selectSample);
+el("tryMinimize").addEventListener("click", () => {
+  el("sample").value = "private";
+  selectSample();
+  el("minimize").focus();
+});
 el("trySensitivity").addEventListener("click", () => {
   el("sample").value = "nine";
   selectSample();
@@ -721,13 +774,15 @@ el("switchSample").addEventListener("click", () => {
   selectSample();
 });
 el("events").addEventListener("change", () => {
-  el("sensitivity").checked = false;
+  resetOptions();
   changed();
 });
-el("sensitivity").addEventListener("change", () => {
-  text("sensitivityNote", "");
-  changed(true);
-});
+for (const key of ["minimize", "sensitivity"]) {
+  el(key).addEventListener("change", () => {
+    text(key + "Note", "");
+    changed(true);
+  });
+}
 el("compare").addEventListener("click", () => compare(true));
 el("variant").addEventListener("input", () => {
   el("variant").removeAttribute("aria-invalid");

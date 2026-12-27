@@ -7,8 +7,9 @@
 1. **先打开 adapt.html**，选择“同矿双流程”。切换排水泵组和矿用运输车，检查两套不同的交接环节。进入“跨班循环”，让访客 A 前进一岗再退回，接着核到归档。访客 B 直接核到归档。两人的进度独立。上一张退回过，下一张每岗多一份。
 2. **再打开 renew.html**。默认例子里，上批 01 是排水，新批 01 是矿卡。程序把它与上批 02 对应。本次样本中只有一张排水单，无法支持排水流程，因而暂停换批。上批完整合成文件保持不变。
 3. 把本批改成“双流程不变”，查看通过后的接续演示。两种操作历史都在本机从候选包重建。排水线第一岗核 1 份或 2 份都只需一次。运输线每次核 1 份，额外一份就要多一次。也可以选择首次生成，分别试用大序号、时间和企业编码。三份样本使用不同的列或排序依据，得到相同的矿卡交接流程。
-4. 在复核台试试[少一张会怎样](docs/sensitivity.md)。九单和十二单样例生成相同文件，只有十二单样例在每次少一整单时仍保持不变。
-5. 完整候选 ZIP 只交给复核人员。解压后在 **assessment.html** 选择同一子目录里的 scenario.json 和 review.json，完成业务检查。涉及真实业务的更新仍需授权负责人确认。试用包不会自动上线或替换服务。
+4. 选[自动去掉个人字段](docs/minimize.md)。这份演练表夹带员工、电话和备注，分区之间还会重号。检查只报告去掉了哪些类别。保持开关，继续核对两条合成流程。
+5. 在复核台试试[少一张会怎样](docs/sensitivity.md)。九单和十二单样例生成相同文件，只有十二单样例在每次少一整单时仍保持不变。
+6. 完整候选 ZIP 只交给复核人员。解压后在 **assessment.html** 选择同一子目录里的 scenario.json 和 review.json，完成业务检查。涉及真实业务的更新仍需授权负责人确认。试用包不会自动上线或替换服务。
 
 打开上述 HTML 需要支持 WebAssembly、Web Crypto 和 DecompressionStream 的新版浏览器。具体步骤见 [跨批复核台](docs/renew-desk.md)、[事件表格式](docs/intake.md)、[本机码表](docs/mapping.md)、[适配台和本机命令](adaptive-quickstart.md)、[业务检查表](field-assessment.md)。
 
@@ -22,6 +23,7 @@ Linux 与 macOS 用户在解压目录里执行以下命令。输出位置必须�
 ./renew -events -input examples/intake/mine-time.csv -out events.zip -zip
 ./renew -events -mapping examples/intake/mine-mapping.json -input examples/intake/mine-codes.csv -base events.zip -json
 ./renew -events -sensitivity -input examples/intake/mine-twelve.csv -out stable.zip -zip
+./renew -events -minimize -sensitivity -input examples/intake/mine-private.csv -base stable.zip -json
 ./ouroboros check -scenario candidate/flow-01/scenario.json
 printf '%s\n' plan '1 1 advance' '2 1 return' '3 1 advance' '4 1 advance' '5 1 advance' '6 1 advance' 'read 6' stop | ./rotation -scenario candidate/flow-01/scenario.json
 ```
@@ -34,6 +36,7 @@ Windows PowerShell 用户在解压目录里执行以下命令。
 .\renew.exe -events -input examples\intake\mine-time.csv -out events.zip -zip
 .\renew.exe -events -mapping examples\intake\mine-mapping.json -input examples\intake\mine-codes.csv -base events.zip -json
 .\renew.exe -events -sensitivity -input examples\intake\mine-twelve.csv -out stable.zip -zip
+.\renew.exe -events -minimize -sensitivity -input examples\intake\mine-private.csv -base stable.zip -json
 .\ouroboros.exe check -scenario candidate\flow-01\scenario.json
 'plan','1 1 advance','2 1 return','3 1 advance','4 1 advance','5 1 advance','6 1 advance','read 6','stop' | .\rotation.exe -scenario candidate\flow-01\scenario.json
 ```
