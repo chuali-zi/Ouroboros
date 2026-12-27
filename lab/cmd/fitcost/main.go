@@ -162,6 +162,10 @@ func run(args []string, w io.Writer) error {
 		render = renewalReport
 		args = args[1:]
 	}
+	if len(args) == 2 && args[0] == "-minimize" {
+		render = minimizeReport
+		args = args[1:]
+	}
 	if len(args) == 2 && args[0] == "-sensitivity" {
 		render = sensitivityReport
 		args = args[1:]
@@ -171,7 +175,7 @@ func run(args []string, w io.Writer) error {
 		args = args[1:]
 	}
 	if len(args) != 1 {
-		return errors.New("usage: fitcost results/adapt-cost.txt | fitcost -renew results/renew-cost.txt | fitcost -mapping results/mapping-cost.txt | fitcost -sensitivity results/sensitivity-cost.txt")
+		return errors.New("usage: fitcost results/adapt-cost.txt | fitcost -renew results/renew-cost.txt | fitcost -mapping results/mapping-cost.txt | fitcost -sensitivity results/sensitivity-cost.txt | fitcost -minimize results/minimize-cost.txt")
 	}
 	f, err := os.Open(args[0])
 	if err != nil {

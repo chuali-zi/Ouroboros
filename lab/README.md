@@ -33,6 +33,19 @@ go run ./cmd/walk -series -depth 7 -pairs 48 -drain
 
 [三步选择规程](docs/path-protocol.md)独立检验中性资料任务中的继续与退出。模型依赖不随产品发行。
 
+## 2026 年 12 月 28 日凌晨的运行中断
+
+北京时间约 03:31，云端执行连接中断，恢复后发现运行时已重新启动。磁盘保留了原始记录。以下两组记录只读到最后一个完整检查点，不包含最终回收。复算程序只在明确传入 `-partial` 时接受未闭合记录。
+
+- [服务六版的首次运行](results/service-prefix.md)中，v0.6.0 的最后检查点是 10 小时 19 分 10 秒，748,491 次请求，仍有 2 个工作区。不能据此判断其最终过期情况。
+- [行业适配首次运行](results/fit-prefix.md)有 3 个独立进程，各核对两套合成流程。计划运行 7 小时，实际每套记录到 1,195 对访客。重启后另外开三组 4 小时的实时时钟试验，间隔从 8.75 秒改为 5 秒，每套目标仍为 2,880 对访客。没有合并时长、计数或内存读数。
+- 自动精简计时保留重启后单次完整的五轮结果。被中断的计时与两项未跑满的随机输入试验均未列为通过。
+
+```sh
+go run ./cmd/stability -partial results/service-prefix/*.jsonl
+go run ./cmd/fitreport -partial results/fit-prefix/*.jsonl
+```
+
 ## 稳定性结果
 
 [同机性能基准](results/performance.md)另行比较单据生成、首屏、完整回查与观测刷新。
@@ -215,6 +228,15 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 ## 四站周转的独立核对
 
 [机制预览](docs/relay.md)的每步都有两处库存变化。三条各一百万步的固定脚本分别只出现 4、324、23,902 种不同库存。[逐段结果](results/relay.md)列出库存重复和回到起点的时间，去除编号后比较。用根目录的 `go run ./tools/verify -engineering` 可以通过本地子进程重新执行三条路径。该预览未并入 v0.6.0，也没有调用模型。
+
+## 自动精简与人工选列
+
+[独立对照](docs/mincheck.md)覆盖 120 条固定条件。33 份可比的完整输入中，30 个合成 ZIP 与手工选列结果逐字节一致，另 3 个维持暂停。复核报告只多出精简说明。参见[明细](results/mincheck.csv)、[完整报告](results/mincheck.md)和[本机成本](results/minimize-cost.md)。对 14 种手工选列输入还可选用 v0.3.0 的 `renew` 对照旧版。
+
+```sh
+go run ./cmd/mincheck -binary ../bin/renew -check
+go run ./cmd/fitcost -minimize results/minimize-cost.txt
+```
 
 ## 行业适配与访客分开复算
 

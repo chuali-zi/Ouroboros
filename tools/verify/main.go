@@ -147,6 +147,15 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK subsets.csv + subsets.md")
+	if e = report(ctx, "minimize-cost.md", "./cmd/fitcost", "-minimize", "results/minimize-cost.txt"); e != nil {
+		return e
+	}
+	if e = report(ctx, "mincheck.csv", "./cmd/mincheck", "-binary", renew, "-csv"); e != nil {
+		return e
+	}
+	if e = report(ctx, "mincheck.md", "./cmd/mincheck", "-binary", renew); e != nil {
+		return e
+	}
 	if e = report(ctx, "dropcheck.csv", "./cmd/dropcheck", "-binary", renew, "-csv"); e != nil {
 		return e
 	}
@@ -297,6 +306,20 @@ func verify(ctx context.Context, engineering bool) error {
 		if e = report(ctx, name+".md", "./cmd/baseline", "-observer-report", "results/"+name+".csv"); e != nil {
 			return e
 		}
+	}
+	servicePrefix, e := logs("service-prefix", 6)
+	if e != nil {
+		return e
+	}
+	if e = report(ctx, "service-prefix.md", append([]string{"./cmd/stability", "-partial"}, servicePrefix...)...); e != nil {
+		return e
+	}
+	fitPrefix, e := logs("fit-prefix", 3)
+	if e != nil {
+		return e
+	}
+	if e = report(ctx, "fit-prefix.md", append([]string{"./cmd/fitreport", "-partial"}, fitPrefix...)...); e != nil {
+		return e
 	}
 	data, e := logs("stability", 0)
 	if e != nil {
