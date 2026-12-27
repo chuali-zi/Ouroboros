@@ -13,7 +13,7 @@
 <main class="wrap">
  <div class="row intro">
  <div><h1>循环核验</h1><p>按原单核对每轮派单、详情请求和清点增量。</p></div>
- <div class="tabs"><button id="reset" disabled aria-pressed="false">完整示例</button><button id="short" disabled aria-pressed="false">记录不全示例</button><button id="custom" disabled>自定义场景</button></div>
+ <div class="tabs"><button id="reset" disabled aria-pressed="false">完整示例</button><button id="deep" disabled aria-pressed="false">64 轮示例</button><button id="short" disabled aria-pressed="false">记录不全示例</button><button id="custom" disabled>自定义场景</button></div>
  </div>
  <input hidden id="file" type="file" accept=".json,application/json">
  <section id="setup" hidden class="panel" aria-label="自定义场景">
@@ -26,6 +26,15 @@
  <div id="error" role="alert" hidden></div>
  <section id="content" hidden>
  <div class="row scope"><span id="source"></span><span id="scope"></span></div>
+ <div id="more" class="panel" hidden>
+ <div class="row"><h2>同一张原单，三种结局</h2>
+ <div class="tabs" role="group" aria-label="选择演示结局">
+ <button id="finish" disabled aria-pressed="false">核齐后通过</button>
+ <button id="normal" disabled aria-pressed="false">使用默认额度</button>
+ <button id="endcap" disabled aria-pressed="false">核齐后再申请</button>
+ </div></div>
+ <p id="ending" aria-live="polite"></p>
+ </div>
  <p id="coverage" hidden role="status"></p>
  <div class="metrics">
  <article><span>派出复测单</span><strong id="issued"></strong><small id="roots"></small></article>
@@ -53,6 +62,15 @@
  <div id="visual">
  <div class="row chart-head"><b>已核份数</b><div class="legend"><span>打开过详情</span><span>未记录打开</span></div></div>
  <div id="plot"></div>
+ <div id="scrub" hidden>
+ <div class="lineup">
+ <button id="earlier" aria-label="上一轮">−</button>
+ <input id="round" type="range" min="0" max="64" step="1" aria-label="选择核对轮次">
+ <button id="later" aria-label="下一轮">＋</button>
+ </div>
+ <div class="row"><b id="which"></b><span id="gain"></span></div>
+ <div id="evidence" aria-live="polite"></div>
+ </div>
  </div>
  <div class="row table-head"><h3>逐轮记录</h3><small>派出、打开与登记按会话内步骤编号</small></div>
  <table>

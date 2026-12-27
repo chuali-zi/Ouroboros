@@ -147,6 +147,16 @@ go run ./cmd/feedback -report results/feedback/*.jsonl
 
 运行 `go run ./cmd/baseline -format depth` 可检查真实发生清点进展的轮数、剩余缺口、到限原因、请求和成功正文字节。指定 `-scenario` 可测一份启用附件清点的本机合成配置。两份对照模板提供相同的工单和初始计数，每轮分别最多补 1 份和 3 份。
 
+## 64 轮扩展检查
+
+[单张工单的三种结局](docs/rounds.md) · [正文和耗时](results/rounds-v6.md) · [原始测量](results/rounds-v6.jsonl)
+
+使用 archive-deep.json 的首单检查写入额度、核齐和轮次上限。128 条正常通过路径在扩展额度下各走 64 轮。运行以下命令重建分段耗时，并对三种结局分别在临时产品副本上重放一次，核对正文长度。
+
+```sh
+go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
+```
+
 ## 平台说明
 
 本次本机实验使用 Linux amd64。复算时程序只关闭自己启动的临时子进程。类 Unix 系统发送中断并等待退出。Windows 的 Go 运行时不支持向子进程发送该中断，实验程序在完成观测后结束自己创建的进程并等待回收。此逻辑不用于启动或关闭独立的产品服务。Windows 现阶段只做了交叉编译和静态检查，实际运行结果尚待验证。需要重新推理时使用[本地推理说明](docs/inference.md)中的 Linux 环境。

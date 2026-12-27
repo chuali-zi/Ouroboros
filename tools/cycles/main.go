@@ -44,7 +44,14 @@ func samples() ([][]byte, error) {
 		}
 		items = append(items, raw)
 	}
-	return items, nil
+	for _, stop := range []string{audit.Clear, audit.WriteLimit, audit.RoundLimit} {
+		demo, err := deepSample(stop)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, demo)
+	}
+	return append(items, deepRules), nil
 }
 func build(out string) error {
 	data, err := samples()

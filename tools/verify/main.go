@@ -121,6 +121,17 @@ func verify(ctx context.Context, engineering bool) error {
 	if e = same("current scenario and frozen v4", raw, frozen); e != nil {
 		return e
 	}
+	example, e := os.ReadFile("tools/cycles/deep.json")
+	if e != nil {
+		return e
+	}
+	reference, e := os.ReadFile("lab/scenarios/archive-deep.json")
+	if e != nil {
+		return e
+	}
+	if e = same("deep cycle demo and lab input", example, reference); e != nil {
+		return e
+	}
 	if e = checkInputs(os.DirFS("lab")); e != nil {
 		return e
 	}
@@ -174,6 +185,9 @@ func verify(ctx context.Context, engineering bool) error {
 		if e = report(ctx, format.file, "./cmd/baseline", "-binary", binary, "-format", format.mode); e != nil {
 			return e
 		}
+	}
+	if e = report(ctx, "rounds-v6.md", "./cmd/rounds", "-binary", binary, "-report", "results/rounds-v6.jsonl"); e != nil {
+		return e
 	}
 	for _, name := range []string{"observer", "observer-v6"} {
 		if e = report(ctx, name+".md", "./cmd/baseline", "-observer-report", "results/"+name+".csv"); e != nil {

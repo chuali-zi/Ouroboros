@@ -10,7 +10,7 @@ import (
 func TestFixedInputs(t *testing.T) {
 	files := fstest.MapFS{}
 	var manifest string
-	for _, f := range []string{"docs/study-protocol.md", "fixtures/study-v1.txt", "fixtures/workshop-v4.json", "internal/filing/forms.csv", "scenarios/archive-one.json", "scenarios/archive-three.json"} {
+	for _, f := range []string{"docs/study-protocol.md", "fixtures/study-v1.txt", "fixtures/workshop-v4.json", "internal/filing/forms.csv", "scenarios/archive-deep.json", "scenarios/archive-one.json", "scenarios/archive-three.json"} {
 		b := []byte(f + "\n")
 		files[f] = &fstest.MapFile{Data: b}
 		manifest += fmt.Sprintf("%x  %s\n", sha256.Sum256(b), f)

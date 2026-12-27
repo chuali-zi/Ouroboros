@@ -74,7 +74,8 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 		page.Name = "product/" + page.Name
 		files = append(files, page)
 	}
-	for _, path := range []string{"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv"} {
+	for _, path := range []string{"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv",
+		"lab/scenarios/archive-deep.json", "lab/docs/rounds.md", "lab/results/rounds-v6.md", "lab/results/rounds-v6.jsonl"} {
 		b, err := fs.ReadFile(disk, path)
 		if err != nil {
 			return nil, err

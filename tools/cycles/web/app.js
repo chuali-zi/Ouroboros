@@ -19,7 +19,8 @@ function problem(text){
  el("content").hidden=el("summary").hidden=true;
  el("save").disabled=el("preview").disabled=true;
  put("summary","");put("error",text);el("error").hidden=false;
- for(const id of ["reset","short"])el(id).setAttribute("aria-pressed","false");
+ el("more").hidden=true;
+ for(const id of ["reset","short","deep"])el(id).setAttribute("aria-pressed","false");
 }
 function chart(c){
  const box=el("plot"),n=c.Steps.length-1;
@@ -63,6 +64,40 @@ function chart(c){
   }
  });
  box.append(root);
+ if(n>6){
+  root.classList.add("scrubbable");
+  const marker=draw("line",{id:"cursor",y1:8,y2:height-27,stroke:"#bf6924","stroke-width":1.8,"stroke-dasharray":"3 3"});
+  root.onclick=e=>{
+   const bx=root.getBoundingClientRect();
+   const value=width*(e.clientX-bx.left)/bx.width;
+   selectRound(Math.round((value-28)*n/(width-58)));
+  };
+  marker.dataset.w=width;
+  selectRound(Number(el("round").value));
+ }
+}
+function selectRound(round){
+ if(!selected||el("scrub").hidden)return;
+ const slider=el("round"),n=selected.Steps.length-1;
+ const i=Math.max(0,Math.min(n,round));
+ slider.value=String(i);
+ el("earlier").disabled=!i;
+ el("later").disabled=i===n;
+ const row=selected.Steps[i],name=i?"第 "+i+" 轮":"原单";
+ slider.setAttribute("aria-valuetext",name+"，已核 "+row.Counted+" 份");
+ put("which",name+"　"+row.Ticket);
+ put("gain","已核 "+row.Counted+" / "+selected.Listed+" 份"+(i?"　增加 "+row.Gained+" 份":""));
+ const issued=i?"第 "+row.Issued+" 步派出":"初始记录";
+ const open=row.Opened?"第 "+row.Opened+" 步打开":"未记录打开";
+ const review=row.Reviewed?"第 "+row.Reviewed+" 步登记":"未登记";
+ put("evidence",[issued,open,review].join("　·　"));
+ for(const [j,tr] of Array.from(el("steps").children).entries())tr.classList.toggle("chosen",j===i);
+ const marker=el("cursor");
+ if(marker){
+  const pos=28+(Number(marker.dataset.w)-58)*i/n;
+  marker.setAttribute("x1",pos);
+  marker.setAttribute("x2",pos);
+ }
 }
 function detail(c){
  selected=c;
@@ -82,7 +117,6 @@ function detail(c){
  if(child.length){
   story.append("共派出 "+child.length+" 张复测单，其中 ",node("b",changed+" 张"),"有增量。");
  }else{story.append("没有派出复测单。");}
- chart(c);
  const table=el("steps");table.replaceChildren();
  let late=false,replays=0;
  a.forEach((s,i)=>{
@@ -94,6 +128,10 @@ function detail(c){
   replays+=s.Replays;
   table.append(tr);
  });
+ el("scrub").hidden=child.length<=6;
+ el("round").max=String(child.length);
+ el("round").value=String(child.length);
+ chart(c);
  const notes=[];
  if(late)notes.push("棕色步骤表示登记之后才首次打开详情。");
  if(replays)notes.push("同一原单下另有 "+replays+" 次提交重放，未增加登记数。");
@@ -146,8 +184,20 @@ function load(bytes,rules=null,example=-1){
   el("preview").setAttribute("aria-expanded","false");put("preview","预览简报");
   el("reset").setAttribute("aria-pressed",String(example===0));
   el("short").setAttribute("aria-pressed",String(example===1));
+  const deep=example>=2;
+  el("deep").setAttribute("aria-pressed",String(deep));
+  el("more").hidden=!deep;
+  for(const [i,id] of ["finish","normal","endcap"].entries())el(id).setAttribute("aria-pressed",String(i+2===example));
+  if(deep){
+   const endings=[
+    "扩展额度为 256 步、65 笔登记。第 64 轮补齐最后 1 份，随后登记通过。",
+    "默认额度为 128 步、24 笔登记。第 24 笔只保留复测结论，没有派出第 24 张单。还差 41 份。",
+    "扩展额度为 256 步、65 笔登记。核齐后仍申请复测，已达 64 轮上限。保留待核对结论，没有新单。"
+   ];
+   put("ending","这是预先执行的合成示例，所有操作由固定程序完成。"+endings[example-2]);
+  }
   const source=r.Demo?"演示样例":r.Trial?"离线体验":"本机观测";
-  put("source",source+" · "+(example===1?"模拟早期记录被覆盖":example===0?"完整记录":"导入快照"));
+  put("source",source+" · "+(deep?"5 / 69 份起步":example===1?"模拟早期记录被覆盖":example===0?"完整记录":"导入快照"));
   put("scope","累计 "+fmt(r.Sessions)+" 个会话，已核对 "+fmt(r.Complete)+" 个 · 新登记 "+fmt(r.Reviews)+" 次");
   const missing=r.Sessions-r.Partial-r.Complete;
   el("coverage").hidden=!r.Dropped && !r.Partial && !missing;
@@ -174,7 +224,7 @@ function clearFiles(){
  el("file").value=el("rules").value=el("snapshot").value="";
  el("setup").hidden=true;el("apply").disabled=true;
 }
-function sample(n){generation++;load(decode(templates[n]),null,n);}
+function sample(n){generation++;load(decode(templates[n]),n>=2?decode(templates[5]):null,n);}
 async function read(file,rules){
  if(!file)return;
  const token=++generation;
@@ -196,6 +246,12 @@ el("rules").onchange=el("snapshot").onchange=()=>{
 el("apply").onclick=()=>read(el("snapshot").files[0],el("rules").files[0]);
 el("reset").onclick=()=>sample(0);
 el("short").onclick=()=>sample(1);
+el("deep").onclick=el("finish").onclick=()=>sample(2);
+el("normal").onclick=()=>sample(3);
+el("endcap").onclick=()=>sample(4);
+el("round").oninput=e=>selectRound(Number(e.target.value));
+el("earlier").onclick=()=>selectRound(Number(el("round").value)-1);
+el("later").onclick=()=>selectRound(Number(el("round").value)+1);
 el("clear").onclick=reset;
 el("session").onchange=el("status").onchange=filter;
 el("prev").onclick=()=>{if(page>0){page--;display();}};
@@ -226,12 +282,12 @@ async function boot(){
  const {instance}=await WebAssembly.instantiate(await new Response(stream).arrayBuffer(),go.importObject);
  go.run(instance).then(()=>{
   ready=false;
-  for(const id of ["open","short","reset","custom","apply"])el(id).disabled=true;
+  for(const id of ["open","short","reset","deep","finish","normal","endcap","custom","apply"])el(id).disabled=true;
   problem("本地校验已停止，请重新打开页面。");put("offline","未就绪");
  });
  if(typeof globalThis.readCycles!=="function")throw new Error("engine");
- ready=true;sample(0);
- el("open").disabled=el("short").disabled=el("reset").disabled=el("custom").disabled=false;
+ ready=true;sample(location.hash==="#deep"?2:0);
+ for(const id of ["open","short","reset","deep","finish","normal","endcap","custom"])el(id).disabled=false;
  put("offline","本地校验已就绪");
 }
 boot().catch(()=>{
