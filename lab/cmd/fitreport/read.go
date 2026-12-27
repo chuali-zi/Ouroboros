@@ -39,16 +39,17 @@ type counts struct {
 	Active   int    `json:"active"`
 }
 type point struct {
-	Phase    string    `json:"phase"`
-	Begin    time.Time `json:"began"`
-	Time     time.Time `json:"at"`
-	Elapsed  int64     `json:"elapsed_ms"`
-	Target   int64     `json:"target_ms"`
-	Tick     int64     `json:"interval_ms"`
-	Adapter  string    `json:"adapter_sha256"`
-	Product  string    `json:"product_sha256"`
-	Rejected int       `json:"rejected_mixed"`
-	Two      [2]counts `json:"scenarios"`
+	Phase     string    `json:"phase"`
+	Begin     time.Time `json:"began"`
+	Time      time.Time `json:"at"`
+	Elapsed   int64     `json:"elapsed_ms"`
+	Target    int64     `json:"target_ms"`
+	Tick      int64     `json:"interval_ms"`
+	Adapter   string    `json:"adapter_sha256"`
+	Product   string    `json:"product_sha256"`
+	Rejected  int       `json:"rejected_mixed"`
+	Ambiguous int       `json:"rejected_ambiguous,omitempty"`
+	Two       [2]counts `json:"scenarios"`
 }
 
 func controls(r io.Reader) (map[string]*group, error) {
@@ -154,6 +155,9 @@ func (r *result) accept(p point, idx int, base map[string]*group) error {
 		return errors.New("unexpected record after final")
 	}
 	f := r.first
+	if (f.Ambiguous != 0 && f.Ambiguous != 1) || p.Ambiguous != f.Ambiguous*idx {
+		return errors.New("site collision check count changed")
+	}
 	if p.Begin != f.Begin || p.Target != f.Target || p.Tick != f.Tick || p.Adapter != f.Adapter || p.Product != f.Product || p.Rejected != idx || p.Elapsed < 0 || p.Elapsed > p.Target+60000 || p.Two[0].Pairs != p.Two[1].Pairs {
 		return errors.New("run identity or control total changed")
 	}

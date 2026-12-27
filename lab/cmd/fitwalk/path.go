@@ -28,10 +28,11 @@ type measures struct {
 }
 
 type instance struct {
-	p      *harness.Product
-	spec   fixture
-	source []byte
-	m      measures
+	partition bool
+	p         *harness.Product
+	spec      fixture
+	source    []byte
+	m         measures
 }
 
 func (s *instance) first(ctx context.Context, c *harness.Client, i int) (harness.View, error) {

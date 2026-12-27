@@ -30,6 +30,9 @@ func report(w io.Writer, items []result, partial bool) error {
 		start := p.Begin.In(time.FixedZone("UTC+8", 8*60*60))
 		fmt.Fprintf(&b, "## %d　%s、%s\n\n", i+1, r.sources[0].name, r.sources[1].name)
 		fmt.Fprintf(&b, "%s。北京时间 %s 开始，计划活跃 %s，间隔 %s，含回收实际记录 %.3f 秒。%d 个检查点均另测行业冲突样本，全部拒绝并且标准输出为空。\n\n", status, start.Format("2006-01-02 15:04:05"), time.Duration(p.Target)*time.Millisecond, time.Duration(p.Tick)*time.Millisecond, float64(p.Elapsed)/1000, p.Rejected)
+		if p.Ambiguous != 0 {
+			fmt.Fprintf(&b, "两组设备各自从 1 号开始，三对编号重复。每次编译都换一组匿名工单分区。另在 %d 个检查点去掉分区，保留不同的合成站点，全部因跨站重号停止，标准输出为空。\n\n", p.Ambiguous)
+		}
 		fmt.Fprintln(&b, "| 业务 | 配置生成次数 | 不同原单 | 双访客对数 | 首次已齐 | 补核总份数 | 增量派单 | 登记 | 幂等重放 | 预期 404 | 访客请求 | 成功正文字节 | 已释放 | 仍占用 |")
 		fmt.Fprintln(&b, "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 		for j, m := range p.Two {

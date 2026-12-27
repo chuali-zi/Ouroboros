@@ -51,6 +51,7 @@ type point struct {
 	Adapter   string      `json:"adapter_sha256"`
 	Product   string      `json:"product_sha256"`
 	Rejected  int         `json:"rejected_mixed"`
+	Ambiguous int         `json:"rejected_ambiguous,omitempty"`
 	Scenarios [2]measures `json:"scenarios"`
 }
 
@@ -93,7 +94,15 @@ func convert(ctx context.Context, adapter string, raw []byte, scope int) ([]byte
 }
 
 func (s *instance) refresh(ctx context.Context, adapter string) ([]byte, error) {
-	b, e := convert(ctx, adapter, change(s.source, s.m.Imports), s.spec.scope)
+	src := change(s.source, s.m.Imports)
+	if s.partition {
+		var err error
+		src, err = renumber(src, s.m.Imports, true)
+		if err != nil {
+			return nil, err
+		}
+	}
+	b, e := convert(ctx, adapter, src, s.spec.scope)
 	if e != nil || sum(b) != s.spec.output {
 		return nil, errors.New("unexpected profile or source dependence")
 	}
@@ -115,7 +124,7 @@ func checkMixed(ctx context.Context, adapter string) error {
 	return nil
 }
 
-func run(ctx context.Context, bin, adapter string, span, tick time.Duration, examples [2]fixture, out io.Writer) (err error) {
+func run(ctx context.Context, bin, adapter string, span, tick time.Duration, examples [2]fixture, partition bool, out io.Writer) (err error) {
 	var row point
 	row.Product, err = fileHash(bin)
 	if err != nil {
@@ -138,7 +147,7 @@ func run(ctx context.Context, bin, adapter string, span, tick time.Duration, exa
 		if e != nil {
 			return e
 		}
-		s := &instance{spec: f, source: src}
+		s := &instance{spec: f, source: src, partition: partition}
 		b, e := s.refresh(ctx, adapter)
 		if e != nil {
 			return e
@@ -164,6 +173,12 @@ func run(ctx context.Context, bin, adapter string, span, tick time.Duration, exa
 			return e
 		}
 		row.Rejected++
+		if partition {
+			if e := checkCollision(ctx, adapter, runs[0].source, row.Rejected); e != nil {
+				return e
+			}
+			row.Ambiguous++
+		}
 		for i, s := range runs {
 			if e := s.verify(ctx); e != nil {
 				return e
@@ -240,11 +255,12 @@ func start() error {
 	adapter := flag.String("adapter", "../bin/adapt", "trusted local adapter")
 	span := flag.Duration("duration", 12*time.Second, "active duration (2s to 24h)")
 	tick := flag.Duration("interval", 2*time.Second, "interval for each pair (1s to 1m)")
+	partition := flag.Bool("partition", false, "reuse local order numbers across two synthetic sites (requires -branches or -loads)")
 	byLoad := flag.Bool("loads", false, "exercise one route with divergent equipment and load groups")
 	byRoute := flag.Bool("branches", false, "exercise separate workflows extracted from one synthetic table")
 	out := flag.String("out", "-", "new journal or -")
 	flag.Parse()
-	if (*byLoad && *byRoute) || flag.NArg() != 0 || *span < 2*time.Second || *span > 24*time.Hour || *tick < time.Second || *tick > time.Minute || *span%time.Millisecond != 0 || *tick%time.Millisecond != 0 {
+	if (*partition && !*byLoad && !*byRoute) || (*byLoad && *byRoute) || flag.NArg() != 0 || *span < 2*time.Second || *span > 24*time.Hour || *tick < time.Second || *tick > time.Minute || *span%time.Millisecond != 0 || *tick%time.Millisecond != 0 {
 		return errors.New("invalid arguments")
 	}
 	path, e := filepath.Abs(*adapter)
@@ -261,13 +277,13 @@ func start() error {
 		examples = branches
 	}
 	if *out == "-" {
-		return run(ctx, *bin, path, *span, *tick, examples, os.Stdout)
+		return run(ctx, *bin, path, *span, *tick, examples, *partition, os.Stdout)
 	}
 	f, e := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return e
 	}
-	e = run(ctx, *bin, path, *span, *tick, examples, f)
+	e = run(ctx, *bin, path, *span, *tick, examples, *partition, f)
 	return errors.Join(e, f.Close())
 }
 

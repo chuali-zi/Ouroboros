@@ -99,3 +99,24 @@ func TestPageAccounting(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestQualificationControl(t *testing.T) {
+	rows, base := fixture()
+	for i := range rows {
+		rows[i].Ambiguous = i + 1
+	}
+	if _, e := read(data(rows), base, false); e != nil {
+		t.Fatal(e)
+	}
+	for j := range rows {
+		x := append([]point(nil), rows...)
+		x[j].Ambiguous--
+		if _, e := read(data(x), base, false); e == nil {
+			t.Fatalf("lost site test at %d", j)
+		}
+	}
+	rows[0].Ambiguous = 2
+	if _, e := read(data(rows), base, false); e == nil {
+		t.Fatal("wrong first count")
+	}
+}
