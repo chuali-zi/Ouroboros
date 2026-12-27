@@ -1,0 +1,9 @@
+pickup-v1
+Go 1.27.5 linux/amd64, CGO_ENABLED=0 -trimpath -buildvcs=false
+18 pickup contexts, 162 triples, 486 prompts, SHA-256 75a53791b27a536cedb24209055d9fd562b4f9215df92767b3d8ad98ffea373e
+SHA-256
+bd647297f73e6097eb68ca2cd143705df06977285d64c5c4b9ec4204e9aa649a  docs/pickup-protocol.md
+d79314be429b273299489cb5170de68ede0f1735809ee682c117914ea043164a  pickup-v1
+9e2fed007267dc3fdf5f0fdd87f62db036caa6de7febbd3a67db739958852f87  adapt-v0.4.0
+169e56c58e467afd5a1ee70df4798925fc3a63d4d09de75870ca0c4cfb315e10  rotation-v0.1.0
+39e2a9e1c86f2ded3ec28cd4ae7c76e143491e6ba351a58c7be7d576a4262119  ../inference/llama-b13718/llama-server
