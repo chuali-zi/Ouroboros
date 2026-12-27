@@ -1,0 +1,119 @@
+//go:build js && wasm
+
+package main
+
+import (
+	"encoding/json"
+	"syscall/js"
+	"time"
+
+	"github.com/chuali-zi/Ouroboros/internal/adapt"
+	"github.com/chuali-zi/Ouroboros/tools/trial/sandbox"
+)
+
+// Browser state holds the narrow template, synthetic profile and optional
+// in-memory trial only. It never retains the input file or its name.
+type state struct {
+	template adapt.Template
+	profile  []byte
+	room     *sandbox.Room
+}
+
+var current state
+
+func reply(v any) string {
+	b, e := json.Marshal(v)
+	if e != nil {
+		return `{"error":"内部输出异常，已停止处理。"}`
+	}
+	return string(b)
+}
+func fail(e error) string {
+	return reply(map[string]string{"error": e.Error()})
+}
+
+func (s *state) render(variant int) string {
+	out, err := s.template.Render(variant)
+	if err != nil {
+		*s = state{}
+		return fail(err)
+	}
+	b, err := out.Review()
+	if err != nil {
+		*s = state{}
+		return fail(err)
+	}
+	s.profile = out.Scenario
+	s.room = nil
+	return reply(struct{ Profile, Review []byte }{out.Scenario, b})
+}
+
+func load(p []js.Value) string {
+	current = state{}
+	if len(p) != 2 || p[0].Type() != js.TypeObject || !p[0].InstanceOf(js.Global().Get("Uint8Array")) || p[1].Type() != js.TypeString || len(p[1].String()) > 32 {
+		return fail(adapt.ErrFormat)
+	}
+	n := p[0].Length()
+	if n > adapt.MaxBytes {
+		return fail(adapt.ErrLimit)
+	}
+	raw := make([]byte, n)
+	js.CopyBytesToGo(raw, p[0])
+	t, err := adapt.Analyze(raw, p[1].String())
+	clear(raw)
+	if err != nil {
+		return fail(err)
+	}
+	current.template = t
+	return current.render(1)
+}
+
+func change(p []js.Value) string {
+	if len(p) != 1 || p[0].Type() != js.TypeNumber || p[0].Float() < 1 || p[0].Float() > 9999 || p[0].Float() != float64(p[0].Int()) {
+		return fail(adapt.ErrOption)
+	}
+	return current.render(p[0].Int())
+}
+
+func visit(p []js.Value) string {
+	if len(p) != 2 || p[0].Type() != js.TypeString || p[1].Type() != js.TypeString || len(current.profile) == 0 {
+		return fail(sandbox.ErrOperation)
+	}
+	action, id := p[0].String(), p[1].String()
+	if len(action) > 12 || len(id) > 32 {
+		return fail(sandbox.ErrOperation)
+	}
+	if action == "begin" {
+		r, err := sandbox.New(current.profile, 1, false, time.Now)
+		if err != nil {
+			return fail(err)
+		}
+		current.room = r
+	} else {
+		if current.room == nil {
+			return fail(sandbox.ErrOperation)
+		}
+		if action == "export" {
+			b, e := current.room.Export()
+			if e != nil {
+				return fail(e)
+			}
+			return reply(struct{ Snapshot []byte }{b})
+		}
+		if e := current.room.Act(sandbox.Input{Action: action, ID: id}); e != nil {
+			return fail(e)
+		}
+	}
+	return reply(current.room.Screen())
+}
+
+func main() {
+	g := js.Global()
+	for name, fn := range map[string]func([]js.Value) string{
+		"fitImport": load, "fitVariant": change, "fitVisit": visit,
+		"fitClear": func(_ []js.Value) string { current = state{}; return "{}" },
+	} {
+		g.Set(name, js.FuncOf(func(_ js.Value, p []js.Value) any { return fn(p) }))
+	}
+	select {}
+}

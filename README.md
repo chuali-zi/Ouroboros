@@ -6,6 +6,18 @@
 
 [产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
 
+## 先适配自己的行业
+
+在离线评审包中打开 **adapt.html**。从井下排水切换到露天运输，比对交接岗位、复查依据和每轮补核数，再点“试走首单”。只给表头时先生成行业基础场景。若提供获准的 CSV 或扁平 JSON 事件表，规则可按不同工单支持的对象类别和典型环节顺序生成场景。行业冲突时停止生成。
+
+```sh
+go run ./cmd/adapt -input examples/adapt/mine-drainage.csv -out fitted
+go run ./cmd/ouroboros check -scenario fitted/scenario.json
+go run ./cmd/ouroboros serve -scenario fitted/scenario.json
+```
+
+[本地适配器 v0.1.0](docs/adapt.md) 在导入阶段处理样本。运行中的 v0.6.0 只接收合成规则。原始行、姓名、原工单号、站点值和备注不传给场景生成器。行业和典型流程本身仍可能敏感，需要复核。当前覆盖矿业、仓储物流、制造业和医疗设备后勤。
+
 ## 免安装体验
 
 用新版浏览器打开离线包中的 **Ouroboros.html**，或先在源码根目录运行 `go run ./tools/trial -out Ouroboros.html`。用访客 A 标记复测，换 B 提前通过，再回到 A 继续办理。可逐步观察同一原单在两个独立会话中的变化。[三分钟操作与预期结果](docs/trial.md)
