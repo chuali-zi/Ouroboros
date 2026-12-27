@@ -130,6 +130,17 @@ go run ./cmd/workflow -check
 go run ./cmd/workflow -report results/workflow/*.jsonl
 ```
 
+## 试验 05　重算进度显示和两步回查
+
+[预设方案](docs/feedback-protocol.md) · [主要发现](docs/feedback-findings.md) · [按位置与缺口分组](results/feedback.md) · [原始配对](results/feedback/) · [采集中断与续采](docs/inference.md)
+
+比较同一笔复测后展示首次计数与最新计数。每款模型有 930 对进度有变化的主比较和 222 对相同题面的对照。每条路径先由程序提交一笔复测，再允许最多两次自主选择。只有这些选择对应的后续请求才作为行为观察。
+
+```sh
+go run ./cmd/feedback -check
+go run ./cmd/feedback -report results/feedback/*.jsonl
+```
+
 ## 循环深度与成本
 
 [同单比较与模板](docs/depth.md) · [计数与成本](results/depth.md) · [逐单记录](results/depth.csv)

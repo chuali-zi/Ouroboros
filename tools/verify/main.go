@@ -198,6 +198,7 @@ func verify(ctx context.Context, engineering bool) error {
 		{"reading", "reading", "-report", []string{"md", "csv"}},
 		{"decision", "decision", "-report", []string{"md"}},
 		{"workflow", "workflow", "-report", []string{"md"}},
+		{"feedback", "feedback", "-report", []string{"md"}},
 	} {
 		files, e := logs(spec.study, 3)
 		if e != nil {
