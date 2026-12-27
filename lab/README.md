@@ -209,3 +209,5 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 在源码根目录分别构建 `go build -o bin/adapt ./cmd/adapt` 与 `go build -o bin/ouroboros ./cmd/ouroboros`。进入 lab 后用 `go run ./cmd/baseline -format adapted -save-adapted new.csv` 复算。另有 `go run ./cmd/fitwalk -duration 15s -interval 1s` 对两种矿业业务做反复导入与双访客对照，仅接受已锁定的合成样例。加 `-branches` 切换到同表双流程组。加 `-loads` 验证相同环节顺序下的两种设备和附件档。后两组可另加 `-partition` 让两个虚构站点各自从 1 号开始，每次重新生成分区与编号。每个检查点再撤去分区，要求适配器明确拒绝跨站重号。
 
 [适配评测](docs/fitmatrix.md)独立检查 240 个手工标注的输入条件，每个条件做六种导入。另可用[生成成本记录](results/adapt-cost.md)分开核对读取、规则生成和联合路径。
+
+[编号范围独立对照](results/numbering.md)用四个行业的合成数据逐项检查 360 种重号情形。测试临时全局编号、仅用局部编号、显式匿名分区三种输入，另核对合法跨站移动和两份无法区分的事件表。复算命令见[试验说明](docs/numbering.md)。

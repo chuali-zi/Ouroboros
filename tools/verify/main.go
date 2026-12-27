@@ -138,6 +138,10 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK fitmatrix.csv + fitmatrix.md")
+	if _, e = command(ctx, "lab", "run", "./cmd/numbering", "-adapter", adapter, "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK numbering.csv + numbering.md")
 	return nil
 }
 

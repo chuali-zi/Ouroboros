@@ -82,7 +82,7 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	files = append(files, artifact.Regular("report/assessment.html", assessment))
 	for _, path := range []string{
 		"docs/field-assessment.md", "lab/results/adapted.csv", "lab/results/adapted.md",
-		"lab/results/fitmatrix.md", "lab/results/fitmatrix.csv", "lab/results/adapt-cost.md", "lab/results/adapt-cost.txt",
+		"lab/results/numbering.md", "lab/results/numbering.csv", "lab/results/fitmatrix.md", "lab/results/fitmatrix.csv", "lab/results/adapt-cost.md", "lab/results/adapt-cost.txt",
 		"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv",
 		"lab/scenarios/archive-deep.json", "lab/docs/rounds.md", "lab/results/rounds-v6.md", "lab/results/rounds-v6.jsonl"} {
 		b, err := fs.ReadFile(disk, path)
