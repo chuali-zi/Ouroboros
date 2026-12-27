@@ -15,7 +15,7 @@ func (a *analysis) splitEquipment(p pattern) ([]pattern, error) {
 	incomplete := false
 	for id, o := range a.cases {
 		mask := o.types[d]
-		if bits.OnesCount16(mask) != 1 {
+		if o.unknown[d] || bits.OnesCount16(mask) != 1 {
 			// Neither missing nor multi-object cases can cast a vote for
 			// one class here. Never copy one order into two groups.
 			incomplete = true

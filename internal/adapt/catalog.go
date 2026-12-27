@@ -55,8 +55,8 @@ var library = [...]domain{
 		anchors: []string{
 			"仓库|仓库编号|仓储区域|库区|仓号|warehouse|warehouse id",
 			"库位|库位号|货架位|货架号|仓位|bin location|storage bin",
-			"入库单号|运单号|出库单号|拣货单号|托盘号|picking id|shipment id|waybill",
-			"波次号|拣货波次|拣选波次|picking wave|pallet id",
+			"入库单号|运单号|出库单号|拣货单号|托盘号|pallet id|picking id|shipment id|waybill",
+			"波次号|拣货波次|拣选波次|picking wave",
 		},
 		defaults: [2]string{"仓配周转箱", "收发托盘"},
 		assets: []asset{

@@ -72,6 +72,9 @@ func compose(p pattern, variant int) (scene.Profile, Report, error) {
 	if p.Unlinked {
 		r.ReviewNotes = append(r.ReviewNotes, "存在无法关联到工单的记录，这些记录没有参与流程分组。")
 	}
+	if p.IncompleteAssets {
+		r.ReviewNotes = append(r.ReviewNotes, "部分工单的设备未能归入所示类别，已单独核对所示类别的附件档与班次。请复核设备范围。")
+	}
 	if p.Omitted {
 		r.ReviewNotes = append(r.ReviewNotes, "部分工单未形成有充分支持的完整顺序，未纳入本场景。")
 	}

@@ -7,9 +7,21 @@ import (
 )
 
 var (
+	ErrReference = errors.New("同一编号对应不同种类的单据，已停止合并。请按编号范围拆表或填写不同的匿名工单分区。确认是同一张单时，请统一编号列名")
 	ErrPartition = errors.New("工单分区不完整。使用分区时请为每条有编号的记录填写同一工单内一致的匿名分区，最多 512 字节")
 	ErrSite      = errors.New("同一工单编号下的站点信息不一致或过长。请核对是否跨站重号，按编号范围拆表或增加匿名的工单分区。真实跨站工单请先确认全表编号唯一，再仅保留站点列名")
 )
+
+// Exact placeholders only. Arbitrary text, zero, and leading zeros in a
+// string remain distinct IDs. Unrecognized placeholders remain the data
+// owner's responsibility, as does any prior renumbering or normalization.
+func missingID(v string) bool {
+	switch v {
+	case "—", "–", "-", "--", "未填写", "未提供", "无编号", "暂无", "未知", "N/A", "n/a", "#N/A", "NULL", "null":
+		return true
+	}
+	return false
+}
 
 // Only stable site keys are checked. Shifts, tasks, benches, picking waves,
 // stations, departments and other changing fields must never define identity.
@@ -52,6 +64,13 @@ func (a *analysis) join(r record, fields []binding, values []string) (*observati
 		a.cases[id] = o
 	}
 	for i, col := range fields {
+		if col.role == reference {
+			if o.kind != 0 && o.kind != col.kind {
+				return nil, ErrReference
+			}
+			o.kind = col.kind
+			continue
+		}
 		if col.site == 0 {
 			continue
 		}

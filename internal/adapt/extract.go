@@ -23,17 +23,18 @@ type route [maxPath]uint8
 // There is no field for text, input identifiers, digests, paths, exact row
 // counts or timestamps. Values are finite catalog choices, flags and bins.
 type pattern struct {
-	Sector      uint8
-	Basis       uint8
-	Assets      uint16
-	Stages      route
-	Load        uint8
-	Shifts      uint8
-	Shape       bool
-	HasKey      bool
-	Partitioned bool
-	Omitted     bool
-	Unlinked    bool
+	Sector           uint8
+	Basis            uint8
+	Assets           uint16
+	Stages           route
+	Load             uint8
+	Shifts           uint8
+	Shape            bool
+	HasKey           bool
+	Partitioned      bool
+	Omitted          bool
+	Unlinked         bool
+	IncompleteAssets bool
 }
 
 const (
@@ -46,6 +47,8 @@ const (
 type event [len(library)]uint8
 
 type observation struct {
+	kind    uint8
+	unknown [len(library)]bool
 	sites   map[uint8][sha256.Size]byte
 	types   [len(library)]uint16
 	paths   [len(library)]route
@@ -107,6 +110,8 @@ func (a *analysis) observe(r record, fields []binding, values []string) error {
 	for i := range library {
 		if k := index.assets[i][n]; k > 0 {
 			o.types[i] |= 1 << (k - 1)
+		} else if r[equipment] != "" {
+			o.unknown[i] = true
 		}
 	}
 	if s := index.shifts[normalized(r[shift])]; s > 0 {
@@ -216,13 +221,39 @@ func (a *analysis) routes() [len(library)]support {
 func (a *analysis) summarize(d int) pattern {
 	p := pattern{Sector: uint8(d + 1), Shape: a.rows == 0, HasKey: a.columns[reference], Unlinked: a.unlinked && a.columns[reference]}
 	var types [maxAssets]int
-	var loads, shifts [3]int
+	var allLoads, loads, shifts [3]int
+	var eligible int
 	for _, o := range a.cases {
+		for i := range allLoads {
+			if o.load == 1<<i {
+				allLoads[i]++
+			}
+		}
+		if o.unknown[d] {
+			continue
+		}
 		for i := range types {
 			if o.types[d]&(1<<i) != 0 {
 				types[i]++
 			}
 		}
+	}
+	for i, n := range types {
+		if n >= MinCases {
+			p.Assets |= 1 << i
+		}
+	}
+	// A workflow-wide load bin must be independently supported by the
+	// displayed equipment. Suppressed classes can never confer a bin
+	// missing from, or insufficiently supported by, those objects.
+	// With a generic object there is no class-specific claim, so retain the
+	// workflow-wide bins and the explicit generic-object review warning.
+	for _, o := range a.cases {
+		if p.Assets != 0 && (o.unknown[d] || o.types[d] == 0 || o.types[d]&^p.Assets != 0) {
+			p.IncompleteAssets = true
+			continue
+		}
+		eligible++
 		for i := range shifts {
 			if o.shifts&(1<<i) != 0 {
 				shifts[i]++
@@ -233,16 +264,10 @@ func (a *analysis) summarize(d int) pattern {
 			}
 		}
 	}
-	// All distinct cases stay in the denominator. At most one attachment
-	// bin can meet both conditions, regardless of map order.
-	clearMajority := func(n int) bool { return n >= MinCases && 3*n >= 2*len(a.cases) }
-	for i, n := range types {
-		if n >= MinCases {
-			p.Assets |= 1 << i
-		}
-	}
+	// Require >= 3 independent votes and >= 2/3 of each population.
+	// Missing and inconsistent counts remain in their denominators.
 	for i, n := range loads {
-		if clearMajority(n) {
+		if n >= MinCases && 3*n >= 2*eligible && 3*allLoads[i] >= 2*len(a.cases) {
 			p.Load = uint8(i + 1)
 		}
 	}

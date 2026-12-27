@@ -34,6 +34,7 @@ type record [fieldCount]string
 type binding struct {
 	role field
 	site uint8
+	kind uint8
 }
 
 func (a *analysis) header(raw []string) ([]binding, error) {
@@ -67,6 +68,12 @@ func (a *analysis) header(raw []string) ([]binding, error) {
 			return nil, ErrFormat
 		}
 		assigned[f] = true
+		if f == reference {
+			fields[i].kind = index.kinds[k]
+			if fields[i].kind == 0 {
+				return nil, ErrInternal
+			}
+		}
 		fields[i].role = f
 		a.columns[f] = true
 	}
@@ -102,9 +109,16 @@ func (a *analysis) row(fields []binding, values []string) error {
 		if len(v) > 512 && f != industry {
 			// Long text in a nominal category or identifier column cannot
 			// become part of a learned value. Never truncate and match a prefix.
+			// Preserve the fact that a nonblank object was unrecognized.
+			if f == equipment && strings.TrimSpace(v) != "" {
+				safe[f] = "\x00" // disallowed in input, absent from every catalog
+			}
 			continue
 		}
 		safe[f] = strings.TrimSpace(v)
+		if (f == reference || f == partition) && missingID(safe[f]) {
+			safe[f] = ""
+		}
 	}
 	return a.observe(safe, fields, values)
 }

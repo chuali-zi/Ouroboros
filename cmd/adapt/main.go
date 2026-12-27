@@ -14,7 +14,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
 )
 
-const version = "v0.3.1"
+const version = "v0.4.0"
 
 var (
 	errRead  = errors.New("无法读取本机样本，请选择普通文件或使用标准输入")

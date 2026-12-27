@@ -53,7 +53,7 @@ func (t Template) Choice(index int) Choice {
 // A dedicated step must not be paired with an unrelated equipment family.
 // Generic steps have no constraint. This is an explicit catalog check, not
 // an inference of engineering compatibility beyond the curated examples.
-func compatible(p pattern) bool {
+func (a *analysis) compatible(p pattern) bool {
 	d := library[p.Sector-1]
 	if d.code != "mining" {
 		return true
@@ -75,7 +75,17 @@ func compatible(p pattern) bool {
 			}
 		}
 	}
-	return allowed != 0 && p.Assets&^allowed == 0
+	if allowed == 0 {
+		return false
+	}
+	// Use all recognized categories to reject a contradiction, even when
+	// a category is too rare to be disclosed in a generated scenario.
+	for _, o := range a.cases {
+		if o.types[p.Sector-1]&^allowed != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 var mineEquipment = map[string]map[string]bool{
@@ -123,7 +133,7 @@ func (a *analysis) groups(p pattern, evidence support) ([]Template, error) {
 		local.Unlinked = p.Unlinked
 		local.Omitted = covered < len(a.cases)
 		local.Stages = r
-		if !compatible(local) {
+		if !parts[r].compatible(local) {
 			return nil, ErrConflict
 		}
 		children, err := parts[r].splitEquipment(local)
