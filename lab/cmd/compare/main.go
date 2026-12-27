@@ -74,7 +74,7 @@ func save(path string, body []byte) error {
 }
 
 func main() {
-	choice := flag.String("study", "all", "workflow, feedback, routing or all")
+	choice := flag.String("study", "all", "workflow, feedback, routing, chain or all")
 	out := flag.String("out", "", "new local HTML file")
 	check := flag.Bool("check", false, "verify local recordings and print page checksum only")
 	flag.Parse()

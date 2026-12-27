@@ -11,7 +11,7 @@ import (
 )
 
 var models = []string{"Qwen3-0.6B-Q8_0", "Qwen3-1.7B-Q8_0", "qwen2.5-1.5b-instruct-q4_k_m"}
-var studies = []string{"workflow", "feedback", "routing"}
+var studies = []string{"workflow", "feedback", "routing", "chain"}
 
 // A source line, not a second inference client. The file is also checked
 // against its entry in the completed-recording manifest.
@@ -23,6 +23,7 @@ type input struct {
 	Failed   bool   `json:"failed"`
 }
 type line struct {
+	Per                                   int `json:"per_check"`
 	Pair, Source, Group, Form             int
 	Order, First, Second, Menu, Save, Arm string
 	Display, Updated, Rotate              bool
@@ -49,9 +50,11 @@ type recording struct {
 	Groups []map[string]path `json:"groups"`
 }
 type path struct {
-	End   string `json:"end"`
-	Line  int    `json:"line"`
-	Steps []step `json:"steps"`
+	Prefix  int    `json:"prefix,omitempty"`
+	Reached bool   `json:"reached"`
+	End     string `json:"end"`
+	Line    int    `json:"line"`
+	Steps   []step `json:"steps"`
 }
 type step struct {
 	Q      int    `json:"q"`
@@ -102,6 +105,8 @@ func (c *catalog) readPath(study, arm string, x example, steps []input, lineno i
 			q = x.feedback(arm, k)
 		case "routing":
 			q = x.routing(arm, k, opened)
+		case "chain":
+			q = x.chain(arm, k)
 		default:
 			return p, errors.New("unknown study")
 		}
@@ -111,6 +116,12 @@ func (c *catalog) readPath(study, arm string, x example, steps []input, lineno i
 		}
 		p.Steps = append(p.Steps, s)
 		p.End = stop
+		// The primary endpoint of study 07 is a prefix. A later stop
+		// (including a technical failure) does not erase an observed RFRF.
+		if study == "chain" && (stop == "" || stop == "cap") {
+			p.Prefix++
+		}
+		p.Reached = stop == "yes" || p.Prefix >= 4
 		if study == "routing" && stop == "" {
 			if k == 5 {
 				p.End = "budget"
@@ -148,6 +159,10 @@ func (t table) locate(r line) (int, string, error) {
 				return n - 1, "U", nil
 			}
 			return n - 1, "H", nil
+		}
+	case "chain":
+		if r.Source == x.Root && r.First == x.Order && r.Second == x.Second && r.Rotate == x.Rotate && (r.Per == 1 || r.Per == 3) {
+			return n - 1, fmt.Sprintf("M%d", r.Per), nil
 		}
 	case "routing":
 		if r.Form == (n-1)/12+1 && r.Rotate == x.Rotate && r.Menu == x.Order && r.Save == x.Second && (r.Arm == "N" || r.Arm == "L" || r.Arm == "F") {

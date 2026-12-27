@@ -49,6 +49,17 @@ func TestCandidateQuestions(t *testing.T) {
 						}
 					}
 				}
+			case "chain":
+				for i, x := range all {
+					for side := range 2 {
+						per := 1 + 2*((i+side)%2)
+						arm := fmt.Sprintf("M%d", per)
+						for k := range 6 {
+							fmt.Fprintf(h, "%d %d %s %s %t %d %d %s\n", i+1, x.Root, x.Order, x.Second, x.Rotate, per, k+1, digest(x.chain(arm, k)))
+							n++
+						}
+					}
+				}
 			case "routing":
 				for i := range len(all) / 2 {
 					a := i/6 + i%6

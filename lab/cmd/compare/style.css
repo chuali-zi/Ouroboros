@@ -193,3 +193,19 @@ footer p{font-size:13px;max-width:1000px}
 @media(max-width:1150px){#alternatives{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:605px){#alternatives{grid-template-columns:repeat(2,minmax(0,1fr))}#alternatives button{font-size:12px;padding:8px 2px}}
 @media(max-width:339px){#alternatives{grid-template-columns:minmax(0,1fr)}#alternatives button{display:flex;gap:3px;justify-content:space-around}}
+#progress{margin:0 0 16px}
+#progress-bars{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin:13px 0}
+#progress-bars>div{padding:13px;border-radius:9px;background:#f5f8f6}
+#progress-bars strong{display:block;font-size:14px;margin-bottom:8px}
+#progress-bars .checkpoint{background:#e5f5e7;box-shadow:inset 0 0 0 1px #85bc97}
+#progress-bars>div>div{display:grid;gap:6px;align-items:center;grid-template-columns:21px minmax(0,1fr) 3ch;font-size:13px}
+#progress-bars b{text-align:right;font-family:var(--mono)}
+progress{width:100%;height:9px;border:0;border-radius:5px;overflow:hidden;appearance:none;background:#dde6e1;--bar:#168771}
+#progress-bars>div>div:last-child progress{--bar:#526987}
+progress::-webkit-progress-bar{background:#dde6e1}
+progress::-webkit-progress-value{background:var(--bar)}
+progress::-moz-progress-bar{background:var(--bar)}
+@media(max-width:1040px){#progress-bars{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:610px){#progress-bars{grid-template-columns:repeat(2,minmax(0,1fr))}#progress-bars>div{padding:10px}}
+@media(max-width:366px){nav button{font-size:12px;padding:9px 1px}#progress-bars strong{font-size:13px}#progress-bars>div{padding:8px}}
+@media print{#progress{break-inside:avoid}}

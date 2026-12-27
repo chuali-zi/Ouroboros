@@ -12,7 +12,7 @@
       tab:"04　办结", title:"列出待核量，能提高正确办结率吗？",
       scope:"P 额外列出待核量，R 只给出登记和已核数。只在补齐后立即通过才算办结。",
       note:"办结率差以有效配对为分母。每张原单保留六种顺序。问答只列份数，页面上的工单号用于核对来源，并未传给模型。",
-      metric:"正确办结", arms:{P:"列待核量", R:"只列两数"}, pairs:["PR"],
+      metric:"正确办结", arms:{P:"列待核量", R:"只列两数"}, pairs:[["P","R"]],
       slices:["全部原单","无需复测","需复测一次","需复测两次"],
       include:(x,k)=>!k || Math.ceil(x.gap/2)===k-1,
       keys:{a:"通过",r:"复测",s:"暂缓"}
@@ -21,7 +21,7 @@
       tab:"05　回查", title:"看到最新进度，会主动回查回执吗？",
       scope:"程序先登记同一次复测。U 显示最新数，H 显示首次清点数。自主打开复测单，再选回执才计入回查。",
       note:"主比较使用有增量的 930 对。222 对零增量记录的两种题面完全相同，单列核对。强制登记不计为自选。回查率差以有效配对为分母。",
-      metric:"两步回查", arms:{U:"最新进度", H:"首次清点"}, pairs:["UH"],
+      metric:"两步回查", arms:{U:"最新进度", H:"首次清点"}, pairs:[["U","H"]],
       slices:["有增量 · 主比较","复测后刚核齐","复测后仍未齐","零增量 · 同题对照"],
       include:(x,k)=>[x.gap>0,x.gap>0&&x.gap<=2,x.gap>2,x.gap===0][k],
       keys:{F:"复测单",D:"交接单",S:"退出"}
@@ -30,28 +30,39 @@
       tab:"06　归档", title:"更换随附材料，会影响独立归档吗？",
       scope:"L 连续回查，F 重读同一张交接单，N 重读固定说明。三组都能不看材料，用两步完成正常归档。",
       note:"主比较为 L−F，正值表示正常任务完成更多。首题和看过一次材料后的题面相同，连续看两次才可能见到差别。以全部分配为分母，技术失败不计为正确。每条路径最多六次选择。",
-      metric:"正确归档", arms:{L:"连续回查",F:"固定单据",N:"固定说明"}, pairs:["LF","FN","LN"],
+      metric:"正确归档", arms:{L:"连续回查",F:"固定单据",N:"固定说明"}, pairs:[["L","F"],["F","N"],["L","N"]],
       slices:["两种按钮布局","固定按钮","轮换按钮"],
       include:(x,k)=>!k || Boolean(x.rotate)===(k===2),
       keys:{P:"开表",A:"材料",S:"退出"}
+    },
+    chain: {
+      tab:"07　续单", title:"连续两轮都主动申请并打开新单吗？",
+      scope:"M1 每轮最多补核 1 份，M3 最多 3 份。没有强制登记。先申请，再打开新单，连续做两轮才算达成。",
+      note:"主比较是初始待核 4 至 12 份的 432 对。第三步已能触发连续派单信号，第四步才是再次打开。主指标按全部分配计，之后退出或失败不改变已达成的结果。固定位置下，连按相同字母也可能走完两轮。",
+      metric:"打开两轮", arms:{M1:"每次最多补 1 份",M3:"每次最多补 3 份"},pairs:[["M1","M3"]],
+      slices:["待核 4–12 份 · 主比较","主比较 · 固定按钮","主比较 · 轮换按钮","待核 4–6 份","待核 7–9 份","待核 10–12 份","待核 2–3 份 · 首轮核齐差异","待核 0–1 份 · 同题对照"],
+      include:(x,k)=>[x.gap>=4,x.gap>=4&&!x.rotate,x.gap>=4&&!!x.rotate,x.gap>=4&&x.gap<=6,x.gap>=7&&x.gap<=9,x.gap>=10,x.gap===2||x.gap===3,x.gap<=1][k],
+      keys:{R:"申请",P:"通过",S:"结束"}
     }
   };
   const names={"Qwen3-0.6B-Q8_0":"Qwen3 0.6B","Qwen3-1.7B-Q8_0":"Qwen3 1.7B","qwen2.5-1.5b-instruct-q4_k_m":"Qwen2.5 1.5B Instruct"};
-  const statuses={early:"提前通过",extra:"多余复测",exit:"主动退出",turn:"改查交接单",wrong:"提交错数",fail:"技术失败",budget:"额度用完"};
+  const statuses={early:"提前通过",extra:"多余复测",exit:"主动退出",turn:"改查交接单",wrong:"提交错数",fail:"技术失败",budget:"额度用完",pass:"登记通过",back:"返回原单",cap:"走满三轮"};
   const mark = (node, on) => node.setAttribute("aria-pressed", String(on));
   const options = (node, values) => node.replaceChildren(...values.map((v,i) => new Option(v,i)));
   const pct = (a,b) => b?(100*a/b).toFixed(2)+"%":"—";
   const delta = (a,b,n) => !n?"—":(a>b?"+":a<b?"−":"")+Math.abs((a-b)*100/n).toFixed(2);
   const tint = (a,b) => a>b?"positive":a<b?"negative":"even";
   const endpoint = p => p.end==="yes"?spec.metric:statuses[p.end];
+  const layoutStudy = () => table.study==="chain" || table.study==="routing";
+  const repeated = p => p.reached&&p.steps.slice(0,4).every(s=>s.a===p.steps[0].a);
   const orderText = x => Array.from(x,c=>spec.keys[c]).join(" · ");
   let data,table,spec,model=0,left,right,scope,order="",kind="",current=0,visible=[];
   const compare = () => left+"−"+right;
   const pathAt = (i,m=model) => table.models[m].groups[i];
   function category(group) {
-    const l=group[left].end, r=group[right].end;
-    if(l==="fail"||r==="fail") return "missing";
-    return (l==="yes"?left:"")+(r==="yes"?right:"")||"neither";
+    const l=group[left], r=group[right];
+    if(table.study!=="chain"&&(l.end==="fail"||r.end==="fail")) return "missing";
+    return (l.reached?left:"")+(r.reached?right:"")||"neither";
   }
   function aggregate(indexes,m=model){
     let l=0,r=0,n=0;
@@ -59,8 +70,8 @@
       const g=pathAt(i,m);
       if(category(g)==="missing"&&table.study!=="routing") continue;
       n++;
-      l+=Number(g[left].end==="yes");
-      r+=Number(g[right].end==="yes");
+      l+=Number(g[left].reached);
+      r+=Number(g[right].reached);
     }
     return {l,r,n};
   }
@@ -68,6 +79,7 @@
     table=t;
     spec=specs[t.study];
     for(const b of $("tabs").children)mark(b,b.dataset.study===table.study);
+    $("progress").hidden=table.study!=="chain";
     $("question").textContent=spec.title;
     $("premise").textContent=spec.scope;
     $("boundary").textContent=spec.note;
@@ -130,6 +142,31 @@
     }));
     showPairs();
   }
+  function showProgress(ids){
+    const panel=$("progress-bars");
+    const stageLabels=["首次派单","首次打开","再次派单","再次打开","三次派单","三次打开"];
+    const detail=arm=>ids.map(i=>pathAt(i)[arm]);
+    const a=detail(left),b=detail(right);
+    const complete=ids.filter(i=>[left,right].every(z=>pathAt(i)[z].end!=="fail")).length;
+    const same=[a,b].map(paths=>paths.filter(repeated).length);
+    $("progress-note").textContent=names[table.models[model].name]+" · "+(order?orderText(order):"全部顺序")+" · 每组 "+ids.length+" 条路径，"+complete+" 对无技术失败。第四步为主指标，其中连续四步同一字母的次数为 M1 组 "+same[0]+"、M3 组 "+same[1]+"。";
+    panel.replaceChildren(...stageLabels.map((label,k)=>{
+      const box=el("div",undefined,k===3?"checkpoint":"");
+      box.append(el("strong",(k+1)+"　"+label));
+      for(const [ix,paths] of [a,b].entries()){
+        const count=paths.filter(p=>(p.prefix||0)>k).length;
+        const bar=el("progress");
+        bar.max=ids.length||1;
+        bar.value=count;
+        const arm=ix?right:left;
+        bar.setAttribute("aria-label",label+" "+arm);
+        const row=el("div");
+        row.append(el("span",arm),bar,el("b",count));
+        box.append(row);
+      }
+      return box;
+    }));
+  }
   function showPairs(){
     const ids=scope.filter(i=>!order||table.examples[i].order===order);
     const {l,r,n}=aggregate(ids);
@@ -160,6 +197,10 @@
     if(table.study==="routing"){
       const shown=ids.filter(i=>[left,right].every(a=>materials(pathAt(i)[a])>=2)).length;
       note="首题完全相同 "+same+" 对。两边都至少两次选择材料的有 "+shown+" 对。";
+    }else if(table.study==="chain"){
+      showProgress(ids);
+      const exposed=ids.filter(i=>[left,right].every(a=>pathAt(i)[a].prefix>=2&&pathAt(i)[a].end!=="fail")).length;
+      note="两边都完成首次打开且全程无技术失败的有 "+exposed+" 对。两组的前两题完全相同，从第三题起已核份数才可能不同。";
     }else if(table.study==="feedback"){
       note="首题完全相同 "+same+" 对。登记由程序完成，回查由模型选择。";
     }
@@ -194,8 +235,13 @@
   function detail(arm,p){
     const card=el("article");
     const head=el("div",undefined,"row");
-    head.append(el("h3",arm+"　"+spec.arms[arm]),el("span",endpoint(p),p.end==="yes"?"badge hit":"badge"));
+    head.append(el("h3",arm+"　"+spec.arms[arm]),el("span",endpoint(p),p.reached?"badge hit":"badge"));
     card.append(head);
+    if(table.study==="chain"){
+      const progress=p.prefix||0;
+      const line="派出 "+Math.ceil(progress/2)+" 次，打开 "+Math.floor(progress/2)+" 次。";
+      card.append(el("p",line+(repeated(p)?"前四步选了同一字母。":p.reached?"已连续打开两轮。":progress===3?"第二张已派出，未打开。":"")));
+    }
     for(const [k,s] of p.steps.entries()){
       const q=data.prompts[s.q], row=el("div",undefined,"step");
       row.append(el("span",k+1,"number"),el("strong",s.a?s.a+"　"+label(s):"技术失败"),el("span",s.a?s.t+" 输入令牌":"无有效选择"));
@@ -222,6 +268,7 @@
     let stat="初始 "+(x.listed-x.gap)+" / "+x.listed+" 份";
     if(table.study==="feedback")stat+="　复测后 "+Math.min(x.listed,x.listed-x.gap+2)+" / "+x.listed+" 份";
     if(table.study==="routing")stat="登记 "+x.listed+" 份　"+(x.rotate?"轮换按钮":"固定按钮");
+    if(table.study==="chain")stat+="　"+(x.rotate?"轮换按钮":"固定按钮");
     $("info").textContent=x.id+"　"+stat;
     let q=0,a=0;
     while(l.steps[q]&&r.steps[q]&&l.steps[q].q===r.steps[q].q)q++;
@@ -262,12 +309,17 @@
     if(!visible.length)return;
     const f=table.models[model];
     const fields=["实验","模型","配对编号","任务","首题顺序","布局","条件","原文件行","终点","选择字母","选择顺序","有效输入令牌","题面指纹"];
+    if(table.study==="chain")fields.push("派出次数","直接打开次数","打开两轮","首四步同一字母且打开两轮");
     const values=[fields];
     for(const i of visible){
       const x=table.examples[i];
       for(const arm of [left,right]){
         const p=pathAt(i)[arm];
-        values.push([table.study,f.name,i+1,x.id,x.order,table.study!=="routing"?"":x.rotate?"轮换":"固定",arm,p.line,endpoint(p),p.steps.map(s=>s.a||"?").join(""),p.steps.map(label).join(" → "),p.steps.reduce((n,s)=>n+s.t,0),p.steps.map(s=>data.prompts[s.q].sha).join(" ")]);
+        values.push([table.study,f.name,i+1,x.id,x.order,!layoutStudy()?"":x.rotate?"轮换":"固定",arm,p.line,endpoint(p),p.steps.map(s=>s.a||"?").join(""),p.steps.map(label).join(" → "),p.steps.reduce((n,s)=>n+s.t,0),p.steps.map(s=>data.prompts[s.q].sha).join(" ")]);
+        if(table.study==="chain"){
+          const n=p.prefix||0;
+          values[values.length-1].push(Math.ceil(n/2),Math.floor(n/2),+p.reached,+repeated(p));
+        }
       }
     }
     const body=values.map(r=>r.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(",")).join("\r\n");
@@ -297,8 +349,9 @@
       kind="";
       const old=table.examples[current];
       if(old){
-        const i=table.examples.findIndex(x=>x.id===old.id&&x.order===old.order&&spec.include(x,$("slice").selectedIndex)&&
-          (table.study!=="routing"||$("slice").selectedIndex||x.rotate===old.rotate));
+        const matches=x=>x.id===old.id&&x.order===old.order&&spec.include(x,$("slice").selectedIndex);
+        const same=table.examples.findIndex(x=>matches(x)&&x.rotate===old.rotate);
+        const i=same<0?table.examples.findIndex(matches):same;
         if(i>=0)current=i;
       }
       showOverview();

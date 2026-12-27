@@ -87,7 +87,7 @@ go vet ./...
 
 ## 离线评审包
 
-需要一起查看产品与实验时，使用完整源码执行 `go run ./tools/bundle -review -out review-dist`。这个选项只读取已核对的三项配对实验记录、合成模板和两份静态报告，不重新推理。解压 Ouroboros-review.zip 后打开 **Start.html**。产品试用工具仍可单独打包。
+需要一起查看产品与实验时，使用完整源码执行 `go run ./tools/bundle -review -out review-dist`。这个选项只读取已核对的四项配对实验记录、合成模板和两份静态报告，不重新推理。解压 Ouroboros-review.zip 后打开 **Start.html**。产品试用工具仍可单独打包。
 
 | 位置 | 用途 |
 | --- | --- |
@@ -95,7 +95,7 @@ go vet ./...
 | product/plan.html | 设定步数、登记和正文预算，比较补核粒度并下载一份可在体验台导入的场景 |
 | product/cycles.html | 用原场景重算快照，检查各轮是否有新的清点结果，哪些复测单被实际打开 |
 | lab/compare.html | 选择模型、任务、选项顺序和对照，核对实际消息、动作与停止位置 |
-| lab/scenarios 和 lab/results | 两份长循环配置、逐单成本和三项实验的原始选择文件 |
+| lab/scenarios 和 lab/results | 两份长循环配置、逐单成本和四项实验的原始选择文件 |
 | docs/brief.html | 原型架构、工程指标与受控选择实验 |
 | research/index.html | 前置文献和开源项目调研，外部原文链接需联网 |
 | SHA256SUMS | 解压目录内的校验值，不提供发布者签名 |

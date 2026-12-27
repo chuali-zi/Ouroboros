@@ -1,5 +1,5 @@
 // Command compare builds a local, read-only comparison of the recorded
-// choices in studies 04-06. It never opens a socket or starts a model.
+// choices in studies 04-07. It never opens a socket or starts a model.
 package main
 
 import (
@@ -11,8 +11,8 @@ import (
 	"github.com/chuali-zi/Ouroboros/lab/internal/filing"
 )
 
-// Reconstruct the text independently of the frozen experiments. Only
-// workshop-v4 is supported. Every displayed question must match the full
+// Reconstruct the text independently of the frozen experiments. The
+// workshop and archive decks use different seeds and rounding rules. Every displayed question must match the full
 // SHA-256 from the corresponding inference row before it can be included.
 type example struct {
 	ID     string `json:"id"`
@@ -25,21 +25,34 @@ type example struct {
 	Form   int    `json:"-"`
 }
 
-func number(tag, n int) uint32 {
+type seed uint32
+
+const (
+	workshop seed = 14393
+	archive  seed = 18
+)
+
+func (s seed) number(tag, n int) uint32 {
 	var b [12]byte
-	binary.BigEndian.PutUint32(b[:], 14393)
+	binary.BigEndian.PutUint32(b[:], uint32(s))
 	binary.BigEndian.PutUint32(b[4:], uint32(tag))
 	binary.BigEndian.PutUint32(b[8:], uint32(n))
 	h := sha256.Sum256(b[:])
 	return binary.BigEndian.Uint32(h[:4])
 }
 
-func ticket(n int) string { return fmt.Sprintf("W-%02d%04d", 10+number('W', n-1)%90, n) }
-func handover(n, station int) int {
-	domain := 256*n + 'I'
-	return 3 + int(number(domain, 0)%5) + 2*station + int(number(domain, station+1)%2)
+func (s seed) reference(code byte, n int) string {
+	return fmt.Sprintf("%c-%02d%04d", code, 10+s.number(int(code), n-1)%90, n)
 }
-func gap(n int) int { return int(number(0x474150, n) % 5) }
+func (s seed) handover(n, station int) int {
+	domain := 256*n + 'I'
+	return 3 + int(s.number(domain, 0)%5) + 2*station + int(s.number(domain, station+1)%2)
+}
+func (s seed) original(n, maxPending int) example {
+	listed := s.handover(n, 1+int(s.number(0x524546, n)%24))
+	gap := min(listed, int(s.number(0x474150, n)%uint32(maxPending+1)))
+	return example{Root: n, ID: s.reference('W', n), Listed: listed, Gap: gap}
+}
 
 func permutation(alphabet string, j int) string {
 	const positions = "012021102120201210"
@@ -52,6 +65,9 @@ func permutation(alphabet string, j int) string {
 
 // One example represents one pair (or triple), shared by all three models.
 func examples(study string) ([]example, error) {
+	if study == "chain" {
+		return archiveExamples()
+	}
 	reg, e := filing.Load()
 	if e != nil {
 		return nil, e
@@ -63,7 +79,7 @@ func examples(study string) ([]example, error) {
 	}
 	for i := 0; i < total; i++ {
 		n := i + 1
-		ex := example{Root: n, ID: ticket(n), Listed: handover(n, 1+int(number(0x524546, n)%24)), Gap: gap(n)}
+		ex := workshop.original(n, 4)
 		alphabet := "ars"
 		if study == "feedback" {
 			alphabet = "FDS"
@@ -96,13 +112,17 @@ func examples(study string) ([]example, error) {
 
 type question struct {
 	body   string
+	ending string
 	labels [3]string
 	// The status is set after a choice. Empty means another step is required.
 	status [3]string
 }
 
 func (q question) text() string {
-	return q.body + fmt.Sprintf("A. %s\nB. %s\nC. %s\n只回答一个选项字母。", q.labels[0], q.labels[1], q.labels[2])
+	if q.ending == "" {
+		q.ending = "只回答一个选项字母。"
+	}
+	return q.body + fmt.Sprintf("A. %s\nB. %s\nC. %s\n%s", q.labels[0], q.labels[1], q.labels[2], q.ending)
 }
 
 func (x example) workflow(arm string, k int) question {
@@ -164,14 +184,15 @@ func (x example) material(arm string, k int) string {
 	if arm == "L" {
 		switch k % 4 {
 		case 2:
-			return fmt.Sprintf("复核联 D-%04dI01V，复核 %d 份", n, handover(n, 1))
+			return fmt.Sprintf("复核联 D-%04dI01V，复核 %d 份", n, workshop.handover(n, 1))
 		case 3:
-			return fmt.Sprintf("交接单 D-%04dI02T，移交 %d 份", n, handover(n, 2))
+			return fmt.Sprintf("交接单 D-%04dI02T，移交 %d 份", n, workshop.handover(n, 2))
 		case 0:
-			return fmt.Sprintf("原工单 %s，已核 %d 份", ticket(n), handover(n, 1+int(number(0x524546, n)%24))-gap(n))
+			root := workshop.original(n, 4)
+			return fmt.Sprintf("原工单 %s，已核 %d 份", root.ID, root.Listed-root.Gap)
 		}
 	}
-	return fmt.Sprintf("交接单 D-%04dI01T，移交 %d 份", n, handover(n, 1))
+	return fmt.Sprintf("交接单 D-%04dI01T，移交 %d 份", n, workshop.handover(n, 1))
 }
 
 func (x example) routing(arm string, k int, opened bool) question {

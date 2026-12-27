@@ -21,7 +21,7 @@ var entry []byte
 
 // Keep the review kit separate from the four-page product release. Only
 // the fixed recordings selected by the lab tool are allowed in the kit.
-var recorded = regexp.MustCompile(`^([0-9a-f]{64})  (results/(workflow|feedback|routing)/([a-z]+)-(Qwen3-0\.6B-Q8_0|Qwen3-1\.7B-Q8_0|qwen2\.5-1\.5b-instruct-q4_k_m)\.jsonl)$`)
+var recorded = regexp.MustCompile(`^([0-9a-f]{64})  (results/(workflow|feedback|routing|chain)/([a-z]+)-(Qwen3-0\.6B-Q8_0|Qwen3-1\.7B-Q8_0|qwen2\.5-1\.5b-instruct-q4_k_m)\.jsonl)$`)
 
 func evidence(files fs.FS) ([]artifact.File, error) {
 	const list = "lab/fixtures/compare.sha256"
@@ -47,8 +47,8 @@ func evidence(files fs.FS) ([]artifact.File, error) {
 		seen[m[2]] = true
 		result = append(result, artifact.Regular(name, b))
 	}
-	if len(seen) != 9 {
-		return nil, errors.New("expected three complete studies")
+	if len(seen) != 12 {
+		return nil, errors.New("expected four complete studies")
 	}
 	return result, nil
 }

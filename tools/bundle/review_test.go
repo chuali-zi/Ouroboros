@@ -13,7 +13,7 @@ func TestReviewEvidence(t *testing.T) {
 	const file = "lab/fixtures/compare.sha256"
 	disk := fstest.MapFS{}
 	var b strings.Builder
-	for _, d := range []string{"workflow", "feedback", "routing"} {
+	for _, d := range []string{"workflow", "feedback", "routing", "chain"} {
 		for _, m := range []string{"Qwen3-0.6B-Q8_0", "Qwen3-1.7B-Q8_0", "qwen2.5-1.5b-instruct-q4_k_m"} {
 			name := fmt.Sprintf("results/%s/%s-%s.jsonl", d, d, m)
 			data := []byte("example " + name)
@@ -24,7 +24,7 @@ func TestReviewEvidence(t *testing.T) {
 	body := b.String()
 	disk[file] = &fstest.MapFile{Data: []byte(body)}
 	v, err := evidence(disk)
-	if err != nil || len(v) != 10 {
+	if err != nil || len(v) != 13 {
 		t.Fatalf("recordings missing %v", err)
 	}
 	for _, f := range v {
