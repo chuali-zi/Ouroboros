@@ -219,7 +219,7 @@ func FuzzAdapt(f *testing.F) {
 		o, e := Generate(raw, Options{})
 		if e != nil {
 			switch e {
-			case ErrWeak, ErrLimit, ErrFormat, ErrMixed, ErrUnsupported:
+			case ErrWeak, ErrLimit, ErrFormat, ErrMixed, ErrUnsupported, ErrMultiple, ErrConflict, ErrFragmented:
 			default:
 				t.Fatal(e)
 			}

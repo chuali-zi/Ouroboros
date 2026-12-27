@@ -8,7 +8,7 @@ import (
 
 func TestRefuseModifiedFixture(t *testing.T) {
 	all, e := inputs(os.DirFS("../../examples/adapt"))
-	if e != nil || len(all) != 7 {
+	if e != nil || len(all) != 8 {
 		t.Fatal(e)
 	}
 	bad := fstest.MapFS{}

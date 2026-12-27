@@ -13,7 +13,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
 )
 
-const version = "v0.1.0"
+const version = "v0.2.0"
 
 var (
 	errRead  = errors.New("无法读取本机样本，请选择普通文件或使用标准输入")
@@ -85,11 +85,12 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	dest := f.String("out", "fitted", "new directory or -")
 	industry := f.String("sector", "auto", "catalog sector")
 	variant := f.Int("variant", 1, "synthetic variant 1..9999")
+	scope := f.Int("scope", 0, "one-based workflow number; zero selects all")
 	preview := f.Bool("preview", false, "print review JSON only")
 	v := f.Bool("version", false, "show version")
 	if e := f.Parse(args); e != nil {
 		if errors.Is(e, flag.ErrHelp) {
-			_, e = fmt.Fprintln(out, "adapt [-input sample.csv] [-out NEW_DIR] [-preview] [-sector auto|mining|logistics|manufacturing|medical] [-variant 1..9999]\n输入为本地 CSV、JSON 对象数组或字段名列表。-input - 从标准输入读取。-preview 仅输出复核报告。-out - 仅输出场景。默认新建 fitted 目录，包含 scenario.json 和 review.json。无网络请求。")
+			_, e = fmt.Fprintln(out, "adapt [-input sample.csv] [-out NEW_DIR] [-preview] [-sector auto|mining|logistics|manufacturing|medical] [-variant 1..9999] [-scope N]\n输入为本地 CSV、JSON 对象数组或字段名列表。-input - 从标准输入读取。-preview 仅输出复核报告。-out - 仅输出场景。默认新建 fitted 目录，包含 scenario.json 和 review.json。多条流程时 -preview 输出清单，-scope N 只选第 N 条。无网络请求。")
 			return e
 		}
 		return errUsage
@@ -105,8 +106,18 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	if e != nil {
 		return e
 	}
-	result, e := adapt.Generate(raw, adapt.Options{Sector: *industry, Variant: *variant})
+	all, e := adapt.AnalyzeAll(raw, *industry)
 	clear(raw)
+	if e != nil {
+		return e
+	}
+	if *scope < 0 || *scope > len(all) {
+		return adapt.ErrScope
+	}
+	if *scope == 0 && len(all) > 1 {
+		return grouped(all, *variant, *dest, *preview, out)
+	}
+	result, e := all[max(*scope, 1)-1].Render(*variant)
 	if e != nil {
 		return e
 	}

@@ -63,6 +63,13 @@ textarea{border:1px solid #b3ccc0;border-radius:9px;padding:10px;resize:vertical
 .standby p{max-width:420px;margin:12px auto}
 .standby svg{width:96px}
 #error,#trialNote.warn{color:#8c4105;background:#fff1dc;border-radius:8px;padding:12px}
+#scopePanel{padding:16px 20px;background:#e5f2e5;border:1px solid #d0e3d3;border-radius:15px;margin-bottom:12px}
+#scopePanel p{margin-top:9px;font-size:13px}
+#choices{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+#choices button{display:grid;text-align:left;gap:3px;flex:1 1 215px;min-width:0;padding:10px 14px}
+#choices small{font-size:12px;font-weight:400}
+#choices [aria-pressed=true]{background:var(--jade);border-color:var(--jade);color:#fff}
+#choices [aria-pressed=true] small{color:#ddf5e6}
 .hero{position:relative;isolation:isolate;overflow:hidden;border-radius:16px 16px 0 0;background:linear-gradient(112deg,#10493f 0%,#0a3937 78%);color:white;padding:21px 27px}
 .diagram{position:absolute;width:242px;max-width:41%;top:12px;right:18px;z-index:-1;opacity:.83}
 .caps{font-size:12px;letter-spacing:.4px;color:#bbe0d8}

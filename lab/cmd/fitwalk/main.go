@@ -23,12 +23,17 @@ import (
 type fixture struct {
 	file, input, output, asset string
 	steps                      []string
-	roots, per, rounds         int
+	roots, per, rounds, scope  int
 }
 
 var fixtures = [2]fixture{
-	{"mine-drainage.csv", "daa00d6f27f44a0d904a092e45027824a970bbd84a269f7860faf3a8ae39cb23", "1b9737ead92a4f6c638d554b63c3f167de5a3ab00599d9ca5aad1f9e196966e5", "排水泵组", []string{"班次交接", "设备巡检", "排水复核", "检修复查", "交接归档"}, 240, 2, 6},
-	{"mine-haulage.csv", "66d8da985d30739882588803f5cae9d554753d2cd418ba06c832437776510efc", "c3310366b4701cb9a43046c53a1af0761ba2cc37190f1344811ebc859833efbe", "矿用运输车", []string{"班次交接", "运输交接", "设备巡检", "交接归档"}, 192, 1, 4},
+	{"mine-drainage.csv", "daa00d6f27f44a0d904a092e45027824a970bbd84a269f7860faf3a8ae39cb23", "1b9737ead92a4f6c638d554b63c3f167de5a3ab00599d9ca5aad1f9e196966e5", "排水泵组", []string{"班次交接", "设备巡检", "排水复核", "检修复查", "交接归档"}, 240, 2, 6, 0},
+	{"mine-haulage.csv", "66d8da985d30739882588803f5cae9d554753d2cd418ba06c832437776510efc", "c3310366b4701cb9a43046c53a1af0761ba2cc37190f1344811ebc859833efbe", "矿用运输车", []string{"班次交接", "运输交接", "设备巡检", "交接归档"}, 192, 1, 4, 0},
+}
+
+var branches = [2]fixture{
+	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "33cb69bcc1e70b812381a7eafb96c52f95ad1ebd6b6da6ce47fd29a9b22b5abc", "排水泵组", []string{"班次交接", "设备巡检", "排水复核", "交接归档"}, 192, 2, 6, 1},
+	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "eef14882eec2b327b00c4928512c46d4bc896ad3d807fb10787d03db2a442052", "矿用运输车", []string{"班次交接", "运输交接", "交接归档"}, 144, 1, 4, 2},
 }
 
 type point struct {
@@ -66,20 +71,24 @@ func change(src []byte, seq int) []byte {
 		return src
 	}
 	prefix := fmt.Sprintf("SYNTHETIC-%d-", seq)
-	r := strings.NewReplacer("CASE-DEMO-", prefix+"A", "演练员工", prefix+"B", "演练站点丙", prefix+"C", "演练小组丁", prefix+"D", "TRAINING-", prefix+"E", "DEMO-SITE-31", prefix+"F", "DEMO-AREA-14", prefix+"G", "synthetic@example.invalid", prefix+"H@example.invalid")
+	r := strings.NewReplacer("SYNTHETIC-", prefix+"J", "演练甲", prefix+"K", "演练丁", prefix+"L", "CASE-DEMO-", prefix+"A", "演练员工", prefix+"B", "演练站点丙", prefix+"C", "演练小组丁", prefix+"D", "TRAINING-", prefix+"E", "DEMO-SITE-31", prefix+"F", "DEMO-AREA-14", prefix+"G", "synthetic@example.invalid", prefix+"H@example.invalid")
 	return []byte(r.Replace(string(src)))
 }
 
-func convert(ctx context.Context, adapter string, raw []byte) ([]byte, error) {
+func convert(ctx context.Context, adapter string, raw []byte, scope int) ([]byte, error) {
 	c, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
-	cmd := exec.CommandContext(c, adapter, "-input", "-", "-out", "-")
+	args := []string{"-input", "-", "-out", "-"}
+	if scope > 0 {
+		args = append(args, "-scope", fmt.Sprint(scope))
+	}
+	cmd := exec.CommandContext(c, adapter, args...)
 	cmd.Stdin = bytes.NewReader(raw)
 	return cmd.Output()
 }
 
 func (s *instance) refresh(ctx context.Context, adapter string) ([]byte, error) {
-	b, e := convert(ctx, adapter, change(s.source, s.m.Imports))
+	b, e := convert(ctx, adapter, change(s.source, s.m.Imports), s.spec.scope)
 	if e != nil || sum(b) != s.spec.output {
 		return nil, errors.New("unexpected profile or source dependence")
 	}
@@ -93,7 +102,7 @@ func checkMixed(ctx context.Context, adapter string) error {
 	if e != nil {
 		return e
 	}
-	output, e := convert(ctx, adapter, input)
+	output, e := convert(ctx, adapter, input, 0)
 	var status *exec.ExitError
 	if len(output) != 0 || !errors.As(e, &status) || status.ExitCode() != 1 || !bytes.Contains(status.Stderr, []byte("多个行业")) {
 		return errors.New("mixed business sample not specifically rejected")
@@ -101,7 +110,7 @@ func checkMixed(ctx context.Context, adapter string) error {
 	return nil
 }
 
-func run(ctx context.Context, bin, adapter string, span, tick time.Duration, out io.Writer) (err error) {
+func run(ctx context.Context, bin, adapter string, span, tick time.Duration, examples [2]fixture, out io.Writer) (err error) {
 	var row point
 	row.Product, err = fileHash(bin)
 	if err != nil {
@@ -119,7 +128,7 @@ func run(ctx context.Context, bin, adapter string, span, tick time.Duration, out
 	}
 	defer os.RemoveAll(tmp)
 	var runs [2]*instance
-	for i, f := range fixtures {
+	for i, f := range examples {
 		src, e := sample(f.file, f.input)
 		if e != nil {
 			return e
@@ -226,6 +235,7 @@ func start() error {
 	adapter := flag.String("adapter", "../bin/adapt", "trusted local adapter")
 	span := flag.Duration("duration", 12*time.Second, "active duration (2s to 24h)")
 	tick := flag.Duration("interval", 2*time.Second, "interval for each pair (1s to 1m)")
+	byRoute := flag.Bool("branches", false, "exercise separate workflows extracted from one synthetic table")
 	out := flag.String("out", "-", "new journal or -")
 	flag.Parse()
 	if flag.NArg() != 0 || *span < 2*time.Second || *span > 24*time.Hour || *tick < time.Second || *tick > time.Minute || *span%time.Millisecond != 0 || *tick%time.Millisecond != 0 {
@@ -237,14 +247,18 @@ func start() error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *span+time.Minute)
 	defer cancel()
+	examples := fixtures
+	if *byRoute {
+		examples = branches
+	}
 	if *out == "-" {
-		return run(ctx, *bin, path, *span, *tick, os.Stdout)
+		return run(ctx, *bin, path, *span, *tick, examples, os.Stdout)
 	}
 	f, e := os.OpenFile(*out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return e
 	}
-	e = run(ctx, *bin, path, *span, *tick, f)
+	e = run(ctx, *bin, path, *span, *tick, examples, f)
 	return errors.Join(e, f.Close())
 }
 

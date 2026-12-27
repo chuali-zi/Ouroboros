@@ -8,15 +8,18 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
+	"github.com/chuali-zi/Ouroboros/tools/internal/artifact"
 	"github.com/chuali-zi/Ouroboros/tools/trial/sandbox"
 )
 
 // Browser state holds the narrow template, synthetic profile and optional
 // in-memory trial only. It never retains the input file or its name.
 type state struct {
-	template adapt.Template
-	profile  []byte
-	room     *sandbox.Room
+	templates []adapt.Template
+	all       adapt.Collection
+	selected  int
+	profile   []byte
+	room      *sandbox.Room
 }
 
 var current state
@@ -32,20 +35,50 @@ func fail(e error) string {
 	return reply(map[string]string{"error": e.Error()})
 }
 
-func (s *state) render(variant int) string {
-	out, err := s.template.Render(variant)
-	if err != nil {
-		*s = state{}
-		return fail(err)
+func (s *state) activate(index int) string {
+	if index < 0 || index >= len(s.all.Flows) {
+		return fail(adapt.ErrScope)
 	}
-	b, err := out.Review()
-	if err != nil {
-		*s = state{}
-		return fail(err)
-	}
-	s.profile = out.Scenario
+	s.selected = index
+	s.profile = s.all.Profiles[index]
 	s.room = nil
-	return reply(struct{ Profile, Review []byte }{out.Scenario, b})
+	return reply(struct {
+		Profile, Review []byte
+		Choices         []adapt.Flow
+		Current         int
+	}{s.profile, s.all.Reviews[index], s.all.Flows, index + 1})
+}
+func (s *state) render(variant int) string {
+	c, err := adapt.Assemble(s.templates, variant)
+	if err != nil {
+		*s = state{}
+		return fail(err)
+	}
+	s.all = c
+	return s.activate(s.selected)
+}
+
+func choose(p []js.Value) string {
+	if len(p) != 1 || p[0].Type() != js.TypeNumber || p[0].Float() < 1 || p[0].Float() > adapt.MaxFlows || p[0].Float() != float64(p[0].Int()) {
+		return fail(adapt.ErrScope)
+	}
+	return current.activate(p[0].Int() - 1)
+}
+
+func pack(p []js.Value) string {
+	c := current.all
+	if len(p) != 0 || len(c.Flows) < 2 {
+		return fail(adapt.ErrScope)
+	}
+	files := []artifact.File{artifact.Regular("index.json", c.Index)}
+	for i, f := range c.Flows {
+		files = append(files, artifact.Regular(f.Directory+"/scenario.json", c.Profiles[i]), artifact.Regular(f.Directory+"/review.json", c.Reviews[i]))
+	}
+	z, e := artifact.Pack(files)
+	if e != nil {
+		return fail(adapt.ErrInternal)
+	}
+	return reply(struct{ Archive []byte }{z})
 }
 
 func load(p []js.Value) string {
@@ -59,12 +92,12 @@ func load(p []js.Value) string {
 	}
 	raw := make([]byte, n)
 	js.CopyBytesToGo(raw, p[0])
-	t, err := adapt.Analyze(raw, p[1].String())
+	t, err := adapt.AnalyzeAll(raw, p[1].String())
 	clear(raw)
 	if err != nil {
 		return fail(err)
 	}
-	current.template = t
+	current.templates = t
 	return current.render(1)
 }
 
@@ -110,7 +143,7 @@ func visit(p []js.Value) string {
 func main() {
 	g := js.Global()
 	for name, fn := range map[string]func([]js.Value) string{
-		"fitImport": load, "fitVariant": change, "fitVisit": visit,
+		"fitImport": load, "fitChoose": choose, "fitPack": pack, "fitVariant": change, "fitVisit": visit,
 		"fitClear": func(_ []js.Value) string { current = state{}; return "{}" },
 	} {
 		g.Set(name, js.FuncOf(func(_ js.Value, p []js.Value) any { return fn(p) }))

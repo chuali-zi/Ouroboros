@@ -22,14 +22,16 @@ type route [maxPath]uint8
 // There is no field for text, input identifiers, digests, paths, exact row
 // counts or timestamps. Values are finite catalog choices, flags and bins.
 type pattern struct {
-	Sector uint8
-	Basis  uint8
-	Assets uint16
-	Stages route
-	Load   uint8
-	Shifts uint8
-	Shape  bool
-	HasKey bool
+	Sector      uint8
+	Basis       uint8
+	Assets      uint16
+	Stages      route
+	Load        uint8
+	Shifts      uint8
+	Shape       bool
+	HasKey      bool
+	Partitioned bool
+	Omitted     bool
 }
 
 const (
@@ -282,15 +284,32 @@ func (a *analysis) choose(request string) (pattern, error) {
 	return p, nil
 }
 
-func extract(raw []byte, opts Options) (pattern, error) {
+// AnalyzeAll creates one template per supported workflow, never crossing
+// industry boundaries. The only retained values are finite categories.
+func AnalyzeAll(raw []byte, sector string) ([]Template, error) {
 	var a analysis
 	a.cases = make(map[[32]byte]*observation)
 	if _, e := rand.Read(a.key[:]); e != nil {
-		return pattern{}, ErrInternal
+		return nil, ErrInternal
 	}
 	defer clear(a.key[:])
 	if e := a.read(raw); e != nil {
+		return nil, e
+	}
+	p, e := a.choose(strings.TrimSpace(sector))
+	if e != nil {
+		return nil, e
+	}
+	return a.groups(p)
+}
+
+func extract(raw []byte, opts Options) (pattern, error) {
+	all, e := AnalyzeAll(raw, opts.Sector)
+	if e != nil {
 		return pattern{}, e
 	}
-	return a.choose(strings.TrimSpace(opts.Sector))
+	if len(all) != 1 {
+		return pattern{}, ErrMultiple
+	}
+	return all[0].values, nil
 }

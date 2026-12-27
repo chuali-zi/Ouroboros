@@ -21,10 +21,11 @@ function clearResult(){
  state=room=null;
  el("file").value="";
  el("columns").value="";
- for(const id of ["proof","notes","route","actions","card","counts"])el(id).replaceChildren();
+ for(const id of ["proof","notes","route","actions","card","counts","choices"])el(id).replaceChildren();
  for(const id of ["title","site","first","assetList","station","detail","next","industry","origin","process","digest","command","sourceType","trialNote","observed","roots","sheets","rounds","ordinal"])set(id,"");
  for(const b of builtins)select(b,false);
- for(const k of ["save","audit","variant","snapshot"])el(k).disabled=true;
+ for(const k of ["save","audit","variant","snapshot","pack"])el(k).disabled=true;
+ show("scopePanel",false);set("scopeTitle","");
  show("output",false);show("pending");show("error",false);set("error","");
  set("waitTitle","等待本地输入");
  set("waitText","选择合成样例，或只给字段名进行首次适配。");
@@ -54,7 +55,26 @@ function result(transfer,source){
  if(packet.error){reject(packet.error);return;}
  const data=decode(packet.Profile),report=decode(packet.Review);
  const p=parse(data),r=parse(report);
- state={data,report,p,r,source};room=null;
+ const number=packet.Current, flows=packet.Choices, many=flows.length>1;
+ const suffix=many?"-"+flows[number-1].directory:"";
+ state={data,report,p,r,source,suffix,number};room=null;
+ show("scopePanel",many);
+ el("pack").disabled=!many;
+ el("choices").replaceChildren();
+ if(many){
+  set("scopeTitle","已分开生成 "+flows.length+" 条流程");
+  for(const item of flows){
+   const b=node("button");
+   b.append(node("b",String(item.index).padStart(2,"0")+"　"+item.equipment.join(" · ")),node("small",item.steps.join(" → ")));
+   select(b,item.index===number);
+   b.onclick=()=>{
+    if(!state||state.number===item.index)return;
+    try{result(fitChoose(item.index),source);}
+    catch{reject("无法切换流程，请重新生成。");}
+   };
+   el("choices").append(b);
+  }
+ }
  show("pending",false);show("output");
  set("industry",r.industry);set("origin",source);
  set("title",p.title);set("site",p.site);
@@ -85,10 +105,10 @@ function result(transfer,source){
  fact("交接",p.trail.stations.join(" → "));
  fact("首次核验","已检查 "+x.children.length+" 张派生单、重复提交和两个会话的隔离");
  for(const item of r.summary)el("notes").append(node("li",item));
- el("notes").append(node("li","三张不同工单才能支持一个对象类别或班次。流程与附件档还需占可分组工单的三分之二。没有足够证据时使用基础规则。"));
+ el("notes").append(node("li","每组至少三张不同工单才能支持一个对象类别或班次。完整流程合计要覆盖至少三分之二可关联工单，附件档在各组内单独核算。"));
  set("digest","场景 "+r.scenario_id+"　/　变体 "+r.variant);
  set("sourceType","本机生成完成　·　已通过账本试走");
- set("command","ouroboros serve -scenario ouroboros-adapt-"+r.code+".json");
+ set("command","ouroboros serve -scenario ouroboros-adapt-"+r.code+suffix+".json");
  for(const k of ["save","audit","variant","snapshot"])el(k).disabled=false;
  el("variant").disabled=r.variant>=9999;
  el("actions").replaceChildren();el("card").replaceChildren();set("trialNote","");set("observed","");
@@ -102,7 +122,7 @@ function importSample(bytes,source,sector="auto"){
 function sample(i){
  if(!ready)return;
  clearResult();
- const b=builtins[i];
+ const b=builtins.find(b=>Number(b.dataset.i)===i);
  const name=Array.from(b.childNodes).find(n=>n.nodeType===3).textContent.trim();
  importSample(decode(templates[i]),"合成样例 · "+name);
  select(b,true);
@@ -237,8 +257,16 @@ el("drop").ondrop=e=>{
  if(e.dataTransfer.files.length!==1){reject("每次请选择一份样本。");return;}
  file(e.dataTransfer.files[0]);
 };
-el("save").onclick=()=>{if(state)download("ouroboros-adapt-"+state.r.code+".json",state.data);};
-el("audit").onclick=()=>{if(state)download("ouroboros-adapt-review.json",state.report);};
+el("pack").onclick=()=>{
+ if(!state||!state.suffix)return;
+ try{
+  const v=JSON.parse(fitPack());
+  if(v.error){set("sourceType",v.error);return;}
+  download("ouroboros-adapt-flows.zip",decode(v.Archive),"application/zip");
+ }catch{set("sourceType","无法生成本地打包文件。");}
+};
+el("save").onclick=()=>{if(state)download("ouroboros-adapt-"+state.r.code+state.suffix+".json",state.data);};
+el("audit").onclick=()=>{if(state)download("ouroboros-adapt-review"+state.suffix+".json",state.report);};
 el("restart").onclick=()=>visit("begin");
 el("snapshot").onclick=()=>visit("export");
 for(const id of ["a","b"])el(id).onclick=()=>visit(id);

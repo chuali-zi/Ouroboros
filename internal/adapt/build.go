@@ -65,6 +65,12 @@ func compose(p pattern, variant int) (scene.Profile, Report, error) {
 	s := scene.Profile{Version: "fit-" + d.code + "-v1", Title: d.title, Site: d.site + " · " + r.Shifts, Cycles: 24,
 		Inventory: &scene.InventoryRules{MaxPending: size.gap, PerCheck: size.check},
 		Trail:     &scene.TrailRules{}, Followup: &scene.FollowupRules{Rounds: (size.gap + size.check - 1) / size.check}}
+	if p.Partitioned {
+		r.Summary = append(r.Summary, "已分开生成多条业务流程。本场景的对象、班次与附件档只由同组工单决定。")
+	}
+	if p.Omitted {
+		r.Summary = append(r.Summary, "部分工单未形成有充分支持的完整顺序，未纳入本场景。")
+	}
 	if p.Shape {
 		r.Summary = append(r.Summary, "仅使用字段名，未读取业务记录。")
 	} else if !p.HasKey {

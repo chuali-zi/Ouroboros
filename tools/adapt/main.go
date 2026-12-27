@@ -26,6 +26,7 @@ var public = []struct{ file, sum string }{
 	{"equipment.json", "99fb756bbbea886007f87b72d9de1f1a577d75e83c2a17cd2dd38b85ec7197c8"},
 	{"mine-fields.json", "5854b47dfa2832b4d1cfee968b915e81ac5a02440736923daa0f2b209643dcac"},
 	{"mixed-fields.json", "81d23425493681b870d45d694afbcb8daa1f8e2711e31410418cdc5383939d8e"},
+	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29"},
 }
 
 func inputs(dir fs.FS) ([][]byte, error) {
@@ -35,7 +36,7 @@ func inputs(dir fs.FS) ([][]byte, error) {
 		if e != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != p.sum {
 			return nil, errors.New("public examples changed; refusing to bundle local data")
 		}
-		_, e = adapt.Generate(raw, adapt.Options{})
+		_, e = adapt.AnalyzeAll(raw, "auto")
 		if (p.file == "mixed-fields.json" && e != adapt.ErrMixed) || (p.file != "mixed-fields.json" && e != nil) {
 			return nil, errors.New("example status changed")
 		}
