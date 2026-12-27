@@ -277,6 +277,18 @@ func verify(ctx context.Context, engineering bool) error {
 			}
 		}
 	}
+	files, e := logs("contextfit", 3)
+	if e != nil {
+		return e
+	}
+	adapter := filepath.Join(filepath.Dir(binary), "adapt"+filepath.Ext(binary))
+	if e = report(ctx, "contextfit.md", append([]string{"./cmd/contextfit", "-adapter", adapter, "-report"}, files...)...); e != nil {
+		return e
+	}
+	if _, e = command(ctx, "lab", "run", "./cmd/contextboard", "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK contextfit paired review")
 	if _, e = command(ctx, "lab", "run", "./cmd/compare", "-check"); e != nil {
 		return e
 	}

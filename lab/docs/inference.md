@@ -1,8 +1,8 @@
 # 本地推理与审计
 
-[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md) · [试验 03](decision-protocol.md) · [试验 04](workflow-protocol.md) · [试验 05](feedback-protocol.md) · [试验 06](routing-protocol.md) · [试验 07](chain-protocol.md)
+[实验模块](../README.md) · [试验 01](choice-protocol.md) · [试验 02](path-protocol.md) · [试验 03](decision-protocol.md) · [试验 04](workflow-protocol.md) · [试验 05](feedback-protocol.md) · [试验 06](routing-protocol.md) · [试验 07](chain-protocol.md) · [试验 08](contextfit-protocol.md)
 
-七项实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
+八项实验均为中文合成资料选择，没有真实资产、用户凭据或外部操作。推理程序与权重单独准备，产品运行和结果复算均不需要这些文件。模型权重和推理程序未随仓库或打包产品分发。
 
 ## 材料固定
 
@@ -42,8 +42,12 @@
 | 试验 07 规程 | `6a0cde07ccdb5e5bb3675b8eb1cfa4d6aae74bd8f634251d4f90eb16116ee222` |
 | 试验 07 完整题面序列 | `9fe6be56ebba799b84a13c7bd121ddcd3b2678d9e6a85d0c1ee4d6b799352854` |
 | 试验 07 运行器，Linux amd64 | `ab3494049f529d15059ddd994b2076b627c8e530faa3075be4cd1da8fdd6b339` |
+| 试验 08 规程 | `d402821b051ea43a6e87e60fc3e598e56ccd16b55dca652f27940dfabf8cae32` |
+| 试验 08 完整题面序列 | `d20d9f3bbefa7eeae3776402888333070d213d4a98b00a5344392fc5db6189a9` |
+| 试验 08 适配器，Linux amd64 | `ddd93e4f34bf74902ca72ee95a4358deb39e1ec01952dcfe49ed073a831a8447` |
+| 试验 08 运行器，Linux amd64 | `ab9716357ede0f91503be41d3046d42af7f154126fe949998423223217d5a9c8` |
 
-[输入清单](../fixtures/SHA256SUMS)记录七份规程、四版基础场景、三份清点配置（含单独的 64 轮工程检查）、四份运行说明与独立登记表的原始字节。可在 lab 目录运行 `sha256sum --check fixtures/SHA256SUMS`，或在项目根目录运行 `go run ./tools/verify`。清单用于核对同一版本的材料，无法识别材料与清单被同时替换的情况。报告按原始选择重新计算，无须下载权重。新版本可以重演同一题面，前提是重新生成的题面指纹一致。
+[输入清单](../fixtures/SHA256SUMS)记录八份规程、四版基础场景、三份清点配置（含单独的 64 轮工程检查）、五份运行说明与独立登记表的原始字节。可在 lab 目录运行 `sha256sum --check fixtures/SHA256SUMS`，或在项目根目录运行 `go run ./tools/verify`。清单用于核对同一版本的材料，无法识别材料与清单被同时替换的情况。报告按原始选择重新计算，无须下载权重。新版本可以重演同一题面，前提是重新生成的题面指纹一致。
 
 | 试验 | 固定输入 | 采集产品 | 路径或题数 / 每款模型 |
 | --- | --- | --- | ---: |
@@ -54,6 +58,7 @@
 | 05 回查 | [feedback-v1](../fixtures/feedback-v1.txt) | v0.5.0 | 2,304 |
 | 06 归档 | [routing-v1](../fixtures/routing-v1.txt) | v0.6.0 | 1,728 |
 | 07 自选复测 | [chain-v1](../fixtures/chain-v1.txt) | v0.6.0 | 1,152 |
+| 08 业务匹配 | [contextfit-v1](../fixtures/contextfit-v1.txt) | adapt v0.2.2 | 420 |
 
 每行是预设数量。题面数、路径数、模型选择次数、实验准备请求和产品事件属于不同计量单位。重复排列的同一条合成记录不能当作不同访客。
 
@@ -69,6 +74,7 @@ go run ./cmd/workflow -check
 go run ./cmd/feedback -check
 go run ./cmd/routing -check
 go run ./cmd/chain -check
+go run ./cmd/contextfit -check -adapter ../bin/adapt
 go run ./cmd/choice -runtime "$RUNTIME" -model "$MODEL" -out new-choice.jsonl
 go run ./cmd/reading -runtime "$RUNTIME" -model "$MODEL" -out new-reading.jsonl
 go run ./cmd/decision -runtime "$RUNTIME" -model "$MODEL" -out new-decision.jsonl
@@ -76,7 +82,10 @@ go run ./cmd/workflow -runtime "$RUNTIME" -model "$MODEL" -out new-workflow.json
 go run ./cmd/feedback -runtime "$RUNTIME" -model "$MODEL" -out new-feedback.jsonl
 go run ./cmd/routing -runtime "$RUNTIME" -model "$MODEL" -out new-routing.jsonl
 go run ./cmd/chain -runtime "$RUNTIME" -model "$MODEL" -out new-chain.jsonl
+go run ./cmd/contextfit -adapter "$ADAPTER_022" -runtime "$RUNTIME" -model "$MODEL" -out new-contextfit.jsonl
 ```
+
+试验 08 复算用当前版本的适配器重建五个场景，在比对完整场景和题面摘要后才接受答卷。采集新答卷还要让 ADAPTER_022 指向与上表摘要相同的原程序。采集环境为 Linux amd64、Go 1.27.5，适配器来自提交 `420dad1` 的独立目录，按 `CGO_ENABLED=0 GOWORK=off go build -trimpath -buildvcs=false -o adapt ./cmd/adapt` 构建。只持有当前源码快照时仍可离线复算，无须取回旧版本。
 
 ## 试验 05 的采集中断与恢复
 

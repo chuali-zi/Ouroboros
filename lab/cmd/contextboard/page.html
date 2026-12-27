@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '@SCRIPT_SHA@'; style-src '@STYLE_SHA@'; connect-src 'none'; form-action 'none'; object-src 'none'; base-uri 'none'">
+<title>衔尾蛇 · 现场凭据对照台</title>
+<style>@STYLE@</style>
+</head>
+<body>
+<a class="skip" href="#views">跳到对照方式</a>
+<header>
+  <div class="wrap flex">
+    <div class="brand">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>
+      衔尾蛇 <span>OUROBOROS</span><small>实验 08</small>
+    </div>
+    <div class="tools"><span>离线记录</span>
+      <button id="export" disabled><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2v10M6 8l4 4 4-4M3 12v5h14v-5"/></svg>导出当前表</button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <div class="intro">
+    <div>
+      <h1>同一座矿，能选对交接凭据吗？</h1>
+      <p>给出排水或运输工单，把同矿另一条流程的凭据换成院内后勤单据。两题都可选“资料不足”。</p>
+    </div>
+    <svg class="field" viewBox="0 0 314 102" aria-hidden="true">
+      <g fill="none" stroke="#b0c9bb" stroke-width="1.15">
+        <path d="M2 83 47 44h33l21-20h40l19-16h63l15 14h28l44 42M7 90l44-38h33l22-20h40l20-16h54l14 14h28l43 41M19 91l40-31h29l22-20h39l21-16h45l15 14h25l44 39M48 92l20-24h26l21-20h41l17-16h39l13 14h24l41 37M90 94l33-38h38l17-16h30l11 14h26l37 34"/>
+      </g>
+      <path d="M52 92h243" stroke="#52776b" stroke-width="1.6"/>
+      <g stroke="#1b554b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M34 83V59h57v24" fill="#f6faf1"/>
+        <path d="M29 59 63 40l34 19Z" fill="#abe2cc"/>
+        <path d="M51 83V66h24v17M39 83h51" fill="#fff"/>
+        <path d="M25 92h89V76h26" fill="none"/>
+        <path d="M115 63c12 13 6 19 0 19s-11-6 0-19Z" fill="#88cdbd"/>
+        <path d="M171 66h54l7-23h-71Z" fill="#c1eab6"/>
+        <path d="M175 66v9h82V63l-14-14h-9l-5 17Z" fill="#f4ca82"/>
+        <path d="M235 53v10h16l-10-10ZM181 48l6 12m8-12 5 12m8-12 4 12" fill="#f8faf1"/>
+        <circle cx="189" cy="81" r="10" fill="#fff"/><circle cx="189" cy="81" r="4" fill="#9ecbb8"/>
+        <circle cx="240" cy="81" r="10" fill="#fff"/><circle cx="240" cy="81" r="4" fill="#9ecbb8"/>
+      </g>
+    </svg>
+  </div>
+  <div id="loading" role="status">正在核对本页的合成题面和本地记录</div>
+  <noscript>请在启用 JavaScript 的本地浏览器中查看。</noscript>
+  <div id="board" hidden>
+    <section aria-labelledby="primary">
+      <div class="eyeline flex">
+        <h2 id="primary">主比较 · 每款模型 24 对</h2>
+        <span>差值为同矿正确率减去替换后的正确率</span>
+      </div>
+      <div id="models" role="group" aria-label="选择模型查看逐题记录"></div>
+    </section>
+    <div class="toolbar flex">
+      <nav id="views" tabindex="-1" aria-label="对照方式">
+        <button data-mode="swap">换干扰项</button>
+        <button data-mode="reverse">对调业务</button>
+        <button data-mode="phrase">改写说明</button>
+        <button data-mode="order">调整位置</button>
+      </nav>
+      <form id="locate">
+        <label for="qid">原题号</label>
+        <input type="number" id="qid" min="1" max="420" inputmode="numeric" placeholder="1–420" required>
+        <button>定位</button>
+      </form>
+    </div>
+    <div id="settings" hidden>
+      <label>两组凭据<select id="pair"></select></label>
+      <label id="wording">说明版本<select id="phrases">
+        <option value="12">改写 1 → 改写 2</option>
+        <option value="01">直称 → 改写 1</option>
+        <option value="02">直称 → 改写 2</option>
+      </select></label>
+      <label id="position">选项变化<select id="turn">
+        <option value="120">首项移到末尾</option>
+        <option value="201">末项移到首位</option>
+        <option value="102">交换 A 和 B</option>
+        <option value="021">交换 B 和 C</option>
+        <option value="210">交换 A 和 C</option>
+      </select></label>
+    </div>
+
+    <div class="workspace">
+      <section id="overview" class="panel">
+        <div class="flex heading">
+          <h2 id="gridTitle"></h2>
+          <button id="clear">查看全部</button>
+        </div>
+        <p id="purpose"></p>
+        <div id="matrix" role="group" aria-label="选择配对题目，支持方向键"></div>
+        <p class="hint" id="orders"></p>
+        <h3>按配对结果筛选</h3>
+        <div id="kinds" role="group" aria-label="按配对结果选择"></div>
+        <button id="special"></button>
+        <p id="localNote"></p>
+        <a class="inline" href="#sample">查看选中的两题 ↓</a>
+      </section>
+
+      <section id="sample" class="panel" tabindex="-1" aria-labelledby="sampleTitle">
+        <div class="flex heading">
+          <h2 id="sampleTitle"></h2>
+          <div class="walk">
+            <button id="prev" aria-label="上一对">←</button>
+            <output id="number" aria-label="当前配对"></output>
+            <button id="next" aria-label="下一对">→</button>
+          </div>
+        </div>
+        <p id="scope" aria-live="polite"></p>
+        <div id="stem"></div>
+        <div id="sides"></div>
+        <div id="verdict" aria-live="polite"></div>
+        <details id="original">
+          <summary>题面原文、字母与记录位置</summary>
+          <div id="text"></div>
+        </details>
+        <a class="inline" href="#overview">回到顺序表 ↑</a>
+      </section>
+    </div>
+    <section class="panel totals">
+      <div class="flex heading"><h2>再看全部 420 题</h2><span id="active"></span></div>
+      <p>当前模型的完整记录，不随上方筛选改变。每题只能选一个字母。无线索题选“资料不足”计为正确。</p>
+      <div class="summary">
+        <div>
+          <table>
+            <caption>三类说明的选择次数</caption>
+            <thead><tr><th>说明</th><th>答对</th><th>资料不足</th><th>A</th><th>B</th><th>C</th><th>失败</th></tr></thead>
+            <tbody id="checks"></tbody>
+          </table>
+          <p id="tokens"></p>
+        </div>
+        <div class="repeats">
+          <h3>同矿凭据，六个顺序下答对几次？</h3>
+          <div id="stems"></div>
+          <p id="reverseCount"></p>
+        </div>
+      </div>
+    </section>
+    <footer>
+      <h2>这些记录能说明什么</h2>
+      <p>实验只测合成工单和单据的文字匹配。直称题直接给出环节名，改写题避开了凭据中连续相同的两个字。五组凭据和十段改写反复换序，题数不能换算成独立用户数。</p>
+      <p>选错同矿流程只能说明本题选择与预设答案不同，无法证明模型认出了行业。措辞、字数、词元和选项位置都可能影响选择。结果不能用于判断身份、继续访问意愿或防御效果。</p>
+      <details id="method"><summary>核对来源与导出范围</summary>
+        <p>每次使用一条独立的完整题面，温度为 0。事先约定的对照包括换干扰项、对调业务以及全部题型计数。改写之间的比较和逐题换位用于事后检查。失败保留在分母内。</p>
+        <p>导出包含当前模型、当前对照和筛选范围中的全部配对。每个题号对应一条原始选择。参考顺序和对照顺序可能重复使用同一条选择。</p>
+        <dl id="source"></dl>
+      </details>
+      <p class="bottom">衔尾蛇 · 独立实验 08　/　全部选择已预先记录。本页不联网，不再调用模型。</p>
+    </footer>
+  </div>
+</main>
+<script type="application/json" id="capture">@DATA@</script>
+<script>@SCRIPT@</script>
+</body>
+</html>

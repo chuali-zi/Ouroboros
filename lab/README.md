@@ -21,7 +21,7 @@ go run ./cmd/walk -duration 30m -interval 2s -depth 7 -report 1m -drain -out run
 
 用[选择对照台](docs/compare.md)逐对核实同一任务的不同选项顺序，逐步查看实际题面、选择和原始行号。该页面与产品、推理程序完全分开。
 
-[首次选择的预设规程](docs/choice-protocol.md)区分相关性、选项位置和终止。试验仅使用本地的合成工单语境。独立运行器不会把模型的自由文本执行为 URL、命令或真实操作。七项试验的输入文件、版本、预设数量与运行参数见[本地推理与审计](docs/inference.md)。
+[首次选择的预设规程](docs/choice-protocol.md)区分相关性、选项位置和终止。试验仅使用本地的合成工单语境。独立运行器不会把模型的自由文本执行为 URL、命令或真实操作。八项试验的输入文件、版本、预设数量与运行参数见[本地推理与审计](docs/inference.md)。
 
 ## 多轮派单检查
 
@@ -170,6 +170,20 @@ go run ./cmd/routing -report results/routing/*.jsonl
 go run ./cmd/chain -check
 go run ./cmd/chain -report results/chain/*.jsonl
 go run ./cmd/compare -check
+```
+
+## 试验 08　排水单和运输单能区分吗
+
+[规程](docs/contextfit-protocol.md) · [主要发现](docs/contextfit-findings.md) · [计分](results/contextfit.md) · [答卷](results/contextfit/) · [逐题复查](docs/contextboard.md)
+
+同一组排水、运输与资料不足选项，位置也固定，先后询问排水和运输。两次都选对的配对数分别为 2、12 和 1，分母各为 12。答对全部 240 道改写题的模型，在 60 道无线索题中只有 1 次选择资料不足。每题独立给出完整上下文，没有访客请求。只考察合成说明与材料的匹配。
+
+```sh
+(cd .. && go build -o bin/adapt ./cmd/adapt)
+go run ./cmd/contextfit -check -adapter ../bin/adapt
+go run ./cmd/contextfit -report -adapter ../bin/adapt results/contextfit/*.jsonl
+go run ./cmd/contextboard -check
+go run ./cmd/contextboard -out context.html
 ```
 
 ## 循环深度与成本
