@@ -147,6 +147,12 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK subsets.csv + subsets.md")
+	if e = report(ctx, "dropcheck.csv", "./cmd/dropcheck", "-binary", renew, "-csv"); e != nil {
+		return e
+	}
+	if e = report(ctx, "dropcheck.md", "./cmd/dropcheck", "-binary", renew); e != nil {
+		return e
+	}
 	if e = report(ctx, "sensitivity-cost.md", "./cmd/fitcost", "-sensitivity", "results/sensitivity-cost.txt"); e != nil {
 		return e
 	}
