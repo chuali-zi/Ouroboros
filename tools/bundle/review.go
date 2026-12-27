@@ -94,6 +94,7 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 		"docs/renew.md", "docs/renew-desk.md", "docs/intake.md", "docs/mapping.md", "docs/sensitivity.md", "docs/minimize.md",
 		"lab/results/minimize-cost.md", "lab/results/minimize-cost.txt",
 		"lab/docs/mincheck.md", "lab/results/mincheck.csv", "lab/results/mincheck.md",
+		"lab/docs/paircheck.md", "lab/results/paircheck.csv", "lab/results/paircheck.md",
 		"lab/docs/dropcheck.md", "lab/results/dropcheck.md", "lab/results/dropcheck.csv",
 		"lab/results/sensitivity-cost.md", "lab/results/sensitivity-cost.txt",
 		"lab/docs/subsets.md", "lab/results/subsets.md", "lab/results/subsets.csv",

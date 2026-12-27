@@ -147,6 +147,22 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK subsets.csv + subsets.md")
+	// Both omission tables describe exactly the same 317 invocations.
+	// Keep this exhaustive check to one traversal of the trusted fixtures.
+	pairRows := filepath.Join(filepath.Dir(binary), "paircheck.csv")
+	if e = report(ctx, "paircheck.md", "./cmd/paircheck", "-binary", renew, "-save-csv", pairRows); e != nil {
+		return e
+	}
+	if got, e = os.ReadFile(pairRows); e != nil {
+		return e
+	}
+	if want, e = os.ReadFile("lab/results/paircheck.csv"); e != nil {
+		return e
+	}
+	if e = same("paircheck.csv", got, want); e != nil {
+		return e
+	}
+	fmt.Println("OK paircheck.csv")
 	if e = report(ctx, "minimize-cost.md", "./cmd/fitcost", "-minimize", "results/minimize-cost.txt"); e != nil {
 		return e
 	}

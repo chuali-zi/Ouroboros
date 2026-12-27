@@ -229,6 +229,14 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 
 [机制预览](docs/relay.md)的每步都有两处库存变化。三条各一百万步的固定脚本分别只出现 4、324、23,902 种不同库存。[逐段结果](results/relay.md)列出库存重复和回到起点的时间，去除编号后比较。用根目录的 `go run ./tools/verify -engineering` 可以通过本地子进程重新执行三条路径。该预览未并入 v0.6.0，也没有调用模型。
 
+## 十二张里同时少两张
+
+对十二单样例和附带个人字段的版本，[独立复核](docs/paircheck.md)将单删结果与每种可能的第二次删单配对。12 种单删都保留同一候选。66 种双删中，跨类别各缺一张的 48 种仍保留候选，12 种丢失排水班次依据，6 种失去运输流程。[汇总](results/paircheck.md)和[明细](results/paircheck.csv)分别列出普通放行与重新启用逐单检查的结果。数字描述固定样本，不能直接当作现场发生概率。
+
+```sh
+go run ./cmd/paircheck -binary ../bin/renew -check
+```
+
 ## 自动精简与人工选列
 
 [独立对照](docs/mincheck.md)覆盖 120 条固定条件。33 份可比的完整输入中，30 个合成 ZIP 与手工选列结果逐字节一致，另 3 个维持暂停。复核报告只多出精简说明。参见[明细](results/mincheck.csv)、[完整报告](results/mincheck.md)和[本机成本](results/minimize-cost.md)。对 14 种手工选列输入还可选用 v0.3.0 的 `renew` 对照旧版。
