@@ -141,6 +141,7 @@ func addRenewal(tmp, host string, common []artifact.File) ([]artifact.File, erro
 		text := strings.NewReplacer(
 			"(../examples/adapt/", "(../examples/",
 			"(field-assessment.md)", "(../field-assessment.md)",
+			"(renew.md)", "(../README.md)",
 			"(adapt.md)", "(../adaptive-quickstart.md)",
 			"[入口词表](../internal/intake/catalog.go)", "完整源码中的入口词表",
 		).Replace(string(b))
