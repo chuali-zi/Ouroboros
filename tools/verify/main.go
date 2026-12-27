@@ -142,6 +142,18 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK numbering.csv + numbering.md")
+	if _, e = command(ctx, "lab", "run", "./cmd/fitguards", "-adapter", adapter, "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK fitguards.csv + fitguards.md")
+	rotation := filepath.Join(filepath.Dir(binary), "rotation"+filepath.Ext(binary))
+	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", rotation, "./cmd/rotation"); e != nil {
+		return e
+	}
+	if _, e = command(ctx, "lab", "run", "./cmd/rotcheck", "-adapter", adapter, "-binary", rotation, "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK rotcheck.csv + rotcheck.md")
 	return nil
 }
 
