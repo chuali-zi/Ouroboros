@@ -33,6 +33,7 @@ var inputs = [...]struct {
 	{"fields", "仅表头", "mine-fields.json，6 个字段，0 条记录", 127},
 	{"drainage", "井下排水", "mine-drainage.csv，6 张工单，30 行事件", 4276},
 	{"two-flows", "同矿双流程", "mine-branches.csv，6 张排水单和 3 张运输单，33 行事件", 2898},
+	{"same-order", "同序不同档", "mine-loads.csv，3 张泵组与 6 张矿卡工单，27 行事件", 1160},
 	{"4096-rows", "行数上限", "largeInput 生成的 CSV，1,024 张工单，4,096 行事件", 339025},
 }
 
@@ -92,7 +93,7 @@ func decode(raw []byte) (results, error) {
 	}
 	lines := strings.Split(string(raw[:len(raw)-1]), "\n")
 	if len(lines) != len(header)+rows+1 || !slices.Equal(lines[:len(header)], header[:]) || lines[len(lines)-1] != "PASS" {
-		return data, errors.New("expected the fixed platform header, 60 benchmark rows and PASS")
+		return data, errors.New("expected the fixed platform header, 75 benchmark rows and PASS")
 	}
 	n := len(header)
 	for i := range data {
@@ -131,7 +132,7 @@ func report(w io.Writer, raw []byte) error {
 	}
 	var b bytes.Buffer
 	fmt.Fprint(&b, "# 本机生成合成场景的成本\n\n[基准记录](adapt-cost.txt) · [基准程序](../../internal/adapt/cost_test.go) · [复核程序](../cmd/fitcost)\n\n")
-	fmt.Fprint(&b, "下表的**联合**行给出适配器 v0.2.2 从内存中的一份完整样本生成场景的耗时。同矿双流程的单次耗时涵盖排水和运输两个场景。\n\n")
+	fmt.Fprint(&b, "下表的**联合**行给出适配器 v0.3.0 从内存中的一份完整样本生成场景的耗时。同矿双流程和同序不同档两项的单次耗时均已涵盖两个场景。\n\n")
 	fmt.Fprintln(&b, "| 合成输入 | 内容 | 输入字节 |")
 	fmt.Fprintln(&b, "| --- | --- | ---: |")
 	for _, src := range inputs {
@@ -147,10 +148,10 @@ func report(w io.Writer, raw []byte) error {
 		}
 	}
 	fmt.Fprint(&b, "\n每组运行五轮，每轮记录多次迭代的平均值。每项指标独立取五个读数的中位数，时间范围为五轮均值中的最小值和最大值。B/op 和 allocs/op 分别表示每次操作在 Go 堆上的累计分配字节数和分配次数。这些数据无法给出单次延迟分位数或峰值内存。\n\n")
-	fmt.Fprintf(&b, "采集环境为 Linux amd64、Go 1.27.5、%s，GOMAXPROCS=1。主机同时运行本地模型、稳定性检查、浏览器测试和 Go 健壮性试验，分项时间可能高于联合时间。计时不含进程启动、磁盘读写、浏览器和 HTTP 服务开销，不能外推生产吞吐量。\n\n", cpu)
+	fmt.Fprintf(&b, "采集环境为 Linux amd64、Go 1.27.5、%s，GOMAXPROCS=1。同一主机上另有本地模型、稳定性检查和 Go 健壮性试验，分项时间可能高于联合时间。计时不含进程启动、磁盘读写、浏览器和 HTTP 服务开销，不能外推生产吞吐量。\n\n", cpu)
 	fmt.Fprintf(&b, "## 复核\n\n基准记录的 SHA-256 为 %x。在仓库根目录运行以下命令，第一条离线复算现有记录，第二条重新测量。\n\n", sha256.Sum256(raw))
 	fmt.Fprint(&b, "```sh\n(cd lab && go run ./cmd/fitcost results/adapt-cost.txt)\nGOMAXPROCS=1 go test ./internal/adapt -run '^TestLargestTable$' -bench '^BenchmarkAdapt$' -benchmem -count=5 -benchtime=1s -timeout=8m -v\n```\n\n")
-	fmt.Fprintln(&b, "存档仅保留 goos、goarch、pkg、cpu 四行环境信息、60 行含 ns/op 的读数和末尾 PASS。复核程序检查设备信息、样本及环节顺序、轮数、单位和提取速率与输入字节数的一致性。重新计时会有波动。")
+	fmt.Fprintln(&b, "存档仅保留 goos、goarch、pkg、cpu 四行环境信息、75 行含 ns/op 的读数和末尾 PASS。复核程序检查设备信息、样本及环节顺序、轮数、单位和提取速率与输入字节数的一致性。重新计时会有波动。")
 	_, err = w.Write(b.Bytes())
 	return err
 }

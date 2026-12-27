@@ -38,6 +38,7 @@ func BenchmarkAdapt(b *testing.B) {
 		{"fields", sample(b, "mine-fields.json")},
 		{"drainage", sample(b, "mine-drainage.csv")},
 		{"two-flows", sample(b, "mine-branches.csv")},
+		{"same-order", sample(b, "mine-loads.csv")},
 		{"4096-rows", largeInput()},
 	} {
 		templates, e := AnalyzeAll(src.input, "auto")

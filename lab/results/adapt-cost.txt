@@ -2,64 +2,79 @@ goos: linux
 goarch: amd64
 pkg: github.com/chuali-zi/Ouroboros/internal/adapt
 cpu: AMD EPYC 9V74 80-Core Processor
-BenchmarkAdapt/fields/read         	  222949	      4538 ns/op	  27.99 MB/s	    1272 B/op	      35 allocs/op
-BenchmarkAdapt/fields/read         	  366956	      4347 ns/op	  29.22 MB/s	    1272 B/op	      35 allocs/op
-BenchmarkAdapt/fields/read         	  404013	      3887 ns/op	  32.67 MB/s	    1272 B/op	      35 allocs/op
-BenchmarkAdapt/fields/read         	  346611	      3994 ns/op	  31.80 MB/s	    1272 B/op	      35 allocs/op
-BenchmarkAdapt/fields/read         	  290510	      3896 ns/op	  32.59 MB/s	    1272 B/op	      35 allocs/op
-BenchmarkAdapt/fields/render       	    1906	    750287 ns/op	  200987 B/op	    1919 allocs/op
-BenchmarkAdapt/fields/render       	    1284	   1207666 ns/op	  200992 B/op	    1919 allocs/op
-BenchmarkAdapt/fields/render       	     736	   1739665 ns/op	  200986 B/op	    1919 allocs/op
-BenchmarkAdapt/fields/render       	    1357	    825382 ns/op	  200987 B/op	    1919 allocs/op
-BenchmarkAdapt/fields/render       	    1147	   1100136 ns/op	  200987 B/op	    1919 allocs/op
-BenchmarkAdapt/fields/combined     	    1203	   1024880 ns/op	  202256 B/op	    1954 allocs/op
-BenchmarkAdapt/fields/combined     	    1658	    743099 ns/op	  202250 B/op	    1954 allocs/op
-BenchmarkAdapt/fields/combined     	    1546	    726499 ns/op	  202255 B/op	    1954 allocs/op
-BenchmarkAdapt/fields/combined     	    1740	    590575 ns/op	  202255 B/op	    1954 allocs/op
-BenchmarkAdapt/fields/combined     	    1905	    880679 ns/op	  202251 B/op	    1954 allocs/op
-BenchmarkAdapt/drainage/read       	   10000	    150269 ns/op	  28.46 MB/s	   28304 B/op	     293 allocs/op
-BenchmarkAdapt/drainage/read       	    9440	    109248 ns/op	  39.14 MB/s	   28304 B/op	     293 allocs/op
-BenchmarkAdapt/drainage/read       	   10000	    123151 ns/op	  34.72 MB/s	   28304 B/op	     293 allocs/op
-BenchmarkAdapt/drainage/read       	   14924	    100315 ns/op	  42.63 MB/s	   28304 B/op	     293 allocs/op
-BenchmarkAdapt/drainage/read       	   10000	    108723 ns/op	  39.33 MB/s	   28304 B/op	     293 allocs/op
-BenchmarkAdapt/drainage/render     	    2184	    657231 ns/op	  133583 B/op	    1409 allocs/op
-BenchmarkAdapt/drainage/render     	    2941	    688237 ns/op	  133583 B/op	    1409 allocs/op
-BenchmarkAdapt/drainage/render     	    2216	    867362 ns/op	  133583 B/op	    1409 allocs/op
-BenchmarkAdapt/drainage/render     	    2422	    473305 ns/op	  133583 B/op	    1409 allocs/op
-BenchmarkAdapt/drainage/render     	    2466	    487396 ns/op	  133583 B/op	    1409 allocs/op
-BenchmarkAdapt/drainage/combined   	    2155	    643611 ns/op	  161892 B/op	    1702 allocs/op
-BenchmarkAdapt/drainage/combined   	    1983	    799353 ns/op	  161892 B/op	    1702 allocs/op
-BenchmarkAdapt/drainage/combined   	    1098	    921460 ns/op	  161892 B/op	    1702 allocs/op
-BenchmarkAdapt/drainage/combined   	    1438	    981484 ns/op	  161892 B/op	    1702 allocs/op
-BenchmarkAdapt/drainage/combined   	    1412	    944225 ns/op	  161892 B/op	    1702 allocs/op
-BenchmarkAdapt/two-flows/read      	   10000	    167622 ns/op	  17.29 MB/s	   30192 B/op	     335 allocs/op
-BenchmarkAdapt/two-flows/read      	    6177	    216311 ns/op	  13.40 MB/s	   30192 B/op	     335 allocs/op
-BenchmarkAdapt/two-flows/read      	    9982	    163861 ns/op	  17.69 MB/s	   30192 B/op	     335 allocs/op
-BenchmarkAdapt/two-flows/read      	   10000	    125528 ns/op	  23.09 MB/s	   30192 B/op	     335 allocs/op
-BenchmarkAdapt/two-flows/read      	    7010	    145768 ns/op	  19.88 MB/s	   30192 B/op	     335 allocs/op
-BenchmarkAdapt/two-flows/render    	    1431	    920362 ns/op	  207189 B/op	    2163 allocs/op
-BenchmarkAdapt/two-flows/render    	    1876	    915625 ns/op	  207189 B/op	    2163 allocs/op
-BenchmarkAdapt/two-flows/render    	    2089	    787083 ns/op	  207189 B/op	    2163 allocs/op
-BenchmarkAdapt/two-flows/render    	    1633	    893675 ns/op	  207189 B/op	    2163 allocs/op
-BenchmarkAdapt/two-flows/render    	    1830	    863534 ns/op	  207189 B/op	    2163 allocs/op
-BenchmarkAdapt/two-flows/combined  	    1172	   1072944 ns/op	  237387 B/op	    2498 allocs/op
-BenchmarkAdapt/two-flows/combined  	    1113	   1158627 ns/op	  237387 B/op	    2498 allocs/op
-BenchmarkAdapt/two-flows/combined  	    1195	   1113403 ns/op	  237387 B/op	    2498 allocs/op
-BenchmarkAdapt/two-flows/combined  	    1184	    935497 ns/op	  237386 B/op	    2498 allocs/op
-BenchmarkAdapt/two-flows/combined  	    1183	   1060609 ns/op	  237387 B/op	    2498 allocs/op
-BenchmarkAdapt/4096-rows/read      	     100	  13022531 ns/op	  26.03 MB/s	 3058896 B/op	   35914 allocs/op
-BenchmarkAdapt/4096-rows/read      	      90	  15990899 ns/op	  21.20 MB/s	 3058896 B/op	   35914 allocs/op
-BenchmarkAdapt/4096-rows/read      	      93	  12226014 ns/op	  27.73 MB/s	 3058896 B/op	   35914 allocs/op
-BenchmarkAdapt/4096-rows/read      	     100	  13099853 ns/op	  25.88 MB/s	 3058896 B/op	   35914 allocs/op
-BenchmarkAdapt/4096-rows/read      	     100	  11830937 ns/op	  28.66 MB/s	 3058896 B/op	   35914 allocs/op
-BenchmarkAdapt/4096-rows/render    	    2936	    374908 ns/op	  120485 B/op	    1163 allocs/op
-BenchmarkAdapt/4096-rows/render    	    4266	    479390 ns/op	  120485 B/op	    1163 allocs/op
-BenchmarkAdapt/4096-rows/render    	    3757	    461528 ns/op	  120485 B/op	    1163 allocs/op
-BenchmarkAdapt/4096-rows/render    	    3559	    331202 ns/op	  120485 B/op	    1163 allocs/op
-BenchmarkAdapt/4096-rows/render    	    3618	    323048 ns/op	  120485 B/op	    1163 allocs/op
-BenchmarkAdapt/4096-rows/combined  	     100	  10138001 ns/op	 3184445 B/op	   37100 allocs/op
-BenchmarkAdapt/4096-rows/combined  	     100	  12315327 ns/op	 3184596 B/op	   37100 allocs/op
-BenchmarkAdapt/4096-rows/combined  	     100	  12027141 ns/op	 3184445 B/op	   37100 allocs/op
-BenchmarkAdapt/4096-rows/combined  	     127	  10501765 ns/op	 3184544 B/op	   37100 allocs/op
-BenchmarkAdapt/4096-rows/combined  	      93	  11336974 ns/op	 3184300 B/op	   37099 allocs/op
+BenchmarkAdapt/fields/read         	  229084	      6110 ns/op	  20.79 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  261816	      5332 ns/op	  23.82 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  358923	      4572 ns/op	  27.78 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  293811	      4194 ns/op	  30.28 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  236244	      4661 ns/op	  27.25 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/render       	    1675	    826956 ns/op	  200987 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	    1262	    897780 ns/op	  200992 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	    1302	   1082925 ns/op	  200987 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	    1430	   1026501 ns/op	  200987 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	    1652	    990264 ns/op	  200987 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/combined     	    1460	    986532 ns/op	  202251 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    1256	    994863 ns/op	  202256 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    1542	    748895 ns/op	  202250 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    2344	    787322 ns/op	  202251 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    2276	    938570 ns/op	  202251 B/op	    1954 allocs/op
+BenchmarkAdapt/drainage/read       	   10000	    124498 ns/op	  34.35 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	   10000	    125972 ns/op	  33.94 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	   14733	    108218 ns/op	  39.51 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	   18134	     77445 ns/op	  55.21 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	   20197	     81658 ns/op	  52.36 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/render     	    3520	    427949 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    3336	    414192 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    3435	    420690 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    3465	    452741 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    2457	    455100 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/combined   	    1807	    573375 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    2238	    598318 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    1698	    669059 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    1645	    610198 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    2671	    565492 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/two-flows/read      	   10000	    109569 ns/op	  26.45 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	   10000	    100703 ns/op	  28.78 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	   10000	    105827 ns/op	  27.38 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	   10000	    131534 ns/op	  22.03 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	   16612	    107902 ns/op	  26.86 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/render    	    1234	    940922 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    1800	    648348 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    1689	    731294 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    1406	    802139 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    1694	    883191 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1278	    991532 ns/op	  237387 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1256	    950255 ns/op	  237387 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1233	    918895 ns/op	  237386 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    2055	    868316 ns/op	  237386 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1899	    867391 ns/op	  237386 B/op	    2498 allocs/op
+BenchmarkAdapt/same-order/read     	   12547	     82639 ns/op	  14.04 MB/s	   25688 B/op	     286 allocs/op
+BenchmarkAdapt/same-order/read     	   10000	    102487 ns/op	  11.32 MB/s	   25688 B/op	     286 allocs/op
+BenchmarkAdapt/same-order/read     	   12660	     94229 ns/op	  12.31 MB/s	   25688 B/op	     286 allocs/op
+BenchmarkAdapt/same-order/read     	   17210	     80712 ns/op	  14.37 MB/s	   25688 B/op	     286 allocs/op
+BenchmarkAdapt/same-order/read     	   20724	     96746 ns/op	  11.99 MB/s	   25688 B/op	     286 allocs/op
+BenchmarkAdapt/same-order/render   	     913	   1426634 ns/op	  279113 B/op	    3334 allocs/op
+BenchmarkAdapt/same-order/render   	     906	   1454240 ns/op	  279113 B/op	    3334 allocs/op
+BenchmarkAdapt/same-order/render   	    1182	   1375581 ns/op	  279113 B/op	    3334 allocs/op
+BenchmarkAdapt/same-order/render   	     908	   1232690 ns/op	  279113 B/op	    3334 allocs/op
+BenchmarkAdapt/same-order/render   	     936	   1402830 ns/op	  279113 B/op	    3334 allocs/op
+BenchmarkAdapt/same-order/combined 	    1086	   1062820 ns/op	  304798 B/op	    3620 allocs/op
+BenchmarkAdapt/same-order/combined 	     817	   1274249 ns/op	  304798 B/op	    3620 allocs/op
+BenchmarkAdapt/same-order/combined 	     926	   1149338 ns/op	  304798 B/op	    3620 allocs/op
+BenchmarkAdapt/same-order/combined 	    1167	   1622782 ns/op	  304798 B/op	    3620 allocs/op
+BenchmarkAdapt/same-order/combined 	     750	   1950057 ns/op	  304798 B/op	    3620 allocs/op
+BenchmarkAdapt/4096-rows/read      	      80	  21048423 ns/op	  16.11 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	      90	  16032399 ns/op	  21.15 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	     100	  14315083 ns/op	  23.68 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	     100	  14946286 ns/op	  22.68 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	      94	  10946171 ns/op	  30.97 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/render    	    3307	    343993 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    4441	    374590 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    2809	    415521 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    2335	    518379 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    3290	    480624 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  10903712 ns/op	 3184098 B/op	   37099 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  10325549 ns/op	 3184360 B/op	   37100 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  13232258 ns/op	 3184774 B/op	   37101 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  14771299 ns/op	 3184358 B/op	   37100 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  12040266 ns/op	 3184620 B/op	   37100 allocs/op
 PASS

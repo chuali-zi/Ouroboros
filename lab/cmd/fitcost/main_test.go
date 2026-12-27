@@ -23,7 +23,7 @@ func read(t *testing.T, path string) []byte {
 
 func TestRecordedReport(t *testing.T) {
 	raw := read(t, capture)
-	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "fc0f63ec2aa49ab3d17dab144dc4c160ebe19082cd752477db173121b6b4c20b" {
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "df8dd80f817605dd5d0f632b0ad710902bb311dfbe49906cd4eccaed6e81841c" {
 		t.Fatal("saved capture changed")
 	}
 	got, err := decode(raw)
@@ -34,10 +34,11 @@ func TestRecordedReport(t *testing.T) {
 		median sample
 		lo, hi uint64
 	}{
-		{sample{743099, 202255, 1954}, 590575, 1024880},
-		{sample{921460, 161892, 1702}, 643611, 981484},
-		{sample{1072944, 237387, 2498}, 935497, 1158627},
-		{sample{11336974, 3184445, 37100}, 10138001, 12315327},
+		{sample{938570, 202251, 1954}, 748895, 994863},
+		{sample{598318, 161892, 1702}, 565492, 669059},
+		{sample{918895, 237386, 2498}, 867391, 991532},
+		{sample{1274249, 304798, 3620}, 1062820, 1950057},
+		{sample{12040266, 3184360, 37100}, 10325549, 14771299},
 	} {
 		median, lo, hi := got[i][2].summary()
 		if median != x.median || lo != x.lo || hi != x.hi {
@@ -67,8 +68,8 @@ func TestRejectBadCapture(t *testing.T) {
 	for _, edit := range [][2]string{
 		{"linux", "darwin"}, {"amd64", "arm64"}, {"9V74", "unknown"}, {"internal/adapt", "another"},
 		{row, ""}, {row, row + row}, {"fields/read", "fields/render"}, {"two-flows/combined", "drainage/combined"},
-		{"222949", "0"}, {"4538", "-1"}, {"4538", "1.2"}, {"1272", "18446744073709551616"}, {"35 allocs/op", "0 allocs/op"},
-		{"ns/op", "us/op"}, {"MB/s", "MiB/s"}, {"27.99 MB/s", ""}, {"27.99", "28.50"}, {"27.99", "NaN"},
+		{"229084", "0"}, {"6110", "-1"}, {"6110", "1.2"}, {"1272", "18446744073709551616"}, {"35 allocs/op", "0 allocs/op"},
+		{"ns/op", "us/op"}, {"MB/s", "MiB/s"}, {"20.79 MB/s", ""}, {"20.79", "28.50"}, {"20.79", "NaN"},
 		{"B/op", "B/s"}, {"allocs/op", "allocs"}, {"PASS\n", "FAIL\n"}, {"PASS\n", "PASS"}, {"PASS\n", "PASS\nextra\n"},
 	} {
 		changed := strings.Replace(raw, edit[0], edit[1], 1)
