@@ -131,6 +131,17 @@ func checkAdapted(ctx context.Context, binary string) error {
 	if e = same("adapted.csv", got, want); e != nil {
 		return e
 	}
+	renew := filepath.Join(filepath.Dir(binary), "renew"+filepath.Ext(binary))
+	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", renew, "./cmd/renew"); e != nil {
+		return e
+	}
+	if _, e = command(ctx, "lab", "run", "./cmd/renewcheck", "-binary", renew, "-adapter", adapter, "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK renewcheck.csv + renewcheck.md")
+	if e = report(ctx, "renew-cost.md", "./cmd/fitcost", "-renew", "results/renew-cost.txt"); e != nil {
+		return e
+	}
 	if e = report(ctx, "adapt-cost.md", "./cmd/fitcost", "results/adapt-cost.txt"); e != nil {
 		return e
 	}

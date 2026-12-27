@@ -239,6 +239,17 @@ go run ./cmd/handoverboard -check
 go run ./cmd/handoverboard -out handover.html
 ```
 
+## 新批次还能用原来的业务线吗
+
+先在仓库根目录 `go build -o bin/adapt ./cmd/adapt` 和 `go build -o bin/renew ./cmd/renew`。在 lab 目录执行以下命令。
+
+```sh
+go run ./cmd/renewcheck -check
+go run ./cmd/fitcost -renew results/renew-cost.txt
+```
+
+[跨批复核](docs/renewcheck.md)的 [39 组条件](results/renewcheck.md)里有 19 组暂停、8 组拒绝。3 组虽然整批合成摘要相同，逐单检查仍识别了缺项、跨档或跨班。37 组带旧批的对照均未改动原文件。[成本记录](results/renew-cost.md)测量完整的内存内导入、旧批核验和比较，另列 4,096 行与八条业务线同时达到上限时的结果。
+
 ## 跨班账本和本机工具
 
 先在源码根目录运行 `go build -o bin/rotation ./cmd/rotation` 和 `go build -o bin/observe ./cmd/observe`，并按上节构建适配器。在 lab 目录运行以下命令。

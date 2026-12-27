@@ -157,8 +157,13 @@ func report(w io.Writer, raw []byte) error {
 }
 
 func run(args []string, w io.Writer) error {
+	render := report
+	if len(args) == 2 && args[0] == "-renew" {
+		render = renewalReport
+		args = args[1:]
+	}
 	if len(args) != 1 {
-		return errors.New("usage: fitcost results/adapt-cost.txt")
+		return errors.New("usage: fitcost results/adapt-cost.txt | fitcost -renew results/renew-cost.txt")
 	}
 	f, err := os.Open(args[0])
 	if err != nil {
@@ -169,7 +174,7 @@ func run(args []string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return report(w, raw)
+	return render(w, raw)
 }
 
 func main() {
