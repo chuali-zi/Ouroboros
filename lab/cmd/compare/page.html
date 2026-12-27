@@ -34,6 +34,7 @@
    <p id="size" aria-live="polite"></p>
    <div id="kinds" role="group" aria-label="按配对结果筛选路径"></div>
    <p id="exposure"></p>
+   <label class="different"><input type="checkbox" id="different"><span id="different-count"></span></label>
   </section>
  </div>
  <section id="progress" class="panel" hidden>
@@ -60,7 +61,7 @@
  <footer>
   <strong>如何解读</strong><p id="boundary"></p>
   <p>每个字母均由本地量化模型在三个按钮中选择。每步是一条独立消息，可主动结束。页面只展示已发生的选择，程序准备动作不计入自主选择。题面按固定规则还原，逐条核对原记录指纹。</p>
-  <p>同一任务会换序重复。配对数不能换算为独立访客数。结果仅反映合成选择，不用于判断身份、意图或防护收益。导出表仅包含当前筛选的配对，切换模型不会合并结果。</p>
+  <p>同一任务会换序重复。配对数不能换算为独立访客数。结果仅反映合成选择，不用于判断身份、意图或防护收益。导出表仅包含当前筛选的配对，切换模型不会合并结果。选择不同按实际操作文字和先后顺序判断，略去含技术失败的配对。勾选后只影响逐步核对和导出。</p>
  </footer>
  </div>
 </main>

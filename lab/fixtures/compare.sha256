@@ -4,3 +4,6 @@ ed71b80597b2eb977e7bf6804fd202e30700f67d3b5f2895ec229c913013783e  results/workfl
 f7812f00c70adc08c4af5c5f15504897c74bb836aab46ca8319374c3d098f99b  results/feedback/feedback-Qwen3-0.6B-Q8_0.jsonl
 b657c31d6a0d245c5b827721a8dc21922d99974c5bf0d54a4386362dbadf221f  results/feedback/feedback-Qwen3-1.7B-Q8_0.jsonl
 12bd087eca387dd41d62f4cd0d7fde6c4c8d9c2f611f47f2bcb0cb61463b9aac  results/feedback/feedback-qwen2.5-1.5b-instruct-q4_k_m.jsonl
+2b23a9f6436626fd08e6a510524043369e761809db0e7ba2f498439ea63a6e07  results/routing/routing-Qwen3-0.6B-Q8_0.jsonl
+81f628025f54af5e09861940752a55c8882c84402c6315cd69b34af77f164d9b  results/routing/routing-Qwen3-1.7B-Q8_0.jsonl
+e6e4b48274df6fa3692bfbcfd450f565bc2e3c9be52392776d7cb7ebf0de7241  results/routing/routing-qwen2.5-1.5b-instruct-q4_k_m.jsonl

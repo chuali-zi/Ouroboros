@@ -213,6 +213,7 @@ func verify(ctx context.Context, engineering bool) error {
 		{"decision", "decision", "-report", []string{"md"}},
 		{"workflow", "workflow", "-report", []string{"md"}},
 		{"feedback", "feedback", "-report", []string{"md"}},
+		{"routing", "routing", "-report", []string{"md"}},
 	} {
 		files, e := logs(spec.study, 3)
 		if e != nil {

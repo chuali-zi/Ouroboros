@@ -54,6 +54,10 @@ go build -trimpath -o ouroboros ./cmd/ouroboros
 
 要核对一张原单到底产生了哪几次变化，可运行 `go run ./tools/cycles -out cycles.html`。导入快照后按原单逐轮比较派单、详情请求、后续登记和清点增量。只保留后半段的会话单独列出。[循环核验](docs/cycles.md)
 
+## 实验能说明什么
+
+[独立归档实验](lab/docs/routing-findings.md)给三个模型各 576 组三种可选材料，任务在产品外单独评分。连续回查和固定单据的正确归档结果逐对相同，但部分路径的查阅次数和开销不同。在[选择对照台](lab/docs/compare.md)选择“06　归档”，可以筛出这些差异并展开实际题面。
+
 ## 项目边界
 
 | 模块 | 内容 |

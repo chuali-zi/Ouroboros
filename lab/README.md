@@ -149,6 +149,17 @@ go run ./cmd/feedback -check
 go run ./cmd/feedback -report results/feedback/*.jsonl
 ```
 
+## 试验 06　重算独立归档与资料回查
+
+[预设方案](docs/routing-protocol.md) · [主要发现](docs/routing-findings.md) · [归档、信号与成本](results/routing.md) · [原始选择](results/routing/)
+
+每个任务可以直接开表、归档，或自愿查看材料再决定是否继续。三款模型在连续回查和重复单据下逐对正确结果相同。改变动作序列和改变归档结果是两个指标。
+
+```sh
+go run ./cmd/routing -check
+go run ./cmd/routing -report results/routing/*.jsonl
+```
+
 ## 循环深度与成本
 
 [同单比较与模板](docs/depth.md) · [计数与成本](results/depth.md) · [逐单记录](results/depth.csv)

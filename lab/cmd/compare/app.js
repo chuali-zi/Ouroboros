@@ -89,7 +89,7 @@
     reset();
   }
   function reset(){
-    current=0;order="";kind="";showOverview();
+    current=0;order="";kind="";$("different").checked=false;showOverview();
   }
   function showOverview(){
     [left,right]=spec.pairs[$("pair").selectedIndex];
@@ -207,12 +207,24 @@
     $("exposure").textContent=note;
     filterPairs(labels);
   }
+  function changed(i){
+    const g=pathAt(i),a=g[left],b=g[right];
+    if(a.end==="fail"||b.end==="fail")return false;
+    return a.steps.length!==b.steps.length||a.steps.some((s,k)=>label(s)!==label(b.steps[k]));
+  }
   function filterPairs(labels){
     for(const b of $("kinds").children)mark(b,b.dataset.kind===kind);
-    $("clearKind").disabled=!kind;
-    visible=scope.filter(i=>(!order||table.examples[i].order===order)&&(!kind||category(pathAt(i))===kind));
+    const different=$("different");
+    $("clearKind").disabled=!kind&&!different.checked;
+    const candidates=scope.filter(i=>(!order||table.examples[i].order===order)&&(!kind||category(pathAt(i))===kind));
+    const other=candidates.filter(changed);
+    different.disabled=!other.length&&!different.checked;
+    $("different-count").textContent="仅列选择不同的配对（"+other.length+" / "+candidates.length+"）";
+    visible=different.checked?other:candidates;
     if(!visible.includes(current))current=visible[0];
-    const status=[names[table.models[model].name],spec.slices[$("slice").selectedIndex],order?orderText(order):"全部顺序",kind?labels[kind]:"全部结果",visible.length+" 对"];
+    const status=[names[table.models[model].name],spec.slices[$("slice").selectedIndex],order?orderText(order):"全部顺序",kind?labels[kind]:"全部结果"];
+    if(different.checked)status.push("选择不同");
+    status.push(visible.length+" 对");
     $("filter").textContent=status.join("　/　");
     $("target").replaceChildren(...visible.map(i=>{
       const x=table.examples[i];
@@ -276,7 +288,7 @@
     const len=Math.min(l.steps.length,r.steps.length);
     const sameLength=l.steps.length===r.steps.length;
     const promptNote=q<len?"第 "+(q+1)+" 步题面首现差异":sameLength?"题面完全相同":"共同步骤题面相同";
-    const choiceNote=category(g)==="missing"?"含技术失败":a<len?"第 "+(a+1)+" 步选择不同":sameLength?"选择相同":"路径长短不同";
+    const choiceNote=l.end==="fail"||r.end==="fail"?"含技术失败":a<len?"第 "+(a+1)+" 步选择不同":sameLength?"选择相同":"路径长短不同";
     $("divergence").textContent=promptNote+"　/　"+choiceNote;
     $("columns").replaceChildren(detail(left,l),detail(right,r));
     reorder(x);
@@ -298,7 +310,7 @@
       mark(b,i===current);
       b.onclick=()=>{
         if(i===current)return;
-        current=i;kind="";order=y.order;
+        current=i;kind="";$("different").checked=false;order=y.order;
         showPairs();
         $("alternatives").querySelector('[aria-pressed=true]').focus({preventScroll:true});
       };
@@ -339,14 +351,15 @@
       $("tabs").append(b);
     }
     $("clearOrder").onclick=()=>{order="";showPairs()};
-    $("clearKind").onclick=()=>{kind="";showPairs()};
+    $("different").onchange=showPairs;
+    $("clearKind").onclick=()=>{kind="";$("different").checked=false;showPairs()};
     $("reset").onclick=()=>{ $("pair").selectedIndex=0;$("slice").selectedIndex=0;reset()};
     $("prev").onclick=()=>{current=visible[visible.indexOf(current)-1];showTrace()};
     $("next").onclick=()=>{current=visible[visible.indexOf(current)+1];showTrace()};
     $("target").onchange=()=>{current=Number($("target").value);showTrace()};
     $("export").onclick=download;
     $("slice").onchange=$("pair").onchange=()=>{
-      kind="";
+      kind="";$("different").checked=false;
       const old=table.examples[current];
       if(old){
         const matches=x=>x.id===old.id&&x.order===old.order&&spec.include(x,$("slice").selectedIndex);
