@@ -128,7 +128,17 @@ func checkAdapted(ctx context.Context, binary string) error {
 	if e != nil {
 		return e
 	}
-	return same("adapted.csv", got, want)
+	if e = same("adapted.csv", got, want); e != nil {
+		return e
+	}
+	if e = report(ctx, "adapt-cost.md", "./cmd/fitcost", "results/adapt-cost.txt"); e != nil {
+		return e
+	}
+	if _, e = command(ctx, "lab", "run", "./cmd/fitmatrix", "-adapter", adapter, "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK fitmatrix.csv + fitmatrix.md")
+	return nil
 }
 
 func verify(ctx context.Context, engineering bool) error {
@@ -247,6 +257,7 @@ func verify(ctx context.Context, engineering bool) error {
 		{"workflow", "workflow", "-report", []string{"md"}},
 		{"feedback", "feedback", "-report", []string{"md"}},
 		{"routing", "routing", "-report", []string{"md"}},
+		{"chain", "chain", "-report", []string{"md"}},
 	} {
 		files, e := logs(spec.study, 3)
 		if e != nil {
@@ -262,6 +273,10 @@ func verify(ctx context.Context, engineering bool) error {
 			}
 		}
 	}
+	if _, e = command(ctx, "lab", "run", "./cmd/compare", "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK four paired studies")
 	return nil
 }
 func main() {

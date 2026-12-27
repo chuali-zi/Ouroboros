@@ -160,6 +160,18 @@ go run ./cmd/routing -check
 go run ./cmd/routing -report results/routing/*.jsonl
 ```
 
+## 试验 07　复测单的自愿派发与打开
+
+[规程](docs/chain-protocol.md) · [主要发现](docs/chain-findings.md) · [计分](results/chain.md) · [选择记录](results/chain/)
+
+开单后每一步都允许结束。三款模型中只有 Qwen3 1.7B 在主比较中连续两轮选择派单和打开。每次补 1 份与 3 份分别观察到 42 对和 41 对，分母各 432。轮换按钮位置后，两边各为 1/216。
+
+```sh
+go run ./cmd/chain -check
+go run ./cmd/chain -report results/chain/*.jsonl
+go run ./cmd/compare -check
+```
+
 ## 循环深度与成本
 
 [同单比较与模板](docs/depth.md) · [计数与成本](results/depth.md) · [逐单记录](results/depth.csv)
@@ -192,6 +204,8 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 
 ## 行业适配与访客分开复算
 
-[八套受控场景](results/adapted.md)由独立程序基于 [合成输入](../examples/adapt) 生成。实验端只把生成的配置交给本机服务，要求预览的首单、设备交接关系和全部原单的结局可以核实。原始逐会话表在 [adapted.csv](results/adapted.csv)。只使用固定脚本，和模型选择试验分开。
+[十套受控场景](results/adapted.md)由独立程序基于 [合成输入](../examples/adapt) 生成。实验端只把生成的配置交给本机服务，要求预览的首单、设备交接关系和全部原单的结局可以核实。原始逐会话表在 [adapted.csv](results/adapted.csv)。只使用固定脚本，和模型选择试验分开。
 
-在源码根目录分别构建 `go build -o bin/adapt ./cmd/adapt` 与 `go build -o bin/ouroboros ./cmd/ouroboros`。进入 lab 后用 `go run ./cmd/baseline -format adapted -save-adapted new.csv` 复算。另有 `go run ./cmd/fitwalk -duration 15s -interval 1s` 对两种矿业业务做反复导入与双访客对照，仅接受已锁定的合成样例。加 `-branches` 切换到同表双流程组。
+在源码根目录分别构建 `go build -o bin/adapt ./cmd/adapt` 与 `go build -o bin/ouroboros ./cmd/ouroboros`。进入 lab 后用 `go run ./cmd/baseline -format adapted -save-adapted new.csv` 复算。另有 `go run ./cmd/fitwalk -duration 15s -interval 1s` 对两种矿业业务做反复导入与双访客对照，仅接受已锁定的合成样例。加 `-branches` 切换到同表双流程组。加 `-loads` 验证相同环节顺序下的两种设备和附件档。
+
+[适配评测](docs/fitmatrix.md)独立检查 200 个手工标注的输入条件，每个条件做六种导入。另可用[生成成本记录](results/adapt-cost.md)分开核对读取、规则生成和联合路径。

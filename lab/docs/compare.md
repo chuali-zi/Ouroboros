@@ -26,13 +26,15 @@
 - “待核 0–1 份”用于核对全程相同题面，“待核 2–3 份”单列首轮核齐差异。主比较只纳入两边前两轮都能产生实际增量的原单。
 - 配对表另列派出次数、直接打开次数、是否连续打开两轮以及是否四步同一字母且打开两轮。对照台只读取固定试验的选择记录。要检查自己的试用会话，使用[逐轮复盘](../../docs/cycles.md)。
 
+在[续单试验](chain-findings.md)中，选 Qwen3 1.7B。主比较中仅 M1 达到两次打开的只有一对。将布局从固定切到轮换，M1 从 41/216 变为 1/216，M3 从 40/216 变为 1/216。两种布局的第一轮打开都为 43/216。
+
 ## 编译和校验
 
 在 lab 目录使用 Go 1.22 或更新版本，输出路径必须是新文件。
 
 ```sh
 go run ./cmd/compare -out compare.html
-go run ./cmd/compare -study workflow -check
+go run ./cmd/compare -check
 go test ./cmd/compare
 ```
 

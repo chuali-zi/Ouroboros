@@ -7,3 +7,6 @@ b657c31d6a0d245c5b827721a8dc21922d99974c5bf0d54a4386362dbadf221f  results/feedba
 2b23a9f6436626fd08e6a510524043369e761809db0e7ba2f498439ea63a6e07  results/routing/routing-Qwen3-0.6B-Q8_0.jsonl
 81f628025f54af5e09861940752a55c8882c84402c6315cd69b34af77f164d9b  results/routing/routing-Qwen3-1.7B-Q8_0.jsonl
 e6e4b48274df6fa3692bfbcfd450f565bc2e3c9be52392776d7cb7ebf0de7241  results/routing/routing-qwen2.5-1.5b-instruct-q4_k_m.jsonl
+eaa34488bee177a2162f77db6bc47e239f2ff71632ab343b24372c908722ab8f  results/chain/chain-Qwen3-0.6B-Q8_0.jsonl
+267e5d8bbfbab11ad12f289d39eed123a1d3b39082b394ae16a8f12733d3cf41  results/chain/chain-Qwen3-1.7B-Q8_0.jsonl
+86253b91d9316fd12e8dcd130b286f0e7ff6be4ae7c50a175fe44bb0ff8a1d2c  results/chain/chain-qwen2.5-1.5b-instruct-q4_k_m.jsonl
