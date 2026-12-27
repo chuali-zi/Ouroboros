@@ -50,7 +50,7 @@ func TestReviewEvidence(t *testing.T) {
 
 func TestReviewLinks(t *testing.T) {
 	s := string(entry)
-	for _, link := range []string{"product/Ouroboros.html", "product/recap.html", "product/studio.html", "product/observation.html", "lab/compare.html", "research/index.html", "docs/brief.html", "docs/brief.html#depth"} {
+	for _, link := range []string{"product/Ouroboros.html", "product/recap.html", "product/cycles.html", "product/studio.html", "product/observation.html", "lab/compare.html", "research/index.html", "docs/brief.html", "docs/brief.html#depth"} {
 		if !strings.Contains(s, `href="`+link+`"`) {
 			t.Errorf("missing entry point %s", link)
 		}

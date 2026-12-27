@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '@SCRIPT_HASH@' 'wasm-unsafe-eval'; style-src '@CSS_HASH@'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>循环核验 · 衔尾蛇</title>
+<style>@CSS@</style></head>
+<body>
+<header><div class="wrap row">
+ <div class="logo"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#91eac3" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#d2fb88"/><circle cx="28" cy="10" r="1.25" fill="#053c33"/></svg>衔尾蛇<small>OUROBOROS</small></div>
+ <div class="row"><span id="offline" role="status">正在加载本地校验</span><button id="open" disabled>导入快照</button><button id="save" class="accent" disabled>导出简报</button></div>
+</div></header>
+<main class="wrap">
+ <div class="row intro">
+ <div><h1>循环核验</h1><p>按原单核对每轮派单、详情请求和清点增量。</p></div>
+ <div class="tabs"><button id="reset" disabled aria-pressed="false">完整示例</button><button id="short" disabled aria-pressed="false">记录不全示例</button><button id="custom" disabled>自定义场景</button></div>
+ </div>
+ <input hidden id="file" type="file" accept=".json,application/json">
+ <section id="setup" hidden class="panel" aria-label="自定义场景">
+ <div class="row"><h2>用自己的场景核验</h2><button class="link" id="close">关闭</button></div>
+ <p>先选生成这份快照时使用的场景 JSON，再选观测台或体验台的导出文件。保存时多一个空格也会改变场景指纹。</p>
+ <div class="pick"><label>1　原始场景 · 最多 32 KiB<input id="rules" type="file" accept=".json,application/json"></label>
+ <label>2　导出快照 · 最多 12 MiB<input id="snapshot" type="file" accept=".json,application/json"></label>
+ <button id="apply" disabled>开始核验</button></div>
+ </section>
+ <div id="error" role="alert" hidden></div>
+ <section id="content" hidden>
+ <div class="row scope"><span id="source"></span><span id="scope"></span></div>
+ <p id="coverage" hidden role="status"></p>
+ <div class="metrics">
+ <article><span>派出复测单</span><strong id="issued"></strong><small id="roots"></small></article>
+ <article><span>直接打开详情</span><strong id="opened"></strong><small>同一复测单只计一次</small></article>
+ <article><span>有后续登记</span><strong id="reviewed"></strong><small id="replays"></small></article>
+ <article><span>清点有增量</span><strong id="changed"></strong><small id="increase"></small></article>
+ </div>
+ <div class="row split"><div id="mix"></div><span id="overlap"></span></div>
+ <div class="layout">
+ <section class="panel rail">
+ <div class="row"><h2>已登记原单</h2><button class="link" id="clear">清除筛选</button></div>
+ <div class="filters">
+ <select id="session" aria-label="会话"></select>
+ <select id="status" aria-label="最后状态"><option value="all">全部状态</option><option value="pending">仍待登记</option><option value="clear">核齐通过</option><option value="early">未齐通过</option><option value="round_limit">轮次用完</option><option value="write_limit">登记额用完</option></select>
+ </div>
+ <div class="count" id="count" aria-live="polite"></div>
+ <div id="chains"></div>
+ <div id="pager" hidden class="row"><button id="prev">上一页</button><span id="position"></span><button id="next">下一页</button></div>
+ </section>
+ <section class="panel detail" id="detail">
+ <div id="empty" hidden></div>
+ <div id="picked">
+ <div class="row"><h2 id="title" tabindex="-1"></h2><span id="state"></span></div>
+ <div id="story"></div>
+ <div id="visual">
+ <div class="row chart-head"><b>已核份数</b><div class="legend"><span>打开过详情</span><span>未记录打开</span></div></div>
+ <div id="plot"></div>
+ </div>
+ <div class="row table-head"><h3>逐轮记录</h3><small>派出、打开与登记按会话内步骤编号</small></div>
+ <table>
+ <thead><tr><th>单据</th><th>派出</th><th>首次打开</th><th>登记</th><th>已核 / 应核</th><th>增量</th></tr></thead>
+ <tbody id="steps"></tbody>
+ </table>
+ <p id="note"></p>
+ </div>
+ </section>
+ </div>
+ </section>
+ <section class="panel guide">
+ <div class="row"><h2>如何读这些数字</h2><button id="preview" class="link" disabled aria-controls="summary" aria-expanded="false">预览简报</button></div>
+ <p>复测单一经派出，就能按场景规则算出新的已核份数。只有直接访问这张复测单详情的成功请求才计入打开。查看回执、原单或列表也可能获得信息，无法据此判断访客实际读了什么。</p>
+ <p>支持 v0.5.0 和 v0.6.0 启用了清点的场景。默认场景用右上角“导入快照”，其他场景请选“自定义场景”。所有文件只在本页处理。核验检查记录与规则是否一致，无法鉴别文件来源、访客身份或意图。</p>
+ <p>汇总只统计从第 1 步保留到快照时刻的会话，筛选仅改变单据明细。简报省略时间、文件名、场景名及所有单据和会话编号。重载页面可清空本次导入。</p>
+ <pre id="summary" hidden></pre>
+ </section>
+ <footer><details><summary>运行说明与 Go 许可</summary><p>离线运行需要支持 WebAssembly 和 DecompressionStream 的浏览器。请妥善保管原始文件。</p><pre>@GO@
+@NOTICE@</pre></details></footer>
+</main>
+<script>@JS@</script>
+</body></html>

@@ -4,7 +4,7 @@
 
 **v0.6.0**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
-[产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
+[产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
 
 ## 免安装体验
 
@@ -48,6 +48,8 @@ go build -trimpath -o ouroboros ./cmd/ouroboros
 
 观测台、离线回放和交互体验台均可导出 JSON 快照。运行 `go run ./tools/recap -out recap.html`，打开页面并选择原始快照，即可逐步核对信号、查看事件覆盖情况、导出只含汇总数字的 Markdown 简报。原始快照应妥善保管。[操作与口径](docs/recap.md)
 
+要核对一张原单到底产生了哪几次变化，可运行 `go run ./tools/cycles -out cycles.html`。导入快照后按原单逐轮比较派单、详情请求、后续登记和清点增量。只保留后半段的会话单独列出。[循环核验](docs/cycles.md)
+
 ## 项目边界
 
 | 模块 | 内容 |
@@ -88,6 +90,7 @@ go vet ./...
 | 位置 | 用途 |
 | --- | --- |
 | product/Ouroboros.html | 两个独立的合成访客。另有同目录的场景编辑、回放和复盘工具 |
+| product/cycles.html | 用原场景重算快照，检查各轮是否有新的清点结果，哪些复测单被实际打开 |
 | lab/compare.html | 选择模型、任务、选项顺序和对照，核对实际消息、动作与停止位置 |
 | lab/scenarios 和 lab/results | 两份长循环配置、逐单成本和三项实验的原始选择文件 |
 | docs/brief.html | 原型架构、工程指标与受控选择实验 |

@@ -64,6 +64,14 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 		f.Name = "product/" + f.Name
 		files = append(files, f)
 	}
+	// Audit is a review-time companion. It does not change the smaller
+	// four-page offline product distribution.
+	cycles, err := buildPage(tmp, "cycles", "cycles.html")
+	if err != nil {
+		return nil, err
+	}
+	cycles.Name = "product/" + cycles.Name
+	files = append(files, cycles)
 	for _, path := range []string{"docs/brief.html", "research/index.html", "lab/scenarios/archive-one.json", "lab/scenarios/archive-three.json", "lab/results/depth.md", "lab/results/depth.csv"} {
 		b, err := fs.ReadFile(disk, path)
 		if err != nil {
