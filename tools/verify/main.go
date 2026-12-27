@@ -147,6 +147,9 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK subsets.csv + subsets.md")
+	if e = report(ctx, "sensitivity-cost.md", "./cmd/fitcost", "-sensitivity", "results/sensitivity-cost.txt"); e != nil {
+		return e
+	}
 	if e = report(ctx, "mapping-cost.md", "./cmd/fitcost", "-mapping", "results/mapping-cost.txt"); e != nil {
 		return e
 	}
