@@ -66,7 +66,7 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	}
 	// Review companions do not change the smaller four-page offline
 	// distribution or introduce any dependency on the research modules.
-	for _, item := range [][2]string{{"adapt", "adapt.html"}, {"cycles", "cycles.html"}, {"plan/page", "plan.html"}} {
+	for _, item := range [][2]string{{"adapt", "adapt.html"}, {"renew", "renew.html"}, {"cycles", "cycles.html"}, {"plan/page", "plan.html"}} {
 		page, err := buildPage(tmp, item[0], item[1])
 		if err != nil {
 			return nil, err
@@ -79,6 +79,11 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 		return nil, err
 	}
 	files = append(files, items...)
+	extras, err := renewalExamples(disk)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, extras...)
 	files = append(files, artifact.Regular("report/assessment.html", assessment))
 	captures, err := observedExample(disk)
 	if err != nil {
@@ -86,6 +91,9 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	}
 	files = append(files, captures...)
 	for _, path := range []string{
+		"docs/renew.md", "docs/renew-desk.md", "docs/intake.md",
+		"lab/docs/renewcheck.md", "lab/results/renewcheck.md", "lab/results/renewcheck.csv", "lab/results/renew-cost.md", "lab/results/renew-cost.txt",
+		"lab/docs/handover-findings.md", "lab/docs/handoverboard.md",
 		"docs/observe.md", "docs/adaptive-quickstart.md", "lab/docs/observecheck.md", "lab/results/observecheck.md", "lab/results/sdk-observe.json",
 		"docs/field-assessment.md", "docs/rotation.md",
 		"lab/docs/fitmatrix.md", "lab/docs/numbering.md", "lab/docs/fitguards.md",
@@ -116,6 +124,7 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	files = append(files, records...)
 	for _, view := range []struct{ cmd, name, study string }{
 		{"contextboard", "context", "contextfit"},
+		{"handoverboard", "handover", "handover"},
 	} {
 		web, err := labView(tmp, view.cmd, view.name)
 		if err != nil {
@@ -135,7 +144,7 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 // Verify the exact bytes also made it into the archive. Unknown files,
 // alternative names and private recordings must never be discovered via glob.
 func studyFiles(disk fs.FS, study string, page []byte) ([]artifact.File, error) {
-	if study != "contextfit" {
+	if study != "contextfit" && study != "handover" {
 		return nil, errors.New("unknown review study")
 	}
 	paths := []string{"lab/docs/" + study + "-protocol.md", "lab/results/" + study + ".md"}

@@ -89,7 +89,7 @@ h1 span{display:block}.name b{font-weight:700;letter-spacing:.04em;font-size:16p
   <div class="over">防御研究　/　动态适配蜜罐</div>
   <h1><span>一份矿业工单表</span>两条能试走的循环</h1>
   <p>只在本机提取业务结构，生成泵房巡检和矿卡交班两套规则。在“跨班循环”让一位访客退回，另一位直接办完，看看下一班多了什么。</p>
-  <div class="buttons"><a href="product/adapt.html">打开行业适配台 <span aria-hidden="true">→</span></a><a href="docs/brief.html">先看架构</a></div>
+  <div class="buttons"><a href="product/adapt.html">打开行业适配台 <span aria-hidden="true">→</span></a><a href="product/renew.html">核对下一批</a></div>
  </div>
  <svg role="img" aria-label="同一份九张工单的合成表。泵房巡检生成 W-120001，已核数依次为 18、20、22、23 份。矿卡交班生成 W-390001，依次为 7、8、9、10 份。" viewBox="0 0 454 267">
   <g fill="#afd9ca" font-size="15"><text x="13" y="22">同矿双流程</text><text x="440" y="22" text-anchor="end">变体 1　·　已核附件数</text></g>
@@ -121,7 +121,7 @@ h1 span{display:block}.name b{font-weight:700;letter-spacing:.04em;font-size:16p
 </section>
 <div class="title"><h2>企业试用时，先核对三件事</h2><p>用内置合成样本就能完成，不需要企业原表。</p></div>
 <div class="panels">
- <article class="tile"><div class="over">01　/　业务适配</div><h3>两种设备会混用吗</h3><p>在“同矿双流程”点“用本批作对照”，再选“同序不同档”。步骤相同的泵组和矿卡，附件量和复测节奏仍有区别。</p><a href="product/adapt.html">切换样本和流程 →</a></article>
+ <article class="tile"><div class="over">01　/　业务适配</div><h3>两种设备会混用吗</h3><p>上批第 1 条是排水，这一批可能是运输。看程序如何找回同一条业务线，再核对上一单的退回怎样影响下一单。</p><a href="product/renew.html">打开跨批复核台 →</a></article>
  <article class="tile"><div class="over">02　/　交互核验</div><h3>复测真的产生了新单吗</h3><p>在适配台试走首单并导出快照和场景。在“自定义场景”导入两份文件，核对派单、打开详情和补核进展。切换访客确认两本账互不影响。</p><a href="product/cycles.html">逐轮核验 →</a></article>
  <article class="tile"><div class="over">03　/　人工验收</div><h3>这份场景可以用于演练吗</h3><p>选同一条流程的场景与复核报告。检查岗位、单据和证据覆盖。换文件后需要重新核对，确认后打印留存。</p><a href="report/assessment.html">填写离线验收单 →</a></article>
 </div>
@@ -138,8 +138,8 @@ h1 span{display:block}.name b{font-weight:700;letter-spacing:.04em;font-size:16p
  <div><b>1,968</b><span>张原单逐一办理</span></div>
  <div><b>7,872</b><span>个独立正常任务会话</span></div>
 </div>
-<div class="files"><a href="lab/compare.html">对照四项选择实验 →</a><a href="lab/context.html">分清排水单和运输单 →</a><a href="research/index.html">查阅 42 篇文献与 28 个项目 →</a></div>
-<footer><p>请完整解压，使用支持 WebAssembly、DecompressionStream 和 Web Crypto 的新版浏览器。若文件跳转受限，请手动打开 <code>product/adapt.html</code>。离线工具不依赖外部模型，适配器 v0.4.0、跨班循环 v0.1.0 和访客服务 v0.6.0 各自运行。</p>
+<div class="files"><a href="lab/compare.html">对照四项选择实验 →</a><a href="lab/context.html">分清排水单和运输单 →</a><a href="lab/handover.html">交班时会先查回执吗 →</a><a href="research/index.html">查阅 42 篇文献与 28 个项目 →</a></div>
+<footer><p>请完整解压，使用支持 WebAssembly、DecompressionStream 和 Web Crypto 的新版浏览器。若文件跳转受限，请手动打开 <code>product/adapt.html</code>。离线工具不依赖外部模型，适配器 v0.4.0、跨批复核 v0.1.0、跨班循环 v0.1.0 和访客服务 v0.6.0 各自运行。</p>
 <p>只在授权范围内评审。原始身份与备注不会进入生成的场景，行业、业务顺序与档位仍可能敏感。此处没有测量真实攻击拦截率。外部文献链接需要联网。附录保留原始 Markdown 报告，指向源码和其他实验的链接需在完整源码包中打开。</p></footer>
 </main>
 </body>

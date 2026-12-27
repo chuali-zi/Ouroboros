@@ -78,11 +78,14 @@ func adaptiveFiles(tmp string) ([]artifact.File, error) {
 	return append(common, items...), nil
 }
 
-func nativePrograms(tmp, platform string, observed bool) ([]artifact.File, error) {
+func nativePrograms(tmp, platform string, observed, withRenew bool) ([]artifact.File, error) {
 	var programs []artifact.File
 	names := []string{"adapt", "ouroboros", "rotation"}
 	if observed {
 		names = append(names, "observe")
+	}
+	if withRenew {
+		names = append(names, "renew")
 	}
 	for _, name := range names {
 		dst := filepath.Join(tmp, platform+"-"+releaseFile(platform, name))
@@ -179,14 +182,14 @@ func smokeHandover(hand, scenario, review string) error {
 	return nil
 }
 
-func runAdaptive(out string, all, observed bool) error {
+func runAdaptive(out string, all, observed, withRenew bool) error {
 	tmp, e := os.MkdirTemp("", "ouroboros-adaptive-")
 	if e != nil {
 		return e
 	}
 	defer os.RemoveAll(tmp)
 	host := runtime.GOOS + "-" + runtime.GOARCH
-	local, e := nativePrograms(tmp, host, observed)
+	local, e := nativePrograms(tmp, host, observed, withRenew)
 	if e != nil {
 		return e
 	}
@@ -203,6 +206,12 @@ func runAdaptive(out string, all, observed bool) error {
 			return e
 		}
 	}
+	if withRenew {
+		common, e = addRenewal(tmp, host, common)
+		if e != nil {
+			return e
+		}
+	}
 	list := []string{host}
 	if all {
 		list = targets
@@ -214,7 +223,7 @@ func runAdaptive(out string, all, observed bool) error {
 	for _, platform := range list {
 		programs := local
 		if platform != host {
-			programs, e = nativePrograms(tmp, platform, observed)
+			programs, e = nativePrograms(tmp, platform, observed, withRenew)
 			if e != nil {
 				return e
 			}
@@ -223,9 +232,15 @@ func runAdaptive(out string, all, observed bool) error {
 		if observed {
 			name = "Ouroboros-observed-v0.1.0-" + platform
 		}
+		if withRenew {
+			name = "Ouroboros-renew-v0.1.0-" + platform
+		}
 		desc := fmt.Sprintf("%s\nOuroboros Adapt v0.4.0\nOuroboros Rotation v0.1.0\nOuroboros v0.6.0\n%s\nCGO_ENABLED=0\n", name, runtime.Version())
 		if observed {
 			desc += "Ouroboros Observe v0.1.0\n"
+		}
+		if withRenew {
+			desc += "Ouroboros Renew v0.1.0\n"
 		}
 		for _, f := range programs {
 			desc += fmt.Sprintf("%s  %s\n", checksum(f.Data), f.Name)

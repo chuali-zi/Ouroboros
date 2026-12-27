@@ -27,6 +27,8 @@ go run ./cmd/ouroboros serve -scenario fitted/flow-01/scenario.json
 
 [本地适配器 v0.4.0](docs/adapt.md) 在导入阶段处理样本。运行中的 v0.6.0 只接收合成规则。原始行、姓名、原工单号、站点值和备注不传给场景生成器。行业和典型流程本身仍可能敏感，需要复核。当前覆盖矿业、仓储物流、制造业和医疗设备后勤。
 
+[完整本机试用包](docs/renew-quickstart.md)同时包含跨批复核台、行业适配台、验收单、可选观测和五个原生程序。运行 `go run ./tools/bundle -renew -all -out renew-dist` 可生成六个平台包。只打包本机时去掉 `-all`。新旧批复核使用相同的合成文件格式。
+
 [本机试用包说明](docs/adaptive-quickstart.md) · [业务复核清单](docs/field-assessment.md)。运行 `go run ./tools/bundle -adaptive -out adaptive-dist` 可离线打包当前平台的三个程序、适配台、可打印验收单和九个合成样本。加 `-all` 可生成 Linux、macOS、Windows 的 amd64 和 arm64 包。
 
 [输入边界](lab/results/fitmatrix.md)覆盖四个行业的 240 个合成条件和 1,440 次导入。另用[40 组边界输入](lab/results/fitguards.md)核对误合并、设备错配和复核提示。[逐单核查](lab/results/adapted.md)在十套场景里检查了 1,968 张原单和 7,872 个正常任务会话。[生成成本](lab/results/adapt-cost.md)分别记录导入、编译与联合耗时。这些数据不代表真实企业的适配准确率。
@@ -149,6 +151,7 @@ go vet ./...
 
 | 位置 | 用途 |
 | --- | --- |
+| product/renew.html | 旧合成包与新样本跨批复核，支持闭单事件和两条历史的接续演示 |
 | product/adapt.html | 行业适配、表头预检、前后批对照与两位访客的独立试走 |
 | report/assessment.html | 按一条业务流程逐项复核场景与报告，可打印留存 |
 | examples/adapt | 九份合成输入，涵盖同矿双流程、同序不同档及跨行业冲突 |
@@ -157,8 +160,9 @@ go vet ./...
 | product/cycles.html | 用原场景重算快照，检查各轮是否有新的清点结果，哪些复测单被实际打开 |
 | lab/compare.html | 选择模型、任务、选项顺序和对照，核对实际消息、动作与停止位置 |
 | examples/observe/report.html | 仅合成动作的观测样例，点行号核对归档、回查与接续 |
+| lab/handover.html | 比较主动查询和首屏直显，核对 1,296 条跨班路径 |
 | lab/context.html | 逐题查看泵房单、运输单和资料不足的选择，切换菜单次序 |
-| lab/scenarios 和 lab/results | 三份循环配置、逐单与逐轮成本、跨班对照和五项实验的原始选择文件 |
+| lab/scenarios 和 lab/results | 三份循环配置、逐单与逐轮成本、跨班对照和六项实验的原始选择文件 |
 | docs/brief.html | 原型架构、工程指标与受控选择实验 |
 | research/index.html | 前置文献和开源项目调研，外部原文链接需联网 |
 | SHA256SUMS | 解压目录内的校验值，不提供发布者签名 |
