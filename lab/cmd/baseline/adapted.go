@@ -30,6 +30,8 @@ var approved = []specimen{
 	{"mine-fields.json", "5854b47dfa2832b4d1cfee968b915e81ac5a02440736923daa0f2b209643dcac", "只给矿区表头", "mining", "班次交接 设备巡检 检修复查 交接归档", 192, 2, 0},
 	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "同矿 · 排水", "mining", "班次交接 设备巡检 排水复核 交接归档", 192, 2, 1},
 	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "同矿 · 运输", "mining", "班次交接 运输交接 交接归档", 144, 1, 2},
+	{"mine-loads.csv", "737e3ce140ed8bee001907b4de93f4f4725b666d9cad449bbe5c97eae67685a0", "同序 · 泵组", "mining", "班次交接 设备巡检 交接归档", 144, 2, 1},
+	{"mine-loads.csv", "737e3ce140ed8bee001907b4de93f4f4725b666d9cad449bbe5c97eae67685a0", "同序 · 矿卡", "mining", "班次交接 设备巡检 交接归档", 144, 1, 2},
 }
 
 type profile struct {
@@ -71,7 +73,7 @@ func inspectProfile(x specimen, body, audit []byte) (preview, error) {
 	if json.Unmarshal(body, &p) != nil || json.Unmarshal(audit, &v) != nil || v.Code != x.code || p.Version != "fit-"+x.code+"-v1" || v.Roots != x.count || v.Documents != 2*x.count*p.Trail.Depth || v.Scenario != fmt.Sprintf("%x", sha256.Sum256(body))[:16] {
 		return v, bad
 	}
-	for _, s := range []string{"CASE-DEMO-", "SYNTHETIC-", "演练员工", "演练站点", "DEMO-SITE", "TRAINING-", "example.invalid", "KIT-DEMO", "演练后勤区"} {
+	for _, s := range []string{"CASE-DEMO-", "SYNTHETIC-", "演练员工", "演练站点", "DEMO-SITE", "TRAINING-", "example.invalid", "KIT-DEMO", "演练后勤区", "EXAMPLE-"} {
 		if bytes.Contains(body, []byte(s)) || bytes.Contains(audit, []byte(s)) {
 			return v, errors.New("synthetic source marker appeared in output")
 		}
@@ -156,8 +158,8 @@ func adapted(ctx context.Context, adapter, binary, csvPath string, out io.Writer
 	defer os.RemoveAll(dir)
 	var rows []run
 	var result bytes.Buffer
-	fmt.Fprint(&result, "# 从本地适配到独立会话\n\n[七个输入与冲突样例](../../examples/adapt) · [复算方法](../../docs/adapt.md) · [逐会话记录](adapted.csv)\n\n")
-	fmt.Fprint(&result, "先运行独立的适配器，核对生成的行业、岗位、环节、单据关联和配置指纹。把生成的 scenario.json 交给本机服务，逐张原单从公开清单进入，再检查首单预览与实际结果。只统计受控的合成样本。“同矿”两项由同一张合成表自动拆分，分别核对各自设备和流程。\n\n")
+	fmt.Fprint(&result, "# 从本地适配到独立会话\n\n[八个输入与冲突样例](../../examples/adapt) · [复算方法](../../docs/adapt.md) · [逐会话记录](adapted.csv)\n\n")
+	fmt.Fprint(&result, "先运行独立的适配器，核对生成的行业、岗位、环节、单据关联和配置指纹。把生成的 scenario.json 交给本机服务，逐张原单从公开清单进入，再检查首单预览与实际结果。只统计受控的合成样本。“同矿”两项由同一张合成表自动拆分，分别核对各自设备和流程。“同序”两项来自另一张表，环节相同，按对象对应的不同附件档分组。\n\n")
 	fmt.Fprintln(&result, "| 输入 | 场景指纹 | 原单 | 起初待核 | 有增量的派单 | 首次已齐 | 核齐后通过 | 最深增量轮数 | 按数办理请求 | 成功正文字节 |")
 	fmt.Fprintln(&result, "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 	all, changed, initial, requests, matches := 0, 0, 0, 0, 0

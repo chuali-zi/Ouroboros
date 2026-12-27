@@ -36,6 +36,11 @@ var branches = [2]fixture{
 	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "eef14882eec2b327b00c4928512c46d4bc896ad3d807fb10787d03db2a442052", "矿用运输车", []string{"班次交接", "运输交接", "交接归档"}, 144, 1, 4, 2},
 }
 
+var loads = [2]fixture{
+	{"mine-loads.csv", "737e3ce140ed8bee001907b4de93f4f4725b666d9cad449bbe5c97eae67685a0", "6221e3af5d24b9204a4b3c4c374322ff980da77423422d7a1b4ae6a7104a7cdf", "排水泵组", []string{"班次交接", "设备巡检", "交接归档"}, 144, 2, 6, 1},
+	{"mine-loads.csv", "737e3ce140ed8bee001907b4de93f4f4725b666d9cad449bbe5c97eae67685a0", "93cd2da58ece8e41d98c2534e6b2009b3322ce06c408eecf4c69622259b47517", "矿用运输车", []string{"班次交接", "设备巡检", "交接归档"}, 144, 1, 4, 2},
+}
+
 type point struct {
 	Phase     string      `json:"phase"`
 	Began     time.Time   `json:"began"`
@@ -71,7 +76,7 @@ func change(src []byte, seq int) []byte {
 		return src
 	}
 	prefix := fmt.Sprintf("SYNTHETIC-%d-", seq)
-	r := strings.NewReplacer("SYNTHETIC-", prefix+"J", "演练甲", prefix+"K", "演练丁", prefix+"L", "CASE-DEMO-", prefix+"A", "演练员工", prefix+"B", "演练站点丙", prefix+"C", "演练小组丁", prefix+"D", "TRAINING-", prefix+"E", "DEMO-SITE-31", prefix+"F", "DEMO-AREA-14", prefix+"G", "synthetic@example.invalid", prefix+"H@example.invalid")
+	r := strings.NewReplacer("EXAMPLE-", prefix+"ORDER", "SYNTHETIC-", prefix+"J", "演练甲", prefix+"K", "演练丁", prefix+"L", "CASE-DEMO-", prefix+"A", "演练员工", prefix+"B", "演练站点丙", prefix+"C", "演练小组丁", prefix+"D", "TRAINING-", prefix+"E", "DEMO-SITE-31", prefix+"F", "DEMO-AREA-14", prefix+"G", "synthetic@example.invalid", prefix+"H@example.invalid")
 	return []byte(r.Replace(string(src)))
 }
 
@@ -235,10 +240,11 @@ func start() error {
 	adapter := flag.String("adapter", "../bin/adapt", "trusted local adapter")
 	span := flag.Duration("duration", 12*time.Second, "active duration (2s to 24h)")
 	tick := flag.Duration("interval", 2*time.Second, "interval for each pair (1s to 1m)")
+	byLoad := flag.Bool("loads", false, "exercise one route with divergent equipment and load groups")
 	byRoute := flag.Bool("branches", false, "exercise separate workflows extracted from one synthetic table")
 	out := flag.String("out", "-", "new journal or -")
 	flag.Parse()
-	if flag.NArg() != 0 || *span < 2*time.Second || *span > 24*time.Hour || *tick < time.Second || *tick > time.Minute || *span%time.Millisecond != 0 || *tick%time.Millisecond != 0 {
+	if (*byLoad && *byRoute) || flag.NArg() != 0 || *span < 2*time.Second || *span > 24*time.Hour || *tick < time.Second || *tick > time.Minute || *span%time.Millisecond != 0 || *tick%time.Millisecond != 0 {
 		return errors.New("invalid arguments")
 	}
 	path, e := filepath.Abs(*adapter)
@@ -248,6 +254,9 @@ func start() error {
 	ctx, cancel := context.WithTimeout(context.Background(), *span+time.Minute)
 	defer cancel()
 	examples := fixtures
+	if *byLoad {
+		examples = loads
+	}
 	if *byRoute {
 		examples = branches
 	}
