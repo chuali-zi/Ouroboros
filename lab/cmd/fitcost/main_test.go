@@ -23,7 +23,7 @@ func read(t *testing.T, path string) []byte {
 
 func TestRecordedReport(t *testing.T) {
 	raw := read(t, capture)
-	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "df8dd80f817605dd5d0f632b0ad710902bb311dfbe49906cd4eccaed6e81841c" {
+	if fmt.Sprintf("%x", sha256.Sum256(raw)) != "c529fc5b3f90d8b8daf0e72a10fd196e62cb79454a71460fb9d8874b7f6c79c5" {
 		t.Fatal("saved capture changed")
 	}
 	got, err := decode(raw)
@@ -34,11 +34,11 @@ func TestRecordedReport(t *testing.T) {
 		median sample
 		lo, hi uint64
 	}{
-		{sample{938570, 202251, 1954}, 748895, 994863},
-		{sample{598318, 161892, 1702}, 565492, 669059},
-		{sample{918895, 237386, 2498}, 867391, 991532},
-		{sample{1274249, 304798, 3620}, 1062820, 1950057},
-		{sample{12040266, 3184360, 37100}, 10325549, 14771299},
+		{sample{922655, 202699, 1959}, 725436, 1000506},
+		{sample{765293, 151787, 1691}, 646900, 812197},
+		{sample{1272739, 226993, 2490}, 971925, 1445384},
+		{sample{1952931, 292540, 3519}, 1673421, 2429618},
+		{sample{12619826, 1754939, 35040}, 11357981, 16128747},
 	} {
 		median, lo, hi := got[i][2].summary()
 		if median != x.median || lo != x.lo || hi != x.hi {
@@ -68,8 +68,8 @@ func TestRejectBadCapture(t *testing.T) {
 	for _, edit := range [][2]string{
 		{"linux", "darwin"}, {"amd64", "arm64"}, {"9V74", "unknown"}, {"internal/adapt", "another"},
 		{row, ""}, {row, row + row}, {"fields/read", "fields/render"}, {"two-flows/combined", "drainage/combined"},
-		{"229084", "0"}, {"6110", "-1"}, {"6110", "1.2"}, {"1272", "18446744073709551616"}, {"35 allocs/op", "0 allocs/op"},
-		{"ns/op", "us/op"}, {"MB/s", "MiB/s"}, {"20.79 MB/s", ""}, {"20.79", "28.50"}, {"20.79", "NaN"},
+		{"145347", "0"}, {"7894", "-1"}, {"7894", "1.2"}, {"1712", "18446744073709551616"}, {"40 allocs/op", "0 allocs/op"},
+		{"ns/op", "us/op"}, {"MB/s", "MiB/s"}, {"16.09 MB/s", ""}, {"16.09", "28.50"}, {"16.09", "NaN"},
 		{"B/op", "B/s"}, {"allocs/op", "allocs"}, {"PASS\n", "FAIL\n"}, {"PASS\n", "PASS"}, {"PASS\n", "PASS\nextra\n"},
 	} {
 		changed := strings.Replace(raw, edit[0], edit[1], 1)
