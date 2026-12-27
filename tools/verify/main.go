@@ -154,6 +154,13 @@ func checkAdapted(ctx context.Context, binary string) error {
 		return e
 	}
 	fmt.Println("OK rotcheck.csv + rotcheck.md")
+	if e = report(ctx, "rotation-cost.md", "./cmd/rotcost", "results/rotation-cost.txt"); e != nil {
+		return e
+	}
+	if _, e = command(ctx, "lab", "run", "./cmd/toolcheck", "-adapter", adapter, "-binary", rotation, "-check"); e != nil {
+		return e
+	}
+	fmt.Println("OK toolcheck.md")
 	return nil
 }
 

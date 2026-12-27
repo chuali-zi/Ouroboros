@@ -1,0 +1,112 @@
+[
+  {
+    "name": "handover_plan",
+    "description": "查看本次合成演练的设备组、岗位、核对依据和额度。设备组与岗位的序号均从 1 开始。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "handover_view",
+    "description": "查看当前班次和每组活动工单。step 是已经登记的笔数，limit 是本次上限。只读，不推进。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "handover_decide",
+    "description": "在本地合成账本中登记一笔。advance 核对并在核齐后交接，末岗归档并开下一班。return 放弃当前岗进度并退回一岗，首岗不能退回。相同序号和内容可在最近八笔内重试。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "advance",
+            "return"
+          ],
+          "type": "string"
+        },
+        "slot": {
+          "description": "工单的设备组序号 slot。",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "step": {
+          "description": "新登记用当前 step 加一。重试用原登记序号。",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "step",
+        "slot",
+        "action"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "handover_receipt",
+    "description": "查询最近八笔内的一笔原始回执。view 仍为当前进度。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {
+        "step": {
+          "description": "登记序号。",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "step"
+      ],
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "handover_stop",
+    "description": "结束本次本地演练，保留只读回查与原样重试。此进程不能再开新单。",
+    "inputSchema": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]
