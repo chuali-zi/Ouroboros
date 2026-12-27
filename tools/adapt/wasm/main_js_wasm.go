@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
+	"github.com/chuali-zi/Ouroboros/tools/adapt/change"
 	"github.com/chuali-zi/Ouroboros/tools/internal/artifact"
 	"github.com/chuali-zi/Ouroboros/tools/trial/sandbox"
 )
@@ -23,6 +24,42 @@ type state struct {
 }
 
 var current state
+
+// A reference is opt-in and independent of switching the selected batch.
+// It consists of controlled descriptors, never a copy of the prior sample.
+var reference []change.Shape
+
+func compare(p []js.Value) string {
+	if len(p) != 1 || p[0].Type() != js.TypeString {
+		return fail(adapt.ErrOption)
+	}
+	switch p[0].String() {
+	case "pin":
+		v, e := change.Capture(current.all)
+		if e != nil {
+			return fail(e)
+		}
+		reference = v
+	case "release":
+		reference = nil
+	case "show":
+	default:
+		return fail(adapt.ErrOption)
+	}
+	var now []change.Shape
+	if len(current.all.Flows) > 0 {
+		v, e := change.Capture(current.all)
+		if e != nil {
+			return fail(e)
+		}
+		now = v
+	}
+	return reply(struct {
+		Base   []change.Shape
+		Active []change.Shape
+		Diff   []change.Difference
+	}{reference, now, change.Compare(reference, now)})
+}
 
 func reply(v any) string {
 	b, e := json.Marshal(v)
@@ -101,7 +138,26 @@ func load(p []js.Value) string {
 	return current.render(1)
 }
 
-func change(p []js.Value) string {
+// A preflight does not inspect records or keep any input column names.
+func columns(p []js.Value) string {
+	current = state{}
+	if len(p) != 1 || p[0].Type() != js.TypeObject || !p[0].InstanceOf(js.Global().Get("Uint8Array")) {
+		return fail(adapt.ErrColumns)
+	}
+	if p[0].Length() > adapt.MaxBytes {
+		return fail(adapt.ErrLimit)
+	}
+	raw := make([]byte, p[0].Length())
+	js.CopyBytesToGo(raw, p[0])
+	plan, e := adapt.PlanColumns(raw)
+	clear(raw)
+	if e != nil {
+		return fail(e)
+	}
+	return reply(plan)
+}
+
+func changeVariant(p []js.Value) string {
 	if len(p) != 1 || p[0].Type() != js.TypeNumber || p[0].Float() < 1 || p[0].Float() > 9999 || p[0].Float() != float64(p[0].Int()) {
 		return fail(adapt.ErrOption)
 	}
@@ -143,7 +199,7 @@ func visit(p []js.Value) string {
 func main() {
 	g := js.Global()
 	for name, fn := range map[string]func([]js.Value) string{
-		"fitImport": load, "fitChoose": choose, "fitPack": pack, "fitVariant": change, "fitVisit": visit,
+		"fitCompare": compare, "fitColumns": columns, "fitImport": load, "fitChoose": choose, "fitPack": pack, "fitVariant": changeVariant, "fitVisit": visit,
 		"fitClear": func(_ []js.Value) string { current = state{}; return "{}" },
 	} {
 		g.Set(name, js.FuncOf(func(_ js.Value, p []js.Value) any { return fn(p) }))

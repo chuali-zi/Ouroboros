@@ -162,3 +162,25 @@ pre{white-space:pre-wrap;word-break:break-word;padding:14px;background:#fff;bord
 #reviewNote{margin:0 0 14px;padding:14px 20px;background:#fff7df;color:#67421e;border-left:4px solid #ca8b2e;border-radius:8px}
 #reviewNote h3{color:#754315;font-size:15px}
 #reviewNote ul{margin-top:3px;padding-left:1.3em;font-size:14px}
+
+.sourceDownload{margin-top:9px;font-size:13px}
+#refBox{padding-top:13px;margin-top:17px;border-top:1px solid var(--line)}
+#refBox h3{font-size:14px}#refBox p{font-size:13px}#pin{padding:7px 12px;font-size:13px;margin-top:10px}#forget{font-size:13px}
+#refBox.active p{font-weight:600;color:#08725f}
+#columnPlan,#comparePanel{padding:18px 22px;margin-bottom:15px}
+#columnPlan p,#comparePanel p,.handoff{font-size:13px}
+#columnPlan details{margin-top:13px;padding-top:11px}
+.columnGrid{margin-top:12px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px}
+.field{border:1px solid var(--line);border-radius:8px;padding:9px 12px;display:grid;grid-template-columns:26px 1fr;gap:0 6px;align-items:baseline}
+.field b,.changeHead b{font-size:14px}.field small{grid-column:2}.field span{font-size:12px;color:#536f68}
+.field.key{background:#edf8ef;border-color:#aecebf}.field.key b{color:#076553}
+.field.hintOnly{background:#eff5fa;border-color:#c4dce0}.field.drop{background:#f5f6f6}.field.drop b{font-weight:500;color:var(--dim)}
+#compCount{color:#226b60;font-size:13px}
+#differences{margin:12px 0;display:grid;gap:8px}
+.difference{background:#f0f6f2;padding:11px 12px;font-size:13px;border-radius:9px;color:#284d46;overflow-wrap:anywhere}
+.difference.attention{background:#fff6e6;color:#704111}
+.changeHead{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap}
+.changeHead small{color:inherit;font-size:12px}.changeHead b{margin-right:auto}.changeHead strong{font-size:13px}
+.delta{margin-top:4px}.handoff{margin:0 0 12px}
+@media(max-width:800px){#columnPlan,#comparePanel{padding:16px}#refBox p{display:inline}#pin{margin-left:6px}}
+@media(max-width:550px){.columnGrid{grid-template-columns:1fr}.field{padding:7px 10px}#pin{margin-left:0}#refBox p{display:block}}

@@ -14,11 +14,17 @@ const decode=b64=>Uint8Array.from(atob(b64),ch=>ch.charCodeAt(0));
 const parse=bytes=>JSON.parse(new TextDecoder().decode(bytes));
 const unavailable="无法运行本地规则。请使用支持 WebAssembly 及 DecompressionStream 的新版浏览器。";
 const builtins=list(".examples button");
+let template=null,exampleIndex=null;
 let mode="examples",ready=false,version=0,state=null,room=null;
 function clearResult(){
  version++;
  if(ready)fitClear();
  state=room=null;
+ template=null;exampleIndex=null;
+ show("columnPlan",false);el("blank").disabled=true;
+ show("comparePanel",false);el("pin").disabled=true;el("sampleData").disabled=true;
+ for(const k of ["columnGrid","templateGrid","differences"])el(k).replaceChildren();
+ set("compCount","");set("columnTitle","");
  el("file").value="";
  el("columns").value="";
  for(const id of ["proof","notes","route","actions","card","counts","choices","reviewList"])el(id).replaceChildren();
@@ -58,6 +64,7 @@ function result(transfer,source){
  const number=packet.Current, flows=packet.Choices, many=flows.length>1;
  const suffix=many?"-"+flows[number-1].directory:"";
  state={data,report,p,r,source,suffix,number};room=null;
+ const active=comparison("show");
  show("scopePanel",many);
  el("pack").disabled=!many;
  el("choices").replaceChildren();
@@ -66,6 +73,7 @@ function result(transfer,source){
   for(const item of flows){
    const b=node("button");
    b.append(node("b",String(item.index).padStart(2,"0")+"　"+item.equipment.join(" · ")),node("small",item.steps.join(" → ")));
+   if(active[item.index-1])b.append(node("small",active[item.index-1].Load+"　·　"+active[item.index-1].Shifts));
    select(b,item.index===number);
    b.onclick=()=>{
     if(!state||state.number===item.index)return;
@@ -129,6 +137,14 @@ function sample(i){
  const name=Array.from(b.childNodes).find(n=>n.nodeType===3).textContent.trim();
  importSample(decode(templates[i]),"合成样例 · "+name);
  select(b,true);
+ exampleIndex=i;el("sampleData").disabled=false;
+ const explanation={
+  7:"一张表有六张排水单和三张运输单。两组顺序不同，设备、岗位、凭据和附件档分开提取。",
+  8:"九张单的环节完全相同。泵组和矿卡各自有稳定且不同的附件档，因此分开生成。",
+  5:"只读字段名。可以确认矿业，不能从表头还原设备或真实交接顺序。",
+  6:"这张表同时出现矿业和医疗设备领域的特征列，适配器应停止生成。"
+ };
+ set("demoNote",explanation[i]||"可以下载公开的合成样本，核对设备类别、环节顺序和每一步的交接凭据。");
 }
 function switchTo(next){
  if(!ready)return;
@@ -141,12 +157,71 @@ function switchTo(next){
  else if(mode==="fields")set("waitText","只提供字段名时，生成行业基础流程。");
  else set("waitText","选择一个已获授权的本地样本。不会显示文件名或原始记录。");
 }
+function planFor(bytes){
+ try{return JSON.parse(fitColumns(bytes));}
+ finally{bytes.fill(0);}
+}
+function fillColumns(plan,names){
+ const group=el(names?"templateGrid":"columnGrid");
+ group.replaceChildren();
+ for(const r of plan.rows){
+  const kind=r.needed?"key":r.role==="行业线索"?"hintOnly":r.role==="其他"?"drop":"";
+  const d=node("div",undefined,"field "+kind);
+  const label=names?names[r.index-1]:r.role;
+  const note=(r.needed?"需合成值 · ":"")+r.use;
+  d.append(node("span",String(r.index).padStart(2,"0")),node("b",label),node("small",note));
+  group.append(d);
+ }
+}
 function header(){
  if(!ready||mode!=="fields")return;
- const cols=el("columns").value.split(/[\r\n，,、]+/u).map(x=>x.trim()).filter(Boolean);
+ // Process the header only, before any attempt at generating a scenario.
+ const input=el("columns").value.trim().replace(/[，、]/gu,",");
  clearResult();
- if(!cols.length){reject("请先提供一个或多个字段名。");return;}
- importSample(new TextEncoder().encode(JSON.stringify({columns:cols})),"仅字段名",el("sector").value);
+ if(!input){reject("请先提供一个或多个字段名。");return;}
+ try{
+  const encoder=new TextEncoder();
+  const plan=planFor(encoder.encode(input));
+  if(plan.error){reject(plan.error);return;}
+  const canonical=planFor(encoder.encode(plan.skeleton));
+  if(canonical.error){reject("未生成可用的表头模板。");return;}
+  importSample(encoder.encode(input),"仅字段名",el("sector").value);
+  // Only the plan is useful on weak evidence. A mixed input must never
+  // retain a prior scenario or permit an export of the old template.
+  if(!state && (plan.industry!=="待核实"||el("sector").value!=="auto"))return;
+  template=plan.skeleton;
+  set("columnTitle","按原表列序显示　·　行业"+(plan.industry==="待核实"?"待核实":"为"+plan.industry)+"　·　"+(plan.ready?"三项流程字段均已识别":"模板已补齐流程字段"));
+  fillColumns(plan,null);fillColumns(canonical,template.trim().split(","));
+  show("columnPlan");el("blank").disabled=false;
+ }catch{reject("表头预检失败，请检查列名与分隔符。");}
+}
+function comparison(action){
+ if(!ready)return [];
+ const info=JSON.parse(fitCompare(action));
+ if(info.error){set("refSummary",info.error);return [];}
+ const before=info.Base||[],active=info.Active||[],changes=info.Diff||[];
+ const on=before.length>0;
+ el("refBox").classList.toggle("active",on);
+ show("forget",on);
+ set("refSummary",on?"已暂存 "+before[0].Industry+" · "+before.length+" 条流程 · 变体 "+before[0].Variant+"。仅保留规则摘要。点击清空会一并移除。":"将本批的规则留作对照，换一份样本后查看差异。只在当前页面保留。");
+ set("pin",on?"改用本批作对照":"用本批作对照");
+ el("pin").disabled=!state;
+ const box=el("differences");box.replaceChildren();
+ show("comparePanel",changes.length>0);
+ const count=changes.filter(x=>x.Status!=="规则一致"&&x.Status!=="仅更换合成批次").length;
+ set("compCount",changes.length?(count?"需核对 "+count+" 项":"业务规则未变"):"");
+ for(const x of changes){
+  const stable=x.Status==="规则一致"||x.Status==="仅更换合成批次";
+  const d=node("div",undefined,stable?"difference":"difference attention");
+  const h=node("div",undefined,"changeHead");
+  const ix=n=>String(n).padStart(2,"0");
+  const indexes=[x.Previous?"对照 "+ix(x.Previous):"",x.Current?"本批 "+ix(x.Current):""].filter(Boolean);
+  h.append(node("small",indexes.join(" → ")),node("b",x.Object),node("strong",x.Status));
+  d.append(h);
+  for(const line of x.Details)d.append(node("div",line,"delta"));
+  box.append(d);
+ }
+ return active;
 }
 async function file(f){
  if(!ready||mode!=="local"||!f)return;
@@ -231,7 +306,7 @@ function download(name,bytes,type="application/json"){
  a.href=u;a.download=name;document.body.append(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(u),5000);
 }
-el("clear").onclick=()=>{if(ready){clearResult();el("sector").value="auto";set("waitTitle","当前结果已清空");}};
+el("clear").onclick=()=>{if(ready){clearResult();comparison("release");el("sector").value="auto";set("waitTitle","当前结果已清空");}};
 for(const b of builtins)b.onclick=()=>sample(Number(b.dataset.i));
 for(const b of list("#sources button"))b.onclick=()=>switchTo(b.id);
 for(const b of list("#tabs button"))b.onclick=()=>tab(b.dataset.tab);
@@ -246,9 +321,21 @@ el("sector").onchange=()=>{
  clearResult();if(mode==="fields")el("columns").value=v;
 };
 el("columns").oninput=()=>{
- if(state){const v=el("columns").value;clearResult();el("columns").value=v;}
+ if(state||template||!el("error").hidden){const v=el("columns").value;clearResult();el("columns").value=v;}
 };
 el("generate").onclick=header;
+el("exampleHeader").onclick=()=>{
+ el("sector").value="auto";el("columns").value="mine_site,haul_bench,mine_work_order,equipment_type,shift,step_no,stage,attachment_count,contact";
+ header();
+};
+el("blank").onclick=()=>{if(template)download("ouroboros-blank.csv",new TextEncoder().encode(template),"text/csv;charset=utf-8");};
+el("pin").onclick=()=>{if(state)comparison("pin");};
+el("forget").onclick=()=>comparison("release");
+el("sampleData").onclick=()=>{
+ if(exampleIndex===null||mode!=="examples")return;
+ const json=[4,5,6].includes(exampleIndex);
+ download("example-"+["mine-drainage","mine-haulage","warehouse","factory","equipment","mine-fields","mixed-fields","mine-branches","mine-loads"][exampleIndex]+(json?".json":".csv"),decode(templates[exampleIndex]),json?"application/json":"text/csv;charset=utf-8");
+};
 el("open").onclick=()=>el("file").click();
 el("file").onchange=()=>file(el("file").files[0]);
 el("template").onclick=()=>download("demo-mine-drainage.csv",decode(templates[0]),"text/csv;charset=utf-8");
