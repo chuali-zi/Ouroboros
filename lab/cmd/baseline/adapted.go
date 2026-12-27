@@ -18,16 +18,18 @@ import (
 // not turn an operator's local business sample into a distributable report.
 type specimen struct {
 	file, hash, label, code, order string
-	count, per                     int
+	count, per, scope              int
 }
 
 var approved = []specimen{
-	{"mine-drainage.csv", "daa00d6f27f44a0d904a092e45027824a970bbd84a269f7860faf3a8ae39cb23", "井下排水", "mining", "班次交接 设备巡检 排水复核 检修复查 交接归档", 240, 2},
-	{"mine-haulage.csv", "66d8da985d30739882588803f5cae9d554753d2cd418ba06c832437776510efc", "露天运输", "mining", "班次交接 运输交接 设备巡检 交接归档", 192, 1},
-	{"warehouse.csv", "b40126c4e8d19b15dd7186738f0ba88a718a53961e2991fc3b469ca25e6b06da", "仓储拣配", "logistics", "收货登记 上架核对 拣配复核 装箱复核 发运交接", 240, 2},
-	{"factory.csv", "9d25e9ff6357b7aaedc5a44fbf7630d0abf084c1b5e37a2756dffa33c62a9453", "制造工序", "manufacturing", "生产领料 首件确认 工序巡检 成品复核 完工交接", 240, 2},
-	{"equipment.json", "99fb756bbbea886007f87b72d9de1f1a577d75e83c2a17cd2dd38b85ec7197c8", "设备后勤", "medical", "到库登记 科室领用 保养核对 归还复查 资产归档", 240, 1},
-	{"mine-fields.json", "5854b47dfa2832b4d1cfee968b915e81ac5a02440736923daa0f2b209643dcac", "只给矿区表头", "mining", "班次交接 设备巡检 检修复查 交接归档", 192, 2},
+	{"mine-drainage.csv", "daa00d6f27f44a0d904a092e45027824a970bbd84a269f7860faf3a8ae39cb23", "井下排水", "mining", "班次交接 设备巡检 排水复核 检修复查 交接归档", 240, 2, 0},
+	{"mine-haulage.csv", "66d8da985d30739882588803f5cae9d554753d2cd418ba06c832437776510efc", "露天运输", "mining", "班次交接 运输交接 设备巡检 交接归档", 192, 1, 0},
+	{"warehouse.csv", "b40126c4e8d19b15dd7186738f0ba88a718a53961e2991fc3b469ca25e6b06da", "仓储拣配", "logistics", "收货登记 上架核对 拣配复核 装箱复核 发运交接", 240, 2, 0},
+	{"factory.csv", "9d25e9ff6357b7aaedc5a44fbf7630d0abf084c1b5e37a2756dffa33c62a9453", "制造工序", "manufacturing", "生产领料 首件确认 工序巡检 成品复核 完工交接", 240, 2, 0},
+	{"equipment.json", "99fb756bbbea886007f87b72d9de1f1a577d75e83c2a17cd2dd38b85ec7197c8", "设备后勤", "medical", "到库登记 科室领用 保养核对 归还复查 资产归档", 240, 1, 0},
+	{"mine-fields.json", "5854b47dfa2832b4d1cfee968b915e81ac5a02440736923daa0f2b209643dcac", "只给矿区表头", "mining", "班次交接 设备巡检 检修复查 交接归档", 192, 2, 0},
+	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "同矿 · 排水", "mining", "班次交接 设备巡检 排水复核 交接归档", 192, 2, 1},
+	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29", "同矿 · 运输", "mining", "班次交接 运输交接 交接归档", 144, 1, 2},
 }
 
 type profile struct {
@@ -74,6 +76,12 @@ func inspectProfile(x specimen, body, audit []byte) (preview, error) {
 			return v, errors.New("synthetic source marker appeared in output")
 		}
 	}
+	if x.scope == 1 && (!bytes.Contains(body, []byte("排水泵组")) || bytes.Contains(body, []byte("矿用运输车"))) {
+		return v, bad
+	}
+	if x.scope == 2 && (!bytes.Contains(body, []byte("矿用运输车")) || bytes.Contains(body, []byte("排水泵组"))) {
+		return v, bad
+	}
 	want := strings.Fields(x.order)
 	if len(want) != len(p.Stages) || len(want) != len(p.Trail.Stations) || len(want) != len(p.Followup.Checks) || p.Trail.Depth != len(want)*3 || p.Inventory.Per != x.per || p.Followup.Rounds*x.per < p.Inventory.Max {
 		return v, bad
@@ -97,8 +105,8 @@ func prepareAdapted(ctx context.Context, adapter, dir string, x specimen) (spec,
 	if e != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != x.hash {
 		return zero, empty, errors.New("sample does not match synthetic fixture")
 	}
-	dest := filepath.Join(dir, x.file+".output")
-	cmd := exec.CommandContext(ctx, adapter, "-out", dest)
+	dest := filepath.Join(dir, fmt.Sprintf("%s.%d.output", x.file, x.scope))
+	cmd := exec.CommandContext(ctx, adapter, "-out", dest, "-scope", fmt.Sprint(x.scope))
 	cmd.Stdin = bytes.NewReader(raw)
 	if e = cmd.Run(); e != nil {
 		return zero, empty, e
@@ -148,8 +156,8 @@ func adapted(ctx context.Context, adapter, binary, csvPath string, out io.Writer
 	defer os.RemoveAll(dir)
 	var rows []run
 	var result bytes.Buffer
-	fmt.Fprint(&result, "# 从本地适配到独立会话\n\n[六个输入与冲突样例](../../examples/adapt) · [复算方法](../../docs/adapt.md) · [逐会话记录](adapted.csv)\n\n")
-	fmt.Fprint(&result, "先运行独立的适配器，核对生成的行业、岗位、环节、单据关联和配置指纹。把生成的 scenario.json 交给本机服务，逐张原单从公开清单进入，再检查首单预览与实际结果。只统计受控的合成样本。\n\n")
+	fmt.Fprint(&result, "# 从本地适配到独立会话\n\n[七个输入与冲突样例](../../examples/adapt) · [复算方法](../../docs/adapt.md) · [逐会话记录](adapted.csv)\n\n")
+	fmt.Fprint(&result, "先运行独立的适配器，核对生成的行业、岗位、环节、单据关联和配置指纹。把生成的 scenario.json 交给本机服务，逐张原单从公开清单进入，再检查首单预览与实际结果。只统计受控的合成样本。“同矿”两项由同一张合成表自动拆分，分别核对各自设备和流程。\n\n")
 	fmt.Fprintln(&result, "| 输入 | 场景指纹 | 原单 | 起初待核 | 有增量的派单 | 首次已齐 | 核齐后通过 | 最深增量轮数 | 按数办理请求 | 成功正文字节 |")
 	fmt.Fprintln(&result, "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 	all, changed, initial, requests, matches := 0, 0, 0, 0, 0

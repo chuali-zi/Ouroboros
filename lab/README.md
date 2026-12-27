@@ -37,7 +37,7 @@ go run ./cmd/walk -series -depth 7 -pairs 48 -drain
 
 [同机性能基准](results/performance.md)另行比较单据生成、首屏、完整回查与观测刷新。
 
-[累计观测与校验结果](results/stability.md)中，baseline 使用 v0.1.0、每对间隔 2 秒、最长连续写入 7 笔、持续 30 分钟，直接结束进程。六份 smoke 记录分别使用 v0.2.0、v0.3.0、v0.4.0、v0.4.1、v0.5.0 和 v0.6.0，各 48 对，最后验证回收。程序按成功写入重放一次。所有长测的工作进程使用 GOMAXPROCS=2，操作只访问临时监听的回环端口。
+[累计观测与校验结果](results/stability.md)中，baseline 使用 v0.2.0、每对间隔 2 秒、最长连续写入 7 笔、持续 30 分钟，直接结束进程。六份 smoke 记录分别使用 v0.2.0、v0.3.0、v0.4.0、v0.4.1、v0.5.0 和 v0.6.0，各 48 对，最后验证回收。程序按成功写入重放一次。所有长测的工作进程使用 GOMAXPROCS=2，操作只访问临时监听的回环端口。
 
 ```sh
 go run ./cmd/stability results/stability/*.jsonl
@@ -192,6 +192,6 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 
 ## 行业适配与访客分开复算
 
-[六套受控场景](results/adapted.md)由独立程序基于 [合成输入](../examples/adapt) 生成。实验端只把生成的配置交给本机服务，要求预览的首单、设备交接关系和全部原单的结局可以核实。原始逐会话表在 [adapted.csv](results/adapted.csv)。只使用固定脚本，和模型选择试验分开。
+[八套受控场景](results/adapted.md)由独立程序基于 [合成输入](../examples/adapt) 生成。实验端只把生成的配置交给本机服务，要求预览的首单、设备交接关系和全部原单的结局可以核实。原始逐会话表在 [adapted.csv](results/adapted.csv)。只使用固定脚本，和模型选择试验分开。
 
-在源码根目录分别构建 `go build -o bin/adapt ./cmd/adapt` 与 `go build -o bin/ouroboros ./cmd/ouroboros`。进入 lab 后用 `go run ./cmd/baseline -format adapted -save-adapted new.csv` 复算。另有 `go run ./cmd/fitwalk -duration 15s -interval 1s` 对两种矿业业务做反复导入与双访客对照，仅接受已锁定的合成样例。
+在源码根目录分别构建 `go build -o bin/adapt ./cmd/adapt` 与 `go build -o bin/ouroboros ./cmd/ouroboros`。进入 lab 后用 `go run ./cmd/baseline -format adapted -save-adapted new.csv` 复算。另有 `go run ./cmd/fitwalk -duration 15s -interval 1s` 对两种矿业业务做反复导入与双访客对照，仅接受已锁定的合成样例。加 `-branches` 切换到同表双流程组。
