@@ -12,7 +12,7 @@ var (
 	ErrMultiple   = errors.New("识别到多条独立流程。请先用 -preview 查看清单，再用 -scope 选择序号，或用 -out 新目录导出全部")
 	ErrScope      = errors.New("没有这个流程序号，请先查看复核清单")
 	ErrConflict   = errors.New("同一条流程内的设备与专用环节不相符，请按实际业务复核后再导入")
-	ErrFragmented = errors.New("完整流程的支持不足或分支过多，已停止组合。请按同一业务线缩小输入范围")
+	ErrFragmented = errors.New("完整流程的支持不足或分支过多，已停止组合。请按业务线缩小范围。同一路线出现不同附件档时，请确认每张工单只关联一类设备且各类证据充分")
 )
 
 // A choice is public, catalog-backed metadata. It never names a department
@@ -121,13 +121,28 @@ func (a *analysis) groups(p pattern, evidence support) ([]Template, error) {
 		local := parts[r].summarize(d)
 		local.Basis = p.Basis
 		local.Unlinked = p.Unlinked
-		local.Partitioned = len(trusted) > 1
 		local.Omitted = covered < len(a.cases)
 		local.Stages = r
 		if !compatible(local) {
 			return nil, ErrConflict
 		}
-		out = append(out, Template{values: local})
+		children, err := parts[r].splitEquipment(local)
+		if err != nil {
+			return nil, err
+		}
+		if len(children) == 0 {
+			out = append(out, Template{values: local})
+		} else {
+			for _, child := range children {
+				out = append(out, Template{values: child})
+			}
+		}
+		if len(out) > MaxFlows {
+			return nil, ErrFragmented
+		}
+	}
+	for i := range out {
+		out[i].values.Partitioned = len(out) > 1
 	}
 	return out, nil
 }

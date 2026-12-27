@@ -24,6 +24,7 @@ var public = []struct{ file, sum string }{
 	{"mine-fields.json", "5854b47dfa2832b4d1cfee968b915e81ac5a02440736923daa0f2b209643dcac"},
 	{"mixed-fields.json", "81d23425493681b870d45d694afbcb8daa1f8e2711e31410418cdc5383939d8e"},
 	{"mine-branches.csv", "4667afa6cef8f4cf37de7e6ab2f38e635574e835ccc53abcb8304debd58e6e29"},
+	{"mine-loads.csv", "737e3ce140ed8bee001907b4de93f4f4725b666d9cad449bbe5c97eae67685a0"},
 }
 
 func Load(dir fs.FS) ([]Example, error) {
