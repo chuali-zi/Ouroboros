@@ -21,11 +21,11 @@ function clearResult(){
  state=room=null;
  el("file").value="";
  el("columns").value="";
- for(const id of ["proof","notes","route","actions","card","counts","choices"])el(id).replaceChildren();
+ for(const id of ["proof","notes","route","actions","card","counts","choices","reviewList"])el(id).replaceChildren();
  for(const id of ["title","site","first","assetList","station","detail","next","industry","origin","process","digest","command","sourceType","trialNote","observed","roots","sheets","rounds","ordinal"])set(id,"");
  for(const b of builtins)select(b,false);
  for(const k of ["save","audit","variant","snapshot","pack"])el(k).disabled=true;
- show("scopePanel",false);set("scopeTitle","");
+ show("reviewNote",false);show("scopePanel",false);set("scopeTitle","");
  show("output",false);show("pending");show("error",false);set("error","");
  set("waitTitle","等待本地输入");
  set("waitText","选择合成样例，或只给字段名进行首次适配。");
@@ -104,10 +104,13 @@ function result(transfer,source){
  fact("附件",r.load+"，每轮最多补 "+p.inventory.per_check+" 份");
  fact("交接",p.trail.stations.join(" → "));
  fact("首次核验","已检查 "+x.children.length+" 张派生单、重复提交和两个会话的隔离");
- for(const item of r.summary)el("notes").append(node("li",item));
+ const notes=r.review_notes||[];
+ el("reviewList").replaceChildren(...notes.map(s=>node("li",s)));
+ show("reviewNote",notes.length>0);
+ for(const item of [...notes,...r.summary])el("notes").append(node("li",item));
  el("notes").append(node("li","每组至少三张不同工单才能支持一个对象类别或班次。完整流程合计要覆盖至少三分之二可关联工单，附件档在各组内单独核算。"));
  set("digest","场景 "+r.scenario_id+"　/　变体 "+r.variant);
- set("sourceType","本机生成完成　·　已通过账本试走");
+ set("sourceType",notes.length?"账本试走通过　·　请先复核提示":"账本试走通过　·　业务仍需确认");
  set("command","ouroboros serve -scenario ouroboros-adapt-"+r.code+suffix+".json");
  for(const k of ["save","audit","variant","snapshot"])el(k).disabled=false;
  el("variant").disabled=r.variant>=9999;
@@ -134,7 +137,7 @@ function switchTo(next){
  show("demo",mode==="examples");show("own",mode!=="examples");
  show("fileInput",mode==="local");show("headerInput",mode==="fields");
  el("sector").value="auto";
- if(mode==="examples")sample(0);
+ if(mode==="examples")sample(7);
  else if(mode==="fields")set("waitText","只提供字段名时，生成行业基础流程。");
  else set("waitText","选择一个已获授权的本地样本。不会显示文件名或原始记录。");
 }
@@ -285,6 +288,6 @@ async function boot(){
  ready=true;
  for(const b of list("button"))b.disabled=false;
  set("runtime","仅本机处理");
- sample(0);
+ sample(7);
 }
 boot().catch(failRuntime);

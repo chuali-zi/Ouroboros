@@ -33,3 +33,6 @@
 /adapt
 /fitted/
 /ouroboros-adapt-*.json
+
+/adaptive-dist/
+/ouroboros-adapt-flows*.zip

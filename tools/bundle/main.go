@@ -21,12 +21,13 @@ import (
 var targets = []string{"linux-amd64", "linux-arm64", "darwin-amd64", "darwin-arm64", "windows-amd64", "windows-arm64"}
 
 func executable(platform string) string {
-	if strings.HasPrefix(platform, "windows-") {
-		return "ouroboros.exe"
-	}
-	return "ouroboros"
+	return releaseFile(platform, "ouroboros")
 }
-func build(platform, path string) error {
+func build(platform, path string) error { return buildCommand(platform, path, "ouroboros") }
+func buildCommand(platform, path, name string) error {
+	if name != "ouroboros" && name != "adapt" {
+		return errors.New("unexpected release command")
+	}
 	goos, arch, ok := strings.Cut(platform, "-")
 	if !ok {
 		return errors.New("invalid platform")
@@ -35,12 +36,13 @@ func build(platform, path string) error {
 	if runtime.GOOS == "windows" {
 		bin += ".exe"
 	}
-	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", bin), "build", "-trimpath", "-buildvcs=false", "-o", path, "./cmd/ouroboros")
+	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", bin), "build", "-trimpath", "-buildvcs=false", "-o", path, "./cmd/"+name)
 	cmd.Env = append(os.Environ(), "GOOS="+goos, "GOARCH="+arch, "CGO_ENABLED=0", "GOTOOLCHAIN=local", "GOPROXY=off", "GOWORK=off")
 	cmd.Stderr = os.Stderr
 	return cmd.Run()
 }
-func validate(platform, path string) error {
+func validate(platform, path string) error { return validateCommand(platform, path, "ouroboros") }
+func validateCommand(platform, path, name string) error {
 	info, e := buildinfo.ReadFile(path)
 	if e != nil {
 		return e
@@ -49,7 +51,7 @@ func validate(platform, path string) error {
 	for _, x := range info.Settings {
 		kv[x.Key] = x.Value
 	}
-	if info.Path != "github.com/chuali-zi/Ouroboros/cmd/ouroboros" || kv["GOOS"]+"-"+kv["GOARCH"] != platform || kv["CGO_ENABLED"] != "0" || kv["-trimpath"] != "true" || len(info.Deps) != 0 {
+	if info.Path != "github.com/chuali-zi/Ouroboros/cmd/"+name || kv["GOOS"]+"-"+kv["GOARCH"] != platform || kv["CGO_ENABLED"] != "0" || kv["-trimpath"] != "true" || len(info.Deps) != 0 {
 		return errors.New("unexpected build metadata")
 	}
 	return nil
@@ -131,14 +133,17 @@ func main() {
 	out := flag.String("out", "dist", "new output folder")
 	all := flag.Bool("all", false, "also cross-compile Linux, macOS and Windows for amd64 and arm64")
 	offline := flag.Bool("offline", false, "package the four offline browser pages and three presets without a native executable")
+	adaptive := flag.Bool("adaptive", false, "bundle the offline adaptation desk, native adapter and service for each target")
 	review := flag.Bool("review", false, "include architecture, paired results, longer scenarios and the reference survey in an offline review kit")
 	flag.Parse()
-	if flag.NArg() != 0 || (*offline && *all) || (*review && (*all || *offline)) {
+	if flag.NArg() != 0 || (*adaptive && (*offline || *review)) || (*offline && *all) || (*review && (*all || *offline)) {
 		flag.Usage()
 		os.Exit(2)
 	}
 	var e error
-	if *offline || *review {
+	if *adaptive {
+		e = runAdaptive(*out, *all)
+	} else if *offline || *review {
 		e = runBrowser(*out, *review)
 	} else {
 		e = run(*out, *all)

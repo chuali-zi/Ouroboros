@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-T9ylv6BhojSZ1hFRIea1ceInHlsSzm+phYI7XbMF5cI='; script-src 'sha256-8MjTZNpyEk7gL16sNcpNN9YbRf6TLYiHdmKNB0UMRjg='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>行业适配验收单 · 衔尾蛇</title>
+<style>
+:root{color-scheme:light;--ink:#103734;--dim:#486864;--leaf:#086653;--line:#d1dfd7;--pine:#0a3132;--warn:#885200;--stop:#a02d29}
+*{box-sizing:border-box}
+html{scroll-padding-top:90px}
+body{margin:0;background:#f3f6f2;color:var(--ink);font:15px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif}
+main{width:92%;max-width:1060px;margin:auto}
+h1,h2,h3,p{margin:0}
+a{color:var(--leaf);font-weight:650;text-underline-offset:4px}
+a:hover{color:#004235;text-decoration-thickness:2px}
+:focus-visible{outline:3px solid #d16b15;outline-offset:4px;border-radius:4px}
+.top,.brand,.toolbar,.actions,.meter,.head,.check,.choices,label,.bottom{display:flex;align-items:center;gap:12px}
+.top,.toolbar,.meter,.head,.check,.bottom{justify-content:space-between}
+.top{padding:18px 0;font-size:14px}
+.brand{letter-spacing:2.5px;font-weight:800;color:#115549;gap:9px}
+.brand svg{width:33px;height:33px}
+.banner{background:var(--pine);padding:28px 34px;border-radius:17px;color:white}
+.banner strong{font-size:13px;color:#9de6c2;letter-spacing:2px}
+h1{font-size:clamp(30px,4vw,40px);line-height:1.3;letter-spacing:-1px;margin:4px 0 9px}
+.banner p{color:#d7ebe4}
+.toolbar{padding:15px 0;background:#f3f6f2;position:sticky;top:0;z-index:1}
+.result{display:flex;gap:24px;align-items:center;--status:var(--dim)}
+.result[data-state="pass"]{--status:var(--leaf)}
+.result[data-state="hold"]{--status:var(--warn)}
+.result[data-state="stop"]{--status:var(--stop)}
+#decision{font-size:18px;font-weight:750;color:var(--status)}
+.track{width:260px}
+.meter{font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums}
+progress{display:block;width:100%;height:6px;margin-top:6px;appearance:none;border:none;background:#d5e2da;border-radius:8px;overflow:hidden;color:var(--status)}
+progress::-webkit-progress-bar{background:#d5e2da}
+progress::-webkit-progress-value{background:var(--status)}
+progress::-moz-progress-bar{background:var(--status)}
+button{border-radius:9px;border:1px solid #96b6a7;color:#194f44;background:white;font:inherit;font-weight:650;cursor:pointer;padding:8px 18px;min-height:44px}
+button:hover{background:#e5f1ea}
+#print{background:var(--leaf);color:#fff;border-color:var(--leaf)}
+#print:hover{background:var(--pine)}
+section{border:1px solid var(--line);border-radius:16px;background:white;margin-bottom:16px;padding:21px 25px 4px}
+.head{align-items:baseline;gap:7px;flex-wrap:wrap}
+h2{font-size:21px;line-height:1.45}
+h2 small{font-size:14px;color:var(--leaf);letter-spacing:1.2px;margin-right:13px}
+.head p,.guide,footer{font-size:14px;color:var(--dim)}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:15px 0}
+.route{padding:14px 18px;border-radius:11px;background:#e8f3ec}
+.route h3{font-size:17px;display:flex;align-items:baseline;flex-wrap:wrap;justify-content:space-between;gap:6px}
+.route b{font-family:ui-monospace,"DejaVu Sans Mono",Consolas,monospace;color:#0b6552;font-size:16px}
+.route p{font-size:14px;margin-top:5px}
+.route p+p{margin-top:1px;color:var(--dim)}
+.guide{margin:10px 0 14px;background:#f1f6f2;border-radius:10px;padding:12px 16px}
+.check{border-top:1px solid #e0ebe4;padding:14px 0;gap:26px}
+.check h3{font-size:16px;margin-bottom:3px}
+.check p{font-size:14px;color:var(--dim)}
+code{font:0.94em ui-monospace,"DejaVu Sans Mono",Consolas,monospace;overflow-wrap:anywhere}
+.choices{flex:none;gap:6px}
+label{cursor:pointer;font-size:14px;gap:7px;justify-content:center;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:5px 11px;--tone:var(--leaf);--bg:#e1f3e7}
+label:nth-child(2){--tone:var(--warn);--bg:#fff3d9}
+label:nth-child(3){--tone:var(--stop);--bg:#fff0ed}
+label:hover{border-color:var(--tone)}
+label:has(:checked){color:var(--tone);font-weight:700;border-color:var(--tone);background:var(--bg)}
+input{margin:0;width:16px;height:16px;accent-color:var(--tone)}
+footer{padding:2px 2px 25px}
+footer b{color:var(--ink)}
+.bottom{margin-top:9px;gap:7px;font-size:13px;flex-wrap:wrap}
+.paper{display:none}
+noscript{display:block;color:var(--stop);padding:14px 0}
+@media(max-width:890px){
+ .result{gap:13px}.track{width:224px}.actions{gap:7px}button{padding:8px 13px}
+ section{padding:18px 18px 3px}.check{gap:18px}.route{padding:12px}.route b{font-size:14px}
+}
+@media(max-width:740px){
+ html{scroll-padding-top:152px}
+ .toolbar{flex-wrap:wrap;gap:10px;padding:11px 0}
+ .result{width:100%;justify-content:space-between;gap:8px}.track{width:50%}
+ .actions{width:100%}button{flex:1;padding:6px 8px;font-size:14px}
+ .banner{padding:20px}.pair{grid-template-columns:1fr;gap:8px}
+ .check{display:block}.choices{margin-top:9px}label{flex:1}
+ .top{font-size:13px;padding:14px 0}.brand{font-size:13px;letter-spacing:1.4px;gap:6px}.brand svg{width:29px}
+ h2{font-size:19px}.head{gap:3px}
+ .route b{font-size:15px}
+ .guide{padding:11px}
+}
+@media(max-width:510px){
+ .result{align-items:stretch;gap:4px;flex-direction:column}
+ #decision{font-size:16px}.track{width:100%}
+ .banner{padding:16px}.banner p{font-size:14px}
+ section{padding:15px 13px 2px}
+ .route h3{font-size:16px}.route b{font-size:14px}
+ label{padding:5px;gap:5px}
+}
+@media(max-height:580px){html{scroll-padding-top:0}.toolbar{position:static}}
+@page{size:A4;margin:12mm 13mm}
+@media print{
+ :root{--ink:#111;--leaf:#111;--dim:#222;--line:#909090}
+ body{font-size:9.5pt;line-height:1.42}
+ body,body *{background:transparent!important;color:#111!important}
+ main{width:100%;max-width:none}
+ .actions,.top a,.brand svg,progress,.screen{display:none}
+ .paper{display:block}
+ form:has(input:checked)~footer .manual{display:none}
+ .top,.brand{padding:0;font-size:9pt}
+ .banner{padding:3mm 0 2.5mm;border-bottom:1pt solid #454545}
+ .banner strong{display:none}
+ h1{font-size:21pt;margin:0 0 1mm}
+ .toolbar{display:block;position:static;padding:3mm 0}
+ .result,.meter,.head,.check,.choices,.route h3{display:flex;align-items:center;flex-direction:row;flex-wrap:nowrap}
+ .result,.track{width:100%}.result{justify-content:space-between}.track{width:auto}
+ #decision{font-size:12pt}.meter{gap:6mm;font-size:9.5pt}
+ section,.banner,.route,.guide,label{border-radius:0}
+ section{margin:0 0 3mm;padding:3mm 4mm 1mm;break-inside:avoid}
+ h2{font-size:13pt}h2 small,.head p,.guide,.check p,.route p,footer,.bottom{font-size:9pt}
+ .pair{grid-template-columns:1fr 1fr;gap:6mm;margin:2.5mm 0}
+ .route{padding:0}.route h3,.route b,.check h3{font-size:10pt}
+ .route p,.route p+p,.check h3{margin:0}
+ .route p{margin-top:1mm}
+ .guide{padding:0;margin:1.8mm 0}
+ .check{gap:4mm;padding:2mm 0;border-color:#b6b6b6;break-inside:avoid}
+ .choices{gap:2.2mm;margin:0}
+ label{display:inline-block;flex:none;padding:0;border:none;min-height:0;font-size:9pt}
+ input{display:none}
+ label span:before{content:"○";padding-right:0.7mm}
+ label input:checked+span:before{content:"●"}
+ label:has(:checked){font-weight:800;text-decoration:underline;text-underline-offset:2px}
+ footer{padding:0}.bottom{margin-top:2.2mm}
+}
+</style>
+</head>
+<body>
+<main>
+<header class="top">
+ <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#09755e" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#148461"/><circle cx="28" cy="10" r="1.25" fill="#e6ffcc"/></svg>OUROBOROS</div>
+ <a href="../product/adapt.html" target="_blank" rel="noopener noreferrer">打开行业适配台 ↗</a>
+ <div class="paper">适配器版本 __________　服务版本 __________</div>
+</header>
+<div class="banner">
+ <strong>本机隔离演练</strong>
+ <h1>行业适配验收单</h1>
+ <p>账本检查验证派单、回执和访客隔离。业务校验由本地人员判断流程是否符合实际、哪些信息允许展示。</p>
+</div>
+<noscript>请启用 JavaScript 更新进度，或打印后手工复核。</noscript>
+<form id="assessment" autocomplete="off">
+ <div class="toolbar">
+  <div class="result" id="result" role="status" aria-atomic="true">
+   <span id="decision">尚未复核</span>
+   <div class="track">
+    <div class="meter"><span id="count">已记录 0 / 8</span><span id="issues">待核 0　停止 0</span></div>
+    <progress id="progress" max="8" value="0" aria-label="已记录的项目"></progress>
+   </div>
+  </div>
+  <div class="actions"><button id="clear" type="reset">清空选择</button><button id="print" type="button">打印验收单</button></div>
+ </div>
+ <section aria-labelledby="synthetic">
+  <div class="head"><h2 id="synthetic"><small>01</small>合成样例检查</h2><p>同矿双流程 · 变体 1 · 首单已核份数</p></div>
+  <div class="pair">
+   <div class="route"><h3>排水泵组 <b>18 → 20 → 22 → 23</b></h3><p>班次交接 → 设备巡检 → 排水复核 → 交接归档</p><p>泵房记录岗核对泵房巡检单、排水值班记录。</p></div>
+   <div class="route"><h3>矿用运输车 <b>7 → 8 → 9 → 10</b></h3><p>班次交接 → 运输交接 → 交接归档</p><p>运输记录岗核对运输交接联、当班派车记录。</p></div>
+  </div>
+  <div class="check" role="group" aria-labelledby="routes" aria-describedby="routes-info">
+   <div><h3 id="routes">同矿两条流程</h3><p id="routes-info">选“同矿双流程”。合成表包含六张排水单、三张运输单。切换流程并点击专用环节，核对上方的对象、顺序、岗位和凭据。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="routes" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="routes" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="routes" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+  <div class="check" role="group" aria-labelledby="ledger" aria-describedby="ledger-info">
+   <div><h3 id="ledger">账本检查</h3><p id="ledger-info">两条流程各点“试走首单”。访客 A 标记复测后重试上次登记，应仅派一张单。逐轮打开复测单，按上方顺序核齐后选“复核通过”。切到访客 B，仍见初始数量。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="ledger" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="ledger" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="ledger" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+  <div class="check" role="group" aria-labelledby="identity" aria-describedby="identity-info">
+   <div><h3 id="identity">更换来源标识</h3><p id="identity-info">复制 <code>mine-branches.csv</code>，删值班员工列，清空矿区和工作面值并保留列名。给每张单换一个不同的虚构编号，同单各行保持一致。重新导入，两份场景、两份报告和索引内容应不变。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="identity" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="identity" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="identity" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+  <div class="check" role="group" aria-labelledby="conflict" aria-describedby="conflict-info">
+   <div><h3 id="conflict">跨行业冲突</h3><p id="conflict-info">选择“跨行业样本”，应停止生成且页面不再提供旧结果下载。已下载的文件需另行保管。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="conflict" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="conflict" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="conflict" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+ </section>
+ <section aria-labelledby="business">
+  <div class="head"><h2 id="business"><small>02</small>业务校验</h2><p>每批重填 · 只勾选结论 · 不录入企业信息</p></div>
+  <p class="guide">先由业务人员确定应有流程和不能混用的设备、岗位与单据。选“仅字段”，试填“矿区、井筒”可预览矿业基础流程。核对实际顺序时，优先编制合成事件表，保留行业线索、虚构工单号、环节和环节序号，按需增加设备类别、班次和附件数。</p>
+  <div class="check" role="group" aria-labelledby="input" aria-describedby="input-info">
+   <div><h3 id="input">授权与最小输入</h3><p id="input-info">来源和用途均获准。工单能逐张关联，不同业务的工单没有共用编号。未提供人员、地址、凭据、患者资料或自由文本。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="input" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="input" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="input" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+  <div class="check" role="group" aria-labelledby="coverage" aria-describedby="coverage-info">
+   <div><h3 id="coverage">流程覆盖</h3><p id="coverage-info">逐条核对，无遗漏、误合并或多余分支。每条详细流程至少需三张不同工单。样例少一张运输单就只剩排水流程。空编号行也可能被跳过，不能靠复制记录补足。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="coverage" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="coverage" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="coverage" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+  <div class="check" role="group" aria-labelledby="match" aria-describedby="match-info">
+   <div><h3 id="match">岗位与业务匹配</h3><p id="match-info">核对行业、设备、顺序、岗位与凭据。“脱敏与依据”中的通用值、班次和附件档符合演练目标。换样后按对象和顺序核对，不沿用旧序号。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="match" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="match" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="match" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+  <div class="check" role="group" aria-labelledby="privacy" aria-describedby="privacy-info">
+   <div><h3 id="privacy">隐私与展示范围</h3><p id="privacy-info">逐项检查场景、报告、索引和试走内容。确认无来源标识或原文，行业、流程、班次和规模档的组合也允许在演练中展示。</p></div>
+   <div class="choices">
+    <label><input type="radio" name="privacy" value="pass"><span>通过</span></label>
+    <label><input type="radio" name="privacy" value="hold"><span>待核</span></label>
+    <label><input type="radio" name="privacy" value="stop"><span>停止</span></label>
+   </div>
+  </div>
+ </section>
+</form>
+<footer>
+ <p><b>有疑问就暂缓交付。</b> 行业不支持时，先用虚构示例补充规则并复测，勿强选相近行业。全项通过后，仅将所选 <code>scenario.json</code> 交给本机访客进程。原表、复核报告、索引与整包留在防守侧。</p>
+ <p>验收结果不能证明数据已匿名、生产隔离有效或能识别恶意智能体。正常操作也可能触发行为信号。</p>
+ <div class="bottom screen"><span>选择只在本页生效，不联网、不保存。需要留档时请先打印。</span><span>供业务、信息化与数据保护人员复核</span></div>
+ <div class="bottom paper">复核角色　□ 业务　□ 信息化　□ 数据保护<span class="manual">　　　　结论　□ 仅预览　□ 重新取样　□ 补充规则　□ 同意本机隔离演练</span></div>
+</footer>
+</main>
+<script>
+"use strict";
+const byID=id=>document.getElementById(id), form=byID("assessment");
+const total=form.querySelectorAll(".check").length;
+function update(){
+ const values=Array.from(form.querySelectorAll("input:checked"),e=>e.value);
+ const n=values.length, stop=values.filter(v=>v==="stop").length, hold=values.filter(v=>v==="hold").length;
+ const state=stop?"stop":hold?"hold":n===total?"pass":n?"partial":"empty";
+ byID("result").dataset.state=state;
+ byID("decision").textContent={stop:"停止交付",hold:"待核，暂缓交付",pass:"可进入本机隔离演练",partial:"尚未完成复核",empty:"尚未复核"}[state];
+ byID("count").textContent="已记录 "+n+" / "+total;
+ byID("issues").textContent="待核 "+hold+"　停止 "+stop;
+ byID("progress").max=total;
+ byID("progress").value=n;
+}
+form.addEventListener("change",update);
+form.addEventListener("reset",()=>setTimeout(update,0));
+byID("print").addEventListener("click",()=>window.print());
+window.addEventListener("beforeprint",update);
+window.addEventListener("pageshow",update);
+form.reset();
+</script>
+</body>
+</html>
