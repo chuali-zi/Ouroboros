@@ -2,23 +2,30 @@
 
 从本机的行业表头或小份工单样本提取业务结构，自动生成与流程相符的合成场景。访客每次作出决定，有限的规则和少量会话状态就能生成可回查的后续工单。访客可以查看、复核、回查或离开，防守方可以观察交互顺序和成本。产品采用 Go 标准库，运行时无需模型、数据库、容器或外部网络服务。
 
-**行业适配器 v0.2.2 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
+**行业适配器 v0.3.1 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。默认场景完全合成，两个服务均只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
 [产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [证据索引](research/docs/evidence.md)
 
 ## 先适配自己的行业
 
-在离线评审包打开 **Start.html**，选择行业适配台。使用本机试用包时直接打开 **adapt.html**。默认显示“同矿双流程”。同一份事件表中有泵房巡检和矿卡交班两条流程。引擎会分别生成对应的设备、岗位、复查依据和补核量，点“试走首单”可选一条流程亲自核对。只给表头时先生成行业基础场景。若提供获准的 CSV 或扁平 JSON 事件表，规则可按不同工单支持的对象类别和典型环节顺序生成场景。行业冲突时停止生成。
+在离线评审包打开 **Start.html**，选择行业适配台。使用本机试用包时直接打开 **adapt.html**。默认显示“同矿双流程”。同一份事件表中有泵房巡检和矿卡交班两条流程。引擎会分别生成对应的设备、岗位、复查依据和补核量，点“试走首单”可选一条流程亲自核对。只给表头时先生成行业基础场景。若提供获准的 CSV 或扁平 JSON 事件表，规则可按不同工单支持的对象类别和典型环节顺序生成场景。识别出行业冲突时停止生成。
+
+- **只给表头**　先打开“仅字段”，看哪些列可省略，下载不含记录的空白 CSV。识别实际顺序需要工单号、环节和环节序号。不同矿区会重号时，用匿名的“工单分区”区分。同一分区内的工单号须指向同一张单。
+- **同矿区也要区分业务**　点“用本批作对照”，再选“同序不同档”。泵组和矿卡虽然经过相同三个环节，泵组每次最多补核两份，矿卡一份。点击“换一批合成编号”可观察只改合成批次的区别。
+- **复核后试走**　选择场景和同目录的复核报告，在验收单核对两个摘要与业务依据。访客端只接收选定的场景，验收单不会启动服务。
 
 ```sh
+go run ./cmd/adapt -input examples/adapt/mine-fields.json -columns
 go run ./cmd/adapt -input examples/adapt/mine-branches.csv -out fitted
 go run ./cmd/ouroboros check -scenario fitted/flow-01/scenario.json
 go run ./cmd/ouroboros serve -scenario fitted/flow-01/scenario.json
 ```
 
-[本地适配器 v0.2.2](docs/adapt.md) 在导入阶段处理样本。运行中的 v0.6.0 只接收合成规则。原始行、姓名、原工单号、站点值和备注不传给场景生成器。行业和典型流程本身仍可能敏感，需要复核。当前覆盖矿业、仓储物流、制造业和医疗设备后勤。
+[本地适配器 v0.3.1](docs/adapt.md) 在导入阶段处理样本。运行中的 v0.6.0 只接收合成规则。原始行、姓名、原工单号、站点值和备注不传给场景生成器。行业和典型流程本身仍可能敏感，需要复核。当前覆盖矿业、仓储物流、制造业和医疗设备后勤。
 
-[本机试用包说明](docs/adaptive-quickstart.md) · [业务复核清单](docs/field-assessment.md)。运行 `go run ./tools/bundle -adaptive -out adaptive-dist` 可离线打包当前平台的两个程序、适配台、可打印验收单和八个合成样本。加 `-all` 可生成 Linux、macOS、Windows 的 amd64 和 arm64 包。
+[本机试用包说明](docs/adaptive-quickstart.md) · [业务复核清单](docs/field-assessment.md)。运行 `go run ./tools/bundle -adaptive -out adaptive-dist` 可离线打包当前平台的两个程序、适配台、可打印验收单和九个合成样本。加 `-all` 可生成 Linux、macOS、Windows 的 amd64 和 arm64 包。
+
+[输入边界](lab/results/fitmatrix.md)覆盖四个行业的 240 个合成条件和 1,440 次导入。[逐单核查](lab/results/adapted.md)在十套场景里检查了 1,968 张原单和 7,872 个正常任务会话。[生成成本](lab/results/adapt-cost.md)分别记录导入、编译与联合耗时。这些数据不代表真实企业的适配准确率。
 
 ## 免安装体验
 
@@ -109,10 +116,13 @@ go vet ./...
 
 ## 离线评审包
 
-需要一起查看产品与实验时，使用完整源码执行 `go run ./tools/bundle -review -out review-dist`。这个选项只读取已核对的四项配对实验记录、合成模板和两份静态报告，不重新推理。解压 Ouroboros-review.zip 后打开 **Start.html**。产品试用工具仍可单独打包。
+需要一起查看产品与实验时，使用完整源码执行 `go run ./tools/bundle -review -out review-dist`。这个选项在本地打包合成输入、工具、实验记录和报告，不重新推理。解压 Ouroboros-review.zip 后打开 **Start.html**。产品试用工具仍可单独打包。
 
 | 位置 | 用途 |
 | --- | --- |
+| product/adapt.html | 行业适配、表头预检、前后批对照与两位访客的独立试走 |
+| report/assessment.html | 按一条业务流程逐项复核场景与报告，可打印留存 |
+| examples/adapt | 九份合成输入，涵盖同矿双流程、同序不同档及跨行业冲突 |
 | product/Ouroboros.html | 两个独立的合成访客。另有同目录的场景编辑、回放和复盘工具 |
 | product/plan.html | 设定步数、登记和正文预算，比较补核粒度并下载一份可在体验台导入的场景 |
 | product/cycles.html | 用原场景重算快照，检查各轮是否有新的清点结果，哪些复测单被实际打开 |
