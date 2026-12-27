@@ -124,12 +124,56 @@ code{display:block;margin-top:8px;font-size:13px;background:#e4ece6;border-radiu
 #actions button{padding:8px 12px}
 #trialNote{margin-top:11px}
 .trialFoot{margin-top:12px;border-top:1px solid var(--line);padding-top:9px}
+#rotation{overflow-wrap:anywhere}
+#rotation p,#rotation label,#rotation select,#rotSource,#rotReceipt{font-size:13px}
+#rotation label{margin:0}
+#rotation .row{gap:7px 10px}
+#rotation .row>*{min-width:0}
+#rotation select{flex:1 1 150px;padding:8px 9px;width:auto;min-width:0;text-overflow:ellipsis}
+.rotSummary{margin:13px 0 10px}
+#rotLine{max-width:270px}
+#rotStats{margin-left:auto}
+#rotCard{padding:15px 17px;margin-bottom:12px;border-radius:12px;background:#f8fbf8;border:1px solid var(--line)}
+#rotJob{font-size:18px}
+#rotSource{color:var(--jade);background:var(--mint);padding:2px 9px;border-radius:6px}
+#rotRoute{list-style:none;display:flex;flex-wrap:wrap;gap:6px;margin:9px 0 14px;padding:0}
+#rotRoute li{color:var(--dim);font-size:13px;line-height:1.5;padding:5px 10px;background:#ebf0ec;border-radius:6px;text-align:center}
+#rotRoute .done{background:#dbf0e3;color:#1f6550}
+#rotRoute .done::before{content:"✓ ";font-size:12px}
+#rotRoute [aria-current]{background:var(--jade);color:white;font-weight:600}
+#rotStation,#rotCount{font-size:14px}
+#rotCount{font-weight:650;color:var(--jade)}
+#rotProgress{display:block;width:100%;height:7px;margin:7px 0 10px;border:0;background:#dce9e0;border-radius:5px;accent-color:var(--jade)}
+#rotProgress::-webkit-progress-bar{background:#dce9e0;border-radius:5px}
+#rotProgress::-webkit-progress-value{background:var(--jade);border-radius:5px}
+#rotProgress::-moz-progress-bar{background:var(--jade);border-radius:5px}
+#rotation #rotChecks{font-size:14px;color:var(--ink)}
+#rotCarry,#rotProblem,#rotStatus.warn{margin-top:10px;padding:8px 11px;color:#754315;background:#fff4db;border-radius:7px}
+#rotProblem p{color:inherit;margin:0 0 6px}
+#rotActions{justify-content:flex-start}
+#rotStop{margin-left:auto;padding:8px 0}
+#rotNext{margin-top:10px}
+#rotTerms{margin-top:2px}
+#rotNext.ended,#rotStatus{font-weight:600;color:var(--jade)}
+#rotTerms:empty,#rotReceipt:empty{display:none}
+#rotStatus:empty{margin:0}
+.rotHistory{margin-top:13px;padding-top:12px;border-top:1px solid var(--line)}
+#rotHistory{margin-top:9px}
+#rotHistory>.row{justify-content:flex-start}
+#rotPick{max-width:177px}
+#rotReplay{font-size:13px;padding:8px 11px}
+#rotReceipt{margin-top:9px;padding:10px 14px;border-radius:8px;background:#f2f6f3}
+#rotReceipt p{margin-top:4px}
+#rotReceipt .row{gap:1px 6px}
 footer{margin:24px 0}
 pre{white-space:pre-wrap;word-break:break-word;padding:14px;background:#fff;border-radius:10px;margin-top:10px}
 @media(max-width:1000px){
  .wrap{width:94%}.layout{grid-template-columns:284px minmax(0,1fr);gap:16px}aside,.inspect,.export,.hero{padding-left:17px;padding-right:17px}
  #route{gap:5px;flex-wrap:wrap}#route button{min-width:78px}#route span{display:none}
  .diagram{max-width:32%}.hero dl>div+div{padding-left:12px}
+}
+@media(min-width:801px) and (max-width:965px){
+ #rotStats{width:100%}
 }
 @media(max-width:800px){
  .wrap{max-width:690px;width:92%}.layout{grid-template-columns:1fr}
@@ -150,13 +194,29 @@ pre{white-space:pre-wrap;word-break:break-word;padding:14px;background:#fff;bord
  #route button{display:flex;align-items:center;gap:7px;padding:8px;font-size:13px}
  #route button small{font-size:10px}
  .inspect{padding-left:13px;padding-right:13px}
- #tabs{gap:16px}#tabs button{font-size:13px}
+ #tabs{gap:6px;justify-content:space-between}#tabs button{font-size:13px;padding-inline:0}
  .assets{gap:4px}.assets h3{width:100%}
  .example>div{width:100%}#try{width:100%}#stageDetail{padding:12px}
  #proof{grid-template-columns:78px 1fr;gap:6px}
  #card{padding:13px}#card h3{font-size:17px}
  .toolbar button{font-size:13px}#save,#audit{padding:9px 10px}
  .meta{gap:3px}.trialFoot{gap:4px}.choices button{padding:7px 9px}
+ #rotStats{width:100%}
+ #rotLine{max-width:none}
+ #rotCard{padding:12px}
+ #rotRoute{margin:8px 0 10px;gap:5px}
+ #rotRoute li{font-size:12px;padding:5px 3px;flex:1 1 54px}
+ #rotRoute .done::before{content:none}
+ #rotActions button{font-size:13px;padding:9px 10px}
+ #rotActions #rotStop{padding-inline:0}
+ #rotPick{max-width:none}
+ #rotReplay{margin-left:auto}
+}
+@media(max-width:380px){
+ #tabs button{font-size:12px}
+ #rotation #rotActions{gap:6px}
+ #rotActions button{padding-inline:7px}
+ #rotHistory #rotReplay{width:100%}
 }
 
 #reviewNote{margin:0 0 14px;padding:14px 20px;background:#fff7df;color:#67421e;border-left:4px solid #ca8b2e;border-radius:8px}

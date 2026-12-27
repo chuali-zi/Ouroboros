@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
+	"github.com/chuali-zi/Ouroboros/internal/rotation"
 	"github.com/chuali-zi/Ouroboros/tools/adapt/change"
 	"github.com/chuali-zi/Ouroboros/tools/internal/artifact"
 	"github.com/chuali-zi/Ouroboros/tools/trial/sandbox"
@@ -21,6 +22,8 @@ type state struct {
 	selected  int
 	profile   []byte
 	room      *sandbox.Room
+	shift     *rotation.Rules
+	books     [2]*rotation.Book
 }
 
 var current state
@@ -79,6 +82,8 @@ func (s *state) activate(index int) string {
 	s.selected = index
 	s.profile = s.all.Profiles[index]
 	s.room = nil
+	s.shift = nil
+	s.books = [2]*rotation.Book{}
 	return reply(struct {
 		Profile, Review []byte
 		Choices         []adapt.Flow
@@ -196,10 +201,48 @@ func visit(p []js.Value) string {
 	return reply(current.room.Screen())
 }
 
+// rotate is a separate, opt-in ledger over the current synthetic
+// profile. It never reads the source batch or changes a first-ticket trial.
+func rotate(p []js.Value) string {
+	if len(p) != 2 || p[0].Type() != js.TypeString || p[1].Type() != js.TypeString || len(current.profile) == 0 {
+		return fail(sandbox.ErrOperation)
+	}
+	var index int
+	switch p[0].String() {
+	case "A":
+	case "B":
+		index = 1
+	default:
+		return fail(sandbox.ErrOperation)
+	}
+	line := p[1].String()
+	if len(line) > rotation.MaxLine {
+		return fail(sandbox.ErrOperation)
+	}
+	if current.shift == nil {
+		rules, err := rotation.Compile(current.profile)
+		if err != nil {
+			return fail(err)
+		}
+		current.shift = rules
+	}
+	if current.books[index] == nil || line == "restart" {
+		book, err := current.shift.New(rotation.DefaultLimit)
+		if err != nil {
+			return fail(sandbox.ErrOperation)
+		}
+		current.books[index] = book
+		if line == "restart" {
+			line = "plan"
+		}
+	}
+	return reply(current.books[index].Execute(line))
+}
+
 func main() {
 	g := js.Global()
 	for name, fn := range map[string]func([]js.Value) string{
-		"fitCompare": compare, "fitColumns": columns, "fitImport": load, "fitChoose": choose, "fitPack": pack, "fitVariant": changeVariant, "fitVisit": visit,
+		"fitRotation": rotate, "fitCompare": compare, "fitColumns": columns, "fitImport": load, "fitChoose": choose, "fitPack": pack, "fitVariant": changeVariant, "fitVisit": visit,
 		"fitClear": func(_ []js.Value) string { current = state{}; return "{}" },
 	} {
 		g.Set(name, js.FuncOf(func(_ js.Value, p []js.Value) any { return fn(p) }))

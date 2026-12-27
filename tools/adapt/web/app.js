@@ -20,6 +20,7 @@ function clearResult(){
  version++;
  if(ready)fitClear();
  state=room=null;
+ rotation.clear();
  template=null;exampleIndex=null;
  show("columnPlan",false);el("blank").disabled=true;
  show("comparePanel",false);el("pin").disabled=true;el("sampleData").disabled=true;
@@ -64,6 +65,7 @@ function result(transfer,source){
  const number=packet.Current, flows=packet.Choices, many=flows.length>1;
  const suffix=many?"-"+flows[number-1].directory:"";
  state={data,report,p,r,source,suffix,number};room=null;
+ rotation.clear();
  const active=comparison("show");
  show("scopePanel",many);
  el("pack").disabled=!many;
@@ -242,6 +244,7 @@ function tab(name){
   select(b,on);show(b.dataset.tab,on);
  }
  if(name==="visit"&&!room)visit("begin");
+ if(name==="rotation")rotation.enter();
 }
 function action(label,what,id="",primary=false){
  const b=node("button",label,primary?"primary":"");
@@ -301,6 +304,191 @@ function visit(what,id=""){
   paint(x);
  }catch{set("trialNote","试走中断，请重新试走。");}
 }
+// Rotation has its own two Go ledgers. Keep only the displayed state, one
+// original receipt and each visitor's selected line in this presentation.
+const rotation=(()=>{
+ let actor="A",slots={A:1,B:1},plan=null,view=null,receipt=null;
+ const labels={partial:"本岗续核",forward:"交接下一岗",return:"退回上一岗",archive:"归档并开新单"};
+ const warnings={
+  start:"首岗不能退回。",invalid:"本次操作无效，请核对设备组和回执。",
+  gap:"登记序号不连续，请核对当前进度。",conflict:"这笔登记与原动作不同，未重新办理。",
+  expired:"这笔回执已移出最近 8 笔。",missing:"还没有这笔回执。"
+ };
+ function wipe(){
+  plan=view=receipt=null;
+  show("rotBody",false);show("rotHistory",false);show("rotCarry",false);
+  el("rotProgress").value=0;el("rotProgress").max=1;
+  for(const id of ["Line","Stats","Job","Source","Route","Station","Count","Checks","Carry","Advance","Next","Terms","Status","Pick","Receipt"]){
+   el("rot"+id).replaceChildren();
+  }
+  for(const id of ["Advance","Return","Stop","Replay","Restart"])el("rot"+id).disabled=true;
+ }
+ function clear(){
+  actor="A";slots={A:1,B:1};wipe();
+  select(el("rotA"),true);select(el("rotB"),false);show("rotProblem",false);
+ }
+ function matches(p){
+  const s=state.p;
+  return p.profile===state.r.scenario_id&&p.title===s.title&&p.max_pending===s.inventory.max_pending&&p.per_check===s.inventory.per_check&&
+   p.lines.length===s.lines.length&&p.lines.every((v,i)=>v===s.lines[i])&&
+   p.stages.length===s.stages.length&&p.stages.every((t,i)=>t.title===s.stages[i].title&&
+    t.station===s.trail.stations[i]&&t.check===s.stages[i].checks[0]&&t.evidence===s.stages[i].checks[1]);
+ }
+ const count=(n,min,max)=>Number.isSafeInteger(n)&&n>=min&&n<=max;
+ function jobOK(j){
+  return count(j.slot,1,plan.lines.length)&&count(j.id,1,Number.MAX_SAFE_INTEGER)&&count(j.source,0,j.id-1)&&
+   count(j.stage,1,plan.stages.length)&&count(j.total,1,plan.max_pending)&&count(j.checked,0,j.total-1)&&
+   count(j.returns,0,64)&&typeof j.carried==="boolean";
+ }
+ function read(line){
+  const x=JSON.parse(fitRotation(actor,line));
+  if(line==="plan"||line==="restart"){
+   if(x.status!=="ok"||!matches(x.plan))throw Error();
+   plan=x.plan;
+  }
+  const v=x.view,r=x.receipt;
+  if(!["open","stopped","exhausted"].includes(v.phase)||v.limit!==64||!count(v.step,0,v.limit)||
+     !count(v.returns,0,v.step)||!count(v.archived,0,v.step)||v.jobs.length!==plan.lines.length||
+     !v.jobs.every((j,i)=>j.slot===i+1&&jobOK(j)))throw Error();
+  if(r&&(!count(r.step,Math.max(1,v.step-7),v.step)||!jobOK(r.before)||!jobOK(r.after)||r.before.slot!==r.after.slot||
+     !["advance","return"].includes(r.action)||!Object.hasOwn(labels,r.kind)||!count(r.added,0,plan.per_check)))throw Error();
+  if(x.status==="replayed"||x.status==="ok"&&!x.plan){
+   const expected=line.startsWith("read ")?"read "+r.step:r.step+" "+r.before.slot+" "+r.action;
+   if(line!==expected)throw Error();
+  }else if(r)throw Error();
+  return x;
+ }
+ function job(){
+  const j=view.jobs[slots[actor]-1],i=j.stage-1,s=plan.stages[i],next=plan.stages[i+1];
+  const open=view.phase==="open",left=j.total-j.checked,n=Math.min(plan.per_check,left);
+  el("rotLine").value=String(j.slot);
+  set("rotJob","工单 "+j.id);
+  set("rotSource",j.source?"上一班 · 工单 "+j.source:"首班");
+  el("rotRoute").replaceChildren(...plan.stages.map((stage,k)=>{
+   const item=node("li",stage.title,k<i?"done":"");
+   if(k===i)item.setAttribute("aria-current","step");
+   return item;
+  }));
+  set("rotStation","第 "+j.stage+" / "+plan.stages.length+" 岗　"+s.station);
+  set("rotCount","本岗已核 "+j.checked+" / "+j.total+" 份");
+  el("rotProgress").max=j.total;el("rotProgress").value=j.checked;
+  set("rotChecks",s.check+"　·　"+s.evidence);
+  const notes=[];
+  if(j.carried)notes.push("上一班有退回，本单 "+j.total+" 份含 1 份额外复核记录。");
+  if(j.returns)notes.push("本单已退回 "+j.returns+" 次，下一班加核 1 份，不重复累加。");
+  set("rotCarry",notes.join(""));show("rotCarry",notes.length>0);
+  set("rotAdvance","核对 "+n+" 份"+(left>n?"":next?"并交接":"并归档"));
+  el("rotAdvance").disabled=el("rotStop").disabled=!open;
+  el("rotReturn").disabled=!open||i===0;
+  const destination=next?"核齐后交给"+next.station+"。":"核齐后归档，同组立即开出下一班新单。";
+  const ended=view.phase==="stopped"?"已主动停止":"已用完 "+view.limit+" 笔额度";
+  const resume=view.step?"可查阅或重试已有回执，重新开始后可再次登记。":"重新开始后可以登记。";
+  set("rotNext",open?destination:"访客 "+actor+" "+ended+"。"+resume);
+  el("rotNext").classList.toggle("ended",!open);
+  set("rotTerms",!open?"":!i?"首岗不能退回。末岗归档后同组开新单。":
+    "退回会放弃本岗进度，上一岗从头核对。"+(j.returns?"":"下一班加核 1 份。"));
+ }
+ function describe(r){
+  const a=r.before,b=r.after;
+  switch(r.kind){
+   case "return":return "已退回"+plan.stages[b.stage-1].station+"，从头核对。";
+   case "partial":return "本次核对 "+r.added+" 份，本岗还差 "+(b.total-b.checked)+" 份。";
+   case "forward":return "本岗核齐，已交给"+plan.stages[b.stage-1].station+"。";
+   case "archive":return "工单 "+a.id+" 已归档，下一班接手工单 "+b.id+"。"+(b.carried?"新单加核 1 份。":"");
+  }
+ }
+ function history(){
+  const r=receipt,box=el("rotReceipt"),pick=el("rotPick");
+  show("rotEmpty",!view.step&&view.phase==="open");show("rotHistory",view.step>0);
+  box.replaceChildren();pick.replaceChildren();el("rotReplay").disabled=!r;
+  if(!view.step)return;
+  // Only step numbers are inferred from the window. All receipt content,
+  // including the original retry arguments, comes from the ledger.
+  if(!r)pick.add(new Option("请选择",""));
+  for(let n=view.step;n>Math.max(0,view.step-8);n--){
+   pick.add(new Option("第 "+n+" 笔"+(n===view.step?" · 最新":""),String(n)));
+  }
+  if(!r)return;
+  pick.value=String(r.step);
+  const a=r.before,b=r.after;
+  const head=node("div",undefined,"row");
+  head.append(node("b","第 "+r.step+" 笔 · "+labels[r.kind]),node("span",plan.lines[a.slot-1]));
+  function snapshot(label,j){
+   const row=node("p",undefined,"row");
+   row.append(node("span",label+"　工单 "+j.id+" · "+plan.stages[j.stage-1].station),
+    node("span","已核 "+j.checked+" / "+j.total+" 份"));
+   return row;
+  }
+  let note="本次核对 "+r.added+" 份。";
+  if(r.kind==="return")note=(a.checked?"放弃本岗已核的 "+a.checked+" 份进度。":"")+"上一岗从头核对，本单累计退回 "+b.returns+" 次。";
+  if(r.kind==="archive"&&b.carried)note+="下一班加核 1 份。";
+  box.append(head,snapshot("登记前",a),snapshot("登记后",b),node("p",note));
+ }
+ function notice(message,warn=false){
+  set("rotStatus",message);el("rotStatus").classList.toggle("warn",warn);
+ }
+ function run(line){
+  if(!ready||!state||el("rotation").hidden)return;
+  const focused=document.activeElement;
+  try{
+   const x=read(line),loading=line==="plan"||line==="restart";
+   if(loading){
+    if(line==="restart")slots[actor]=1;
+    el("rotLine").replaceChildren(...plan.lines.map((name,i)=>new Option(name,String(i+1))));
+   }
+   const selected=line==="stop"&&receipt?receipt.step:x.view.step;
+   view=x.view;receipt=x.receipt||null;
+   if((loading||line==="stop")&&view.step){
+    const recent=read("read "+selected);
+    if(recent.status!=="ok")throw Error();
+    receipt=recent.receipt;view=recent.view;
+   }
+   show("rotProblem",false);show("rotBody");el("rotRestart").disabled=false;
+   set("rotStats","登记 "+view.step+" / "+view.limit+" 笔 · 归档 "+view.archived+" 张 · 退回 "+view.returns+" 次");
+   job();history();
+   if(Object.hasOwn(warnings,x.status))notice(warnings[x.status],true);
+   else if(x.status==="replayed")notice("已重放第 "+receipt.step+" 笔原回执，未新增登记。");
+   else if(line.startsWith("read "))notice("已读取第 "+receipt.step+" 笔原回执，当前工单不变。");
+   else if(line==="stop")notice("");
+   else if(loading)notice(line==="restart"?"访客 "+actor+" 已重新开始。":"");
+   else if(receipt)notice("第 "+receipt.step+" 笔　"+describe(receipt));
+   else notice("本次未登记，请核对当前进度。",true);
+   if(focused?.disabled||focused===el("rotReload"))el("rotNext").focus();
+  }catch{
+   wipe();show("rotProblem");
+   el("rotReload").focus();
+  }
+ }
+ function decide(action){
+  if(view?.phase==="open")run((view.step+1)+" "+slots[actor]+" "+action);
+ }
+ for(const who of ["A","B"])el("rot"+who).onclick=()=>{
+  if(!state||actor===who)return;
+  actor=who;select(el("rotA"),who==="A");select(el("rotB"),who==="B");
+  run("plan");
+ };
+ el("rotLine").onchange=()=>{
+  const slot=Number(el("rotLine").value);
+  if(!view)return;
+  if(!count(slot,1,view.jobs.length)){el("rotLine").value=String(slots[actor]);notice(warnings.invalid,true);return;}
+  slots[actor]=slot;job();notice("当前为"+plan.lines[slot-1]+"，查看设备组不增加登记。");
+ };
+ el("rotPick").onchange=()=>{
+  const n=Number(el("rotPick").value);
+  if(!view)return;
+  if(!count(n,Math.max(1,view.step-7),view.step)){history();notice(warnings.invalid,true);return;}
+  run("read "+n);
+ };
+ el("rotReplay").onclick=()=>{if(receipt)run(receipt.step+" "+receipt.before.slot+" "+receipt.action);};
+ el("rotAdvance").onclick=()=>decide("advance");
+ el("rotReturn").onclick=()=>decide("return");
+ el("rotStop").onclick=()=>run("stop");
+ el("rotRestart").onclick=()=>run("restart");
+ el("rotReload").onclick=()=>run("plan");
+ // Holding Enter must not submit a series of new decisions.
+ el("rotation").onkeydown=e=>{if(e.repeat&&e.key==="Enter"&&e.target.tagName==="BUTTON")e.preventDefault();};
+ return {clear,enter:()=>{if(!view)run("plan");}};
+})();
 function download(name,bytes,type="application/json"){
  const a=node("a"),u=URL.createObjectURL(new Blob([bytes],{type}));
  a.href=u;a.download=name;document.body.append(a);a.click();a.remove();
