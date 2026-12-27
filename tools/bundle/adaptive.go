@@ -99,7 +99,7 @@ func smoke(tmp, host string) error {
 	adapter := filepath.Join(tmp, host+"-"+releaseFile(host, "adapt"))
 	binary := filepath.Join(tmp, host+"-"+releaseFile(host, "ouroboros"))
 	a, e := exec.Command(adapter, "-version").Output()
-	if e != nil || strings.TrimSpace(string(a)) != "Ouroboros Adapt v0.2.2" {
+	if e != nil || strings.TrimSpace(string(a)) != "Ouroboros Adapt v0.3.1" {
 		return errors.New("unexpected adapter version")
 	}
 	b, e := exec.Command(binary, "version").Output()
@@ -153,8 +153,8 @@ func runAdaptive(out string, all bool) error {
 				return e
 			}
 		}
-		name := "Ouroboros-adaptive-v0.2.2-" + platform
-		desc := fmt.Sprintf("%s\nOuroboros Adapt v0.2.2\nOuroboros v0.6.0\n%s\nCGO_ENABLED=0\n", name, runtime.Version())
+		name := "Ouroboros-adaptive-v0.3.1-" + platform
+		desc := fmt.Sprintf("%s\nOuroboros Adapt v0.3.1\nOuroboros v0.6.0\n%s\nCGO_ENABLED=0\n", name, runtime.Version())
 		for _, f := range pair {
 			desc += fmt.Sprintf("%s  %s\n", checksum(f.Data), f.Name)
 		}

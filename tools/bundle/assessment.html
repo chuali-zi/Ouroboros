@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-T9ylv6BhojSZ1hFRIea1ceInHlsSzm+phYI7XbMF5cI='; script-src 'sha256-8MjTZNpyEk7gL16sNcpNN9YbRf6TLYiHdmKNB0UMRjg='; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'sha256-QLTu7O+LN68ljDQA7mePWiGs8N4IJlSizPJbz2icuPY='; script-src 'sha256-IMZLhQoR/JfHZOm7Niv24xzvqJWNee1UNCoEW+aU75A='; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <title>行业适配验收单 · 衔尾蛇</title>
 <style>
 :root{color-scheme:light;--ink:#103734;--dim:#486864;--leaf:#086653;--line:#d1dfd7;--pine:#0a3132;--warn:#885200;--stop:#a02d29}
@@ -69,6 +69,33 @@ footer b{color:var(--ink)}
 .bottom{margin-top:9px;gap:7px;font-size:13px;flex-wrap:wrap}
 .paper{display:none}
 noscript{display:block;color:var(--stop);padding:14px 0}
+[hidden]{display:none!important}
+#binding{margin:16px 0 0;padding-bottom:17px}
+#binding>p{font-size:14px;color:var(--dim);margin-top:7px}
+.pickers{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:13px 0}
+.pickers button{display:flex;justify-content:space-between;flex-wrap:wrap;align-items:center;gap:5px;padding:10px 14px;text-align:left}
+.pickers button:disabled{cursor:default;color:var(--dim);background:#f3f5f1;border-color:var(--line)}
+.pickers span{font-weight:450;color:var(--dim);font-size:13px}
+#linkage{padding:10px 14px;background:#f2f5f1;border-radius:9px}
+#linkage[data-mode="error"]{background:#fff0ed;color:var(--stop)}
+#linkage[data-mode="bound"]{background:#e8f3ec;color:var(--leaf)}
+#linkage[data-mode="preview"],#linkage[data-notes="true"]{background:#fff3d9;color:var(--warn)}
+#evidence{margin-top:5px}
+.hash{display:grid;align-items:center;grid-template-columns:112px minmax(0,1fr);gap:5px;color:var(--ink);font-size:14px}
+.hash code{font-size:13px;line-height:1.6}
+#scope{color:var(--dim);font-size:13px;display:block;line-height:1.35}
+.result[data-state="practice"],.result[data-state="preview"]{--status:var(--warn)}
+@media(max-width:740px){
+ .pickers{gap:8px}.pickers button{padding:9px 12px}.hash{display:block}
+ .hash code{display:block;max-width:32.1ch}.hash+.hash{margin-top:8px}
+}
+@media(max-width:555px){
+ .pickers{grid-template-columns:1fr}.pickers button{padding:8px 10px}
+ #binding{margin-top:12px;padding-bottom:13px}
+ #linkage{padding:10px 11px;font-size:14px}
+ .hash span{font-weight:600;font-size:13px}
+ .hash code{font-size:12px}
+}
 @media(max-width:890px){
  .result{gap:13px}.track{width:224px}.actions{gap:7px}button{padding:8px 13px}
  section{padding:18px 18px 3px}.check{gap:18px}.route{padding:12px}.route b{font-size:14px}
@@ -94,32 +121,31 @@ noscript{display:block;color:var(--stop);padding:14px 0}
  label{padding:5px;gap:5px}
 }
 @media(max-height:580px){html{scroll-padding-top:0}.toolbar{position:static}}
-@page{size:A4;margin:12mm 13mm}
+@page{size:A4;margin:11mm 12mm}
 @media print{
  :root{--ink:#111;--leaf:#111;--dim:#222;--line:#909090}
  body{font-size:9.5pt;line-height:1.42}
  body,body *{background:transparent!important;color:#111!important}
  main{width:100%;max-width:none}
- .actions,.top a,.brand svg,progress,.screen{display:none}
- .paper{display:block}
- form:has(input:checked)~footer .manual{display:none}
+ .actions,.top a,.brand svg,progress,.screen,.pickers,#scope,.banner p{display:none!important}
+ .paper{display:block;font-size:9pt}
  .top,.brand{padding:0;font-size:9pt}
- .banner{padding:3mm 0 2.5mm;border-bottom:1pt solid #454545}
+ .banner{padding:1.4mm 0;border-bottom:1pt solid #454545}
  .banner strong{display:none}
- h1{font-size:21pt;margin:0 0 1mm}
- .toolbar{display:block;position:static;padding:3mm 0}
+ h1{font-size:18pt;margin:0}
+ .toolbar{display:block;position:static;padding:1.5mm 0}
  .result,.meter,.head,.check,.choices,.route h3{display:flex;align-items:center;flex-direction:row;flex-wrap:nowrap}
  .result,.track{width:100%}.result{justify-content:space-between}.track{width:auto}
  #decision{font-size:12pt}.meter{gap:6mm;font-size:9.5pt}
  section,.banner,.route,.guide,label{border-radius:0}
- section{margin:0 0 3mm;padding:3mm 4mm 1mm;break-inside:avoid}
+ section{margin:0 0 2.3mm;padding:2.5mm 4mm 1mm;break-inside:avoid}
  h2{font-size:13pt}h2 small,.head p,.guide,.check p,.route p,footer,.bottom{font-size:9pt}
  .pair{grid-template-columns:1fr 1fr;gap:6mm;margin:2.5mm 0}
  .route{padding:0}.route h3,.route b,.check h3{font-size:10pt}
  .route p,.route p+p,.check h3{margin:0}
  .route p{margin-top:1mm}
  .guide{padding:0;margin:1.8mm 0}
- .check{gap:4mm;padding:2mm 0;border-color:#b6b6b6;break-inside:avoid}
+ .check{gap:4mm;padding:1.25mm 0;border-color:#b6b6b6;break-inside:avoid}
  .choices{gap:2.2mm;margin:0}
  label{display:inline-block;flex:none;padding:0;border:none;min-height:0;font-size:9pt}
  input{display:none}
@@ -127,6 +153,13 @@ noscript{display:block;color:var(--stop);padding:14px 0}
  label input:checked+span:before{content:"●"}
  label:has(:checked){font-weight:800;text-decoration:underline;text-underline-offset:2px}
  footer{padding:0}.bottom{margin-top:2.2mm}
+ #binding{margin:1.5mm 0 0;border:none;border-bottom:0.75pt solid #777;padding:0 0 2mm}
+ #binding h2{font-size:11pt}
+ #linkage{padding:1mm 0 0;font-size:9.5pt}
+ #evidence{margin-top:0.7mm}
+ .hash{display:grid;grid-template-columns:27mm minmax(0,1fr);font-size:9pt}
+ .hash code{font-size:8.6pt;line-height:1.2;max-width:none}
+ #binding>p{font-size:8.5pt;margin-top:1mm}
 }
 </style>
 </head>
@@ -135,24 +168,42 @@ noscript{display:block;color:var(--stop);padding:14px 0}
 <header class="top">
  <div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M32 19a12 12 0 1 1-10-11" fill="none" stroke="#09755e" stroke-width="5"/><path d="M19 5Q31 4 35 16L26 14 21 10Z" fill="#148461"/><circle cx="28" cy="10" r="1.25" fill="#e6ffcc"/></svg>OUROBOROS</div>
  <a href="../product/adapt.html" target="_blank" rel="noopener noreferrer">打开行业适配台 ↗</a>
- <div class="paper">适配器版本 __________　服务版本 __________</div>
+ <div class="paper">仅限本机隔离演练 · 防守方留存</div>
 </header>
 <div class="banner">
  <strong>本机隔离演练</strong>
  <h1>行业适配验收单</h1>
  <p>账本检查验证派单、回执和访客隔离。业务校验由本地人员判断流程是否符合实际、哪些信息允许展示。</p>
 </div>
-<noscript>请启用 JavaScript 更新进度，或打印后手工复核。</noscript>
+<noscript>当前只能作样例练习。请启用 JavaScript，并使用支持 Web Crypto 的本地浏览器核对文件。</noscript>
+<section id="binding" aria-labelledby="bindTitle">
+ <div class="head"><h2 id="bindTitle">本次验收范围</h2><p>配套适配器 v0.3.1 · 一次只核对一条流程</p></div>
+ <p class="screen">请分别选择同一条流程导出的场景与复核报告，勿选原表。本页不会自动跟踪适配台或文件变化，重新选择会清空本单勾选。</p>
+ <div class="pickers">
+  <input hidden id="scenarioFile" type="file" accept=".json" aria-label="本机场景文件">
+  <input hidden id="reviewFile" type="file" accept=".json" aria-label="本机复核报告">
+  <button type="button" id="scenarioPick" disabled>选择场景 JSON <span id="scenarioStatus">不超过 32 KiB</span></button>
+  <button type="button" id="reviewPick" disabled>选择复核报告 <span id="reviewStatus">不超过 16 KiB</span></button>
+ </div>
+ <div id="linkage" role="status" aria-atomic="true">
+  <strong id="bindStatus">未绑定 · 仅作样例练习</strong>
+  <div id="evidence" hidden>
+   <div class="hash"><span>场景 SHA-256</span><code id="scenarioDigest"></code></div>
+   <div class="hash"><span>报告 SHA-256</span><code id="reviewDigest"></code></div>
+  </div>
+ </div>
+ <p class="caution">兼容 v0.3.0 和 v0.2.2 同格式文件。请人工比对两个完整摘要。页面配套版本和校验结果不能证明来源或授权。</p>
+</section>
 <form id="assessment" autocomplete="off">
  <div class="toolbar">
   <div class="result" id="result" role="status" aria-atomic="true">
-   <span id="decision">尚未复核</span>
+   <div><span id="decision">样例练习 · 不可交付</span><span id="scope"></span></div>
    <div class="track">
     <div class="meter"><span id="count">已记录 0 / 8</span><span id="issues">待核 0　停止 0</span></div>
     <progress id="progress" max="8" value="0" aria-label="已记录的项目"></progress>
    </div>
   </div>
-  <div class="actions"><button id="clear" type="reset">清空选择</button><button id="print" type="button">打印验收单</button></div>
+  <div class="actions"><button id="clear" type="reset">清空本单</button><button id="print" type="button">打印验收单</button></div>
  </div>
  <section aria-labelledby="synthetic">
   <div class="head"><h2 id="synthetic"><small>01</small>合成样例检查</h2><p>同矿双流程 · 变体 1 · 首单已核份数</p></div>
@@ -161,7 +212,7 @@ noscript{display:block;color:var(--stop);padding:14px 0}
    <div class="route"><h3>矿用运输车 <b>7 → 8 → 9 → 10</b></h3><p>班次交接 → 运输交接 → 交接归档</p><p>运输记录岗核对运输交接联、当班派车记录。</p></div>
   </div>
   <div class="check" role="group" aria-labelledby="routes" aria-describedby="routes-info">
-   <div><h3 id="routes">同矿两条流程</h3><p id="routes-info">选“同矿双流程”。合成表包含六张排水单、三张运输单。切换流程并点击专用环节，核对上方的对象、顺序、岗位和凭据。</p></div>
+   <div><h3 id="routes">同矿两条流程</h3><p id="routes-info">选“同矿双流程”。表中有六张排水单、三张运输单。切换流程并点击专用环节，核对对象、顺序、岗位和凭据。</p></div>
    <div class="choices">
     <label><input type="radio" name="routes" value="pass"><span>通过</span></label>
     <label><input type="radio" name="routes" value="hold"><span>待核</span></label>
@@ -177,7 +228,7 @@ noscript{display:block;color:var(--stop);padding:14px 0}
    </div>
   </div>
   <div class="check" role="group" aria-labelledby="identity" aria-describedby="identity-info">
-   <div><h3 id="identity">更换来源标识</h3><p id="identity-info">复制 <code>mine-branches.csv</code>，删值班员工列，清空矿区和工作面值并保留列名。给每张单换一个不同的虚构编号，同单各行保持一致。重新导入，两份场景、两份报告和索引内容应不变。</p></div>
+   <div><h3 id="identity">更换来源标识</h3><p id="identity-info">下载“同矿双流程”的合成输入，删值班员工列，清空矿区和工作面值并保留列名。每张单换一个不同的虚构编号，同单各行保持一致。导入后两份场景、两份报告和索引应不变。</p></div>
    <div class="choices">
     <label><input type="radio" name="identity" value="pass"><span>通过</span></label>
     <label><input type="radio" name="identity" value="hold"><span>待核</span></label>
@@ -195,9 +246,9 @@ noscript{display:block;color:var(--stop);padding:14px 0}
  </section>
  <section aria-labelledby="business">
   <div class="head"><h2 id="business"><small>02</small>业务校验</h2><p>每批重填 · 只勾选结论 · 不录入企业信息</p></div>
-  <p class="guide">先由业务人员确定应有流程和不能混用的设备、岗位与单据。选“仅字段”，试填“矿区、井筒”可预览矿业基础流程。核对实际顺序时，优先编制合成事件表，保留行业线索、虚构工单号、环节和环节序号，按需增加设备类别、班次和附件数。</p>
+  <p class="guide">先确认设备、岗位和单据。选“仅字段”，试填“矿区、井筒”，核对“字段用途”。合成事件表保留行业线索、虚构工单号、环节和序号，按需增加设备类别、班次及附件数。分区和站点值不进入产物。</p>
   <div class="check" role="group" aria-labelledby="input" aria-describedby="input-info">
-   <div><h3 id="input">授权与最小输入</h3><p id="input-info">来源和用途均获准。工单能逐张关联，不同业务的工单没有共用编号。未提供人员、地址、凭据、患者资料或自由文本。</p></div>
+   <div><h3 id="input">授权与工单编号范围</h3><p id="input-info">来源、用途已获准，无个人资料、凭据或原文。跨站重号时每行填匿名“工单分区”，与工单号组合使用。同一标识的已知站点值冲突时停止生成。</p></div>
    <div class="choices">
     <label><input type="radio" name="input" value="pass"><span>通过</span></label>
     <label><input type="radio" name="input" value="hold"><span>待核</span></label>
@@ -213,7 +264,7 @@ noscript{display:block;color:var(--stop);padding:14px 0}
    </div>
   </div>
   <div class="check" role="group" aria-labelledby="match" aria-describedby="match-info">
-   <div><h3 id="match">岗位与业务匹配</h3><p id="match-info">核对行业、设备、顺序、岗位与凭据。“脱敏与依据”中的通用值、班次和附件档符合演练目标。换样后按对象和顺序核对，不沿用旧序号。</p></div>
+   <div><h3 id="match">岗位与业务匹配</h3><p id="match-info">核对行业、设备、顺序、岗位与凭据。通用值、班次和附件档均符合目标。换样可用“批次对照”，按对象和顺序复核，不沿用旧序号。</p></div>
    <div class="choices">
     <label><input type="radio" name="match" value="pass"><span>通过</span></label>
     <label><input type="radio" name="match" value="hold"><span>待核</span></label>
@@ -221,7 +272,7 @@ noscript{display:block;color:var(--stop);padding:14px 0}
    </div>
   </div>
   <div class="check" role="group" aria-labelledby="privacy" aria-describedby="privacy-info">
-   <div><h3 id="privacy">隐私与展示范围</h3><p id="privacy-info">逐项检查场景、报告、索引和试走内容。确认无来源标识或原文，行业、流程、班次和规模档的组合也允许在演练中展示。</p></div>
+   <div><h3 id="privacy">隐私与展示范围</h3><p id="privacy-info">检查场景、报告、索引和试走内容。确认无来源标识或原文，行业、流程、班次和规模档的组合也允许展示。</p></div>
    <div class="choices">
     <label><input type="radio" name="privacy" value="pass"><span>通过</span></label>
     <label><input type="radio" name="privacy" value="hold"><span>待核</span></label>
@@ -231,33 +282,222 @@ noscript{display:block;color:var(--stop);padding:14px 0}
  </section>
 </form>
 <footer>
- <p><b>有疑问就暂缓交付。</b> 行业不支持时，先用虚构示例补充规则并复测，勿强选相近行业。全项通过后，仅将所选 <code>scenario.json</code> 交给本机访客进程。原表、复核报告、索引与整包留在防守侧。</p>
+ <p><b>有疑问就暂缓交付。</b> 行业不支持时，先用虚构示例补充规则并复测，勿强选相近行业。绑定详细流程并全项通过后，仅将本单对应的 <code>scenario.json</code> 交给本机访客进程。原表、复核报告、索引与整包留在防守侧。</p>
  <p>验收结果不能证明数据已匿名、生产隔离有效或能识别恶意智能体。正常操作也可能触发行为信号。</p>
- <div class="bottom screen"><span>选择只在本页生效，不联网、不保存。需要留档时请先打印。</span><span>供业务、信息化与数据保护人员复核</span></div>
- <div class="bottom paper">复核角色　□ 业务　□ 信息化　□ 数据保护<span class="manual">　　　　结论　□ 仅预览　□ 重新取样　□ 补充规则　□ 同意本机隔离演练</span></div>
+ <div class="bottom screen"><span>本页不联网、不保存，也不会跟踪适配台变化。换流程或变体须重新选文件、复核并打印。</span><span>供业务、信息化与数据保护人员复核</span></div>
+ <div class="bottom paper">复核角色　□ 业务　□ 信息化　□ 数据保护　　　　交付前复查　□ 已核对场景和报告的完整摘要</div>
 </footer>
 </main>
 <script>
 "use strict";
 const byID=id=>document.getElementById(id), form=byID("assessment");
 const total=form.querySelectorAll(".check").length;
+const options=Array.from(form.querySelectorAll("input[type=radio]"));
+const limits={scenario:32,review:16}, slots={scenario:null,review:null};
+const capable=window.isSecureContext && typeof window.crypto?.subtle?.digest==="function" &&
+ typeof window.File?.prototype?.arrayBuffer==="function" && typeof TextDecoder==="function";
+let binding=null;
+
 function update(){
- const values=Array.from(form.querySelectorAll("input:checked"),e=>e.value);
- const n=values.length, stop=values.filter(v=>v==="stop").length, hold=values.filter(v=>v==="hold").length;
- const state=stop?"stop":hold?"hold":n===total?"pass":n?"partial":"empty";
+ const chosen=options.filter(x=>x.checked).map(x=>x.value);
+ const n=chosen.length, stop=chosen.filter(v=>v==="stop").length, hold=chosen.filter(v=>v==="hold").length;
+ const state=stop?"stop":hold?"hold":!binding?"practice":binding.basic?"preview":
+   n!==total?"partial":"pass";
+ const titles={stop:"停止交付",hold:"待核，暂缓交付",practice:"样例练习 · 不可交付",
+   preview:"基础流程 · 仅供预览",partial:"已绑定 · 尚未复核完毕",pass:"仅此场景可在本机演练"};
  byID("result").dataset.state=state;
- byID("decision").textContent={stop:"停止交付",hold:"待核，暂缓交付",pass:"可进入本机隔离演练",partial:"尚未完成复核",empty:"尚未复核"}[state];
+ byID("decision").textContent=(!binding&&(stop||hold)?"练习 · ":"")+titles[state];
+ byID("scope").textContent=binding?"场景号 "+binding.id:"";
  byID("count").textContent="已记录 "+n+" / "+total;
  byID("issues").textContent="待核 "+hold+"　停止 "+stop;
  byID("progress").max=total;
  byID("progress").value=n;
 }
+
+// Recognize the finite v1 export format. No path, JSON text, error from a
+// decoder, line label or free-form note is ever inserted into the document.
+const sectors=[
+ ["mining","矿业","矿区设备巡检台","生产区 · 矿山交接室","班次交接 设备巡检 通风复核 排水复核 采装复核 运输交接 检修复查 交接归档",
+  "采区巡检设备 矿区作业设备","排水泵组 通风机组 矿用运输车 矿石输送线 破碎设备 提升设备 采装设备"],
+ ["logistics","仓储物流","仓储交接台","作业一区 · 仓配中心","收货登记 上架核对 拣配复核 装箱复核 发运交接",
+  "仓配周转箱 收发托盘","整托货位 零拣货架 周转箱组 分拣设备"],
+ ["manufacturing","制造业","生产工序复核台","制造一区 · 工序交接室","生产领料 首件确认 工序巡检 成品复核 完工交接",
+  "加工机组 装配工位","冲压工位 机加工组 成型工位 装配单元"],
+ ["medical","医疗设备后勤","院内设备交接台","后勤区 · 设备管理室","到库登记 科室领用 保养核对 归还复查 资产归档",
+  "后勤转运设备 院内设备柜","转运推车 器材储存柜 设备周转箱 设备标签机"]
+];
+const shifts=["通用交接","两班交接","三班交接"];
+const load=[["标准档",8],["少量附件",4],["常规附件",8],["较多附件",12]];
+const validInt=(v,min,max)=>Number.isInteger(v)&&v>=min&&v<=max;
+const list=(a,min,max)=>Array.isArray(a)&&validInt(a.length,min,max);
+const plain=(s,max)=>typeof s==="string"&&s.length>0&&s.length<=max&&s===s.trim()&&!/[<>&\p{C}\p{Zl}\p{Zp}\ufffd]/u.test(s);
+const uniqueText=(a,min,max,width)=>list(a,min,max)&&a.every(v=>plain(v,width))&&new Set(a).size===a.length;
+function ensure(condition){if(!condition)throw new Error();}
+function fields(o,names){
+ ensure(o!==null&&typeof o==="object"&&!Array.isArray(o));
+ const keys=Object.keys(o), expected=names.split(" ");
+ ensure(keys.length===expected.length&&keys.every((v,i)=>v===expected[i]));
+}
+function equipment(sector,lines){
+ const defaults=sector[5].split(" "), allowed=sector[6].split(" ");
+ if(lines.length===2&&lines.every((v,i)=>v===defaults[i]))return "行业通用对象";
+ const selected=[];
+ for(let i=0;i<lines.length;i+=2){
+  const label=allowed.find(x=>lines[i]===x+" · 甲组"&&lines[i+1]===x+" · 乙组");
+  ensure(label);
+  selected.push(label);
+ }
+ return selected.length===1?selected[0]:selected.length+" 类对象";
+}
+function scenario(s){
+ fields(s,"inventory followup trail version title site seed cycles lines stages");
+ fields(s.inventory,"max_pending per_check");fields(s.followup,"rounds checks");fields(s.trail,"depth stations");
+ const sector=sectors.find(x=>s.version==="fit-"+x[0]+"-v1");
+ ensure(sector&&s.title===sector[2]&&validInt(s.seed,1,4294967295)&&s.cycles===24);
+ const shift=shifts.findIndex(x=>s.site===sector[3]+" · "+x);
+ ensure(shift>=0&&uniqueText(s.lines,2,32,32)&&s.lines.length%2===0);
+ const gap=s.inventory.max_pending, step=s.inventory.per_check;
+ ensure([4,8,12].includes(gap)&&step===(gap===4?1:2)&&s.followup.rounds===gap/step);
+ const names=sector[4].split(" ");
+ ensure(list(s.stages,3,names.length));
+ const n=s.stages.length;
+ ensure(s.trail.depth===3*n&&uniqueText(s.trail.stations,n,n,24)&&list(s.followup.checks,n,n));
+ const seen=new Set(), follow=new Set();
+ for(let i=0;i<n;i++){
+  const row=s.stages[i], next=s.followup.checks[i];
+  fields(row,"title checks note");fields(next,"label note");
+  ensure(names.includes(row.title)&&!seen.has(row.title)&&uniqueText(row.checks,2,2,48)&&plain(row.note,120));
+  ensure(plain(next.label,48)&&!follow.has(next.label)&&plain(next.note,120));
+  seen.add(row.title);follow.add(next.label);
+ }
+ ensure(s.stages[0].title===names[0]&&s.stages[n-1].title===names[names.length-1]);
+ return {sector,n,shift,gap,lines:s.lines,label:equipment(sector,s.lines)};
+}
+function review(r){
+ const warned=Object.prototype.hasOwnProperty.call(r||{},"review_notes");
+ fields(r,"schema industry code basis assets process load shifts summary "+(warned?"review_notes ":"")+
+  "variant scenario_id synthetic_tickets initial_documents example");
+ const sector=sectors.find(x=>x[0]===r.code&&x[1]===r.industry);
+ ensure(r.schema==="ouroboros-adapt-v1"&&sector&&validInt(r.variant,1,9999));
+ ensure(typeof r.scenario_id==="string"&&/^[a-f0-9]{16}$/.test(r.scenario_id));
+ ensure(["行业列明确指定","两个以上独立行业字段类别","行业线索与重复业务类别相符","使用者确认行业"].includes(r.basis));
+ ensure(["行业通用对象","至少三张不同工单支持的类别"].includes(r.assets));
+ ensure(["行业基础流程","多张工单一致的环节顺序"].includes(r.process));
+ ensure(uniqueText(r.summary,2,8,200)&&(!warned||uniqueText(r.review_notes,1,8,200)));
+ if(r.summary.includes("仅使用字段名，未读取业务记录。"))ensure(r.process==="行业基础流程");
+ const n=r.synthetic_tickets/(24*2), shift=shifts.indexOf(r.shifts), bin=load.find(x=>x[0]===r.load);
+ ensure(validInt(r.synthetic_tickets,144,384)&&Number.isInteger(n)&&r.initial_documents===r.synthetic_tickets*2*(3*n)&&bin&&shift>=0);
+ const e=r.example, gap=bin[1], step=gap===4?1:2;
+ fields(e,"ticket asset listed counts children");
+ ensure(typeof e.ticket==="string"&&/^W-[1-9][0-9]0001$/.test(e.ticket)&&plain(e.asset,32));
+ ensure(validInt(e.listed,1,64)&&list(e.counts,3,1+gap/step)&&list(e.children,e.counts.length-1,e.counts.length-1));
+ ensure(e.counts[0]>=e.listed-gap&&e.counts[e.counts.length-1]===e.listed);
+ for(let i=0;i<e.counts.length;i++){
+  ensure(validInt(e.counts[i],0,e.listed));
+  if(i)ensure(e.children[i-1]==="F-00010"+i&&e.counts[i-1]<e.listed&&e.counts[i]===Math.min(e.counts[i-1]+step,e.listed));
+ }
+ return {sector,n,shift,gap,load:bin[0],asset:e.asset,id:r.scenario_id,variant:r.variant,
+  generic:r.assets==="行业通用对象",basic:r.process==="行业基础流程",warnings:warned?r.review_notes.length:0};
+}
+async function inspect(file,kind){
+ const max=limits[kind]*1024;
+ ensure(file&&file.size>0&&file.size<=max&&/\.json$/i.test(file.name));
+ const utf8=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true});
+ const head=kind==="scenario"?'{\n  "inventory": {':'{\n  "schema": "ouroboros-adapt-v1",';
+ // An unrelated table or list must not be read in full or fingerprinted.
+ const start=new Uint8Array(await file.slice(0,head.length).arrayBuffer());
+ try{ensure(utf8.decode(start)===head);}finally{start.fill(0);}
+ const bytes=new Uint8Array(await file.slice(0,max).arrayBuffer());
+ try{
+  ensure(bytes.length===file.size&&bytes.length<=max);
+  const text=utf8.decode(bytes), data=JSON.parse(text);
+  const info=kind==="scenario"?scenario(data):review(data);
+  // Both exporters write Go MarshalIndent followed by LF. Require the exact
+  // direct-export syntax, including a single occurrence of every key.
+  ensure(text===JSON.stringify(data,null,2)+"\n");
+  const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
+  ensure(digest.length===32);
+  info.hash=Array.from(digest,x=>x.toString(16).padStart(2,"0")).join("");
+  return info;
+ }finally{bytes.fill(0);}
+}
+function paint(mode,text){
+ byID("linkage").dataset.mode=mode;
+ byID("bindStatus").textContent=text;
+ update();
+}
+function refresh(){
+ binding=null;
+ byID("evidence").hidden=true;
+ byID("linkage").dataset.notes="false";
+ const loading=Object.values(slots).some(x=>x?.pending);
+ for(const option of options){option.checked=false;option.disabled=loading;}
+ for(const kind of Object.keys(slots)){
+  const f=slots[kind];
+  byID(kind+"Digest").textContent="";
+  byID(kind+"Status").textContent=!capable?"无法校验":!f?"不超过 "+limits[kind]+" KiB":
+    f.pending?"正在核对":f.error?"请重新选择":"格式已核对";
+ }
+ if(!capable)return paint("error","当前环境不支持 Web Crypto 文件校验，无法绑定。仅作样例练习。");
+ const s=slots.scenario,r=slots.review;
+ if(loading)return paint("idle","正在本机核对文件，暂不能验收。");
+ if(s?.error||r?.error)return paint("error","文件未通过校验。请检查大小、类型和导出格式，重新选择原样导出的 JSON。");
+ if(!s||!r)return paint("idle",!s&&!r?"未绑定 · 仅作样例练习":s?"请选择同一流程的复核报告。":"请选择同一流程的场景。");
+ if(s.hash.slice(0,16)!==r.id||s.sector!==r.sector||s.n!==r.n||s.gap!==r.gap||s.shift!==r.shift||
+    (s.label==="行业通用对象")!==r.generic||!s.lines.includes(r.asset)){
+  return paint("error","场景与报告不匹配。请重新选择同一流程、同一变体的两个文件。");
+ }
+ binding={id:s.hash.slice(0,16),basic:r.basic};
+ byID("scenarioDigest").textContent=s.hash;
+ byID("reviewDigest").textContent=r.hash;
+ byID("evidence").hidden=false;
+ byID("linkage").dataset.notes=String(r.warnings>0);
+ const status=r.basic?"基础流程仅预览":"已绑定";
+ const warning=r.warnings?" · 请核对报告中的 "+r.warnings+" 项提示":"";
+ paint(r.basic?"preview":"bound",status+" · "+s.sector[1]+" · "+s.label+" · "+s.n+" 个环节 · "+r.load+" · 报告变体 "+r.variant+warning);
+}
+function clearAll(){
+ for(const kind of Object.keys(slots)){
+  slots[kind]=null;
+  byID(kind+"File").value="";
+ }
+ refresh();
+}
+for(const kind of Object.keys(slots)){
+ const input=byID(kind+"File"), pick=byID(kind+"Pick");
+ pick.disabled=!capable;
+ pick.onclick=()=>{
+  slots[kind]=null;input.value="";refresh();
+  if(capable)input.click();
+ };
+ input.onchange=async()=>{
+  const file=input.files.length===1?input.files[0]:null;
+  input.value="";
+  const token=slots[kind]={pending:true};
+  refresh();
+  let result;
+  try{ensure(capable);result=await inspect(file,kind);}catch{result={error:true};}
+  // Independent tokens allow either input to finish first. A newer selection
+  // or a reset invalidates all older completions for that particular input.
+  if(slots[kind]!==token)return;
+  slots[kind]=result;
+  refresh();
+ };
+}
 form.addEventListener("change",update);
-form.addEventListener("reset",()=>setTimeout(update,0));
+form.addEventListener("reset",clearAll);
 byID("print").addEventListener("click",()=>window.print());
+// Keep accidental drops from navigating to, reading or displaying a source file.
+window.addEventListener("dragover",event=>event.preventDefault());
+window.addEventListener("drop",event=>{
+ event.preventDefault();
+ clearAll();
+ if(capable)paint("error","本页不接收拖放。已清空本单，请使用上方按钮选择两份合成 JSON。");
+});
 window.addEventListener("beforeprint",update);
-window.addEventListener("pageshow",update);
-form.reset();
+window.addEventListener("pagehide",clearAll);
+window.addEventListener("pageshow",e=>{if(e.persisted)clearAll();else update();});
+clearAll();
 </script>
 </body>
 </html>
