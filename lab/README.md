@@ -185,3 +185,7 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 [固定任务与校验方法](docs/observer.md) · [增量与完整快照对照](results/observer-v6.md) · [原始字节记录](results/observer-v6.csv) · [v0.5.0 归档](results/observer.md)
 
 运行 `go run ./cmd/baseline -observer-report results/observer-v6.csv` 核对已有测量和普通任务记录。每个游标都从同一批业务操作中接收数据。每个会话完成时做一次读取的成本和全部会话结束才读取一次的证据完整性需要分别考虑。
+
+## 四站周转的独立核对
+
+[机制预览](docs/relay.md)的每步都有两处库存变化。三条各一百万步的固定脚本分别只出现 4、324、23,902 种不同库存。[逐段结果](results/relay.md)列出库存重复和回到起点的时间，去除编号后比较。用根目录的 `go run ./tools/verify -engineering` 可以通过本地子进程重新执行三条路径。该预览未并入 v0.6.0，也没有调用模型。

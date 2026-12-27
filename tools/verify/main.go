@@ -170,6 +170,13 @@ func verify(ctx context.Context, engineering bool) error {
 	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", binary, "./cmd/ouroboros"); e != nil {
 		return e
 	}
+	relay := filepath.Join(filepath.Dir(binary), "relay"+filepath.Ext(exe))
+	if _, e = command(ctx, ".", "build", "-buildvcs=false", "-trimpath", "-o", relay, "./tools/relay"); e != nil {
+		return e
+	}
+	if e = report(ctx, "relay.md", "./cmd/relay", "-binary", relay); e != nil {
+		return e
+	}
 	if e = report(ctx, "inventory.md", "./cmd/inventory", "-binary", binary, "-scenario", "fixtures/workshop-v4.json"); e != nil {
 		return e
 	}
