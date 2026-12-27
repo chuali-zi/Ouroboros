@@ -8,14 +8,19 @@ import (
 	"unicode"
 )
 
+func missing(v string) bool {
+	switch strings.ToLower(v) {
+	case "", "null", "none", "na", "nan", "n/a", "#n/a", "unknown",
+		"-", "--", "—", "–", "未填写", "未提供", "无编号", "暂无", "未知", "无", "未分区":
+		return true
+	}
+	return false
+}
+
 // Never trim, fold case, parse as a number or splice key components.
 // Leading zeroes have meaning and partitions can share an order number.
 func identifier(v string) bool {
-	if v == "" || len(v) > 512 {
-		return false
-	}
-	switch strings.ToLower(v) {
-	case "null", "none", "na", "unknown", "未填写", "未提供", "无编号", "暂无", "未知", "无", "未分区":
+	if len(v) > 512 || missing(v) {
 		return false
 	}
 	separator := true

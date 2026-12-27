@@ -38,9 +38,7 @@ type columns map[string]int
 func header(names []string) (columns, error) {
 	c := make(columns, len(names))
 	for i, name := range names {
-		switch name {
-		case "行业", "工单号", "设备类型", "环节", "事件序号", "事件时间", "工单分区", "附件数", "班次":
-		default:
+		if !roleName(name) {
 			return nil, errColumns
 		}
 		if c[name] != 0 {
@@ -237,6 +235,21 @@ func (b *batch) analyze() ([]adapt.Template, Quality, error) {
 // Events validates every order before using the common adapter's support,
 // grouping and privacy rules. The caller owns raw and controls its lifetime.
 func Events(raw []byte) ([]adapt.Template, Quality, error) {
+	return events(raw, nil)
+}
+
+// MappedEvents translates declared labels in memory. Nothing outside this
+// package can request the intermediate rows or private lookup tables.
+func MappedEvents(raw, profile []byte) ([]adapt.Template, Quality, error) {
+	mapping, err := parseMapping(profile)
+	if err != nil {
+		return nil, Quality{}, err
+	}
+	defer func() { clear(mapping.heads) }()
+	return events(raw, mapping)
+}
+
+func events(raw []byte, mapping *codebook) ([]adapt.Template, Quality, error) {
 	if err := bound(raw); err != nil {
 		return nil, Quality{}, err
 	}
@@ -246,7 +259,12 @@ func Events(raw []byte) ([]adapt.Template, Quality, error) {
 	if err != nil {
 		return nil, Quality{}, errCSV
 	}
-	c, err := header(names)
+	var c columns
+	if mapping == nil {
+		c, err = header(names)
+	} else {
+		c, err = mapping.bind(names)
+	}
 	if err != nil {
 		return nil, Quality{}, err
 	}
@@ -257,6 +275,11 @@ func Events(raw []byte) ([]adapt.Template, Quality, error) {
 			if count == 0 {
 				return nil, Quality{}, errCSV
 			}
+			if mapping != nil {
+				if err := mapping.checkIndustry(b.domain); err != nil {
+					return nil, Quality{}, err
+				}
+			}
 			return b.analyze()
 		}
 		if err != nil {
@@ -264,6 +287,11 @@ func Events(raw []byte) ([]adapt.Template, Quality, error) {
 		}
 		if count >= adapt.MaxRows {
 			return nil, Quality{}, adapt.ErrLimit
+		}
+		if mapping != nil {
+			if err := mapping.apply(c, row); err != nil {
+				return nil, Quality{}, err
+			}
 		}
 		if err := b.add(c, row); err != nil {
 			return nil, Quality{}, err

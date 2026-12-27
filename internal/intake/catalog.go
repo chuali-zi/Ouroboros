@@ -5,7 +5,7 @@ import "strings"
 // The format has a deliberately small vocabulary. Each first spelling is
 // the exact catalog label. The other spellings are selected example inputs.
 // Closure and repetitions are checked on canonical steps even for a single
-// rare order that the batch adapter would omit. No user-defined aliases.
+// rare order that the batch adapter would omit. Mappings resolve to the first spelling.
 type sector struct {
 	name            string
 	objects, stages []string

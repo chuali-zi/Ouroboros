@@ -13,6 +13,8 @@ type Options struct {
 	// A zero Variant inherits the old one (or 1 without a baseline).
 	Variant int
 	Events  bool
+	// Only valid with Events. Non-nil always requires a valid local codebook.
+	Mapping []byte
 	// Optional full batch digest from a separately trusted local record.
 	Expect string
 }
@@ -176,7 +178,7 @@ func (r *Report) compare(prior, normalized batch) {
 func Run(raw []byte, previous renewio.Files, opt Options) (Report, renewio.Files, error) {
 	var old batch
 	var e error
-	if opt.Variant < 0 || opt.Variant > 9999 {
+	if opt.Variant < 0 || opt.Variant > 9999 || opt.Mapping != nil && !opt.Events {
 		return Report{}, nil, adapt.ErrOption
 	}
 	if previous != nil {
@@ -197,7 +199,11 @@ func Run(raw []byte, previous renewio.Files, opt Options) (Report, renewio.Files
 	if opt.Events {
 		out.Source = "events"
 		var q intake.Quality
-		items, q, e = intake.Events(raw)
+		if opt.Mapping != nil {
+			items, q, e = intake.MappedEvents(raw, opt.Mapping)
+		} else {
+			items, q, e = intake.Events(raw)
+		}
 		out.Quality = &q
 	} else {
 		items, e = adapt.AnalyzeAll(raw, "auto")

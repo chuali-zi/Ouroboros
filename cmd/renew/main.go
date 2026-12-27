@@ -15,18 +15,20 @@ import (
 	"strings"
 
 	"github.com/chuali-zi/Ouroboros/internal/adapt"
+	"github.com/chuali-zi/Ouroboros/internal/intake"
 	"github.com/chuali-zi/Ouroboros/internal/renew"
 	"github.com/chuali-zi/Ouroboros/internal/renewio"
 )
 
-const version = "Ouroboros Renew v0.1.0"
+const version = "Ouroboros Renew v0.2.0"
 
-const usage = `衔尾蛇 · 跨批复核 v0.1.0
-  renew -input 新样本 [-base 旧批目录或ZIP] [-expect 旧批完整摘要] [-events]
+const usage = `衔尾蛇 · 跨批复核 v0.2.0
+  renew -input 新样本 [-base 旧批目录或ZIP] [-expect 旧批完整摘要] [-events [-mapping 码表.json]]
         [-variant 合成变体] [-json] [-out 新目录或配合-zip的新文件] [-zip]
 
 输入 - 表示从标准输入读取。默认仅在本地复核，未提供旧批时按首批准备。
 -events 使用完整闭单事件 CSV，支持事件时间或大序号。
+-mapping 配合 -events 使用。本机码表将指定列名和类别编码精确对应到标准词。
 变体 0 继承旧批，首批默认 1。仅写新位置。退出码 3 表示暂停沿用。
 请先确认同一业务来源。输出仅供授权人员复核，不会自动上线。`
 
@@ -37,8 +39,8 @@ var (
 )
 
 type options struct {
-	input, base, out string
-	json, zip        bool
+	input, base, out, mapping string
+	json, zip                 bool
 	renew.Options
 }
 
@@ -49,6 +51,7 @@ func parse(args []string) (options, error) {
 	fs.StringVar(&opt.input, "input", "", "")
 	fs.StringVar(&opt.base, "base", "", "")
 	fs.StringVar(&opt.out, "out", "", "")
+	fs.StringVar(&opt.mapping, "mapping", "", "")
 	fs.StringVar(&opt.Expect, "expect", "", "")
 	fs.IntVar(&opt.Variant, "variant", 0, "")
 	fs.BoolVar(&opt.json, "json", false, "")
@@ -74,6 +77,7 @@ func parse(args []string) (options, error) {
 		}
 	}
 	if fs.NArg() != 0 || opt.input == "" || seen["base"] && opt.base == "" || seen["out"] && opt.out == "" ||
+		seen["mapping"] && (!opt.Events || opt.mapping == "" || opt.mapping == "-") ||
 		opt.zip && opt.out == "" || seen["expect"] && (opt.base == "" || len(opt.Expect) != 64) {
 		return options{}, errArgs
 	}
@@ -257,6 +261,13 @@ func run(args []string, in io.Reader, out io.Writer) (int, error) {
 	if e != nil {
 		return 1, e
 	}
+	if o.mapping != "" {
+		o.Mapping, e = readFile(o.mapping, intake.MaxMapping)
+		if e != nil || len(o.Mapping) == 0 {
+			return 1, errSource
+		}
+		defer clear(o.Mapping)
+	}
 	var raw []byte
 	if o.input == "-" {
 		raw, e = bounded(in, adapt.MaxBytes)
@@ -266,6 +277,7 @@ func run(args []string, in io.Reader, out io.Writer) (int, error) {
 	if e != nil {
 		return 1, e
 	}
+	defer clear(raw)
 	report, files, e := renew.Run(raw, old, o.Options)
 	if e != nil {
 		return 1, e
