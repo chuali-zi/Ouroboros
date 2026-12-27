@@ -175,6 +175,7 @@ func report(rows []measurement, csvData []byte, version string) ([]byte, int) {
 		fmt.Fprintf(&b, "| %s | %d | %d |\n", name, cross[i][0], cross[i][1])
 	}
 	fmt.Fprint(&b, "\n## 同业混排与来源替换\n\n每个行业单独导出甲乙两条流程，再把乙线排在前面，将甲乙工单数调整为 6 比 3、6 比 6 和 6 比 15。逐一比较同表场景与单独导出的场景文件。复核报告和索引另行核对。已知分支上限另测 3 至 9 条流程。\n\n")
+	fmt.Fprint(&b, "另对四个行业各取一条相同顺序的流程，分别录入两种对象，验证异档时分别生成、同档时保留合并。只有多个对象各自得到充分支持且附件档不同，才要求按对象分组。若此时还有归属模糊、支持不足或附件档不稳定的对象，则要求整体停止。\n\n")
 	fmt.Fprintf(&b, "在 %d 次追加导入中，%d 次与对应基准的输入字节不同，其中 %d 次产物、标准输出和错误输出均未变。其余 %d 次属于重复输入，例如没有数据行的表头不能替换人员。全部调用中有 %d 次在输出中发现合成来源标记。\n\n", len(rows)-total.trials, changed, steady, len(rows)-total.trials-changed, markers)
 	fmt.Fprintf(&b, "单独替换工单编号、人员、站点和备注覆盖 %d 份含记录的输入。其中 %d 份生成、%d 份停止，%d 份和各自基准的输出完全相同。\n\n", ids, idAccepted, ids-idAccepted, idStable)
 	if len(problems) > 0 {

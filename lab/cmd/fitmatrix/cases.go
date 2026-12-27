@@ -66,6 +66,7 @@ var choices = []pair{
 }
 
 type trial struct {
+	references             []string
 	id, area, reason       string
 	source                 *specimen
 	sector, method, option string
@@ -98,7 +99,7 @@ func cases() suite {
 		for _, n := range []int{3, 6, 15} {
 			b := p.right
 			b.n = n
-			s.add(fmt.Sprintf("%s-ab-%d", id, n), "单线与双线", fmt.Sprintf("乙线先出现，甲乙为 6 比 %d", n), table(p.anchors).add(b).add(p.left), p, p.a, p.b)
+			s.add(fmt.Sprintf("%s-ab-%d", id, n), "单线与双线", fmt.Sprintf("乙线先出现，甲乙为 6 比 %d", n), table(p.anchors).add(b).add(p.left), p, p.a, p.b).references = []string{id + "-a", id + "-b"}
 		}
 		s.add(id+"-empty", "行业证据", "仅给两个不同家族字段", &specimen{fields: table(p.anchors).fields[:2]}, p, flow{"", "", basic, one})
 		s.add(id+"-explicit", "行业证据", "只用行业列确认归属", table("").add(p.right).column("行业", id), p, p.b).method = stated
@@ -126,5 +127,6 @@ func cases() suite {
 	s.borders(mine)
 	s.equipment(mine)
 	s.branchLimit(mine)
+	s.commonPaths()
 	return s
 }

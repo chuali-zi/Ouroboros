@@ -150,9 +150,8 @@ func evaluate(ctx context.Context, adapter string) ([]measurement, error) {
 			}
 			// Check actual bytes, not just the two printed identifiers. The
 			// report and index legitimately differ between joint and single.
-			if strings.HasPrefix(tc.id, tc.sector+"-ab-") {
-				if len(result.profiles) != 2 || result.profiles[0] != standalone[tc.sector+"-a"] ||
-					result.profiles[1] != standalone[tc.sector+"-b"] {
+			for k, id := range tc.references {
+				if k >= len(result.profiles) || result.profiles[k] != standalone[id] {
 					result.issue("同表混排改变独立场景")
 				}
 			}
