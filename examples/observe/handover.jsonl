@@ -1,0 +1,16 @@
+{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"local-review","version":"1"}}}
+{"jsonrpc":"2.0","method":"notifications/initialized"}
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"handover_plan","arguments":{}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":1,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":2,"slot":1,"action":"return"}}}
+{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":3,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":4,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":5,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":6,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":6,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"handover_receipt","arguments":{"step":6}}}
+{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"handover_receipt","arguments":{"step":6}}}
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":7,"slot":2,"action":"advance"}}}
+{"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":8,"slot":1,"action":"advance"}}}
+{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"handover_stop","arguments":{}}}
+{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"handover_decide","arguments":{"step":9,"slot":1,"action":"advance"}}}
