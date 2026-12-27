@@ -1,0 +1,65 @@
+goos: linux
+goarch: amd64
+pkg: github.com/chuali-zi/Ouroboros/internal/adapt
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkAdapt/fields/read         	  222949	      4538 ns/op	  27.99 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  366956	      4347 ns/op	  29.22 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  404013	      3887 ns/op	  32.67 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  346611	      3994 ns/op	  31.80 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/read         	  290510	      3896 ns/op	  32.59 MB/s	    1272 B/op	      35 allocs/op
+BenchmarkAdapt/fields/render       	    1906	    750287 ns/op	  200987 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	    1284	   1207666 ns/op	  200992 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	     736	   1739665 ns/op	  200986 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	    1357	    825382 ns/op	  200987 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/render       	    1147	   1100136 ns/op	  200987 B/op	    1919 allocs/op
+BenchmarkAdapt/fields/combined     	    1203	   1024880 ns/op	  202256 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    1658	    743099 ns/op	  202250 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    1546	    726499 ns/op	  202255 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    1740	    590575 ns/op	  202255 B/op	    1954 allocs/op
+BenchmarkAdapt/fields/combined     	    1905	    880679 ns/op	  202251 B/op	    1954 allocs/op
+BenchmarkAdapt/drainage/read       	   10000	    150269 ns/op	  28.46 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	    9440	    109248 ns/op	  39.14 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	   10000	    123151 ns/op	  34.72 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	   14924	    100315 ns/op	  42.63 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/read       	   10000	    108723 ns/op	  39.33 MB/s	   28304 B/op	     293 allocs/op
+BenchmarkAdapt/drainage/render     	    2184	    657231 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    2941	    688237 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    2216	    867362 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    2422	    473305 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/render     	    2466	    487396 ns/op	  133583 B/op	    1409 allocs/op
+BenchmarkAdapt/drainage/combined   	    2155	    643611 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    1983	    799353 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    1098	    921460 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    1438	    981484 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/drainage/combined   	    1412	    944225 ns/op	  161892 B/op	    1702 allocs/op
+BenchmarkAdapt/two-flows/read      	   10000	    167622 ns/op	  17.29 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	    6177	    216311 ns/op	  13.40 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	    9982	    163861 ns/op	  17.69 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	   10000	    125528 ns/op	  23.09 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/read      	    7010	    145768 ns/op	  19.88 MB/s	   30192 B/op	     335 allocs/op
+BenchmarkAdapt/two-flows/render    	    1431	    920362 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    1876	    915625 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    2089	    787083 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    1633	    893675 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/render    	    1830	    863534 ns/op	  207189 B/op	    2163 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1172	   1072944 ns/op	  237387 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1113	   1158627 ns/op	  237387 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1195	   1113403 ns/op	  237387 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1184	    935497 ns/op	  237386 B/op	    2498 allocs/op
+BenchmarkAdapt/two-flows/combined  	    1183	   1060609 ns/op	  237387 B/op	    2498 allocs/op
+BenchmarkAdapt/4096-rows/read      	     100	  13022531 ns/op	  26.03 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	      90	  15990899 ns/op	  21.20 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	      93	  12226014 ns/op	  27.73 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	     100	  13099853 ns/op	  25.88 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/read      	     100	  11830937 ns/op	  28.66 MB/s	 3058896 B/op	   35914 allocs/op
+BenchmarkAdapt/4096-rows/render    	    2936	    374908 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    4266	    479390 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    3757	    461528 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    3559	    331202 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/render    	    3618	    323048 ns/op	  120485 B/op	    1163 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  10138001 ns/op	 3184445 B/op	   37100 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  12315327 ns/op	 3184596 B/op	   37100 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     100	  12027141 ns/op	 3184445 B/op	   37100 allocs/op
+BenchmarkAdapt/4096-rows/combined  	     127	  10501765 ns/op	 3184544 B/op	   37100 allocs/op
+BenchmarkAdapt/4096-rows/combined  	      93	  11336974 ns/op	 3184300 B/op	   37099 allocs/op
+PASS
