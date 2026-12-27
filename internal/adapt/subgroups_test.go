@@ -121,14 +121,14 @@ func TestEquipmentSubgroupsDoNotDoubleCount(t *testing.T) {
 	// already support divergent loads, so neither pooling nor dropping
 	// the ambiguous order silently is acceptable.
 	src := equipmentInput(truck, pump, equipmentBatch{1, "矿卡", "巡检", "4", ""})
-	ambiguous := append(src, []byte("x,y,SX-7,排水泵,巡检,2,4,,x\n")...)
+	ambiguous := append(src, []byte("SX-SITE,SX-LEVEL,SX-7,排水泵,巡检,2,4,,x\n")...)
 	if all, e := AnalyzeAll(ambiguous, "auto"); e != ErrFragmented || len(all) != 0 {
 		t.Fatal(all, e)
 	}
 	// Three orders in the third cohort, one with inconsistent counts.
 	// Repeating the contradictory rows cannot create another vote.
 	src = equipmentInput(truck, pump, equipmentBatch{3, "风机", "巡检", "5", ""})
-	src = append(src, bytes.Repeat([]byte("x,y,SX-7,风机,巡检,2,1,,x\n"), 48)...)
+	src = append(src, bytes.Repeat([]byte("SX-SITE,SX-LEVEL,SX-7,风机,巡检,2,1,,x\n"), 48)...)
 	if all, e := AnalyzeAll(src, "auto"); e != ErrFragmented || len(all) != 0 {
 		t.Fatal(all, e)
 	}

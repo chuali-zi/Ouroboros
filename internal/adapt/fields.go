@@ -13,10 +13,12 @@ const (
 	sequence
 	attachments
 	shift
+	partition
 	fieldCount
 )
 
 var names = [fieldCount]string{
+	partition:   "工单分区|工单号分区|编号分区|工单编号域|case partition|order partition|ticket namespace|case namespace",
 	industry:    "行业|行业类型|所属行业|业务领域|industry|sector",
 	reference:   "工单|工单号|工单编号|交接单号|巡检单号|单据号|流程编号|任务编号|业务单号|order id|work order|work order id|ticket id|case id|inspection id|job id|process id|矿山巡检单号|矿山工单号|mine work order|mine inspection id|入库单号|出库单号|production order|生产工单号|设备科工单号|器械领用单号",
 	equipment:   "设备|设备名称|设备类型|设备类别|资产类型|物料类型|货品类型|对象类型|载具类型|机台类型|矿用设备|矿用设备类型|采掘设备|矿机类型|矿山设备|矿车类型|医疗设备类型|医疗器械类型|asset|asset type|equipment|equipment type|machine type|item type|mining equipment|mine equipment type|medical equipment type",

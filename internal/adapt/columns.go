@@ -39,6 +39,7 @@ var guidance = [fieldCount]struct {
 }{
 	unused:      {"其他", "无需提供", "", false},
 	industry:    {"行业", "可选，填写受控行业", "行业", false},
+	partition:   {"工单分区", "重号时提供，每行填写匿名分区", "工单分区", false},
 	reference:   {"工单编号", "本机关联", "工单号", true},
 	phase:       {"环节", "识别业务步骤", "环节", true},
 	sequence:    {"环节序号", "排列业务步骤", "环节序号", true},
@@ -149,7 +150,8 @@ func PlanColumns(raw []byte) (ColumnPlan, error) {
 
 	var bindings [fieldCount]anchor
 	cues := a.heads
-	for i, f := range fields {
+	for i, col := range fields {
+		f := col.role
 		g := guidance[f]
 		x := ColumnUse{i + 1, g.role, g.use, g.needed}
 		if f == industry && e == ErrWeak {
@@ -179,7 +181,7 @@ func PlanColumns(raw []byte) (ColumnPlan, error) {
 			}
 		}
 	}
-	for _, f := range []field{industry, reference, phase, sequence, equipment, attachments, shift} {
+	for _, f := range []field{industry, partition, reference, phase, sequence, equipment, attachments, shift} {
 		if guidance[f].needed || a.columns[f] {
 			header = append(header, canonicalColumn(bindings[f], f))
 		}

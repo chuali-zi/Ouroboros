@@ -31,7 +31,12 @@ var (
 // parser errors must never be used in a diagnostic, generated scene or seed.
 type record [fieldCount]string
 
-func (a *analysis) header(raw []string) ([]field, error) {
+type binding struct {
+	role field
+	site uint8
+}
+
+func (a *analysis) header(raw []string) ([]binding, error) {
 	if len(raw) < 1 {
 		return nil, ErrFormat
 	}
@@ -40,7 +45,7 @@ func (a *analysis) header(raw []string) ([]field, error) {
 	}
 	seen := map[string]bool{}
 	var assigned [fieldCount]bool
-	fields := make([]field, len(raw))
+	fields := make([]binding, len(raw))
 	for i, x := range raw {
 		if len(x) > 256 {
 			return nil, ErrLimit
@@ -53,6 +58,7 @@ func (a *analysis) header(raw []string) ([]field, error) {
 		if hint, ok := index.anchors[k]; ok {
 			a.heads[hint.sector-1] |= hint.family
 		}
+		fields[i].site = siteKeys[k]
 		f := index.fields[k]
 		if f == unused {
 			continue
@@ -61,13 +67,13 @@ func (a *analysis) header(raw []string) ([]field, error) {
 			return nil, ErrFormat
 		}
 		assigned[f] = true
-		fields[i] = f
+		fields[i].role = f
 		a.columns[f] = true
 	}
 	return fields, nil
 }
 
-func (a *analysis) row(fields []field, values []string) error {
+func (a *analysis) row(fields []binding, values []string) error {
 	a.rows++
 	if a.rows > MaxRows {
 		return ErrLimit
@@ -76,13 +82,22 @@ func (a *analysis) row(fields []field, values []string) error {
 		return ErrFormat
 	}
 	var safe record
-	for i, f := range fields {
+	for i, col := range fields {
+		f := col.role
 		v := values[i]
 		if len(v) > MaxCell {
 			return ErrLimit
 		}
+		// encoding/json replaces unpaired surrogate escapes with U+FFFD.
+		// Never use that lossy decoding to merge distinct identifiers.
+		if (f == reference || f == partition || col.site != 0) && strings.ContainsRune(v, utf8.RuneError) {
+			return ErrFormat
+		}
 		if f == unused {
 			continue
+		}
+		if f == partition && len(v) > 512 {
+			return ErrPartition
 		}
 		if len(v) > 512 && f != industry {
 			// Long text in a nominal category or identifier column cannot
@@ -91,7 +106,7 @@ func (a *analysis) row(fields []field, values []string) error {
 		}
 		safe[f] = strings.TrimSpace(v)
 	}
-	return a.observe(safe)
+	return a.observe(safe, fields, values)
 }
 
 func (a *analysis) csv(data []byte) error {
@@ -193,14 +208,17 @@ func (a *analysis) objects(d *json.Decoder) error {
 				value = x.String()
 				// Preserve integer precision. Alternative JSON number
 				// representations must not turn one order into many.
-				if index.fields[normalized(k)] == reference && strings.ContainsAny(value, "-.eE") {
+				if role := index.fields[normalized(k)]; (role == reference || role == partition || siteKeys[normalized(k)] != 0) && strings.ContainsAny(value, "-.eE") {
 					return ErrFormat
 				}
 			case bool:
+				if siteKeys[normalized(k)] != 0 {
+					return ErrFormat
+				}
 				switch index.fields[normalized(k)] {
 				case industry:
 					return ErrUnsupported
-				case reference:
+				case reference, partition:
 					return ErrFormat
 				}
 			case nil:

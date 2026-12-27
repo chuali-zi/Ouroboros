@@ -4,6 +4,7 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"hash"
 	"math/bits"
 	"slices"
 	"strconv"
@@ -45,6 +46,7 @@ const (
 type event [len(library)]uint8
 
 type observation struct {
+	sites   map[uint8][sha256.Size]byte
 	types   [len(library)]uint16
 	paths   [len(library)]route
 	events  map[uint8]event
@@ -54,14 +56,15 @@ type observation struct {
 }
 
 type analysis struct {
-	key      [32]byte
-	cases    map[[sha256.Size]byte]*observation
-	heads    [len(library)]uint8
-	columns  [fieldCount]bool
-	rows     int
-	unlinked bool
-	explicit uint8
-	hint     uint8
+	missingPartition bool
+	handles          hash.Hash
+	cases            map[[sha256.Size]byte]*observation
+	heads            [len(library)]uint8
+	columns          [fieldCount]bool
+	rows             int
+	unlinked         bool
+	explicit         uint8
+	hint             uint8
 }
 
 func natural(s string, max int) (int, bool) {
@@ -72,7 +75,7 @@ func natural(s string, max int) (int, bool) {
 	return int(v), e == nil && v <= uint64(max)
 }
 
-func (a *analysis) observe(r record) error {
+func (a *analysis) observe(r record, fields []binding, values []string) error {
 	if r[industry] != "" {
 		n := index.sector[normalized(r[industry])]
 		if n == 0 {
@@ -95,16 +98,9 @@ func (a *analysis) observe(r record) error {
 		a.unlinked = true
 		return nil
 	}
-	// The random key lives only during extraction. Equal case references
-	// can be joined in memory; a new import never reuses those handles.
-	h := hmac.New(sha256.New, a.key[:])
-	_, _ = h.Write([]byte(r[reference]))
-	var id [sha256.Size]byte
-	h.Sum(id[:0])
-	o := a.cases[id]
-	if o == nil {
-		o = &observation{}
-		a.cases[id] = o
+	o, err := a.join(r, fields, values)
+	if err != nil {
+		return err
 	}
 
 	n := normalized(r[equipment])
@@ -334,12 +330,20 @@ func (a *analysis) choose(request string, evidence [len(library)]support) (patte
 func AnalyzeAll(raw []byte, sector string) ([]Template, error) {
 	var a analysis
 	a.cases = make(map[[32]byte]*observation)
-	if _, e := rand.Read(a.key[:]); e != nil {
+	var key [32]byte
+	if _, e := rand.Read(key[:]); e != nil {
 		return nil, ErrInternal
 	}
-	defer clear(a.key[:])
+	a.handles = hmac.New(sha256.New, key[:])
+	clear(key[:])
 	if e := a.read(raw); e != nil {
 		return nil, e
+	}
+	a.handles = nil
+	// A JSON row can declare the partition after earlier rows have
+	// already been consumed. Check the whole table before counting cases.
+	if a.columns[partition] && a.missingPartition {
+		return nil, ErrPartition
 	}
 	evidence := a.routes()
 	p, e := a.choose(strings.TrimSpace(sector), evidence)
