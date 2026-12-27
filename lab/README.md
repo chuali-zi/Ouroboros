@@ -228,15 +228,17 @@ go run ./cmd/rounds -report results/rounds-v6.jsonl -binary ../bin/ouroboros
 
 ## 跨班账本和本机工具
 
-先在源码根目录运行 `go build -o bin/rotation ./cmd/rotation`，并按上节构建适配器。在 lab 目录运行以下命令。
+先在源码根目录运行 `go build -o bin/rotation ./cmd/rotation` 和 `go build -o bin/observe ./cmd/observe`，并按上节构建适配器。在 lab 目录运行以下命令。
 
 ```sh
 go run ./cmd/fitguards -adapter ../bin/adapt -check
 go run ./cmd/rotcheck -adapter ../bin/adapt -binary ../bin/rotation -check
 go run ./cmd/toolcheck -adapter ../bin/adapt -binary ../bin/rotation -check
 go run ./cmd/rotcost results/rotation-cost.txt
+go run ./cmd/observecheck -adapter ../bin/adapt -binary ../bin/rotation -observer ../bin/observe
 ```
 
 - [跨班核对](docs/rotcheck.md)用每张单的累计清点量独立判断预期结果。在 [184 组三路对照](results/rotcheck.md)中分开统计上一班的退回、下一班的额外材料和额外操作。三种 8,192 步脚本另测相邻变化和非相邻重复。
 - [协议核对](docs/toolcheck.md)逐笔比较 MCP 和普通行命令。Go 核对器只使用标准库。另存的官方 Python SDK 摘要作为独立客户端记录，日常复算不要求安装该 SDK。
+- [观测对照](docs/observecheck.md)独立记录归档、主动回查、原样重试和同组接续，另核对启动拒绝与观察前后的客户端输出。
 - [成本复算](results/rotation-cost.md)读取原始计时。内存中计算、普通行协议和包含协议握手的 MCP 各自计时。不要用每笔的摊销数值预测端到端延迟。

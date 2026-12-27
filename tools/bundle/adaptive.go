@@ -78,9 +78,13 @@ func adaptiveFiles(tmp string) ([]artifact.File, error) {
 	return append(common, items...), nil
 }
 
-func nativePrograms(tmp, platform string) ([]artifact.File, error) {
+func nativePrograms(tmp, platform string, observed bool) ([]artifact.File, error) {
 	var programs []artifact.File
-	for _, name := range []string{"adapt", "ouroboros", "rotation"} {
+	names := []string{"adapt", "ouroboros", "rotation"}
+	if observed {
+		names = append(names, "observe")
+	}
+	for _, name := range names {
 		dst := filepath.Join(tmp, platform+"-"+releaseFile(platform, name))
 		if e := buildCommand(platform, dst, name); e != nil {
 			return nil, e
@@ -175,14 +179,14 @@ func smokeHandover(hand, scenario, review string) error {
 	return nil
 }
 
-func runAdaptive(out string, all bool) error {
+func runAdaptive(out string, all, observed bool) error {
 	tmp, e := os.MkdirTemp("", "ouroboros-adaptive-")
 	if e != nil {
 		return e
 	}
 	defer os.RemoveAll(tmp)
 	host := runtime.GOOS + "-" + runtime.GOARCH
-	local, e := nativePrograms(tmp, host)
+	local, e := nativePrograms(tmp, host, observed)
 	if e != nil {
 		return e
 	}
@@ -192,6 +196,12 @@ func runAdaptive(out string, all bool) error {
 	}
 	if e = smoke(tmp, host); e != nil {
 		return e
+	}
+	if observed {
+		common, e = addObservation(tmp, host, common)
+		if e != nil {
+			return e
+		}
 	}
 	list := []string{host}
 	if all {
@@ -204,13 +214,19 @@ func runAdaptive(out string, all bool) error {
 	for _, platform := range list {
 		programs := local
 		if platform != host {
-			programs, e = nativePrograms(tmp, platform)
+			programs, e = nativePrograms(tmp, platform, observed)
 			if e != nil {
 				return e
 			}
 		}
 		name := "Ouroboros-adaptive-v0.4.0-" + platform
+		if observed {
+			name = "Ouroboros-observed-v0.1.0-" + platform
+		}
 		desc := fmt.Sprintf("%s\nOuroboros Adapt v0.4.0\nOuroboros Rotation v0.1.0\nOuroboros v0.6.0\n%s\nCGO_ENABLED=0\n", name, runtime.Version())
+		if observed {
+			desc += "Ouroboros Observe v0.1.0\n"
+		}
 		for _, f := range programs {
 			desc += fmt.Sprintf("%s  %s\n", checksum(f.Data), f.Name)
 		}

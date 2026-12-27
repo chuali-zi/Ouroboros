@@ -80,7 +80,13 @@ func reviewKit(tmp string, product []artifact.File) ([]artifact.File, error) {
 	}
 	files = append(files, items...)
 	files = append(files, artifact.Regular("report/assessment.html", assessment))
+	captures, err := observedExample(disk)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, captures...)
 	for _, path := range []string{
+		"docs/observe.md", "docs/adaptive-quickstart.md", "lab/docs/observecheck.md", "lab/results/observecheck.md", "lab/results/sdk-observe.json",
 		"docs/field-assessment.md", "docs/rotation.md",
 		"lab/docs/fitmatrix.md", "lab/docs/numbering.md", "lab/docs/fitguards.md",
 		"lab/results/fitguards.md", "lab/results/fitguards.csv", "lab/docs/rotcheck.md",

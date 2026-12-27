@@ -25,7 +25,7 @@ func executable(platform string) string {
 }
 func build(platform, path string) error { return buildCommand(platform, path, "ouroboros") }
 func buildCommand(platform, path, name string) error {
-	if name != "ouroboros" && name != "adapt" && name != "rotation" {
+	if name != "ouroboros" && name != "adapt" && name != "rotation" && name != "observe" {
 		return errors.New("unexpected release command")
 	}
 	goos, arch, ok := strings.Cut(platform, "-")
@@ -134,15 +134,16 @@ func main() {
 	all := flag.Bool("all", false, "also cross-compile Linux, macOS and Windows for amd64 and arm64")
 	offline := flag.Bool("offline", false, "package the four offline browser pages and three presets without a native executable")
 	adaptive := flag.Bool("adaptive", false, "bundle the offline adaptation desk, native adapter, handover tools and service for each target")
+	observed := flag.Bool("observe", false, "add the opt-in local MCP observer and synthetic example to -adaptive")
 	review := flag.Bool("review", false, "include architecture, paired results, longer scenarios and the reference survey in an offline review kit")
 	flag.Parse()
-	if flag.NArg() != 0 || (*adaptive && (*offline || *review)) || (*offline && *all) || (*review && (*all || *offline)) {
+	if flag.NArg() != 0 || (*observed && !*adaptive) || (*adaptive && (*offline || *review)) || (*offline && *all) || (*review && (*all || *offline)) {
 		flag.Usage()
 		os.Exit(2)
 	}
 	var e error
 	if *adaptive {
-		e = runAdaptive(*out, *all)
+		e = runAdaptive(*out, *all, *observed)
 	} else if *offline || *review {
 		e = runBrowser(*out, *review)
 	} else {

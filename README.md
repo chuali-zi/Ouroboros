@@ -2,9 +2,9 @@
 
 从本机的行业表头或小份工单样本提取业务结构，自动生成与流程相符的合成场景。访客每次作出决定，有限的规则和少量会话状态就能生成可回查的后续工单。访客可以查看、复核、回查或离开，防守方可以观察交互顺序和成本。产品采用 Go 标准库，运行时无需模型、数据库、容器或外部网络服务。
 
-**行业适配器 v0.4.0 · 跨班循环 v0.1.0 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。样例数据全部合成。跨班循环可在浏览器或标准输入输出上运行。HTTP 访客与观测端只监听回环地址。尚未接入真实业务或验证生产防护效果。
+**行业适配器 v0.4.0 · 跨班循环与可选观测 v0.1.0 · 访客服务 v0.6.0**　可在本机运行的防御研究原型。样例数据全部合成。跨班循环可在浏览器或标准输入输出上运行。HTTP 访客与观测端只监听回环地址。尚未接入真实业务或验证生产防护效果。
 
-[适配器](docs/adapt.md) · [跨班循环与本机 MCP](docs/rotation.md) · [产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [流程与隐私补充调研](docs/adaptation-research.md) · [证据索引](research/docs/evidence.md)
+[适配器](docs/adapt.md) · [跨班循环与本机 MCP](docs/rotation.md) · [防守方观测](docs/observe.md) · [产品需求](docs/prd.md) · [交付验收](docs/acceptance.md) · [交互体验台](docs/trial.md) · [架构和设计](docs/architecture.md) · [参考项目](docs/references.md) · [访客 API](docs/protocol.md) · [离线场景工作台](docs/scenarios.md) · [快照复盘](docs/recap.md) · [循环核验](docs/cycles.md) · [预算试算](docs/plan.md) · [实验](lab/README.md) · [选择对照台](lab/docs/compare.md) · [文献调研](research/docs/comparison.md) · [流程与隐私补充调研](docs/adaptation-research.md) · [证据索引](research/docs/evidence.md)
 
 ## 先适配自己的行业
 
@@ -35,6 +35,19 @@ go run ./cmd/ouroboros serve -scenario fitted/flow-01/scenario.json
 每个设备组保有一张活动单，归档时接续下一张。只读、查看回执、原样重试均不推进。默认 64 笔后结束，最近 8 笔可查。浏览器与 [rotation 命令行](docs/rotation.md)使用同一套规则。命令行另支持 5 个 MCP 工具，启用时须同时校验获准的完整场景和复核报告，使用独立的标准输入输出进程。HTTP 的“试走首单”有独立的进度和额度。
 
 [184 组跨班对照](lab/results/rotcheck.md)中，退回都让下一张单每岗多核 1 份，只有 97 组因此需要额外操作。去掉编号后，固定顺序的进度会重复。[本机成本](lab/results/rotation-cost.md)与[两种协议核对](lab/results/toolcheck.md)分别记录处理开销和结果一致性。业务变化不代表一定能让访客继续。
+
+### 防守方如何复盘
+
+打开评审包 `examples/observe/report.html`，对照第 9、11、14 行。第一张单归档后，第 10 行是原样重试，第 11 行才是主动查回执。第 13 行办理别组，第 14 行才真正办理这张归档单的后续。直接填写固定表格的正常流程也会触发，不能据此判断威胁。
+
+[可选观测版](docs/observe.md)与普通入口提供完全相同的五个工具。明确指定本机目录后，每个进程单独保存受控动作，输入正常关闭并核验后生成静态页面。既不记录客户原始请求，也不提供外部查询接口。工具响应本身会包含请求 ID 与合成业务内容。旧入口 `rotation` 仍不保存日志。
+
+```sh
+mkdir -m 700 audit
+go run ./cmd/observe -mcp -dir audit -scenario fitted/flow-01/scenario.json -review fitted/flow-01/review.json < examples/observe/handover.jsonl
+```
+
+示例沿用前面生成的 `fitted`，在未使用过的本机私有演练目录中执行。用 `go run ./tools/bundle -adaptive -observe -out observed-dist` 可生成带观测工具的本机试用包。已验证[启用前后的协议一致性](lab/results/observecheck.md)与[官方 SDK 调用记录](lab/docs/observecheck.md)。
 
 ## 免安装体验
 
@@ -138,6 +151,7 @@ go vet ./...
 | product/plan.html | 设定步数、登记和正文预算，比较补核粒度并下载一份可在体验台导入的场景 |
 | product/cycles.html | 用原场景重算快照，检查各轮是否有新的清点结果，哪些复测单被实际打开 |
 | lab/compare.html | 选择模型、任务、选项顺序和对照，核对实际消息、动作与停止位置 |
+| examples/observe/report.html | 仅合成动作的观测样例，点行号核对归档、回查与接续 |
 | lab/context.html | 逐题查看泵房单、运输单和资料不足的选择，切换菜单次序 |
 | lab/scenarios 和 lab/results | 三份循环配置、逐单与逐轮成本、跨班对照和五项实验的原始选择文件 |
 | docs/brief.html | 原型架构、工程指标与受控选择实验 |
