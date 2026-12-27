@@ -212,6 +212,15 @@ func TestThresholdsAndRoutes(t *testing.T) {
 }
 
 func FuzzAdapt(f *testing.F) {
+	// Exercise every refusal that depends on a repeated record or an
+	// explicit namespace, which mutations of single headers rarely hit.
+	for _, sample := range []string{
+		"工单号,矿区\n1,甲\n1,乙\n",
+		"工单号,工单分区\n1,N/A\n",
+		`[{"入库单号":"1"},{"出库单号":"1"}]`,
+	} {
+		f.Add([]byte(sample))
+	}
 	for _, v := range []string{"矿区,井口\n", "[{\"行业\":\"矿业\"}]", "{\"columns\":[\"科室\",\"院区\"]}", "工单号,设备名称\n1,x", "", ",,\""} {
 		f.Add([]byte(v))
 	}
@@ -219,12 +228,12 @@ func FuzzAdapt(f *testing.F) {
 		o, e := Generate(raw, Options{})
 		if e != nil {
 			switch e {
-			case ErrWeak, ErrLimit, ErrFormat, ErrMixed, ErrUnsupported, ErrMultiple, ErrConflict, ErrFragmented:
+			case ErrWeak, ErrLimit, ErrFormat, ErrMixed, ErrUnsupported, ErrMultiple, ErrConflict, ErrFragmented, ErrSite, ErrPartition, ErrReference:
 			default:
 				t.Fatal(e)
 			}
-			if len(o.Scenario) > 0 {
-				t.Fatal("invalid output")
+			if !reflect.DeepEqual(o, Output{}) {
+				t.Fatal("unexpected partial output on refusal")
 			}
 			return
 		}
