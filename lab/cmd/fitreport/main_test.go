@@ -56,7 +56,7 @@ func TestCheckpoints(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = report(&bytes.Buffer{}, []result{ok}, false); e != nil {
+	if e = report(&bytes.Buffer{}, []result{ok}, false, ""); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := read(data(rows[:2]), base, true); e != nil {

@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chuali-zi/Ouroboros/lab/internal/journalset"
+
 	"github.com/chuali-zi/Ouroboros/lab/internal/measure"
 )
 
@@ -36,12 +38,12 @@ func q(n int64) string {
 	}
 	return fmt.Sprintf("<%d", n)
 }
-func render(out io.Writer, tests []entry, partial bool) error {
+func render(out io.Writer, tests []entry, partial bool, archive string) error {
 	var b strings.Builder
 	title, folder := "本机稳定性与一致性试验", "stability"
 	note := ""
 	if partial {
-		title, folder = "未闭合的服务观测 · 只核对已写入的记录", "service-prefix"
+		title, folder = "未闭合的服务观测 · 只核对已写入的记录", archive
 		note = "本表只反映各自最后一个有效检查点，不确认最终回收。请勿与重启后的试验合并计算连续时长。\n\n"
 	}
 	fmt.Fprintf(&b, "# %s\n\n[复算说明](../README.md) · [原始观测](%s/)\n\n%s", title, folder, note)
@@ -102,7 +104,15 @@ func run(paths []string, partial bool, w io.Writer) error {
 		}
 		tests = append(tests, entry{name, s})
 	}
-	return render(w, tests, partial)
+	var archive string
+	if partial {
+		var err error
+		archive, err = journalset.PartialFolder("service", paths)
+		if err != nil {
+			return err
+		}
+	}
+	return render(w, tests, partial, archive)
 }
 func main() {
 	partial := flag.Bool("partial", false, "allow a still-running measurement to be inspected")

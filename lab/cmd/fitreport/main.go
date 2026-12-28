@@ -8,15 +8,17 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/chuali-zi/Ouroboros/lab/internal/journalset"
 )
 
-func report(w io.Writer, items []result, partial bool) error {
+func report(w io.Writer, items []result, partial bool, archive string) error {
 	if len(items) == 0 {
 		return errors.New("expected journals")
 	}
 	var b bytes.Buffer
 	if partial {
-		fmt.Fprint(&b, "# 未闭合的适配观测 · 只核对已写入的记录\n\n[原始观测](fit-prefix/) · 本表不确认最终回收。请勿与重启后的试验合并计算连续时长。\n\n")
+		fmt.Fprintf(&b, "# 未闭合的适配观测 · 只核对已写入的记录\n\n[原始观测](%s/) · 本表不确认最终回收。请勿与重启后的试验合并计算连续时长。\n\n", archive)
 	} else {
 		fmt.Fprint(&b, "# 矿业场景 · 反复适配、派生与工作区回收\n\n")
 	}
@@ -72,7 +74,15 @@ func run(paths []string, partial bool, w io.Writer) error {
 		seen[r.hash] = true
 		all = append(all, r)
 	}
-	return report(w, all, partial)
+	var archive string
+	if partial {
+		var err error
+		archive, err = journalset.PartialFolder("fit", paths)
+		if err != nil {
+			return err
+		}
+	}
+	return report(w, all, partial, archive)
 }
 func main() {
 	partial := flag.Bool("partial", false, "allow incomplete journals and mark output provisional")

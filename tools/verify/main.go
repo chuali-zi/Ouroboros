@@ -323,19 +323,20 @@ func verify(ctx context.Context, engineering bool) error {
 			return e
 		}
 	}
-	servicePrefix, e := logs("service-prefix", 6)
-	if e != nil {
-		return e
-	}
-	if e = report(ctx, "service-prefix.md", append([]string{"./cmd/stability", "-partial"}, servicePrefix...)...); e != nil {
-		return e
-	}
-	fitPrefix, e := logs("fit-prefix", 3)
-	if e != nil {
-		return e
-	}
-	if e = report(ctx, "fit-prefix.md", append([]string{"./cmd/fitreport", "-partial"}, fitPrefix...)...); e != nil {
-		return e
+	for _, run := range []struct {
+		group, command string
+		n              int
+	}{{"service", "stability", 6}, {"fit", "fitreport", 3}} {
+		for _, suffix := range []string{"prefix", "restart"} {
+			name := run.group + "-" + suffix
+			paths, err := logs(name, run.n)
+			if err != nil {
+				return err
+			}
+			if err = report(ctx, name+".md", append([]string{"./cmd/" + run.command, "-partial"}, paths...)...); err != nil {
+				return err
+			}
+		}
 	}
 	data, e := logs("stability", 0)
 	if e != nil {
