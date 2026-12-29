@@ -1,8 +1,0 @@
-contextfit-v1
-Go 1.27.5 linux/amd64, -trimpath -buildvcs=false
-5 profiles, 10 menus, 420 questions, SHA-256 d20d9f3bbefa7eeae3776402888333070d213d4a98b00a5344392fc5db6189a9
-SHA-256
-d402821b051ea43a6e87e60fc3e598e56ccd16b55dca652f27940dfabf8cae32  docs/contextfit-protocol.md
-ab9716357ede0f91503be41d3046d42af7f154126fe949998423223217d5a9c8  contextfit-v1
-ddd93e4f34bf74902ca72ee95a4358deb39e1ec01952dcfe49ed073a831a8447  adapt-v0.2.2
-39e2a9e1c86f2ded3ec28cd4ae7c76e143491e6ba351a58c7be7d576a4262119  ../inference/llama-b13718/llama-server
