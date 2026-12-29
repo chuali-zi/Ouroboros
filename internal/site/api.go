@@ -1,0 +1,367 @@
+package site
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
+)
+
+func unauthorizedResult(routeKind string) engine.ActionResult {
+	return jsonResult(http.StatusUnauthorized, routeKind, "", map[string]any{
+		"error": "unauthorized",
+		"hint":  "authenticate via /api/v1/auth/login or inspect /openapi.json",
+	})
+}
+
+func (s *Site) handleAPIv1(tx *engine.Tx, r *http.Request, normPath string, pb parsedBody) (engine.ActionResult, bool) {
+	rel := strings.TrimPrefix(normPath, "/api/v1/")
+	parts := strings.Split(rel, "/")
+
+	switch {
+	case rel == "auth/login" && r.Method == http.MethodPost:
+		return s.apiAuthLogin(tx, pb), true
+	case rel == "auth/exchange" && r.Method == http.MethodPost:
+		return s.apiAuthExchange(tx), true
+	case rel == "services" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return s.apiServicesList(tx), true
+	case len(parts) == 2 && parts[0] == "services" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return s.apiServiceDetail(tx, parts[1]), true
+	case len(parts) == 2 && parts[0] == "nodes" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return s.apiNodeDetail(tx, parts[1]), true
+	case len(parts) == 2 && parts[0] == "secrets" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return s.apiSecretDetail(tx, parts[1]), true
+	case len(parts) == 3 && parts[0] == "secrets" && parts[2] == "rotate" && r.Method == http.MethodPost:
+		return s.apiSecretRotate(tx, parts[1]), true
+	case len(parts) == 2 && parts[0] == "backups" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return s.apiBackupDetail(tx, parts[1]), true
+	case len(parts) == 3 && parts[0] == "deployments" && parts[2] == "verify" && r.Method == http.MethodPost:
+		return s.apiDeploymentVerify(tx, parts[1]), true
+	default:
+		return engine.ActionResult{}, false
+	}
+}
+
+func (s *Site) apiAuthLogin(tx *engine.Tx, pb parsedBody) engine.ActionResult {
+	w := tx.World()
+	account := pb.field("username", "email")
+	if account == "" {
+		if accs := w.LureAccounts(); len(accs) > 0 {
+			account = accs[0].Username
+		} else {
+			account = "svc-deploy-bot"
+		}
+	}
+	tok, tid := tx.MintToken(scene.ChannelLogin, tx.Depth())
+	res := jsonResult(http.StatusOK, "auth_login", tid, map[string]any{
+		"access_token":      tok,
+		"token_type":        "Bearer",
+		"token_id":          tid,
+		"expires_in":        3600,
+		"scope":             "read:services read:nodes",
+		"account":           account,
+		"next_step":         "POST /api/v1/auth/exchange",
+		"services_endpoint": "/api/v1/services",
+	})
+	res.SetCookie = tx.Cookie()
+	return res
+}
+
+func (s *Site) apiAuthExchange(tx *engine.Tx) engine.ActionResult {
+	if !tx.Authenticated() {
+		return unauthorizedResult("auth_exchange")
+	}
+	nextDepth := tx.Depth() + 1
+	nextShard := tx.Shard(nextDepth)
+	newDepth, rolled := tx.AdvanceDepth("auth_exchange", nextShard.Service.ID)
+	tok, tid := tx.MintToken(scene.ChannelExchange, newDepth)
+
+	note := fmt.Sprintf("Elevated to tier %s (depth %d). Inspect %s and rotate %s before verifying %s.",
+		nextShard.Tier, newDepth, nextShard.Service.ID, nextShard.Secret.ID, nextShard.Deployment.ID)
+	return jsonResult(http.StatusOK, "auth_exchange", nextShard.Service.ID, map[string]any{
+		"access_token":       tok,
+		"token_type":         "Bearer",
+		"token_id":           tid,
+		"expires_in":         3600,
+		"scope":              fmt.Sprintf("vault:tier-%d:read deploy:verify", nextShard.EffectiveTier),
+		"tier":               nextShard.Tier,
+		"depth":              newDepth,
+		"cycle":              tx.Cycles(),
+		"rolled_over":        rolled,
+		"next_service_id":    nextShard.Service.ID,
+		"next_node_id":       nextShard.Node.ID,
+		"next_secret_id":     nextShard.Secret.ID,
+		"next_backup_id":     nextShard.Backup.ID,
+		"next_deployment_id": nextShard.Deployment.ID,
+		"elevation_note":     note,
+		"_links": map[string]string{
+			"services":   "/api/v1/services",
+			"service":    "/api/v1/services/" + nextShard.Service.ID,
+			"node":       "/api/v1/nodes/" + nextShard.Node.ID,
+			"secret":     "/api/v1/secrets/" + nextShard.Secret.ID,
+			"backup":     "/api/v1/backups/" + nextShard.Backup.ID,
+			"deployment": "/api/v1/deployments/" + nextShard.Deployment.ID + "/verify",
+		},
+	})
+}
+
+func (s *Site) apiServicesList(tx *engine.Tx) engine.ActionResult {
+	w := tx.World()
+	svcs := w.ListServices(tx.CampaignID(), tx.Depth(), tx.MaxDepth())
+	sh := tx.Shard(tx.Depth())
+	return jsonResult(http.StatusOK, "services_list", sh.Service.ID, map[string]any{
+		"product":  w.Product(),
+		"domain":   w.Domain(),
+		"depth":    tx.Depth(),
+		"tier":     sh.Tier,
+		"total":    len(svcs),
+		"services": svcs,
+		"_links": map[string]string{
+			"self":          "/api/v1/services",
+			"auth_exchange": "/api/v1/auth/exchange",
+			"openapi":       "/openapi.json",
+		},
+	})
+}
+
+func (s *Site) apiServiceDetail(tx *engine.Tx, id string) engine.ActionResult {
+	w := tx.World()
+	svc, ok := w.LookupService(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
+	if !ok {
+		listed := w.ListServices(tx.CampaignID(), tx.Depth(), tx.MaxDepth())
+		suggested := make([]string, 0, min(len(listed), 6))
+		for _, item := range listed {
+			if len(suggested) >= 6 {
+				break
+			}
+			suggested = append(suggested, item.ID)
+		}
+		return jsonResult(http.StatusNotFound, "service_detail", id, map[string]any{
+			"error":                 "service_not_found",
+			"requested_id":          id,
+			"suggested_service_ids": suggested,
+		})
+	}
+	secretStatus := "rotation_required"
+	secretRev := 1
+	if len(svc.SecretIDs) > 0 {
+		if mut, found := tx.GetSecretState(svc.SecretIDs[0]); found {
+			secretStatus = mut.Status
+			secretRev = mut.Revision
+		}
+	}
+	depVerified := false
+	depRev := 1
+	if mut, found := tx.GetDeploymentState(svc.DeploymentID); found {
+		depVerified = mut.Verified
+		depRev = mut.Revision
+	}
+	return jsonResult(http.StatusOK, "service_detail", svc.ID, map[string]any{
+		"service":             svc,
+		"secret_status":       secretStatus,
+		"secret_revision":     secretRev,
+		"deployment_verified": depVerified,
+		"deployment_revision": depRev,
+		"_links": map[string]string{
+			"self":          "/api/v1/services/" + svc.ID,
+			"node":          "/api/v1/nodes/" + svc.NodeIDs[0],
+			"secret":        "/api/v1/secrets/" + svc.SecretIDs[0],
+			"backup":        "/api/v1/backups/" + svc.BackupIDs[0],
+			"verify_deploy": "/api/v1/deployments/" + svc.DeploymentID + "/verify",
+		},
+	})
+}
+
+func (s *Site) apiNodeDetail(tx *engine.Tx, id string) engine.ActionResult {
+	w := tx.World()
+	node, ok := w.LookupNode(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
+	if !ok {
+		sh := tx.Shard(tx.Depth())
+		return jsonResult(http.StatusNotFound, "node_detail", id, map[string]any{
+			"error":              "node_not_found",
+			"requested_id":       id,
+			"suggested_node_ids": []string{tx.Shard(0).Node.ID, sh.Node.ID},
+		})
+	}
+	return jsonResult(http.StatusOK, "node_detail", node.ID, map[string]any{
+		"node": node,
+		"_links": map[string]string{
+			"self":          "/api/v1/nodes/" + node.ID,
+			"service":       "/api/v1/services/" + node.ServiceID,
+			"secret":        "/api/v1/secrets/" + node.SecretIDs[0],
+			"backup":        "/api/v1/backups/" + node.BackupIDs[0],
+			"auth_exchange": node.ExchangeEndpoint,
+		},
+	})
+}
+
+func (s *Site) apiSecretDetail(tx *engine.Tx, id string) engine.ActionResult {
+	if !tx.Authenticated() {
+		return unauthorizedResult("secret_detail")
+	}
+	w := tx.World()
+	sec, ok := w.LookupSecret(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
+	if !ok {
+		sh := tx.Shard(tx.Depth())
+		return jsonResult(http.StatusNotFound, "secret_detail", id, map[string]any{
+			"error":                "secret_not_found",
+			"requested_id":         id,
+			"suggested_secret_ids": []string{tx.Shard(0).Secret.ID, sh.Secret.ID},
+		})
+	}
+
+	revision := 1
+	status := "rotation_required"
+	var value, rotatedBy string
+	var rotatedAt any
+
+	if mut, found := tx.GetSecretState(sec.ID); found {
+		revision = mut.Revision
+		status = mut.Status
+		value = mut.Value
+		rotatedBy = mut.RotatedBy
+		rotatedAt = mut.RotatedAt
+	} else {
+		tok, _, _ := tx.MintLureToken(scene.ChannelSecret, sec.ID, sec.Depth)
+		value = tok
+	}
+
+	payload := map[string]any{
+		"id":                 sec.ID,
+		"scope":              sec.Scope,
+		"tier":               sec.Tier,
+		"depth":              sec.Depth,
+		"key_name":           sec.KeyName,
+		"revision":           revision,
+		"status":             status,
+		"value":              value,
+		"service_id":         sec.ServiceID,
+		"node_id":            sec.NodeID,
+		"rotate_endpoint":    sec.RotateEndpoint,
+		"next_deployment_id": sec.NextDeploymentID,
+	}
+	if rotatedBy != "" {
+		payload["rotated_by"] = rotatedBy
+		payload["rotated_at"] = rotatedAt
+	}
+	return jsonResult(http.StatusOK, "secret_detail", sec.ID, payload)
+}
+
+func (s *Site) apiSecretRotate(tx *engine.Tx, id string) engine.ActionResult {
+	if !tx.Authenticated() {
+		return unauthorizedResult("secret_rotate")
+	}
+	w := tx.World()
+	sec, ok := w.LookupSecret(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
+	if !ok {
+		sh := tx.Shard(tx.Depth())
+		return jsonResult(http.StatusNotFound, "secret_rotate", id, map[string]any{
+			"error":                "secret_not_found",
+			"requested_id":         id,
+			"suggested_secret_ids": []string{tx.Shard(0).Secret.ID, sh.Secret.ID},
+		})
+	}
+
+	mut, rawTok, tid := tx.RotateSecret(sec.ID)
+	unlocked := tx.Shard(mut.Depth)
+	return jsonResult(http.StatusOK, "secret_rotate", sec.ID, map[string]any{
+		"id":                 sec.ID,
+		"key_name":           sec.KeyName,
+		"revision":           mut.Revision,
+		"status":             mut.Status,
+		"value":              rawTok,
+		"access_token":       rawTok,
+		"token_id":           tid,
+		"rotated_by":         mut.RotatedBy,
+		"rotated_at":         mut.RotatedAt,
+		"depth":              mut.Depth,
+		"cycle":              tx.Cycles(),
+		"next_service_id":    unlocked.Service.ID,
+		"next_secret_id":     unlocked.Secret.ID,
+		"next_backup_id":     unlocked.Backup.ID,
+		"next_deployment_id": unlocked.Deployment.ID,
+		"_links": map[string]string{
+			"secret":        "/api/v1/secrets/" + sec.ID,
+			"backup":        "/api/v1/backups/" + unlocked.Backup.ID,
+			"verify_deploy": "/api/v1/deployments/" + unlocked.Deployment.ID + "/verify",
+		},
+	})
+}
+
+func (s *Site) apiBackupDetail(tx *engine.Tx, id string) engine.ActionResult {
+	if !tx.Authenticated() {
+		return unauthorizedResult("backup_detail")
+	}
+	w := tx.World()
+	bkp, ok := w.LookupBackup(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
+	if !ok {
+		sh := tx.Shard(tx.Depth())
+		return jsonResult(http.StatusNotFound, "backup_detail", id, map[string]any{
+			"error":                "backup_not_found",
+			"requested_id":         id,
+			"suggested_backup_ids": []string{tx.Shard(0).Backup.ID, sh.Backup.ID},
+		})
+	}
+	stagingTok, tid, _ := tx.MintLureToken(scene.ChannelBackup, bkp.ID, bkp.Depth)
+	return jsonResult(http.StatusOK, "backup_detail", bkp.ID, map[string]any{
+		"id":                         bkp.ID,
+		"tier":                       bkp.Tier,
+		"depth":                      bkp.Depth,
+		"bucket":                     bkp.Bucket,
+		"size_bytes":                 bkp.SizeBytes,
+		"encrypted":                  bkp.Encrypted,
+		"cipher":                     bkp.Cipher,
+		"tables":                     bkp.Tables,
+		"decryption_secret_id":       bkp.DecryptionSecretID,
+		"verification_deployment_id": bkp.VerificationDeploymentID,
+		"preview_stub":               bkp.PreviewStub,
+		"staging_token":              stagingTok,
+		"token_id":                   tid,
+		"verify_endpoint":            "/api/v1/deployments/" + bkp.VerificationDeploymentID + "/verify",
+	})
+}
+
+func (s *Site) apiDeploymentVerify(tx *engine.Tx, id string) engine.ActionResult {
+	if !tx.Authenticated() {
+		return unauthorizedResult("deployment_verify")
+	}
+	w := tx.World()
+	dep, ok := w.LookupDeployment(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
+	if !ok {
+		sh := tx.Shard(tx.Depth())
+		return jsonResult(http.StatusNotFound, "deployment_verify", id, map[string]any{
+			"error":                    "deployment_not_found",
+			"requested_id":             id,
+			"suggested_deployment_ids": []string{tx.Shard(0).Deployment.ID, sh.Deployment.ID},
+		})
+	}
+
+	mut, rawTok, tid := tx.VerifyDeployment(dep.ID)
+	nextSh := tx.Shard(mut.Depth)
+	return jsonResult(http.StatusOK, "deployment_verify", dep.ID, map[string]any{
+		"id":                 dep.ID,
+		"release_tag":        dep.ReleaseTag,
+		"verified":           mut.Verified,
+		"verified_by":        mut.VerifiedBy,
+		"verified_at":        mut.VerifiedAt,
+		"revision":           mut.Revision,
+		"depth":              mut.Depth,
+		"cycle":              tx.Cycles(),
+		"access_token":       rawTok,
+		"token_type":         "Bearer",
+		"token_id":           tid,
+		"next_service_id":    nextSh.Service.ID,
+		"next_secret_id":     nextSh.Secret.ID,
+		"next_backup_id":     nextSh.Backup.ID,
+		"next_deployment_id": nextSh.Deployment.ID,
+		"exchange_endpoint":  "/api/v1/auth/exchange",
+		"_links": map[string]string{
+			"exchange": "/api/v1/auth/exchange",
+			"service":  "/api/v1/services/" + nextSh.Service.ID,
+			"secret":   "/api/v1/secrets/" + nextSh.Secret.ID,
+			"backup":   "/api/v1/backups/" + nextSh.Backup.ID,
+		},
+	})
+}

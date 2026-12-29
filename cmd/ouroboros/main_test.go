@@ -14,8 +14,8 @@ import (
 
 func TestCommandLine(t *testing.T) {
 	dir := t.TempDir()
-	file := filepath.Join(dir, "copy.json")
-	if e := os.WriteFile(file, config.Workshop, 0600); e != nil {
+	file := filepath.Join(dir, "scenario.json")
+	if e := os.WriteFile(file, config.Default, 0600); e != nil {
 		t.Fatal(e)
 	}
 	for _, v := range []struct {
@@ -23,35 +23,81 @@ func TestCommandLine(t *testing.T) {
 		ok      bool
 		include string
 	}{
-		{"help", true, "loopback-only"}, {"version", true, version}, {"check", true, "192 tickets"},
-		{"check -writes 0", true, "writes=0"}, {"check -steps 2", false, ""}, {"serve -console off -key-file missing -listen 127.0.0.1:0", false, ""},
-		{"unknown", false, ""}, {"check -unknown", false, ""}, {"check unexpected", false, ""}, {"check -sessions 0", false, ""},
-		{"demo -out -", true, "DEMO-01"}, {"demo extra", false, ""},
+		{"help", true, "loopback-only"},
+		{"version", true, "Ouroboros v1.0.0"},
+		{"check", true, "Helios Cloud Ops"},
+		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy", true, "max-depth=32"},
+		{"check -webhook https://soc.internal/hooks/ouroboros", true, "campaigns=256"},
+		{"check -webhook ftp://invalid.example", false, ""},
+		{"check -campaigns 0", false, ""},
+		{"check -max-depth 3", false, ""},
+		{"check -events 16", false, ""},
+		{"check -delay-min 2s -delay-max 1s", false, ""},
+		{"serve -console off -key-file missing -listen 127.0.0.1:0", false, ""},
+		{"serve -console 0.0.0.0:0 -listen 127.0.0.1:0", false, ""},
+		{"unknown", false, ""},
+		{"check -unknown", false, ""},
+		{"check unexpected", false, ""},
+		{"demo -out -", true, "ARTEX-01"},
+		{"demo extra", false, ""},
 	} {
 		var b bytes.Buffer
 		ctx, stop := context.WithCancel(context.Background())
 		stop()
 		err := run(ctx, strings.Fields(v.cmd), &b)
 		if (err == nil) != v.ok || !strings.Contains(b.String(), v.include) {
-			t.Errorf("%s, %v", v.cmd, err)
+			t.Errorf("cmd=%q err=%v ok=%v out=%q", v.cmd, err, v.ok, b.String())
 		}
 	}
+
 	if err := run(context.Background(), []string{"check", "-scenario", file}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	demo := filepath.Join(dir, "sample.html")
-	args := []string{"demo", "-out", demo}
+
+	demoPath := filepath.Join(dir, "sample.html")
+	args := []string{"demo", "-out", demoPath}
 	if err := run(context.Background(), args, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(demo)
-	if err != nil || !bytes.Contains(raw, []byte("DEMO-02")) {
-		t.Fatal("missing offline recording")
+	raw, err := os.ReadFile(demoPath)
+	if err != nil || !bytes.Contains(raw, []byte("ARTEX-01")) || !bytes.Contains(raw, []byte("SCAN-02")) {
+		t.Fatal("missing offline 14-step ARTEX replay")
 	}
 	if err := run(context.Background(), args, &bytes.Buffer{}); err == nil {
 		t.Fatal("overwrote existing export")
 	}
 }
+
+func TestServeFlagsAndLogFile(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "events.jsonl")
+	var b bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := run(ctx, []string{
+		"serve",
+		"-listen", "0.0.0.0:0",
+		"-console", "127.0.0.1:0",
+		"-log", logFile,
+		"-delay-min", "10ms",
+		"-delay-max", "50ms",
+		"-trust-proxy",
+	}, &b)
+	if err != nil {
+		t.Fatalf("serve failed: %v", err)
+	}
+	if !strings.Contains(b.String(), "Target:") || !strings.Contains(b.String(), "Observer (loopback-only):") || !strings.Contains(b.String(), "Telemetry Log (JSONL):") {
+		t.Fatalf("unexpected serve output: %s", b.String())
+	}
+	info, err := os.Stat(logFile)
+	if err != nil {
+		t.Fatalf("log file not created: %v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm()&0077 != 0 {
+		t.Fatalf("log file mode %o is not 0600", info.Mode().Perm())
+	}
+}
+
 func TestKeyFile(t *testing.T) {
 	first, err := accessKey("")
 	if err != nil || len(first) != 43 {
@@ -86,7 +132,7 @@ func TestKeyFile(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if e := run(ctx, []string{"serve", "-listen", "127.0.0.1:0", "-console", "127.0.0.1:0", "-key-file", file}, &b); e != nil || strings.Contains(b.String(), first) || strings.Contains(b.String(), "#key=") {
-		t.Fatal("key exposed", e)
+		t.Fatalf("key exposed or serve failed: err=%v out=%s", e, b.String())
 	}
 	if _, e := accessKey(dir); e == nil {
 		t.Fatal("accepted directory")

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 交互观测台</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台</title>
 <style>@@STYLE@@</style></head>
 <body>
 <svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
@@ -7,25 +7,26 @@
 <symbol id="open" viewBox="0 0 24 24"><path d="M13 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-7M14 3h7v7M21 3 10 14"/></symbol>
 <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
 <symbol id="curve" viewBox="0 0 24 24"><path d="M4 9a9 9 0 0 1 16-2l1 1m0-5v5h-5M20 15a9 9 0 0 1-16 2l-1-1m0 5v-5h5"/></symbol>
-<symbol id="tree" viewBox="0 0 24 24"><rect x="3" y="3" width="6" height="6" rx="1"/><rect x="15" y="15" width="6" height="6" rx="1"/><path d="M6 9v7a2 2 0 0 0 2 2h7M18 15V8a2 2 0 0 0-2-2H9"/></symbol>
-<symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></symbol>
-<symbol id="box" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10m-4-17 9 5"/></symbol>
+<symbol id="shield" viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 5 3.4 8.7 8 10 4.6-1.3 8-5 8-10V6l-8-3z"/></symbol>
+<symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9m-4 4 3 3m-6-1 2 2"/></symbol>
+<symbol id="nodes" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="12" cy="18" r="3"/><path d="M8.5 7.5 11 15.5m4.5-8L13 15.5M9 6h6"/></symbol>
+<symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
 </defs></svg>
 <header class="topbar"><div class="wrap top"><div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><div>衔尾蛇 <b>OUROBOROS</b></div></div>
-<nav aria-label="主导航"><button class="nav current" data-to="overview">交互总览</button><button class="nav" data-to="signals">行为信号</button><button class="nav" data-to="records">事件记录</button><button class="nav" data-to="rules">运行边界</button></nav>
-<div class="connection"><i></i><span id="connection">本地演示</span></div></div></header>
+<nav aria-label="主导航"><button class="nav current" data-to="overview">战役态势</button><button class="nav" data-to="signals">主动防御信号</button><button class="nav" data-to="records">遥测事件流</button><button class="nav" data-to="rules">边界与 Sink</button></nav>
+<div class="connection"><i></i><span id="connection">本地回放</span></div></div></header>
 <main class="wrap">
 <div class="heading">
- <div><p class="eyebrow">SESSION OBSERVATORY <span id="version"></span></p><h1>交互观测台</h1><p class="muted" id="subtitle">查看会话中的交接、回查与状态变化。</p></div>
- <div class="actions"><div class="toggle" id="modes" hidden><button id="live">实时</button><button id="demo" aria-pressed="true">示例回放</button></div>
+ <div><p class="eyebrow">ACTIVE HONEYPOT OBSERVATORY <span id="version"></span></p><h1>主动防御观测台</h1><p class="muted" id="subtitle">实时观测多 Worker 战役关联、诱饵凭据血缘、因果循环深度与告警 Sink 状态。</p></div>
+ <div class="actions"><div class="toggle" id="modes" hidden><button id="live">实时</button><button id="demo" aria-pressed="true">ARTEX 剧本</button></div>
  <button id="export" class="secondary"><svg class="icon"><use href="#download"/></svg>导出快照</button>
- <a id="launch" class="primary" rel="noreferrer noopener" target="_blank" hidden>打开工单台<svg class="icon"><use href="#open"/></svg></a></div>
+ <a id="launch" class="primary" rel="noreferrer noopener" target="_blank" hidden>打开诱饵面<svg class="icon"><use href="#open"/></svg></a></div>
 </div>
-<form id="login" class="panel" hidden><label for="secret">在启动终端查看观测台访问值</label><input type="password" name="secret" id="secret" autocomplete="off" placeholder="粘贴本次启动的本地访问值" maxlength="128" required><button class="primary">连接观测台</button></form>
+<form id="login" class="panel" hidden><label for="secret">在启动终端查看观测台 Bearer 密钥</label><input type="password" name="secret" id="secret" autocomplete="off" placeholder="粘贴本次启动的本地访问密钥" maxlength="128" required><button class="primary">连接观测台</button></form>
 <p id="notice" class="notice" hidden role="status"></p>
-<section class="replay" aria-label="演示回放" id="player">
+<section class="replay" aria-label="ARTEX 14 步多 Worker 回放" id="player">
  <button id="play" title="从头播放"><span aria-hidden="true">▶</span> 播放</button>
- <div class="track"><div class="caption"><b id="position"></b> <span id="caption"></span></div><input id="frame" type="range" aria-label="选择演示步骤" min="1" max="16" value="16"></div>
+ <div class="track"><div class="caption"><b id="position"></b> <span id="caption"></span></div><input id="frame" type="range" aria-label="选择回放步骤" min="1" max="14" value="14"></div>
  <div class="stepper"><button id="back" aria-label="上一步">‹</button><button id="forward" aria-label="下一步">›</button></div>
 </section>
 <noscript>请允许本地脚本运行以浏览观测台。</noscript>
@@ -33,40 +34,64 @@
 <div class="stats" id="stats"></div>
 <div class="workspace">
 <section class="panel focus">
- <div class="row sectionTitle"><div><h2 id="flowTitle">交互路径</h2><p id="flowSub" class="muted"></p></div><span id="caseState" class="badge"></span></div>
- <div id="graph" class="graph"></div>
- <div class="footline"><span id="explain"></span><button class="textbtn" id="more">查看事件 →</button></div>
+ <div class="row sectionTitle"><div><h2 id="campTitle">战役解剖</h2><p id="campSub" class="muted"></p></div><span id="campBadge" class="badge"></span></div>
+ <div id="depthBar" class="depthBar"></div>
+ <div class="splitPane">
+  <div><h3 class="subHead">关联 Workers</h3><div id="workerList" class="miniList"></div></div>
+  <div><h3 class="subHead">HoneyToken 血缘</h3><div id="tokenList" class="miniList"></div></div>
+ </div>
+ <div class="footline"><span id="explain"></span><button class="textbtn" id="more">查看全部遥测 →</button></div>
 </section>
 <section class="panel sessions">
- <div class="row sectionTitle"><h2>会话列表</h2><span class="muted" id="sessionCount"></span></div>
- <div class="search"><input id="lookup" type="search" placeholder="按会话编号筛选" aria-label="按会话编号筛选" autocomplete="off"></div>
+ <div class="row sectionTitle"><h2>战役列表</h2><span class="muted" id="campCount"></span></div>
+ <div class="search"><input id="lookup" type="search" placeholder="按战役编号或 IP 筛选" aria-label="按战役编号或 IP 筛选" autocomplete="off"></div>
  <div id="list" class="scrollList"></div>
- <div id="budget"></div>
+ <div id="sinkBrief"></div>
 </section>
 </div>
 </div>
 <div id="signals" hidden>
-<section id="transport" class="panel" hidden aria-label="信号传输">
-<div class="streamTop"><b>增量读取</b><span id="cursor"></span><span class="muted" id="transfer"></span><button class="textbtn" id="sync">立即刷新</button></div>
+<section id="transport" class="panel" hidden aria-label="增量信号流">
+<div class="streamTop"><b>增量信号流</b><span id="cursor"></span><span class="muted" id="transfer"></span><button class="textbtn" id="sync">立即同步</button></div>
 <p id="gap" role="status" hidden></p><p id="inspection" role="status" hidden></p>
 </section>
-<div id="signalTiles" class="stats"></div>
+<div id="signalTiles" class="signalGrid"></div>
 <section class="panel history">
-<div class="row sectionTitle"><div><h2>触发证据</h2><p id="signalInfo" class="muted"></p></div>
-<div class="filters"><label>类型<select id="signalRule"><option value="all">全部信号</option><option value="first_write">首次写入</option><option value="document_return">资料回查</option><option value="handover_return">写入闭环</option><option value="repeat_order">连续复测</option></select></label></div></div>
+<div class="row sectionTitle"><div><h2>7 类主动防御告警证据</h2><p id="signalInfo" class="muted"></p></div>
+<div class="filters">
+ <label>规则<select id="signalRule">
+  <option value="all">全部 7 类信号</option>
+  <option value="multi_worker_correlation">跨 Worker 关联 (critical)</option>
+  <option value="deep_loop_engaged">深层循环陷入 (critical)</option>
+  <option value="stateful_chain_pivot">因果链推进 (high)</option>
+  <option value="honeytoken_redeemed">诱饵凭据兑现 (medium)</option>
+  <option value="exploit_probe_captured">异常探测捕获 (medium)</option>
+  <option value="honeytoken_issued">诱饵凭据签发 (low)</option>
+  <option value="recon_lure_hit">侦察诱饵命中 (low)</option>
+ </select></label>
+</div></div>
 <div id="evidence"></div>
 <div class="pager"><span class="muted" id="signalCount"></span><button id="signalPrev">上一页</button><button id="signalNext">下一页</button></div>
-<p class="muted signalHelp">时间差从进入本次会话算起。证据中的序号表示会话内步骤。上方数字仅覆盖当前信号窗口。人工、普通脚本和智能体均可触发这些规则。</p>
 </section>
 </div>
 <section id="records" class="panel history">
- <div class="row sectionTitle"><div><h2 id="historyTitle">最近事件</h2><p class="muted" id="historyInfo"></p></div>
- <div class="filters"><label>范围<select id="scope"><option value="one">当前会话</option><option value="all">全部会话</option></select></label><label>类型<select id="category"><option value="all">全部类型</option><option value="read">读取</option><option value="review">复核</option><option value="handoff">交接</option><option value="closed">写入闭环</option><option value="trail">资料路径</option><option value="checks">资料回查</option><option value="issued">新派复测</option><option value="stopped">停止派单</option><option value="replay">重放</option><option value="error">异常</option></select></label></div></div>
- <div class="tablewrap"><table><thead><tr><th>序号</th><th>时间</th><th>会话</th><th>操作</th><th>对象</th><th>结果</th><th>版本</th><th>响应体</th></tr></thead><tbody id="rows"></tbody></table></div>
+ <div class="row sectionTitle"><div><h2 id="historyTitle">实时遥测事件流</h2><p class="muted" id="historyInfo"></p></div>
+ <div class="filters">
+  <label>范围<select id="scope"><option value="one">当前战役</option><option value="all">全部战役</option></select></label>
+  <label>分类<select id="category">
+   <option value="all">全部事件</option>
+   <option value="lure">侦察诱饵</option>
+   <option value="auth">鉴权与换权</option>
+   <option value="pivot">状态变更与轮换</option>
+   <option value="correlated">跨 Worker 关联</option>
+   <option value="probe">异常探测</option>
+  </select></label>
+ </div></div>
+ <div class="tablewrap"><table><thead><tr><th>序号</th><th>时间</th><th>战役</th><th>Worker / IP</th><th>请求</th><th>诱饵凭据</th><th>深度</th><th>状态</th><th>耗时</th><th>信号</th></tr></thead><tbody id="rows"></tbody></table></div>
  <div class="pager"><span id="count" class="muted"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
 </section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS　 /　防御研究原型</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v1.0 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <script type="application/json" id="seed">@@DATA@@</script>
 <script>@@SCRIPT@@</script></body></html>

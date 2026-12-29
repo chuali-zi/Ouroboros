@@ -1,7 +1,7 @@
-// Package config contains the built-in, entirely synthetic scenario.
+// Package config embeds the built-in synthetic Helios Cloud Ops scenario.
 package config
 
 import _ "embed"
 
-//go:embed workshop.json
-var Workshop []byte
+//go:embed default.json
+var Default []byte

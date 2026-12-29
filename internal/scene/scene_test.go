@@ -1,136 +1,138 @@
-package scene_test
+package scene
 
 import (
-	"encoding/json"
-	"errors"
-	"reflect"
+	"bytes"
+	"encoding/base64"
 	"strings"
 	"testing"
 
 	"github.com/chuali-zi/Ouroboros/config"
-	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-func load(t testing.TB) *scene.World {
-	t.Helper()
-	w, e := scene.Compile(config.Workshop)
-	if e != nil {
-		t.Fatal(e)
+func TestCompileDefaultAndValidation(t *testing.T) {
+	w, err := Compile(config.Default)
+	if err != nil {
+		t.Fatalf("Compile(config.Default): %v", err)
 	}
-	return w
-}
-func get(t *testing.T, w *scene.World, l *scene.Ledger, k scene.Kind, id string) scene.View {
-	t.Helper()
-	r, e := w.Prepare(l, scene.Request{Kind: k, ID: id, Page: 1}, 8)
-	if e != nil {
-		t.Fatal(e)
+	if w.Version() != "helios-v1" || w.Product() != "Helios Cloud Ops" || w.TokenPrefix() != "hlk" || w.DeepLoopDepth() != 4 {
+		t.Fatalf("unexpected compiled profile: version=%q product=%q prefix=%q deep=%d", w.Version(), w.Product(), w.TokenPrefix(), w.DeepLoopDepth())
 	}
-	return r.View
-}
-func TestEveryReferenceAndBoundary(t *testing.T) {
-	w := load(t)
-	if w.Count() != 96 || w.StageCount() != 4 || w.Pages() != 32 {
-		t.Fatal("profile dimensions")
+	if len(w.Regions()) != 3 || len(w.Tiers()) != 5 || len(w.Services()) != 4 || len(w.LureAccounts()) != 2 {
+		t.Fatalf("unexpected collection sizes")
 	}
-	var l scene.Ledger
-	ids := map[string]bool{}
-	for n := 1; n <= w.Pages(); n++ {
-		r, e := w.Prepare(&l, scene.Request{Kind: scene.Queue, Page: n}, 8)
-		if e != nil {
-			t.Fatal(e)
-		}
-		for _, item := range r.View.Listing.Items {
-			if ids[item.ID] {
-				t.Fatal(item.ID)
-			}
-			ids[item.ID] = true
-			a := get(t, w, &l, scene.Ticket, item.ID).Detail
-			b := get(t, w, &l, scene.Batch, a.Batch).Group
-			loc, _ := w.Ref(item.ID)
-			if a.Item != item || b.Items[loc.Lane] != item || b.Asset != item.Asset || b.Stage != item.Stage {
-				t.Fatal("list and detail disagree", item)
-			}
-			if a.Next != "" {
-				next := get(t, w, &l, scene.Ticket, a.Next).Detail
-				if next.Prior != a.ID || b.Next != next.Batch {
-					t.Fatal("bad inverse", a)
-				}
-			} else if loc.Batch != w.Count()-1 {
-				t.Fatal("early end")
-			}
+
+	// Reject oversized config.
+	if _, err := Compile(bytes.Repeat([]byte(" "), MaxConfigBytes+1)); err == nil {
+		t.Fatal("accepted oversized config")
+	}
+	// Reject invalid seed, prefix, deep_loop_depth, and unknown field.
+	for _, bad := range [][]byte{
+		bytes.Replace(config.Default, []byte(`"seed": 31337`), []byte(`"seed": 0`), 1),
+		bytes.Replace(config.Default, []byte(`"token_prefix": "hlk"`), []byte(`"token_prefix": "BAD_PREFIX"`), 1),
+		bytes.Replace(config.Default, []byte(`"deep_loop_depth": 4`), []byte(`"deep_loop_depth": 1`), 1),
+		bytes.Replace(config.Default, []byte(`"port": 8443`), []byte(`"port": 70000`), 1),
+		[]byte(`{"unknown_field": 1}`),
+	} {
+		if _, err := Compile(bad); err == nil {
+			t.Errorf("expected compile error for %s", string(bad[:min(len(bad), 80)]))
 		}
 	}
-	if len(ids) != 192 || l.Writes() != 0 {
-		t.Fatal(len(ids))
-	}
 }
-func TestLedgerAndIsolation(t *testing.T) {
-	w := load(t)
-	var l, other scene.Ledger
-	prior := get(t, w, &l, scene.Queue, "").Listing.Items[0]
-	req := scene.Request{Kind: scene.Review, ID: prior.ID, Revision: 1, Decision: "recheck", Key: "review-0001"}
-	staged, e := w.Prepare(&l, req, 2)
-	if e != nil || l.Revision() != 1 {
-		t.Fatal(e)
+
+func TestHoneyTokenCodecAndTamperRejection(t *testing.T) {
+	key := DeriveSigningKey(31337, []byte("fixed-test-secret-0123456789abcdef"))
+	cid := "a1b2c3d4e5f6"
+
+	tok, tid, err := EncodeToken("hlk", key, ChannelEnv, 1, cid, 7)
+	if err != nil {
+		t.Fatalf("EncodeToken: %v", err)
 	}
-	rec := staged.View.Record
-	if _, err := w.Prepare(&l, scene.Request{Kind: scene.Receipt, ID: rec.ID}, 2); !errors.Is(err, scene.ErrNotFound) {
-		t.Fatal("leaked before publication")
+	if len(tok) != 36 || !strings.HasPrefix(tok, "hlk_") {
+		t.Fatalf("unexpected wire format: %q (len=%d)", tok, len(tok))
 	}
-	l.Publish(staged.Change)
-	if get(t, w, &l, scene.Queue, "").Listing.Items[0].Receipt != rec.ID || get(t, w, &l, scene.Batch, prior.Batch).Group.Items[0].Receipt != rec.ID {
-		t.Fatal("missing receipt")
+	if tid != "ht-a1b2c3d4-0007" {
+		t.Fatalf("unexpected token ID: %q", tid)
 	}
-	if d := get(t, w, &l, scene.Ticket, rec.Next).Detail; d.Incoming != rec.ID || *d.Handover != *rec {
-		t.Fatal("no handover")
+
+	// Verify exact binary layout before base64url.
+	raw, err := base64.RawURLEncoding.DecodeString(tok[4:])
+	if err != nil || len(raw) != 24 {
+		t.Fatalf("decoded length=%d err=%v", len(raw), err)
 	}
-	if get(t, w, &other, scene.Ticket, prior.ID).Detail.Item != prior {
-		t.Fatal("cross session change")
+	if raw[0] != TokenVersion || raw[1] != ChannelEnv || raw[2] != 0 || raw[3] != 1 {
+		t.Fatalf("unexpected header bytes: %x", raw[:4])
 	}
-	if _, e = w.Prepare(&other, scene.Request{Kind: scene.Receipt, ID: rec.ID}, 2); !errors.Is(e, scene.ErrNotFound) {
-		t.Fatal("cross session receipt")
+
+	claims, ok := VerifyToken("hlk", key, tok)
+	if !ok {
+		t.Fatal("VerifyToken failed on valid token")
 	}
-	req2 := req
-	req2.ID = rec.Next
-	req2.Key = "review-0002"
-	req2.Revision = 2
-	second, e := w.Prepare(&l, req2, 2)
-	if e != nil {
-		t.Fatal(e)
+	if claims.CampaignID != cid || claims.Channel != ChannelEnv || claims.Depth != 1 || claims.TokenSeq != 7 || claims.TokenID != tid {
+		t.Fatalf("claims mismatch: %+v", claims)
 	}
-	l.Publish(second.Change)
-	replay, e := w.Prepare(&l, req, 2)
-	if e != nil || !replay.Replay || !reflect.DeepEqual(staged.View, replay.View) || replay.Change != nil {
-		t.Fatal("non-idempotent replay")
-	}
-	req.Decision = "accepted"
-	if _, e = w.Prepare(&l, req, 2); !errors.Is(e, scene.ErrConflict) {
-		t.Fatal("key conflict")
-	}
-	if _, e = w.Prepare(&l, scene.Request{Kind: scene.Review, ID: second.View.Record.Next, Key: "review-0003", Revision: 3, Decision: "accepted"}, 2); !errors.Is(e, scene.ErrWriteLimit) {
-		t.Fatal("missing write cap")
-	}
-}
-func TestCompileAndReplay(t *testing.T) {
-	w, w2 := load(t), load(t)
-	if !reflect.DeepEqual(get(t, w, new(scene.Ledger), scene.Queue, ""), get(t, w2, new(scene.Ledger), scene.Queue, "")) {
-		t.Fatal("different read on fresh compile")
-	}
-	raw := string(config.Workshop)
-	for _, b := range []string{raw + "{}", strings.Replace(raw, "{", `{"seed":0,`, 1), strings.Replace(raw, "24,", "1000000,", 1), strings.Replace(raw, `"seed"`, `"Seed"`, 1), strings.Replace(raw, `"site"`, `"remote"`, 1), strings.Replace(raw, "归档交接", "独立复测", 1), strings.Replace(raw, "台架校准", "<b>", 1)} {
-		if _, e := scene.Compile([]byte(b)); e == nil {
-			t.Fatal("accepted invalid configuration")
+
+	// Tamper every single bit of the 24-byte payload -> must fail verification.
+	for bit := 0; bit < 24*8; bit++ {
+		mut := append([]byte(nil), raw...)
+		mut[bit/8] ^= 1 << (bit % 8)
+		badTok := "hlk_" + base64.RawURLEncoding.EncodeToString(mut)
+		if _, ok := VerifyToken("hlk", key, badTok); ok {
+			t.Fatalf("tampered bit %d was accepted", bit)
 		}
 	}
-	var p scene.Profile
-	if e := json.Unmarshal(config.Workshop, &p); e != nil {
-		t.Fatal(e)
+
+	// Wrong signing key or wrong prefix must fail.
+	otherKey := DeriveSigningKey(31337, []byte("different-secret"))
+	if _, ok := VerifyToken("hlk", otherKey, tok); ok {
+		t.Fatal("accepted token under different signing key")
 	}
-	p.Cycles = 1
-	p.Stages = p.Stages[:2]
-	data, _ := json.Marshal(p)
-	small, e := scene.Compile(data)
-	if e != nil || small.Pages() != 1 || small.Count() != 2 {
-		t.Fatal(e)
+	if _, ok := VerifyToken("xyz", key, tok); ok {
+		t.Fatal("accepted token under different prefix")
+	}
+}
+
+func TestDeterministicShardAndRollover(t *testing.T) {
+	w, err := Compile(config.Default)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid := "0123456789ab"
+	s1 := w.Shard(cid, 1, 64)
+	s1Again := w.Shard(cid, 1, 64)
+	if s1.Service.ID != s1Again.Service.ID || s1.Secret.ID != s1Again.Secret.ID {
+		t.Fatal("shard derivation is not deterministic")
+	}
+	if !strings.HasPrefix(s1.Service.ID, "svc-vault-core-d1-") {
+		t.Fatalf("unexpected depth-1 service ID: %q", s1.Service.ID)
+	}
+	if _, ok := w.LookupService(cid, s1.Service.ID, 1, 64); !ok {
+		t.Fatal("LookupService failed for valid depth-1 service")
+	}
+	if _, ok := w.LookupSecret(cid, s1.Secret.ID, 1, 64); !ok {
+		t.Fatal("LookupSecret failed for valid depth-1 secret")
+	}
+	if _, ok := w.LookupBackup(cid, s1.Backup.ID, 1, 64); !ok {
+		t.Fatal("LookupBackup failed for valid depth-1 backup")
+	}
+	if _, ok := w.LookupDeployment(cid, s1.Deployment.ID, 1, 64); !ok {
+		t.Fatal("LookupDeployment failed for valid depth-1 deployment")
+	}
+	if _, ok := w.LookupNode(cid, s1.Node.ID, 1, 64); !ok {
+		t.Fatal("LookupNode failed for valid depth-1 node")
+	}
+
+	// Cyclic rollover when depth >= maxDepth.
+	rolled := w.Shard(cid, 4, 4)
+	if rolled.EffectiveTier != 1 || rolled.Cycle != 1 || rolled.Tier != "vault-core" {
+		t.Fatalf("unexpected rollover shard: eff=%d cycle=%d tier=%q", rolled.EffectiveTier, rolled.Cycle, rolled.Tier)
+	}
+	if !strings.HasPrefix(rolled.Service.ID, "svc-vault-core-d4-") {
+		t.Fatalf("unexpected rolled service ID: %q", rolled.Service.ID)
+	}
+	if _, ok := w.LookupService(cid, rolled.Service.ID, 4, 4); !ok {
+		t.Fatal("LookupService failed on rolled depth")
+	}
+	if _, ok := w.LookupService(cid, "svc-nonexistent", 4, 4); ok {
+		t.Fatal("LookupService accepted invalid ID")
 	}
 }

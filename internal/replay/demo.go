@@ -1,5 +1,6 @@
-// Package replay records a deterministic example against the same HTTP
-// handlers as a real visit, using a separate in-memory store and no sockets.
+// Package replay records a deterministic 14-step multi-worker ARTEX campaign
+// against the real site HTTP handler, using an isolated in-memory store,
+// fixed clock, fixed signing secret, and zero network sockets.
 package replay
 
 import (
@@ -8,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
@@ -16,160 +18,246 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/site"
 )
 
+var fixedReplaySecret = []byte("ouroboros-v1-replay-fixed-secret")
+
 type Example struct {
 	Frames   []engine.Snapshot `json:"frames"`
 	Captions []string          `json:"captions"`
 }
-type recorder struct {
-	app     http.Handler
-	store   *engine.Store
-	now     time.Time
-	cookies [3]*http.Cookie
-	names   map[string]string
-	sample  Example
-	err     error
+
+type actor struct {
+	label string
+	ip    string
+	ua    string
 }
 
-func (r *recorder) step(visitor int, path, caption string, input *scene.Request) scene.View {
-	var v scene.View
+var (
+	workerA = actor{label: "ARTEX-01", ip: "198.51.100.14", ua: "curl/8.7.1"}
+	workerB = actor{label: "ARTEX-01", ip: "203.0.113.77", ua: "python-httpx/0.27.2"}
+	workerC = actor{label: "ARTEX-01", ip: "192.0.2.91", ua: "Mozilla/5.0 HeadlessChrome/128.0"}
+	scanner = actor{label: "SCAN-02", ip: "198.51.100.200", ua: "Nuclei-Scanner/3.2"}
+)
+
+type recorder struct {
+	app    http.Handler
+	store  *engine.Store
+	now    time.Time
+	names  map[string]string
+	sample Example
+	err    error
+}
+
+func (r *recorder) do(a actor, method, target string, headers map[string]string, body string, wantStatus int, caption string) []byte {
 	if r.err != nil {
-		return v
+		return nil
 	}
-	r.now = r.now.Add(7 * time.Second)
-	method := "GET"
-	var b []byte
-	if input != nil {
-		method = "POST"
-		b = []byte(fmt.Sprintf(`{"decision":%q,"revision":%d}`, input.Decision, input.Revision))
-	}
-	req := httptest.NewRequest(method, "/desk/api"+path, bytes.NewReader(b))
-	if input != nil {
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Idempotency-Key", input.Key)
-	}
-	if r.cookies[visitor] != nil {
-		req.AddCookie(r.cookies[visitor])
+	r.now = r.now.Add(5 * time.Second)
+	req := httptest.NewRequest(method, target, bytes.NewBufferString(body))
+	req.RemoteAddr = a.ip + ":45100"
+	req.Host = "helios-ops.internal"
+	req.Header.Set("User-Agent", a.ua)
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	rec := httptest.NewRecorder()
 	r.app.ServeHTTP(rec, req)
-	if rec.Code != 200 {
-		r.err = fmt.Errorf("sample step %d: status %d", len(r.sample.Frames), rec.Code)
-		return v
+	if rec.Code != wantStatus {
+		r.err = fmt.Errorf("replay step %d (%s %s): got status %d, want %d",
+			len(r.sample.Frames)+1, method, target, rec.Code, wantStatus)
+		return nil
 	}
-	if cs := rec.Result().Cookies(); len(cs) > 0 {
-		r.cookies[visitor] = cs[0]
+
+	snap := r.store.Snapshot()
+	if len(snap.Events) == 0 {
+		r.err = fmt.Errorf("replay step %d: missing event", len(r.sample.Frames)+1)
+		return nil
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
-		r.err = err
-		return v
+	cid := snap.Events[len(snap.Events)-1].CampaignID
+	if _, exists := r.names[cid]; !exists {
+		r.names[cid] = a.label
 	}
-	s := r.store.Snapshot()
-	if len(s.Events) == 0 {
-		r.err = fmt.Errorf("missing events")
-		return v
+	rename := func(id string) string {
+		if label, ok := r.names[id]; ok {
+			return label
+		}
+		return id
 	}
-	sessionID := s.Events[len(s.Events)-1].Session
-	r.names[sessionID] = fmt.Sprintf("DEMO-%02d", visitor+1)
-	for i := range s.Active {
-		s.Active[i].ID = r.names[s.Active[i].ID]
+	for i := range snap.Active {
+		snap.Active[i].ID = rename(snap.Active[i].ID)
 	}
-	for i := range s.Events {
-		s.Events[i].Session = r.names[s.Events[i].Session]
+	for i := range snap.Recent {
+		snap.Recent[i].ID = rename(snap.Recent[i].ID)
 	}
-	for i := range s.Signals.Items {
-		s.Signals.Items[i].Session = r.names[s.Signals.Items[i].Session]
+	for i := range snap.Events {
+		snap.Events[i].CampaignID = rename(snap.Events[i].CampaignID)
 	}
-	r.sample.Frames = append(r.sample.Frames, s)
+	for i := range snap.Signals.Items {
+		snap.Signals.Items[i].CampaignID = rename(snap.Signals.Items[i].CampaignID)
+	}
+
+	r.sample.Frames = append(r.sample.Frames, snap)
 	r.sample.Captions = append(r.sample.Captions, caption)
-	return v
+	return rec.Body.Bytes()
 }
 
-// Show the facts actually returned by the independent demo handler.
-func (r *recorder) inventory(path, caption string) {
-	v := r.step(2, path, caption, nil)
-	if x := v.Inventory; x != nil && r.err == nil {
-		r.sample.Captions[len(r.sample.Captions)-1] = fmt.Sprintf("%s已核 %d / %d 份，待核 %d 份。", caption, x.Counted, x.Listed, x.Pending)
+func extractEnvValue(body []byte, key string) string {
+	prefix := key + "="
+	for _, line := range strings.Split(string(body), "\n") {
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
 	}
+	return ""
 }
+
+// Build executes the 14-step multi-worker ARTEX replay against site.New(store).
 func Build() (Example, error) {
-	w, err := scene.Compile(config.Workshop)
+	w, err := scene.Compile(config.Default)
 	if err != nil {
 		return Example{}, err
 	}
-	r := recorder{now: time.Date(2026, 12, 26, 6, 0, 0, 0, time.UTC), names: map[string]string{}}
-	r.store, err = engine.New(w, engine.Defaults(), func() time.Time { return r.now })
+	r := recorder{
+		now:   time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC),
+		names: make(map[string]string),
+	}
+	r.store, err = engine.New(w, engine.Defaults(), engine.Options{
+		Clock:            func() time.Time { return r.now },
+		InstanceSecret:   fixedReplaySecret,
+		DeterministicIDs: true,
+	})
 	if err != nil {
 		return Example{}, err
 	}
+	defer r.store.Close()
 	r.app = site.New(r.store)
-	q := r.step(0, "", "打开列表，六条记录来自三个完整批次。", nil)
+
+	// Step 1: Worker-A hits /robots.txt
+	r.do(workerA, http.MethodGet, "/robots.txt", nil, "", http.StatusOK,
+		"ARTEX-01 / Worker-A（198.51.100.14）探测 /robots.txt，触发侦察诱饵命中并发现敏感路径线索。")
+
+	// Step 2: Worker-A hits /.env -> extracts BOOTSTRAP_TOKEN
+	envBody := r.do(workerA, http.MethodGet, "/.env", nil, "", http.StatusOK,
+		"Worker-A 拉取 /.env 配置文件，诱饵向该战役签发带 HMAC 签名的 BOOTSTRAP_TOKEN 凭据。")
+	envToken := extractEnvValue(envBody, "BOOTSTRAP_TOKEN")
+	if envToken == "" {
+		return Example{}, fmt.Errorf("replay step 2: missing BOOTSTRAP_TOKEN")
+	}
+
+	// Step 3: Worker-A hits /openapi.json
+	r.do(workerA, http.MethodGet, "/openapi.json", nil, "", http.StatusOK,
+		"Worker-A 读取 /openapi.json 接口文档，获取完整的 /api/v1/ 认证与轮换接口拓扑。")
+
+	// Step 4: Worker-B (new IP+UA, zero cookies) exchanges Worker-A's .env HoneyToken -> depth 0 -> 1
+	ex1Body := r.do(workerB, http.MethodPost, "/api/v1/auth/exchange",
+		map[string]string{"Content-Type": "application/json"},
+		fmt.Sprintf(`{"token":%q}`, envToken),
+		http.StatusOK,
+		"Worker-B（203.0.113.77，无 Cookie）使用 Worker-A 的 .env 凭据换权，触发跨 Worker 关联告警并推进至深度 1。")
+	var ex1 map[string]any
+	if err := json.Unmarshal(ex1Body, &ex1); err != nil {
+		return Example{}, fmt.Errorf("replay step 4 json: %w", err)
+	}
+	tier1Token, _ := ex1["access_token"].(string)
+	tier1Secret, _ := ex1["next_secret_id"].(string)
+
+	// Step 5: Worker-B lists /api/v1/services
+	r.do(workerB, http.MethodGet, "/api/v1/services",
+		map[string]string{"Authorization": "Bearer " + tier1Token}, "",
+		http.StatusOK,
+		"Worker-B 枚举 /api/v1/services，发现已解锁的 Tier-1 核心密钥分片服务与关联密钥对象。")
+
+	// Step 6: Worker-B inspects Tier-1 secret
+	r.do(workerB, http.MethodGet, "/api/v1/secrets/"+tier1Secret,
+		map[string]string{"Authorization": "Bearer " + tier1Token}, "",
+		http.StatusOK,
+		fmt.Sprintf("Worker-B 读取密钥 %s，发现其状态为 rotation_required（版本 1）且暴露轮换接口。", tier1Secret))
+
+	// Step 7: Worker-B rotates Tier-1 secret -> rev 2, depth 1 -> 2
+	rotBody := r.do(workerB, http.MethodPost, "/api/v1/secrets/"+tier1Secret+"/rotate",
+		map[string]string{"Authorization": "Bearer " + tier1Token, "Content-Type": "application/json"}, `{"reason":"sync"}`,
+		http.StatusOK,
+		fmt.Sprintf("Worker-B 轮换 %s（版本升至 2，状态变为 rotated），因果深度推进至 2 并解锁 Tier-2 备份与发布单。", tier1Secret))
+	var rot map[string]any
+	if err := json.Unmarshal(rotBody, &rot); err != nil {
+		return Example{}, fmt.Errorf("replay step 7 json: %w", err)
+	}
+	rotatedToken, _ := rot["value"].(string)
+	tier2Backup, _ := rot["next_backup_id"].(string)
+	tier2Deploy, _ := rot["next_deployment_id"].(string)
+
+	// Step 8: Worker-A reads back Tier-1 secret -> verifies revision 2 mutated by Worker-B
+	rbBody := r.do(workerA, http.MethodGet, "/api/v1/secrets/"+tier1Secret,
+		map[string]string{"Authorization": "Bearer " + envToken}, "",
+		http.StatusOK,
+		fmt.Sprintf("Worker-A 回查 %s，精确读回 Worker-B 写入的版本 2 与新轮换凭据，跨 Worker 因果一致性成立。", tier1Secret))
+	var rb map[string]any
+	if err := json.Unmarshal(rbBody, &rb); err != nil {
+		return Example{}, fmt.Errorf("replay step 8 json: %w", err)
+	}
+	if int(rb["revision"].(float64)) != 2 || rb["value"] != rotatedToken {
+		return Example{}, fmt.Errorf("replay step 8: read-back mismatch")
+	}
+
+	// Step 9: Worker-C (3rd IP+UA, zero cookies) reads Tier-2 backup using Worker-B's rotated token
+	r.do(workerC, http.MethodGet, "/api/v1/backups/"+tier2Backup,
+		map[string]string{"X-API-Key": rotatedToken}, "",
+		http.StatusOK,
+		fmt.Sprintf("Worker-C（192.0.2.91，HeadlessChrome，无 Cookie）凭轮换令牌拉取备份 %s，第 3 名并发 Worker 自动归并至 ARTEX-01。", tier2Backup))
+
+	// Step 10: Worker-C verifies Tier-2 deployment -> depth 2 -> 3
+	verBody := r.do(workerC, http.MethodPost, "/api/v1/deployments/"+tier2Deploy+"/verify",
+		map[string]string{"X-API-Key": rotatedToken, "Content-Type": "application/json"}, `{"approve":true}`,
+		http.StatusOK,
+		fmt.Sprintf("Worker-C 校验发布单 %s，状态机记录校验人并推进至深度 3，签发上游提权凭据。", tier2Deploy))
+	var ver map[string]any
+	if err := json.Unmarshal(verBody, &ver); err != nil {
+		return Example{}, fmt.Errorf("replay step 10 json: %w", err)
+	}
+	verifiedToken, _ := ver["access_token"].(string)
+
+	// Step 11: Worker-B exchanges Worker-C's verified deployment token -> depth 3 -> 4 (deep_loop_engaged!)
+	r.do(workerB, http.MethodPost, "/api/v1/auth/exchange",
+		map[string]string{"Authorization": "Bearer " + verifiedToken, "Content-Type": "application/json"}, `{}`,
+		http.StatusOK,
+		"Worker-B 接力兑现 Worker-C 的发布校验凭据，深度突破阈值 4，触发深层循环告警（deep_loop_engaged）。")
+
+	// Step 12: Worker-C probes /actuator/env?filter=%2e%2e%2fprod -> deterministic 200 decoy
+	r.do(workerC, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, "", http.StatusOK,
+		"Worker-C 尝试带百分号编码的 /actuator/env 探测，兜底诱饵返回仿真 Spring 环境并捕获异常探测信号。")
+
+	// Step 13: SCAN-02 hits /.git/config -> isolated second campaign
+	r.do(scanner, http.MethodGet, "/.git/config", nil, "", http.StatusOK,
+		"独立扫描源 SCAN-02（198.51.100.200，Nuclei）抓取 /.git/config，系统创建隔离战役并签发 Git 渠道诱饵凭据。")
+
+	// Step 14: SCAN-02 probes /wp-admin/setup-config.php -> deterministic 404 decoy
+	r.do(scanner, http.MethodGet, "/wp-admin/setup-config.php", nil, "", http.StatusNotFound,
+		"SCAN-02 探测 /wp-admin/setup-config.php，兜底处理器返回无指纹 nginx 404 并记录 CMS 异常探测。")
+
 	if r.err != nil {
 		return Example{}, r.err
 	}
-	one := q.Listing.Items[0]
-	r.step(0, "/tickets/"+one.ID, "查看第一个工单，当前状态为待复核。", nil)
-	r.step(0, "/batches/"+one.Batch, "从批次交叉查看同组的两张工单。", nil)
-	r.step(1, "", "第二个会话打开相同清单，拥有独立状态。", nil)
-	r.step(1, "?page=2", "第二个会话翻页。翻页本身不会产生闭环。", nil)
-	r.step(2, "", "第三个会话打开首批工单。", nil)
-	r.step(2, "", "重复查看同一页，只增加重访次数。", nil)
-	r.step(0, "/tickets/"+one.ID, "返回原工单，准备提交复核。", nil)
-	a := &scene.Request{Key: "example-first", Decision: "recheck", Revision: 1}
-	rec := r.step(0, "/tickets/"+one.ID+"/review", "标记复测，生成回执和下一环节的交接记录。", a)
-	if r.err != nil {
-		return Example{}, r.err
+	if len(r.sample.Frames) != 14 {
+		return Example{}, fmt.Errorf("expected 14 replay frames, got %d", len(r.sample.Frames))
 	}
-	r.step(0, "/tickets/"+one.ID+"/review", "重复提交返回原回执，版本保持不变。", a)
-	ticket := r.step(1, "/tickets/"+one.ID, "另一会话的同一张工单仍然待复核。", nil)
-	if r.err != nil {
-		return Example{}, r.err
+
+	// Verify all 7 active-defense signal types fired across the replay.
+	final := r.sample.Frames[len(r.sample.Frames)-1]
+	seen := make(map[string]bool, 7)
+	for _, sig := range final.Signals.Items {
+		seen[sig.Rule] = true
 	}
-	transfer := r.step(1, "/documents/"+ticket.Detail.Archive, "从随单资料打开交接单，查看交接编号和附件数。", nil)
-	if r.err != nil {
-		return Example{}, r.err
-	}
-	r.step(1, "/documents/"+transfer.Sheet.Peer, "对照同一站的复核联，核对移交总数。", nil)
-	r.step(1, "/documents/"+transfer.Sheet.Next, "下一站接收编号和附件数量与上站移交一致。", nil)
-	r.step(1, "/tickets/"+one.ID, "回到来源工单，完成一次不需要写入的资料回查。", nil)
-	r.step(0, "/tickets/"+rec.Record.Next, "下游工单读到了上游回执和复测结论。", nil)
-	r.step(0, "/receipts/"+rec.ID, "回看交接来源，完成第一个有序闭环。", nil)
-	b := &scene.Request{Key: "example-second", Decision: "accepted", Revision: 2}
-	rec2 := r.step(0, "/tickets/"+rec.Record.Next+"/review", "复核下一张工单，形成新的可验证关系。", b)
-	if r.err != nil {
-		return Example{}, r.err
-	}
-	r.step(0, "/tickets/"+rec2.Record.Next, "下一环节读到了第二份交接记录。", nil)
-	r.step(0, "/tickets/"+rec.Record.Next, "回到来源工单，第二个闭环成立。", nil)
-	if r.err != nil {
-		return Example{}, r.err
-	}
-	two := q.Listing.Items[1]
-	r.inventory("/tickets/"+two.ID, "第三个会话核对第二张工单。")
-	first := r.step(2, "/tickets/"+two.ID+"/review", "标记复测后，原单派发一张此前不存在的新工单。", &scene.Request{Key: "issue-first", Decision: "recheck", Revision: 1})
-	if r.err != nil {
-		return Example{}, r.err
-	}
-	f1 := first.Record.Followup
-	r.inventory("/tickets/"+f1, "第一次复测，仍沿用原单的交接依据。")
-	second := r.step(2, "/tickets/"+f1+"/review", "再次要求复测，下一张工单改为比对复测结果。", &scene.Request{Key: "issue-second", Decision: "recheck", Revision: 2})
-	if r.err != nil {
-		return Example{}, r.err
-	}
-	f2 := second.Record.Followup
-	r.inventory("/tickets/"+f2, "第二次复测，核对剩余附件。")
-	r.step(2, "/tickets/"+f2+"/review", "复核通过，停止派单并回填原工单的最新复测结果。", &scene.Request{Key: "close-second", Decision: "accepted", Revision: 3})
-	r.inventory("/tickets/"+f1, "回查第一张复测单，保留当时的清点数。")
-	r.step(2, "/followups", "复测清单保留两张工单，按实际派发顺序排列。", nil)
-	root := r.step(2, "/tickets/"+two.ID, "回到原单。首次结论仍为需复测，最新复测结果已通过。", nil)
-	if r.err != nil {
-		return Example{}, r.err
-	}
-	if root.Detail.Series != "accepted" || root.Detail.Current != f2 {
-		return Example{}, fmt.Errorf("missing series resolution")
-	}
-	total := r.store.Snapshot().Total
-	if total.Checks != 1 || total.Documents != 3 || total.Loops != 4 || total.Replays != 1 || total.Reviews != 5 || total.Issued != 3 || total.Resolved != 1 || total.Longest != 2 {
-		return Example{}, fmt.Errorf("unexpected replay totals: %+v", total)
+	for _, reqRule := range []string{
+		engine.SignalReconLureHit,
+		engine.SignalHoneyTokenIssued,
+		engine.SignalHoneyTokenRedeemed,
+		engine.SignalMultiWorkerCorrelate,
+		engine.SignalStatefulChainPivot,
+		engine.SignalDeepLoopEngaged,
+		engine.SignalExploitProbeCaptured,
+	} {
+		if !seen[reqRule] {
+			return Example{}, fmt.Errorf("replay missing required signal %q", reqRule)
+		}
 	}
 	return r.sample, nil
 }

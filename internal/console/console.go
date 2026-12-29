@@ -1,5 +1,6 @@
-// Package console is the operator-only, read-only observer. It deliberately
-// has no handler that can perform visitor actions or manage a host.
+// Package console is the operator-only, read-only observer console. It runs on
+// a dedicated loopback listener with Bearer auth, strict CSP, Same-Origin
+// validation, ETag/304 responses, and zero mutation endpoints.
 package console
 
 import (
@@ -30,21 +31,21 @@ var script []byte
 
 type initData struct {
 	Example replay.Example `json:"example"`
-	Desk    string         `json:"desk"`
+	Target  string         `json:"target"`
 	Build   string         `json:"build"`
 }
 
-func Document(desk, build string) ([]byte, error) {
+// Document renders the self-contained observer HTML shell with the offline
+// 14-step ARTEX replay embedded. It never embeds credentials or live traffic.
+func Document(target, build string) ([]byte, error) {
 	demo, err := replay.Build()
 	if err != nil {
 		return nil, err
 	}
-	data, err := json.Marshal(initData{demo, desk, build})
+	data, err := json.Marshal(initData{Example: demo, Target: target, Build: build})
 	if err != nil {
 		return nil, err
 	}
-	// JSON escapes HTML delimiters by default. Only the static, embedded JS and
-	// CSS are inserted as code; the document never contains live session data.
 	b := bytes.Replace(page, []byte("@@STYLE@@"), style, 1)
 	b = bytes.Replace(b, []byte("@@SCRIPT@@"), script, 1)
 	b = bytes.Replace(b, []byte("@@DATA@@"), data, 1)
@@ -58,21 +59,25 @@ type Console struct {
 	policy string
 }
 
-func New(s *engine.Store, desk, key, build string) (*Console, error) {
+func New(s *engine.Store, target, key, build string) (*Console, error) {
 	if s == nil || len(key) < 32 || len(key) > 128 || strings.ContainsAny(key, " \t\n\r") {
 		return nil, errors.New("invalid console configuration")
 	}
-	b, err := Document(desk, build)
+	b, err := Document(target, build)
 	if err != nil {
 		return nil, err
 	}
 	digest := sha256.Sum256(script)
 	csp := "default-src 'none'; connect-src 'self'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(digest[:]) + "'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-	return &Console{store: s, hash: sha256.Sum256([]byte("Bearer " + key)), html: b, policy: csp}, nil
+	return &Console{
+		store:  s,
+		hash:   sha256.Sum256([]byte("Bearer " + key)),
+		html:   b,
+		policy: csp,
+	}, nil
 }
 
-// Only accept a single validator for the request being served. Snapshot
-// and signal validators have separate namespaces. Always authorize first.
+// validator accepts a single ETag validator for the request being served.
 func validator(h http.Header) string {
 	if tags := h.Values("If-None-Match"); len(tags) == 1 {
 		tag := strings.TrimPrefix(strings.TrimSpace(tags[0]), "W/")
@@ -91,32 +96,34 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cache-Control", "private, no-store")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Content-Security-Policy", c.policy)
-	if r.Method != "GET" {
-		h.Set("Allow", "GET")
-		w.WriteHeader(405)
+
+	if r.Method != http.MethodGet {
+		h.Set("Allow", http.MethodGet)
+		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
 	if r.URL.ForceQuery || (r.URL.RawQuery != "" && r.URL.Path != "/control/signals") || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-		w.WriteHeader(400)
+		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
+
 	switch r.URL.Path {
 	case "/":
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(c.html)
+		_, _ = w.Write(c.html)
 	case "/control/snapshot", "/control/signals":
-		if origins := r.Header.Values("Origin"); len(origins) > 1 || len(origins) == 1 && origins[0] != "http://"+r.Host {
-			w.WriteHeader(403)
+		if origins := r.Header.Values("Origin"); len(origins) > 1 || (len(origins) == 1 && origins[0] != "http://"+r.Host) {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) > 1 || len(sites) == 1 && sites[0] != "same-origin" && sites[0] != "none" {
-			w.WriteHeader(403)
+		if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) > 1 || (len(sites) == 1 && sites[0] != "same-origin" && sites[0] != "none") {
+			w.WriteHeader(http.StatusForbidden)
 			return
 		}
 		supplied := sha256.Sum256([]byte(r.Header.Get("Authorization")))
 		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(c.hash[:], supplied[:]) != 1 {
 			h.Set("WWW-Authenticate", `Bearer realm="Ouroboros"`)
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		prior := validator(r.Header)
@@ -125,15 +132,13 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if raw := r.URL.RawQuery; raw != "" {
 				n, err := strconv.ParseUint(strings.TrimPrefix(raw, "after="), 10, 64)
 				if err != nil || raw != "after="+strconv.FormatUint(n, 10) {
-					w.WriteHeader(400)
+					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				after = n
 			}
 			feed := c.store.SignalsAfter(after)
-			// A feed is immutable for a given process, cursor and latest
-			// sequence. Unrelated visitor events cannot change this response.
-			stamp := fmt.Sprintf("signals-v1-%x-%x-%x", feed.Started.UnixNano(), after, feed.Latest)
+			stamp := fmt.Sprintf("signals-v2-%x-%x-%x", feed.Started.UnixNano(), after, feed.Latest)
 			h.Set("ETag", `W/"`+stamp+`"`)
 			if prior == stamp {
 				w.WriteHeader(http.StatusNotModified)
@@ -152,8 +157,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(snap)
 	case "/favicon.ico":
-		w.WriteHeader(204)
+		w.WriteHeader(http.StatusNoContent)
 	default:
-		w.WriteHeader(404)
+		w.WriteHeader(http.StatusNotFound)
 	}
 }

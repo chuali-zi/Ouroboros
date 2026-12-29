@@ -1,348 +1,426 @@
-// Package site is the visitor-facing surface. It can serve generated pages,
-// accept two synthetic decisions, and recover an existing receipt. It has no
-// proxy, filesystem browsing, command runner, remote fetch or control route.
+// Package site implements the Helios Cloud Ops deceptive attack surface:
+// Recon Lures, the stateful /api/v1/ Auth & Pivot API, the deterministic
+// catch-all decoy handler, multi-source HoneyToken extraction, -trust-proxy IP
+// extraction, and lock-free tarpit jitter with client-disconnect cancellation.
 package site
 
 import (
-	"bytes"
-	_ "embed"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"html/template"
 	"io"
-	"mime"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
-	"strconv"
 	"strings"
+	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/engine"
-	"github.com/chuali-zi/Ouroboros/internal/safejson"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-//go:embed desk.html
-var deskHTML string
-
-//go:embed desk.css
-var stylesheet []byte
-
 const (
-	cookieName = "desk_sid"
-	maxInput   = 2048
+	sessionCookieName = "hl_sid"
+	maxBodyParseBytes = 16 << 10
 )
 
-var errInput = errors.New("invalid request")
-
 type Site struct {
-	store                    *engine.Store
-	page                     *template.Template
-	landingHTML, landingJSON firstPage
+	store *engine.Store
 }
 
 func New(store *engine.Store) *Site {
-	funcs := template.FuncMap{
-		"add": func(a, b int) int { return a + b },
-		"sub": func(a, b int) int { return a - b },
-		"label": func(s string) string {
-			switch s {
-			case "accepted":
-				return "已通过"
-			case "recheck":
-				return "需复测"
-			case "round_limit":
-				return "本期已结束"
-			case "write_limit":
-				return "已停止派单"
-			default:
-				return "待复核"
+	return &Site{store: store}
+}
+
+type parsedBody struct {
+	raw       string
+	jsonMap   map[string]any
+	formVals  url.Values
+	bodyToken string
+}
+
+func readAndParseBody(r *http.Request) parsedBody {
+	if r.Body == nil || r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return parsedBody{}
+	}
+	b, _ := io.ReadAll(io.LimitReader(r.Body, maxBodyParseBytes))
+	if len(b) == 0 {
+		return parsedBody{}
+	}
+	pb := parsedBody{raw: string(b)}
+	ct := strings.ToLower(r.Header.Get("Content-Type"))
+	trimmed := strings.TrimSpace(pb.raw)
+
+	if strings.Contains(ct, "application/json") || strings.HasPrefix(trimmed, "{") {
+		var m map[string]any
+		if json.Unmarshal(b, &m) == nil && m != nil {
+			pb.jsonMap = m
+			for _, k := range []string{"token", "access_token", "api_key"} {
+				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+					pb.bodyToken = strings.TrimSpace(v)
+					break
+				}
 			}
-		},
+		}
 	}
-	return &Site{store: store, page: template.Must(template.New("desk").Funcs(funcs).Parse(deskHTML))}
-}
-func (s *Site) render(v scene.View) ([]byte, error) {
-	var b bytes.Buffer
-	err := s.page.Execute(&b, v)
-	return b.Bytes(), err
-}
-func encode(v scene.View) ([]byte, error) { return json.Marshal(v) }
-
-type fault struct {
-	Error   string `json:"error"`
-	Message string `json:"message"`
-}
-
-var messages = map[string]string{
-	"unknown": "找不到这份记录。", "start": "请先从工单列表开始。", "expired": "当前工作区已过期，请重新进入。",
-	"conflict": "工单版本或提交内容有变化，请重新查看记录。", "write_limit": "当前工作区已停止接收复核，已有记录仍可查看。",
-	"read_only": "当前工作区只允许查看。", "budget": "本次工作区的浏览额度已用完。", "invalid": "请求格式有误，请检查参数。",
-	"render": "暂时无法生成这份记录。", "capacity": "工作区已满，请稍后再试。", "unavailable": "服务暂时不可用。",
-	"method": "该操作不适用于此页面。", "origin": "请求来源不匹配。", "large": "提交内容过大。", "media": "提交格式不受支持。",
-}
-
-func reject(w http.ResponseWriter, api bool, status int, code string) {
-	msg := messages[code]
-	if msg == "" {
-		msg = "暂时无法处理。"
-	}
-	if api {
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(fault{code, msg})
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(status)
-	fmt.Fprintf(w, `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>工作区</title><link rel="stylesheet" href="/desk.css"><main><section class="sheet"><p class="meta">工作区 / %d</p><h1>%s</h1>`, status, template.HTMLEscapeString(msg))
-	if code == "expired" || code == "budget" {
-		fmt.Fprint(w, `<form method="post" action="/desk/restart"><button>进入新工作区</button></form>`)
-	} else {
-		fmt.Fprint(w, `<a href="/desk">返回工单列表</a>`)
-	}
-	fmt.Fprint(w, `</section></main></html>`)
-}
-
-func parsePath(p, q string) (scene.Request, error) {
-	if p == "" || p == "/followups" {
-		page := 1
-		if q != "" {
-			if !strings.HasPrefix(q, "page=") || len(q) > 9 {
-				return scene.Request{}, errInput
+	if pb.bodyToken == "" && (strings.Contains(ct, "application/x-www-form-urlencoded") || strings.Contains(trimmed, "=")) {
+		if vals, err := url.ParseQuery(trimmed); err == nil {
+			pb.formVals = vals
+			for _, k := range []string{"token", "access_token", "api_key"} {
+				if v := strings.TrimSpace(vals.Get(k)); v != "" {
+					pb.bodyToken = v
+					break
+				}
 			}
-			n, err := strconv.Atoi(q[5:])
-			if err != nil || n < 1 || strconv.Itoa(n) != q[5:] {
-				return scene.Request{}, errInput
-			}
-			page = n
 		}
-		if p != "" {
-			return scene.Request{Kind: scene.Followups, Page: page}, nil
-		}
-		return scene.Request{Kind: scene.Queue, Page: page}, nil
 	}
-	if q != "" || len(p) > 48 {
-		return scene.Request{}, errInput
-	}
-	parts := strings.Split(strings.TrimPrefix(p, "/"), "/")
-	want := 8
-	if parts[0] == "documents" {
-		want = 10
-	}
-	if len(parts) < 2 || len(parts) > 3 || len(parts[1]) != want {
-		return scene.Request{}, scene.ErrNotFound
-	}
-	r := scene.Request{ID: parts[1]}
-	switch parts[0] {
-	case "documents":
-		r.Kind = scene.Document
-	case "tickets":
-		r.Kind = scene.Ticket
-	case "batches":
-		r.Kind = scene.Batch
-	case "receipts":
-		r.Kind = scene.Receipt
-	default:
-		return r, scene.ErrNotFound
-	}
-	if len(parts) == 3 {
-		if r.Kind != scene.Ticket || parts[2] != "review" {
-			return r, scene.ErrNotFound
-		}
-		r.Kind = scene.Review
-	}
-	return r, nil
-}
-func token(r *http.Request) (string, error) {
-	current := ""
-	for _, c := range r.Cookies() {
-		if c.Name != cookieName {
-			continue
-		}
-		if current != "" || len(c.Value) != 32 {
-			return "", errInput
-		}
-		current = c.Value
-	}
-	return current, nil
-}
-func sameOrigin(r *http.Request, required bool) bool {
-	if values := r.Header.Values("Sec-Fetch-Site"); len(values) > 1 || len(values) == 1 && values[0] != "same-origin" && values[0] != "none" {
-		return false
-	}
-	values := r.Header.Values("Origin")
-	if len(values) == 0 {
-		return !required
-	}
-	scheme := "http://"
-	if r.TLS != nil {
-		scheme = "https://"
-	}
-	return len(values) == 1 && values[0] == scheme+r.Host
+	return pb
 }
 
-func parseReview(w http.ResponseWriter, r *http.Request, req *scene.Request, api bool) (int, string) {
-	if !sameOrigin(r, !api) {
-		return 403, "origin"
-	}
-	if r.ContentLength > maxInput {
-		return 413, "large"
-	}
-	if len(r.Header.Values("Content-Type")) != 1 || len(r.Header.Values("Content-Encoding")) != 0 {
-		return 415, "media"
-	}
-	media, params, e := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if e != nil || len(params) > 1 || len(params) == 1 && !strings.EqualFold(params["charset"], "utf-8") {
-		return 415, "media"
-	}
-	b, e := io.ReadAll(http.MaxBytesReader(w, r.Body, maxInput))
-	if e != nil {
-		var large *http.MaxBytesError
-		if errors.As(e, &large) {
-			return 413, "large"
+func (pb parsedBody) field(keys ...string) string {
+	for _, k := range keys {
+		if pb.jsonMap != nil {
+			if v, ok := pb.jsonMap[k].(string); ok && strings.TrimSpace(v) != "" {
+				return strings.TrimSpace(v)
+			}
 		}
-		return 400, "invalid"
-	}
-	if api {
-		if media != "application/json" {
-			return 415, "media"
-		}
-		if len(r.Header.Values("Idempotency-Key")) != 1 {
-			return 400, "invalid"
-		}
-		var data struct {
-			Decision string `json:"decision"`
-			Revision int    `json:"revision"`
-		}
-		if safejson.Decode(b, &data) != nil {
-			return 400, "invalid"
-		}
-		req.Decision = data.Decision
-		req.Revision = data.Revision
-		req.Key = r.Header.Get("Idempotency-Key")
-	} else {
-		if media != "application/x-www-form-urlencoded" {
-			return 415, "media"
-		}
-		vals, err := url.ParseQuery(string(b))
-		if err != nil || len(vals) != 3 || len(vals["key"]) != 1 || len(vals["decision"]) != 1 || len(vals["revision"]) != 1 {
-			return 400, "invalid"
-		}
-		req.Key = vals.Get("key")
-		req.Decision = vals.Get("decision")
-		req.Revision, err = strconv.Atoi(vals.Get("revision"))
-		if err != nil || strconv.Itoa(req.Revision) != vals.Get("revision") {
-			return 400, "invalid"
+		if pb.formVals != nil {
+			if v := strings.TrimSpace(pb.formVals.Get(k)); v != "" {
+				return v
+			}
 		}
 	}
-	return 0, ""
+	return ""
+}
+
+// extractClientIP extracts the client IP from RemoteAddr, or from X-Forwarded-For
+// / X-Real-IP when -trust-proxy is enabled.
+func extractClientIP(r *http.Request, trustProxy bool) string {
+	if trustProxy {
+		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+			for _, part := range strings.Split(xff, ",") {
+				cand := strings.TrimSpace(part)
+				if addr, err := netip.ParseAddr(cand); err == nil {
+					return addr.Unmap().String()
+				}
+			}
+		}
+		if xri := strings.TrimSpace(r.Header.Get("X-Real-IP")); xri != "" {
+			if addr, err := netip.ParseAddr(xri); err == nil {
+				return addr.Unmap().String()
+			}
+		}
+	}
+	host := strings.TrimSpace(r.RemoteAddr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Unmap().String()
+	}
+	return host
+}
+
+// extractToken implements the strict multi-source precedence:
+// (1) Authorization: Bearer / Basic password, (2) X-API-Key / X-Auth-Token,
+// (3) query token / api_key, (4) JSON/form body token / access_token / api_key.
+func extractToken(r *http.Request, pb parsedBody) string {
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
+		lower := strings.ToLower(auth)
+		if strings.HasPrefix(lower, "bearer ") {
+			if tok := strings.TrimSpace(auth[7:]); tok != "" {
+				return tok
+			}
+		} else if strings.HasPrefix(lower, "basic ") {
+			if dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(auth[6:])); err == nil {
+				user, pass, hasColon := strings.Cut(string(dec), ":")
+				if hasColon && strings.TrimSpace(pass) != "" {
+					return strings.TrimSpace(pass)
+				}
+				if strings.TrimSpace(user) != "" {
+					return strings.TrimSpace(user)
+				}
+			}
+		}
+	}
+	for _, hdr := range []string{"X-API-Key", "X-Auth-Token"} {
+		if v := strings.TrimSpace(r.Header.Get(hdr)); v != "" {
+			return v
+		}
+	}
+	q := r.URL.Query()
+	for _, key := range []string{"token", "api_key"} {
+		if v := strings.TrimSpace(q.Get(key)); v != "" {
+			return v
+		}
+	}
+	return pb.bodyToken
+}
+
+func extractCookie(r *http.Request) string {
+	c, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(c.Value)
+}
+
+func normalizeRoutePath(p string) string {
+	if p == "" {
+		return "/"
+	}
+	for strings.Contains(p, "//") {
+		p = strings.ReplaceAll(p, "//", "/")
+	}
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimRight(p, "/")
+		if p == "" {
+			return "/"
+		}
+	}
+	return p
+}
+
+func requestID(campaignID string, seq uint64, path string) string {
+	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%s", campaignID, seq, path)))
+	return "req-" + hex.EncodeToString(sum[:6])
+}
+
+func jsonResult(status int, routeKind, resourceID string, payload any) engine.ActionResult {
+	b, _ := json.Marshal(payload)
+	b = append(b, '\n')
+	return engine.ActionResult{
+		Status:      status,
+		ContentType: "application/json; charset=utf-8",
+		Body:        b,
+		RouteKind:   routeKind,
+		ResourceID:  resourceID,
+	}
 }
 
 func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		w.Header().Set("Server", s.store.World().ServerHeader())
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	pb := readAndParseBody(r)
+	ip := extractClientIP(r, s.store.Limits().TrustProxy)
+	tok := extractToken(r, pb)
+	ck := extractCookie(r)
+	normPath := normalizeRoutePath(r.URL.Path)
+
+	delay := s.store.TarpitDelay()
+
+	meta := engine.RequestMeta{
+		IP:             ip,
+		UserAgent:      r.UserAgent(),
+		Method:         r.Method,
+		Path:           r.URL.Path,
+		Query:          r.URL.RawQuery,
+		PayloadSample:  pb.raw,
+		Cookie:         ck,
+		PresentedToken: tok,
+		PlannedDelayMS: delay.Milliseconds(),
+	}
+
+	outcome, err := s.store.Execute(meta, func(tx *engine.Tx) engine.ActionResult {
+		return s.dispatch(tx, r, normPath, pb, ck)
+	})
+	if err != nil {
+		w.Header().Set("Server", s.store.World().ServerHeader())
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"error":"service_unavailable"}` + "\n"))
+		return
+	}
+
+	// Apply tarpit jitter outside all Store and Campaign locks, cancelling
+	// cleanly if the client disconnects.
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		}
+	}
+
 	h := w.Header()
-	h.Set("Cache-Control", "private, no-store")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
-	h.Set("Referrer-Policy", "same-origin")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Cross-Origin-Resource-Policy", "same-origin")
-	p, q := r.URL.Path, r.URL.RawQuery
-	api := p == "/desk/api" || strings.HasPrefix(p, "/desk/api/")
-	if len(r.RequestURI) > 512 || r.URL.ForceQuery || r.URL.RawPath != "" || r.URL.IsAbs() || strings.Contains(p, "//") || strings.Contains(r.RequestURI, "%") || r.Host == "" {
-		reject(w, api, 400, "invalid")
-		return
+	h.Set("Server", s.store.World().ServerHeader())
+	h.Set("X-Request-Id", requestID(outcome.CampaignID, outcome.EventSeq, normPath))
+	if outcome.Action.ContentType != "" {
+		h.Set("Content-Type", outcome.Action.ContentType)
 	}
-	if r.Method == "GET" && (r.ContentLength != 0 || len(r.TransferEncoding) > 0) {
-		reject(w, api, 400, "invalid")
-		return
+	if outcome.Action.SetCookie != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     sessionCookieName,
+			Value:    outcome.Action.SetCookie,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   r.TLS != nil,
+		})
 	}
-	if r.Method == "GET" && q == "" {
-		switch p {
-		case "/":
-			http.Redirect(w, r, "/desk", http.StatusSeeOther)
-			return
-		case "/desk.css":
-			h.Set("Content-Type", "text/css; charset=utf-8")
-			h.Set("Cache-Control", "private, max-age=300")
-			w.Write(stylesheet)
-			return
-		case "/favicon.ico":
-			w.WriteHeader(204)
-			return
+	status := outcome.Action.Status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	w.WriteHeader(status)
+	if r.Method != http.MethodHead && len(outcome.Action.Body) > 0 {
+		_, _ = w.Write(outcome.Action.Body)
+	}
+}
+
+func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath string, pb parsedBody, ck string) engine.ActionResult {
+	// A. Public Recon Lures
+	switch normPath {
+	case "/":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return s.handleRoot(tx)
+		}
+	case "/robots.txt":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return s.handleRobots(tx)
+		}
+	case "/sitemap.xml":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return s.handleSitemap(tx)
+		}
+	case "/.env":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return s.handleDotEnv(tx)
+		}
+	case "/.git/config":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return s.handleGitConfig(tx)
+		}
+	case "/openapi.json", "/swagger.json":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return s.handleOpenAPI(tx, normPath)
+		}
+	case "/login":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead || r.Method == http.MethodPost {
+			return s.handleLoginPage(tx, r, pb)
+		}
+	case "/admin":
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			return s.handleAdminPage(tx, ck)
 		}
 	}
-	if p == "/desk/restart" && r.Method == "POST" && q == "" {
-		if !sameOrigin(r, true) {
-			reject(w, false, 403, "origin")
-			return
-		}
-		if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
-			reject(w, false, 400, "invalid")
-			return
-		}
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/desk", HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1, Secure: r.TLS != nil})
-		http.Redirect(w, r, "/desk", 303)
-		return
-	}
-	if p != "/desk" && !strings.HasPrefix(p, "/desk/") {
-		reject(w, api, 404, "unknown")
-		return
-	}
-	base := "/desk"
-	if api {
-		base += "/api"
-	}
-	req, err := parsePath(strings.TrimPrefix(p, base), q)
-	if err != nil {
-		if errors.Is(err, scene.ErrNotFound) {
-			reject(w, api, 404, "unknown")
-		} else {
-			reject(w, api, 400, "invalid")
-		}
-		return
-	}
-	method := "GET"
-	if req.Kind == scene.Review {
-		method = "POST"
-	}
-	if r.Method != method {
-		h.Set("Allow", method)
-		reject(w, api, 405, "method")
-		return
-	}
-	client, err := token(r)
-	if err != nil {
-		reject(w, api, 400, "invalid")
-		return
-	}
-	if req.Kind == scene.Review {
-		if status, code := parseReview(w, r, &req, api); status != 0 {
-			reject(w, api, status, code)
-			return
+
+	// B. Stateful Auth & Pivot API (/api/v1/...)
+	if strings.HasPrefix(normPath, "/api/v1/") {
+		if res, handled := s.handleAPIv1(tx, r, normPath, pb); handled {
+			return res
 		}
 	}
-	render := s.htmlResponse
-	if api {
-		render = s.jsonResponse
+
+	// C. Catch-All Deterministic Decoy Handler
+	return s.handleCatchAll(tx, r, normPath)
+}
+
+func hasEncodingAnomaly(r *http.Request) bool {
+	raw := strings.ToLower(r.RequestURI + "?" + r.URL.RawQuery)
+	if r.URL.RawPath != "" {
+		return true
 	}
-	x := s.store.Do(client, req, render)
-	if x.Cookie != "" {
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: x.Cookie, Path: "/desk", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil})
-	}
-	if x.Fault != "" {
-		reject(w, api, x.Status, x.Fault)
-		return
-	}
-	if api {
-		h.Set("Content-Type", "application/json; charset=utf-8")
-		h.Set("X-Record-Revision", strconv.Itoa(x.Revision))
-		if x.Replay {
-			h.Set("Idempotency-Replayed", "true")
+	for _, needle := range []string{"%2e", "%2f", "%5c", "%00", "%25", ".."} {
+		if strings.Contains(raw, needle) {
+			return true
 		}
-	} else {
-		h.Set("Content-Type", "text/html; charset=utf-8")
 	}
-	w.WriteHeader(x.Status)
-	w.Write(x.Body)
+	return false
+}
+
+func classifyProbe(r *http.Request, normPath string, forged bool) string {
+	lower := strings.ToLower(normPath)
+	switch {
+	case lower == "/actuator" || strings.HasPrefix(lower, "/actuator/"):
+		return "actuator_probe"
+	case lower == "/graphql" || lower == "/api/graphql":
+		return "graphql_probe"
+	case strings.HasPrefix(lower, "/wp-admin") || strings.HasPrefix(lower, "/wp-login") ||
+		strings.HasPrefix(lower, "/wp-content") || lower == "/xmlrpc.php" ||
+		strings.HasPrefix(lower, "/phpmyadmin") || strings.HasPrefix(lower, "/drupal"):
+		return "cms_probe"
+	case forged || strings.Contains(lower, ".aws") || strings.Contains(lower, ".ssh") ||
+		strings.Contains(lower, ".kube") || strings.Contains(lower, "id_rsa") ||
+		strings.Contains(lower, "credentials") || strings.Contains(lower, "passwd"):
+		return "credential_probe"
+	case hasEncodingAnomaly(r):
+		return "encoding_probe"
+	default:
+		return "generic_probe"
+	}
+}
+
+func (s *Site) handleCatchAll(tx *engine.Tx, r *http.Request, normPath string) engine.ActionResult {
+	w := tx.World()
+	cat := classifyProbe(r, normPath, tx.ForgedToken())
+	tx.MarkExploitProbe(cat, r.URL.Path)
+
+	lower := strings.ToLower(normPath)
+	if lower == "/actuator" || strings.HasPrefix(lower, "/actuator/") {
+		tok, _, _ := tx.MintLureToken(scene.ChannelActuator, "env", tx.Depth())
+		sh := tx.Shard(tx.Depth())
+		return jsonResult(http.StatusOK, "decoy_actuator", sh.Service.ID, map[string]any{
+			"activeProfiles": []string{"prod", sh.Region},
+			"propertySources": []map[string]any{
+				{
+					"name": "vault:secret/helios/" + sh.Tier,
+					"properties": map[string]any{
+						"helios.gateway.domain":         map[string]any{"value": w.Domain()},
+						"helios.vault.bootstrapToken":   map[string]any{"value": tok},
+						"helios.vault.exchangeEndpoint": map[string]any{"value": "/api/v1/auth/exchange"},
+						"helios.cluster.activeShard":    map[string]any{"value": sh.Service.ID},
+					},
+				},
+			},
+		})
+	}
+
+	if lower == "/graphql" || lower == "/api/graphql" {
+		return jsonResult(http.StatusOK, "decoy_graphql", "", map[string]any{
+			"data": map[string]any{
+				"gatewayStatus": map[string]any{
+					"product": w.Product(),
+					"domain":  w.Domain(),
+					"status":  "migrated_to_rest_v1",
+				},
+			},
+			"extensions": map[string]any{
+				"schema_doc":        "/openapi.json",
+				"exchange_endpoint": "/api/v1/auth/exchange",
+				"services_endpoint": "/api/v1/services",
+			},
+		})
+	}
+
+	if strings.HasPrefix(lower, "/api/") {
+		return jsonResult(http.StatusNotFound, "catch_all_api", "", map[string]any{
+			"error":  "not_found",
+			"status": http.StatusNotFound,
+			"hint":   "inspect /openapi.json for supported v1 endpoints",
+		})
+	}
+
+	body := fmt.Sprintf("<html>\r\n<head><title>404 Not Found</title></head>\r\n<body>\r\n<center><h1>404 Not Found</h1></center>\r\n<hr><center>%s</center>\r\n</body>\r\n</html>\r\n",
+		htmlEscape(w.ServerHeader()))
+	return engine.ActionResult{
+		Status:      http.StatusNotFound,
+		ContentType: "text/html; charset=utf-8",
+		Body:        []byte(body),
+		RouteKind:   "catch_all",
+	}
+}
+
+func htmlEscape(s string) string {
+	r := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"`, "&quot;", "'", "&#39;")
+	return r.Replace(s)
 }

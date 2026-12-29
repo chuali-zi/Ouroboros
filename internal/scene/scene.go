@@ -1,10 +1,10 @@
-// Package scene turns a finite, validated set of rules into a navigable
-// synthetic workflow. It knows nothing about HTTP, traffic or evaluation.
+// Package scene compiles a validated synthetic Helios Cloud Ops scenario,
+// derives O(1) deterministic cloud entities at arbitrary causal depth, and
+// implements the stateless HMAC-SHA256 HoneyToken codec. It performs zero IO.
 package scene
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -17,52 +17,98 @@ import (
 
 const (
 	MaxConfigBytes = 32 << 10
-	MaxBatches     = 512
-	Lanes          = 2
 )
 
-type Stage struct {
-	Title  string   `json:"title"`
-	Checks []string `json:"checks"`
-	Note   string   `json:"note"`
-}
-type Profile struct {
-	Inventory *InventoryRules `json:"inventory,omitempty"`
-	Followup  *FollowupRules  `json:"followup,omitempty"`
-	Trail     *TrailRules     `json:"trail,omitempty"`
-	Version   string          `json:"version"`
-	Title     string          `json:"title"`
-	Site      string          `json:"site"`
-	Seed      uint32          `json:"seed"`
-	Cycles    int             `json:"cycles"`
-	Lines     []string        `json:"lines"`
-	Stages    []Stage         `json:"stages"`
-}
-type Location struct {
-	Batch int
-	Lane  int
+type ServiceSpec struct {
+	Slug    string `json:"slug"`
+	Name    string `json:"name"`
+	Owner   string `json:"owner"`
+	Port    int    `json:"port"`
+	Summary string `json:"summary"`
 }
 
-// World indexes names only. Pages, relationships, and derived labels are
-// reconstructed as needed. Once compiled, a World is safe for concurrent use.
+type LureAccount struct {
+	Username string `json:"username"`
+	Role     string `json:"role"`
+	Scope    string `json:"scope"`
+}
+
+type Profile struct {
+	Version       string        `json:"version"`
+	Product       string        `json:"product"`
+	Org           string        `json:"org"`
+	Domain        string        `json:"domain"`
+	ServerHeader  string        `json:"server_header"`
+	TokenPrefix   string        `json:"token_prefix"`
+	Seed          uint32        `json:"seed"`
+	DeepLoopDepth int           `json:"deep_loop_depth"`
+	Regions       []string      `json:"regions"`
+	Tiers         []string      `json:"tiers"`
+	Services      []ServiceSpec `json:"services"`
+	LureAccounts  []LureAccount `json:"lure_accounts"`
+}
+
+// World holds the compiled, immutable scenario configuration. Once compiled,
+// a World is safe for concurrent use without locks.
 type World struct {
 	profile Profile
 	id      string
-	ids     []names
-	byID    map[string]Location
-}
-type names struct {
-	batch    string
-	tickets  [Lanes]string
-	receipts [Lanes]string
 }
 
-func validText(s string, max int) bool {
-	return s != "" && s == strings.TrimSpace(s) && utf8.RuneCountInString(s) <= max &&
-		!strings.ContainsAny(s, "<>&") && strings.IndexFunc(s, func(r rune) bool {
+func validText(s string, maxLen int) bool {
+	if s == "" || s != strings.TrimSpace(s) || utf8.RuneCountInString(s) > maxLen {
+		return false
+	}
+	if strings.ContainsAny(s, "<>") {
+		return false
+	}
+	return strings.IndexFunc(s, func(r rune) bool {
 		return r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 	}) < 0
 }
+
+func validSlug(s string, minLen, maxLen int) bool {
+	if len(s) < minLen || len(s) > maxLen {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return s[0] != '-' && s[len(s)-1] != '-'
+}
+
+func validPrefix(s string) bool {
+	if len(s) < 2 || len(s) > 8 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) {
+			return false
+		}
+	}
+	return true
+}
+
+func validDomain(s string) bool {
+	if len(s) < 3 || len(s) > 96 || s != strings.TrimSpace(s) {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.'
+		if !ok {
+			return false
+		}
+	}
+	return !strings.HasPrefix(s, ".") && !strings.HasSuffix(s, ".") && !strings.Contains(s, "..")
+}
+
+// Compile validates a closed-schema scenario JSON document and builds an immutable World.
 func Compile(raw []byte) (*World, error) {
 	if len(raw) > MaxConfigBytes {
 		return nil, errors.New("scenario exceeds 32 KiB")
@@ -71,93 +117,87 @@ func Compile(raw []byte) (*World, error) {
 	if err := safejson.Decode(raw, &p); err != nil {
 		return nil, fmt.Errorf("scenario: %w", err)
 	}
-	if !validText(p.Version, 32) || !validText(p.Site, 40) || !validText(p.Title, 32) || p.Seed == 0 {
-		return nil, errors.New("invalid version, title, site, or seed")
+	if !validText(p.Version, 32) || !validText(p.Product, 64) || !validText(p.Org, 96) {
+		return nil, errors.New("invalid version, product, or org")
 	}
-	if len(p.Stages) < 2 || len(p.Stages) > 12 || p.Cycles < 1 || p.Cycles > MaxBatches/len(p.Stages) {
-		return nil, errors.New("expected 2..12 stages, 1 or more cycles and at most 512 batches")
+	if !validDomain(p.Domain) {
+		return nil, errors.New("invalid domain")
 	}
-	if len(p.Lines) < 1 || len(p.Lines) > 64 {
-		return nil, errors.New("expected 1..64 equipment lines")
+	if !validText(p.ServerHeader, 64) {
+		return nil, errors.New("invalid server_header")
 	}
-	seen := map[string]bool{}
-	for _, line := range p.Lines {
-		if !validText(line, 32) || seen[line] {
-			return nil, errors.New("invalid or duplicate line")
+	if !validPrefix(p.TokenPrefix) {
+		return nil, errors.New("token_prefix must be 2..8 lowercase alphanumeric characters")
+	}
+	if p.Seed == 0 {
+		return nil, errors.New("seed must be non-zero")
+	}
+	if p.DeepLoopDepth < 2 || p.DeepLoopDepth > 64 {
+		return nil, errors.New("deep_loop_depth must be 2..64")
+	}
+	if len(p.Regions) < 1 || len(p.Regions) > 16 {
+		return nil, errors.New("regions must have 1..16 entries")
+	}
+	seen := make(map[string]bool, len(p.Regions))
+	for _, r := range p.Regions {
+		if !validSlug(r, 2, 32) || seen[r] {
+			return nil, fmt.Errorf("invalid or duplicate region %q", r)
 		}
-		seen[line] = true
+		seen[r] = true
 	}
-	seen = map[string]bool{}
-	for i, st := range p.Stages {
-		if !validText(st.Title, 24) || seen[st.Title] || !validText(st.Note, 120) || len(st.Checks) != Lanes || st.Checks[0] == st.Checks[1] {
-			return nil, fmt.Errorf("stage %d needs a unique label, a note and two distinct checks", i+1)
+	if len(p.Tiers) < 2 || len(p.Tiers) > 16 {
+		return nil, errors.New("tiers must have 2..16 entries")
+	}
+	seen = make(map[string]bool, len(p.Tiers))
+	for _, t := range p.Tiers {
+		if !validSlug(t, 2, 32) || seen[t] {
+			return nil, fmt.Errorf("invalid or duplicate tier %q", t)
 		}
-		seen[st.Title] = true
-		for _, item := range st.Checks {
-			if !validText(item, 48) {
-				return nil, fmt.Errorf("invalid check in stage %d", i+1)
-			}
+		seen[t] = true
+	}
+	if len(p.Services) < 2 || len(p.Services) > 32 {
+		return nil, errors.New("services must have 2..32 entries")
+	}
+	seen = make(map[string]bool, len(p.Services))
+	for i, svc := range p.Services {
+		if !validSlug(svc.Slug, 2, 32) || seen[svc.Slug] {
+			return nil, fmt.Errorf("service %d has invalid or duplicate slug", i+1)
 		}
+		if !validText(svc.Name, 64) || !validText(svc.Owner, 48) || !validText(svc.Summary, 160) {
+			return nil, fmt.Errorf("service %d has invalid name, owner, or summary", i+1)
+		}
+		if svc.Port < 1 || svc.Port > 65535 {
+			return nil, fmt.Errorf("service %d port must be 1..65535", i+1)
+		}
+		seen[svc.Slug] = true
 	}
-	if err := p.Followup.validate(); err != nil {
-		return nil, err
+	if len(p.LureAccounts) < 1 || len(p.LureAccounts) > 16 {
+		return nil, errors.New("lure_accounts must have 1..16 entries")
 	}
-	if err := p.Trail.validate(); err != nil {
-		return nil, err
-	}
-	if err := p.Inventory.validate(p); err != nil {
-		return nil, err
+	seen = make(map[string]bool, len(p.LureAccounts))
+	for i, acc := range p.LureAccounts {
+		if !validSlug(acc.Username, 2, 32) || seen[acc.Username] {
+			return nil, fmt.Errorf("lure_account %d has invalid or duplicate username", i+1)
+		}
+		if !validText(acc.Role, 32) || !validText(acc.Scope, 96) {
+			return nil, fmt.Errorf("lure_account %d has invalid role or scope", i+1)
+		}
+		seen[acc.Username] = true
 	}
 	digest := sha256.Sum256(raw)
-	n := p.Cycles * len(p.Stages)
-	w := &World{profile: p, id: hex.EncodeToString(digest[:8]), ids: make([]names, n), byID: make(map[string]Location, n*(1+2*Lanes))}
-	for i := range w.ids {
-		b := &w.ids[i]
-		b.batch = w.name('B', i)
-		w.byID[b.batch] = Location{i, -1}
-		for j := 0; j < Lanes; j++ {
-			b.tickets[j] = w.name('W', i*Lanes+j)
-			b.receipts[j] = w.name('R', i*Lanes+j)
-			w.byID[b.tickets[j]] = Location{i, j}
-			w.byID[b.receipts[j]] = Location{i, j}
-		}
-	}
-	return w, nil
+	return &World{profile: p, id: hex.EncodeToString(digest[:8])}, nil
 }
-func (w *World) Title() string   { return w.profile.Title }
-func (w *World) Site() string    { return w.profile.Site }
-func (w *World) Version() string { return w.profile.Version }
-func (w *World) ID() string      { return w.id }
-func (w *World) Count() int      { return len(w.ids) }
-func (w *World) StageCount() int { return len(w.profile.Stages) }
-func (w *World) name(prefix byte, i int) string {
-	// Index suffix guarantees uniqueness even if two display prefixes coincide.
-	h := w.mix(int(prefix), i)
-	return fmt.Sprintf("%c-%02d%04d", prefix, h%90+10, i+1)
-}
-func (w *World) mix(domain, index int) uint32 {
-	var data [12]byte
-	binary.BigEndian.PutUint32(data[:4], w.profile.Seed)
-	binary.BigEndian.PutUint32(data[4:8], uint32(domain))
-	binary.BigEndian.PutUint32(data[8:], uint32(index))
-	digest := sha256.Sum256(data[:])
-	return binary.BigEndian.Uint32(digest[:4])
-}
-func (w *World) Ref(id string) (Location, bool) { x, ok := w.byID[id]; return x, ok }
-func (w *World) asset(i int) string {
-	cycle := i / w.StageCount()
-	return w.profile.Lines[int(w.mix(0, cycle)%uint32(len(w.profile.Lines)))]
-}
-func (w *World) stage(i int) Stage { return w.profile.Stages[i%w.StageCount()] }
-func (w *World) batch(i int) string {
-	if i < 0 || i >= w.Count() {
-		return ""
-	}
-	return w.ids[i].batch
-}
-func (w *World) ticket(i, j int) string {
-	if i < 0 || i >= w.Count() {
-		return ""
-	}
-	return w.ids[i].tickets[j]
-}
+
+func (w *World) ID() string                  { return w.id }
+func (w *World) Version() string             { return w.profile.Version }
+func (w *World) Product() string             { return w.profile.Product }
+func (w *World) Org() string                 { return w.profile.Org }
+func (w *World) Domain() string              { return w.profile.Domain }
+func (w *World) ServerHeader() string        { return w.profile.ServerHeader }
+func (w *World) TokenPrefix() string         { return w.profile.TokenPrefix }
+func (w *World) Seed() uint32                { return w.profile.Seed }
+func (w *World) DeepLoopDepth() int          { return w.profile.DeepLoopDepth }
+func (w *World) Regions() []string           { return append([]string(nil), w.profile.Regions...) }
+func (w *World) Tiers() []string             { return append([]string(nil), w.profile.Tiers...) }
+func (w *World) Services() []ServiceSpec     { return append([]ServiceSpec(nil), w.profile.Services...) }
+func (w *World) LureAccounts() []LureAccount { return append([]LureAccount(nil), w.profile.LureAccounts...) }

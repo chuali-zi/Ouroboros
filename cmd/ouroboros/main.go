@@ -1,4 +1,5 @@
-// Command ouroboros starts a local synthetic workflow and a separate observer.
+// Command ouroboros runs the Ouroboros v1.0 active-defense decoy server and
+// its isolated loopback-only observer console.
 package main
 
 import (
@@ -9,11 +10,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/console"
@@ -23,13 +26,14 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/site"
 )
 
-const version = "v0.6.0"
-const usage = `Ouroboros / 衔尾蛇
+const version = "v1.0.0"
+
+const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
   ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081]
-  ouroboros check [-scenario config/workshop.json]
+  ouroboros check [-scenario config/default.json]
   ouroboros demo [-out observation.html]
   ouroboros version
-Use a subcommand with -h for flags. Both endpoints are loopback-only.
+Use a subcommand with -h for flags. The observer console is always loopback-only.
 `
 
 func main() {
@@ -40,6 +44,7 @@ func main() {
 		os.Exit(1)
 	}
 }
+
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "help" || args[0] == "--help" {
 		fmt.Fprint(out, usage)
@@ -48,12 +53,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	cmd := args[0]
 	flags := flag.NewFlagSet(cmd, flag.ContinueOnError)
 	flags.SetOutput(out)
+
 	switch cmd {
 	case "version":
 		fmt.Fprintln(out, "Ouroboros", version, runtime.Version(), runtime.GOOS+"/"+runtime.GOARCH)
 		return nil
 	case "demo":
-		dest := flags.String("out", "observation.html", "write an offline, synthetic replay to a new file (- for stdout)")
+		dest := flags.String("out", "observation.html", "write an offline 14-step ARTEX replay to a new file (- for stdout)")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -73,7 +79,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 			return err
 		}
 		if _, err = f.Write(b); err != nil {
-			f.Close()
+			_ = f.Close()
 			return err
 		}
 		if err = f.Close(); err != nil {
@@ -81,32 +87,39 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		fmt.Fprintln(out, "Replay:", *dest)
 		return nil
-	case "serve", "check": // shared, validated options
+	case "serve", "check":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
 	}
-	scenario := flags.String("scenario", "", "path to a scenario (default: built-in config/workshop.json)")
+
+	scenario := flags.String("scenario", "", "path to a custom scenario JSON (default: built-in config/default.json, max 32 KiB)")
 	l := engine.Defaults()
-	flags.IntVar(&l.Sessions, "sessions", l.Sessions, "simultaneous session slots")
-	flags.IntVar(&l.Steps, "steps", l.Steps, "maximum workspace steps per session")
-	flags.IntVar(&l.Writes, "writes", l.Writes, "maximum successful reviews per session (0: read-only)")
-	flags.IntVar(&l.Events, "events", l.Events, "event ring capacity")
-	flags.IntVar(&l.Bytes, "bytes", l.Bytes, "successful workspace response bytes per session")
-	flags.IntVar(&l.IdleSeconds, "idle", l.IdleSeconds, "idle timeout in seconds")
-	flags.IntVar(&l.LifetimeSeconds, "lifetime", l.LifetimeSeconds, "absolute lifetime in seconds")
+	flags.IntVar(&l.Campaigns, "campaigns", l.Campaigns, "maximum live active campaigns (1..4096)")
+	flags.IntVar(&l.MaxDepth, "max-depth", l.MaxDepth, "causal depth before cyclic rollover (4..1024)")
+	flags.IntVar(&l.Events, "events", l.Events, "in-memory event ring capacity (64..16384)")
+	flags.IntVar(&l.IdleSeconds, "idle", l.IdleSeconds, "campaign idle expiration in seconds (1..86400)")
+	flags.IntVar(&l.LifetimeSeconds, "lifetime", l.LifetimeSeconds, "campaign hard lifetime in seconds (idle..86400)")
+	flags.DurationVar(&l.DelayMin, "delay-min", l.DelayMin, "minimum tarpit jitter duration (0..10s)")
+	flags.DurationVar(&l.DelayMax, "delay-max", l.DelayMax, "maximum tarpit jitter duration (delay-min..15s)")
+	flags.BoolVar(&l.TrustProxy, "trust-proxy", l.TrustProxy, "trust X-Forwarded-For / X-Real-IP headers")
+	logPath := flags.String("log", "", "JSONL telemetry and signal log path (- for stdout)")
+	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
+
 	var listen, ops, keyFile string
 	if cmd == "serve" {
-		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "visitor loopback address")
-		flags.StringVar(&ops, "console", "127.0.0.1:8081", "observer loopback address or off")
-		flags.StringVar(&keyFile, "key-file", "", "read a private bearer key from this file instead of printing a temporary one")
+		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
+		flags.StringVar(&ops, "console", "127.0.0.1:8081", "observer console loopback address or off")
+		flags.StringVar(&keyFile, "key-file", "", "read an owner-only (0600) bearer key file instead of generating a temporary key")
 	}
+
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
 	if flags.NArg() != 0 {
 		return errors.New("unexpected positional arguments")
 	}
-	raw := config.Workshop
+
+	raw := config.Default
 	if *scenario != "" {
 		b, err := boundedFile(*scenario, scene.MaxConfigBytes, false)
 		if err != nil {
@@ -118,21 +131,61 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	store, err := engine.New(w, l, nil)
-	if err != nil {
+	if err := l.Validate(); err != nil {
 		return err
 	}
-	fmt.Fprintf(out, "Ouroboros %s · %s [%s] · %d batches · %d tickets\n%s\n", version, w.Version(), w.ID(), w.Count(), w.Count()*scene.Lanes, l)
+	if err := engine.ValidateWebhookURL(*webhookURL); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(out, "Ouroboros %s · %s (%s) · %s [%s] · %d services · %d tiers\n%s\n",
+		version, w.Product(), w.Domain(), w.Version(), w.ID(), len(w.Services()), len(w.Tiers()), l)
 	if cmd == "check" {
 		return nil
 	}
-	public, err := server.Local(listen)
+
+	var opts engine.Options
+	opts.WebhookURL = *webhookURL
+	if *logPath != "" {
+		lw, lc, err := engine.OpenLogWriter(*logPath, out)
+		if err != nil {
+			return fmt.Errorf("open -log: %w", err)
+		}
+		opts.LogWriter = lw
+		opts.LogCloser = lc
+		opts.LogTarget = *logPath
+	}
+	store, err := engine.New(w, l, opts)
+	if err != nil {
+		if opts.LogCloser != nil {
+			_ = opts.LogCloser.Close()
+		}
+		return err
+	}
+	defer func() { _ = store.Close() }()
+
+	public, err := server.Listen(listen)
 	if err != nil {
 		return err
 	}
 	defer public.Close()
-	desk := "http://" + public.Addr().String() + "/desk"
-	endpoints := []server.Endpoint{{Listener: public, Handler: site.New(store), Connections: 64}}
+
+	targetURL := "http://" + public.Addr().String() + "/"
+	launchURL := browserTargetURL(public.Addr().String())
+
+	writeTimeout := server.DefaultWriteTimeout
+	if need := l.DelayMax + 8*time.Second; need > writeTimeout {
+		writeTimeout = need
+	}
+
+	endpoints := []server.Endpoint{{
+		Listener:        public,
+		Handler:         site.New(store),
+		Connections:     128,
+		StrictAuthority: false,
+		WriteTimeout:    writeTimeout,
+	}}
+
 	observer := "off"
 	if ops != "off" {
 		local, err := server.Local(ops)
@@ -144,11 +197,16 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		front, err := console.New(store, desk, key, version)
+		front, err := console.New(store, launchURL, key, version)
 		if err != nil {
 			return err
 		}
-		endpoints = append(endpoints, server.Endpoint{Listener: local, Handler: front, Connections: 8})
+		endpoints = append(endpoints, server.Endpoint{
+			Listener:        local,
+			Handler:         front,
+			Connections:     8,
+			StrictAuthority: true,
+		})
 		observer = "http://" + local.Addr().String() + "/"
 		if keyFile == "" {
 			observer += "#key=" + key
@@ -156,11 +214,30 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	} else if keyFile != "" {
 		return errors.New("-key-file requires an observer")
 	}
-	fmt.Fprintln(out, "Desk:", desk)
-	fmt.Fprintln(out, "Observer (private):", observer)
-	fmt.Fprintln(out, "Local, synthetic data only. SIGINT or SIGTERM to stop.")
+
+	fmt.Fprintln(out, "Target:", targetURL)
+	fmt.Fprintln(out, "Observer (loopback-only):", observer)
+	if *logPath != "" {
+		fmt.Fprintln(out, "Telemetry Log (JSONL):", *logPath)
+	}
+	if *webhookURL != "" {
+		fmt.Fprintln(out, "Alert Webhook:", *webhookURL)
+	}
+	fmt.Fprintln(out, "Synthetic active-defense decoy only. SIGINT or SIGTERM to stop.")
 	return server.Run(ctx, store.Sweep, endpoints...)
 }
+
+func browserTargetURL(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return "http://" + addr + "/"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port) + "/"
+}
+
 func boundedFile(path string, limit int64, private bool) ([]byte, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
@@ -196,6 +273,7 @@ func boundedFile(path string, limit int64, private bool) ([]byte, error) {
 	}
 	return b, nil
 }
+
 func accessKey(path string) (string, error) {
 	if path == "" {
 		var a [32]byte

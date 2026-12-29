@@ -1,101 +1,124 @@
 package engine
 
 import (
-	"encoding/json"
-	"github.com/chuali-zi/Ouroboros/internal/scene"
-	"strings"
+	"fmt"
 	"testing"
 	"time"
+
+	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-func TestEvidenceAcrossEventRotation(t *testing.T) {
-	now := time.Unix(100, 0)
-	l := Defaults()
-	l.Events = 16
-	s, k, r := fixture(t, l, func() time.Time { return now })
-	r.Decision = "recheck"
-	first := read(t, s, k, r).Record
-	read(t, s, k, r)
-	read(t, s, k, scene.Request{Kind: scene.Ticket, ID: first.Followup})
-	now = now.Add(70 * time.Millisecond)
-	child := read(t, s, k, scene.Request{Kind: scene.Review, ID: first.Followup, Decision: "recheck", Key: "new-trial-001", Revision: 2}).Record
-	for i := 0; i < 25; i++ {
-		read(t, s, k, queue)
+func TestAllSevenSignalsAndCursorSemantics(t *testing.T) {
+	now := time.Date(2026, 12, 28, 8, 0, 0, 0, time.UTC)
+	store, err := New(testWorld(t), Defaults(), Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("signals-secret-0123456789abcdef0"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	read(t, s, k, scene.Request{Kind: scene.Receipt, ID: first.ID})
-	read(t, s, k, scene.Request{Kind: scene.Ticket, ID: child.Followup})
-	read(t, s, k, scene.Request{Kind: scene.Receipt, ID: child.ID})
-	for _, base := range []string{"D-0001I", "D-0002I"} {
-		x := read(t, s, k, doc(base+"01T")).Sheet
-		read(t, s, k, doc(x.Peer))
-		read(t, s, k, doc(x.Next))
-		read(t, s, k, scene.Request{Kind: scene.Ticket, ID: x.Ticket})
+	defer store.Close()
+
+	// 1. recon_lure_hit + honeytoken_issued
+	var tok string
+	_, _ = store.Execute(RequestMeta{IP: "198.51.100.1", UserAgent: "w1", Method: "GET", Path: "/.env"}, func(tx *Tx) ActionResult {
+		tx.MarkReconLure("/.env")
+		tok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+
+	// 2. honeytoken_redeemed + multi_worker_correlation + stateful_chain_pivot (depth 1..4 -> deep_loop_engaged)
+	for step := 1; step <= 4; step++ {
+		now = now.Add(2 * time.Second)
+		_, _ = store.Execute(RequestMeta{
+			IP:             "203.0.113.2",
+			UserAgent:      "w2",
+			Method:         "POST",
+			Path:           "/api/v1/auth/exchange",
+			PresentedToken: tok,
+		}, func(tx *Tx) ActionResult {
+			d, _ := tx.AdvanceDepth("auth_exchange", tx.Shard(tx.Depth()+1).Service.ID)
+			tok, _ = tx.MintToken(scene.ChannelExchange, d)
+			return ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte("ok")}
+		})
 	}
-	snap := s.Snapshot()
-	f := snap.Signals
-	if snap.Total.Checks != 2 || snap.Total.Loops != 2 || f.Latest != 4 || len(f.Items) != 4 || snap.Overwritten < 16 {
-		t.Fatal(snap.Total)
+
+	// 3. exploit_probe_captured (forged token & catch-all probe)
+	now = now.Add(2 * time.Second)
+	_, _ = store.Execute(RequestMeta{
+		IP:             "192.0.2.9",
+		UserAgent:      "scanner",
+		Method:         "GET",
+		Path:           "/wp-admin",
+		PresentedToken: "hlk_forged_invalid_token_000000000000",
+	}, func(tx *Tx) ActionResult {
+		tx.MarkExploitProbe("cms_probe", "/wp-admin")
+		return ActionResult{Status: 404, RouteKind: "catch_all", Body: []byte("not found")}
+	})
+
+	feed := store.SignalsAfter(0)
+	if feed.Capacity != SignalLimit || feed.Reset || feed.Missing != 0 {
+		t.Fatalf("unexpected feed metadata: %+v", feed)
 	}
-	for i, rule := range []string{FirstWrite, FirstSeries, FirstClosure, FirstReadback} {
-		sig := f.Items[i]
-		if sig.Rule != rule || len(sig.Evidence) != i+1 || sig.Session != snap.Active[0].ID || sig.Seq != uint64(i+1) || sig.Event != uint64(sig.Evidence[i].Step) {
-			t.Fatalf("bad evidence %+v", sig)
+	seenRules := map[string]string{}
+	for _, sig := range feed.Items {
+		seenRules[sig.Rule] = sig.Severity
+	}
+	want := map[string]string{
+		SignalReconLureHit:         SeverityLow,
+		SignalHoneyTokenIssued:     SeverityLow,
+		SignalHoneyTokenRedeemed:   SeverityMedium,
+		SignalMultiWorkerCorrelate: SeverityCritical,
+		SignalStatefulChainPivot:   SeverityHigh,
+		SignalDeepLoopEngaged:      SeverityCritical,
+		SignalExploitProbeCaptured: SeverityMedium,
+	}
+	for rule, sev := range want {
+		if got, ok := seenRules[rule]; !ok || got != sev {
+			t.Errorf("signal %s: got (%v, %q), want (true, %q)", rule, ok, got, sev)
 		}
-		if i != 0 && sig.ElapsedMS != 70 {
-			t.Fatal("wrong time")
-		}
-		for j, v := range sig.Evidence {
-			if v.Object == "" || j > 0 && v.Step <= sig.Evidence[j-1].Step {
-				t.Fatal("incorrect order")
-			}
-		}
 	}
-	if f.Items[2].Evidence[0].Step != 2 || f.Items[2].Evidence[1].Step != 4 || f.Items[2].Evidence[2].Step != 31 {
-		t.Fatal("handoff started outside window")
+
+	// Cursor beyond latest triggers Reset=true.
+	resetFeed := store.SignalsAfter(feed.Latest + 5)
+	if !resetFeed.Reset || len(resetFeed.Items) != len(feed.Items) {
+		t.Fatalf("expected reset feed on future cursor, got %+v", resetFeed)
 	}
-	f.Items[0].Evidence[0].Object = "modified"
-	if s.SignalsAfter(0).Items[0].Evidence[0].Object != r.ID {
-		t.Fatal("export aliases history")
-	}
-	raw, _ := json.Marshal(s.SignalsAfter(0))
-	for _, bad := range []string{k, r.Key, "new-trial-001", "127.0.0.1"} {
-		if strings.Contains(string(raw), bad) {
-			t.Fatal("unexpected sensitive detail")
-		}
+	// Cursor at latest returns empty suffix.
+	emptyFeed := store.SignalsAfter(feed.Latest)
+	if emptyFeed.Reset || len(emptyFeed.Items) != 0 || emptyFeed.Latest != feed.Latest {
+		t.Fatalf("expected empty suffix at latest cursor, got %+v", emptyFeed)
 	}
 }
-func TestSignalsRingGapAndReset(t *testing.T) {
-	now := time.Unix(100, 0)
-	l := Defaults()
-	l.Events = 16
-	l.IdleSeconds = 1
-	s, k, r := fixture(t, l, func() time.Time { return now })
-	for i := 0; i < SignalLimit+5; i++ {
-		if i > 0 {
-			now = now.Add(time.Second)
-			s.Sweep()
-			k = s.Do("", queue, encode).Cookie
+
+func TestSignalRingOverflowMissingCount(t *testing.T) {
+	store, err := New(testWorld(t), Defaults(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Emit > SignalLimit (512) unique honeytoken_issued signals across campaigns.
+	for i := 0; i < SignalLimit+25; i++ {
+		_, err := store.Execute(RequestMeta{
+			IP:        fmt.Sprintf("198.51.%d.%d", i/250, i%250+1),
+			UserAgent: "overflow",
+			Method:    "POST",
+			Path:      "/api/v1/auth/login",
+		}, func(tx *Tx) ActionResult {
+			tx.MintToken(scene.ChannelLogin, 0)
+			return ActionResult{Status: 200, RouteKind: "auth_login", Body: []byte("ok")}
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		read(t, s, k, r)
 	}
-	a := s.SignalsAfter(0)
-	if a.Missing != 5 || a.Latest != SignalLimit+5 || len(a.Items) != SignalLimit || a.Items[0].Seq != 6 || a.Reset {
-		t.Fatal("wrong window")
+	feed := store.SignalsAfter(0)
+	if len(feed.Items) != SignalLimit || feed.Missing != 25 || feed.Latest != SignalLimit+25 {
+		t.Fatalf("unexpected ring overflow: len=%d missing=%d latest=%d", len(feed.Items), feed.Missing, feed.Latest)
 	}
-	b := s.SignalsAfter(3)
-	if b.Missing != 2 || b.Items[0].Seq != 6 {
-		t.Fatal("incorrect gap")
-	}
-	c := s.SignalsAfter(a.Latest - 1)
-	if len(c.Items) != 1 || c.Items[0].Seq != a.Latest || c.Missing != 0 || c.Reset {
-		t.Fatal("wrong cursor")
-	}
-	d := s.SignalsAfter(a.Latest)
-	if len(d.Items) != 0 || d.Reset || d.Missing != 0 {
-		t.Fatal("no change")
-	}
-	e := s.SignalsAfter(^uint64(0))
-	if !e.Reset || e.Latest != a.Latest || e.Missing != a.Missing {
-		t.Fatal("stale cursor")
+	if feed.Items[0].Seq != 26 || feed.Items[len(feed.Items)-1].Seq != SignalLimit+25 {
+		t.Fatalf("unexpected sequence bounds: first=%d last=%d", feed.Items[0].Seq, feed.Items[len(feed.Items)-1].Seq)
 	}
 }

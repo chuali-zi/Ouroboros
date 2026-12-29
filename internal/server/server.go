@@ -1,5 +1,5 @@
-// Package server provides the loopback-only network boundary. The public
-// handler and observer never share a router or a listener.
+// Package server provides connection-bounded HTTP serving with separate
+// listeners for the decoy surface and the loopback-only observer console.
 package server
 
 import (
@@ -11,15 +11,36 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
+const DefaultWriteTimeout = 15 * time.Second
+
+// Local binds strictly to a numeric loopback IP and port (used for -console).
 func Local(addr string) (net.Listener, error) {
 	a, e := netip.ParseAddrPort(addr)
 	if e != nil || !a.Addr().IsLoopback() || a.Addr().Zone() != "" || a.Addr().Is4In6() {
 		return nil, fmt.Errorf("expected a numeric loopback address and port, got %q", addr)
+	}
+	return net.Listen("tcp", a.String())
+}
+
+// Listen binds to any valid numeric IP:port or :port address (used for -listen).
+func Listen(addr string) (net.Listener, error) {
+	if strings.HasPrefix(addr, ":") {
+		rawPort := addr[1:]
+		p, err := strconv.Atoi(rawPort)
+		if err != nil || p < 0 || p > 65535 || strconv.Itoa(p) != rawPort {
+			return nil, fmt.Errorf("expected a numeric IP:port or :port address, got %q", addr)
+		}
+		return net.Listen("tcp", addr)
+	}
+	a, e := netip.ParseAddrPort(addr)
+	if e != nil || a.Addr().Zone() != "" || a.Addr().Is4In6() {
+		return nil, fmt.Errorf("expected a numeric IP:port or :port address, got %q", addr)
 	}
 	return net.Listen("tcp", a.String())
 }
@@ -30,6 +51,7 @@ type limited struct {
 	stop  chan struct{}
 	once  sync.Once
 }
+
 type conn struct {
 	net.Conn
 	once sync.Once
@@ -41,6 +63,7 @@ func (c *conn) Close() error {
 	c.once.Do(c.done)
 	return err
 }
+
 func (l *limited) Accept() (net.Conn, error) {
 	select {
 	case l.slots <- struct{}{}:
@@ -54,6 +77,7 @@ func (l *limited) Accept() (net.Conn, error) {
 	}
 	return &conn{Conn: c, done: func() { <-l.slots }}, nil
 }
+
 func (l *limited) Close() error {
 	l.once.Do(func() { close(l.stop) })
 	return l.Listener.Close()
@@ -63,7 +87,7 @@ func (l *limited) Close() error {
 // name resolves to the loopback interface.
 func Wrap(authority string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.EqualFold(r.Host, authority) || r.URL.IsAbs() || r.Method == "CONNECT" {
+		if !strings.EqualFold(r.Host, authority) || r.URL.IsAbs() || r.Method == http.MethodConnect {
 			http.Error(w, "invalid authority", http.StatusMisdirectedRequest)
 			return
 		}
@@ -72,9 +96,11 @@ func Wrap(authority string, next http.Handler) http.Handler {
 }
 
 type Endpoint struct {
-	Listener    net.Listener
-	Handler     http.Handler
-	Connections int
+	Listener        net.Listener
+	Handler         http.Handler
+	Connections     int
+	StrictAuthority bool
+	WriteTimeout    time.Duration
 }
 
 func Run(ctx context.Context, clean func(), endpoints ...Endpoint) error {
@@ -82,7 +108,7 @@ func Run(ctx context.Context, clean func(), endpoints ...Endpoint) error {
 		return errors.New("no listeners")
 	}
 	for _, ep := range endpoints {
-		if ep.Listener == nil || ep.Handler == nil || ep.Connections < 1 || ep.Connections > 512 {
+		if ep.Listener == nil || ep.Handler == nil || ep.Connections < 1 || ep.Connections > 512 || ep.WriteTimeout < 0 {
 			return errors.New("invalid endpoint")
 		}
 	}
@@ -91,8 +117,28 @@ func Run(ctx context.Context, clean func(), endpoints ...Endpoint) error {
 	errs := make(chan error, len(endpoints))
 	servers := make([]*http.Server, 0, len(endpoints))
 	for _, ep := range endpoints {
-		listener := &limited{Listener: ep.Listener, slots: make(chan struct{}, ep.Connections), stop: make(chan struct{})}
-		srv := &http.Server{Handler: Wrap(ep.Listener.Addr().String(), ep.Handler), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 6 * time.Second, WriteTimeout: 8 * time.Second, IdleTimeout: 15 * time.Second, MaxHeaderBytes: 8 << 10, ErrorLog: log.New(io.Discard, "", 0)}
+		listener := &limited{
+			Listener: ep.Listener,
+			slots:    make(chan struct{}, ep.Connections),
+			stop:     make(chan struct{}),
+		}
+		h := ep.Handler
+		if ep.StrictAuthority {
+			h = Wrap(ep.Listener.Addr().String(), h)
+		}
+		wt := ep.WriteTimeout
+		if wt == 0 {
+			wt = DefaultWriteTimeout
+		}
+		srv := &http.Server{
+			Handler:           h,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      wt,
+			IdleTimeout:       30 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+			ErrorLog:          log.New(io.Discard, "", 0),
+		}
 		servers = append(servers, srv)
 		go func() {
 			if err := srv.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {

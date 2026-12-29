@@ -1,182 +1,474 @@
-// Package engine serializes the history of each synthetic session. Request
-// rendering happens outside the registry lock, and never performs network IO.
+// Package engine manages active-defense campaigns, cross-worker HoneyToken
+// correlation, bounded per-campaign state rings, the 7 active-defense signal
+// rules, and non-blocking JSONL/Webhook telemetry sinks.
 package engine
 
 import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	mrand "math/rand/v2"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
+const (
+	MaxWorkersPerCampaign   = 64
+	MaxTokensPerCampaign    = 256
+	MaxMutationsPerCampaign = 256
+	MaxRecentCampaigns      = 32
+	MaxFieldBytes           = 256
+	MaxPayloadSampleBytes   = 512
+)
+
 type Limits struct {
-	Sessions        int `json:"sessions"`
-	Steps           int `json:"steps"`
-	Writes          int `json:"writes"`
-	Bytes           int `json:"bytes"`
-	Events          int `json:"events"`
-	IdleSeconds     int `json:"idle_seconds"`
-	LifetimeSeconds int `json:"lifetime_seconds"`
+	Campaigns       int           `json:"campaigns"`
+	MaxDepth        int           `json:"max_depth"`
+	Events          int           `json:"events"`
+	IdleSeconds     int           `json:"idle_seconds"`
+	LifetimeSeconds int           `json:"lifetime_seconds"`
+	DelayMin        time.Duration `json:"-"`
+	DelayMax        time.Duration `json:"-"`
+	DelayMinMS      int64         `json:"delay_min_ms"`
+	DelayMaxMS      int64         `json:"delay_max_ms"`
+	TrustProxy      bool          `json:"trust_proxy"`
 }
 
 func Defaults() Limits {
-	return Limits{Sessions: 128, Steps: 128, Writes: 24, Bytes: 1 << 20, Events: 1024, IdleSeconds: 600, LifetimeSeconds: 2700}
+	return Limits{
+		Campaigns:       256,
+		MaxDepth:        64,
+		Events:          2048,
+		IdleSeconds:     900,
+		LifetimeSeconds: 7200,
+	}
 }
+
 func (l Limits) Validate() error {
 	switch {
-	case l.Sessions < 1 || l.Sessions > 2048:
-		return errors.New("sessions must be 1..2048")
-	case l.Steps < 1 || l.Steps > 4096:
-		return errors.New("steps must be 1..4096")
-	case l.Writes < 0 || l.Writes > 256 || l.Writes > l.Steps:
-		return errors.New("writes must be 0..256 and at most steps")
-	case l.Bytes < 16<<10 || l.Bytes > 32<<20:
-		return errors.New("session response bytes must be 16 KiB..32 MiB")
-	case l.Events < 16 || l.Events > 8192:
-		return errors.New("event capacity must be 16..8192")
-	case l.IdleSeconds < 1 || l.LifetimeSeconds < l.IdleSeconds || l.LifetimeSeconds > 86400:
-		return errors.New("expected 1 <= idle <= lifetime <= 86400 seconds")
+	case l.Campaigns < 1 || l.Campaigns > 4096:
+		return errors.New("campaigns must be 1..4096")
+	case l.MaxDepth < 4 || l.MaxDepth > 1024:
+		return errors.New("max-depth must be 4..1024")
+	case l.Events < 64 || l.Events > 16384:
+		return errors.New("events capacity must be 64..16384")
+	case l.IdleSeconds < 1 || l.IdleSeconds > 86400:
+		return errors.New("idle must be 1..86400 seconds")
+	case l.LifetimeSeconds < l.IdleSeconds || l.LifetimeSeconds > 86400:
+		return errors.New("lifetime must be idle..86400 seconds")
+	case l.DelayMin < 0 || l.DelayMin > 10*time.Second:
+		return errors.New("delay-min must be 0..10s")
+	case l.DelayMax < l.DelayMin || l.DelayMax > 15*time.Second:
+		return errors.New("delay-max must be delay-min..15s")
 	}
 	return nil
 }
 
-type Summary struct {
-	ID        string    `json:"id"`
-	Start     time.Time `json:"start"`
-	Last      time.Time `json:"last"`
-	Expires   time.Time `json:"expires"`
-	Steps     int       `json:"steps"`
-	Unique    int       `json:"unique"`
-	Repeats   int       `json:"repeats"`
-	Reviews   int       `json:"reviews"`
-	Handoffs  int       `json:"handoffs"`
-	Documents int       `json:"documents"`
-	Checks    int       `json:"checks"`
-	Issued    int       `json:"issued"`
-	Resolved  int       `json:"resolved"`
-	Halted    int       `json:"halted"`
-	Longest   int       `json:"longest"`
-	Loops     int       `json:"loops"`
-	Replays   int       `json:"replays"`
-	Errors    int       `json:"errors"`
-	Bytes     int       `json:"bytes"`
-	Revision  int       `json:"revision"`
-	LastID    string    `json:"last_id"`
-	State     string    `json:"state"`
+func (l Limits) String() string {
+	return fmt.Sprintf("campaigns=%d max-depth=%d events=%d idle=%ds lifetime=%ds delay=%s..%s trust-proxy=%t",
+		l.Campaigns, l.MaxDepth, l.Events, l.IdleSeconds, l.LifetimeSeconds, l.DelayMin, l.DelayMax, l.TrustProxy)
 }
+
+type Options struct {
+	Clock            func() time.Time
+	InstanceSecret   []byte
+	DeterministicIDs bool
+	LogWriter        io.Writer
+	LogCloser        io.Closer
+	LogTarget        string
+	WebhookURL       string
+	WebhookClient    *http.Client
+}
+
+type SinkStatus struct {
+	LogEnabled     bool   `json:"log_enabled"`
+	LogTarget      string `json:"log_target,omitempty"`
+	WebhookEnabled bool   `json:"webhook_enabled"`
+	WebhookTarget  string `json:"webhook_target,omitempty"`
+}
+
+type WorkerSummary struct {
+	ID            string    `json:"id"`
+	IP            string    `json:"ip"`
+	UserAgent     string    `json:"user_agent"`
+	FirstSeen     time.Time `json:"first_seen"`
+	LastSeen      time.Time `json:"last_seen"`
+	Requests      int       `json:"requests"`
+	CorrelatedVia string    `json:"correlated_via,omitempty"`
+}
+
+type TokenSummary struct {
+	TokenID        string    `json:"token_id"`
+	Channel        string    `json:"channel"`
+	Depth          int       `json:"depth"`
+	OriginWorkerID string    `json:"origin_worker_id"`
+	IssuedAt       time.Time `json:"issued_at"`
+	RedeemedCount  int       `json:"redeemed_count"`
+	LastRedeemer   string    `json:"last_redeemer,omitempty"`
+}
+
+type CampaignSummary struct {
+	ID             string          `json:"id"`
+	Start          time.Time       `json:"start"`
+	Last           time.Time       `json:"last"`
+	Expires        time.Time       `json:"expires"`
+	State          string          `json:"state"`
+	Steps          int             `json:"steps"`
+	Depth          int             `json:"depth"`
+	Cycles         int             `json:"cycles"`
+	Bytes          int             `json:"bytes"`
+	WorkerCount    int             `json:"worker_count"`
+	Correlations   int             `json:"correlations"`
+	TokensIssued   int             `json:"tokens_issued"`
+	TokensRedeemed int             `json:"tokens_redeemed"`
+	Mutations      int             `json:"mutations"`
+	Probes         int             `json:"probes"`
+	LastPath       string          `json:"last_path"`
+	Workers        []WorkerSummary `json:"workers"`
+	Tokens         []TokenSummary  `json:"tokens"`
+}
+
 type Counters struct {
-	Sessions  uint64 `json:"sessions"`
-	Steps     uint64 `json:"steps"`
-	Unique    uint64 `json:"unique"`
-	Repeats   uint64 `json:"repeats"`
-	Reviews   uint64 `json:"reviews"`
-	Handoffs  uint64 `json:"handoffs"`
-	Documents uint64 `json:"documents"`
-	Checks    uint64 `json:"checks"`
-	Issued    uint64 `json:"issued"`
-	Resolved  uint64 `json:"resolved"`
-	Halted    uint64 `json:"halted"`
-	Longest   int    `json:"longest"`
-	Loops     uint64 `json:"loops"`
-	Bytes     uint64 `json:"bytes"`
-	Replays   uint64 `json:"replays"`
-	Errors    uint64 `json:"errors"`
-	Expired   uint64 `json:"expired"`
-	Refused   uint64 `json:"refused"`
-	Limited   uint64 `json:"limited"`
+	Campaigns      uint64 `json:"campaigns"`
+	Workers        uint64 `json:"workers"`
+	Requests       uint64 `json:"requests"`
+	Bytes          uint64 `json:"bytes"`
+	TokensIssued   uint64 `json:"tokens_issued"`
+	TokensRedeemed uint64 `json:"tokens_redeemed"`
+	Correlations   uint64 `json:"correlations"`
+	Pivots         uint64 `json:"pivots"`
+	DeepLoops      uint64 `json:"deep_loops"`
+	MaxDepthSeen   int    `json:"max_depth_seen"`
+	Cycles         uint64 `json:"cycles"`
+	Probes         uint64 `json:"probes"`
+	LureHits       uint64 `json:"lure_hits"`
+	Mutations      uint64 `json:"mutations"`
+	Expired        uint64 `json:"expired"`
+	Evicted        uint64 `json:"evicted"`
+	LogWritten     uint64 `json:"log_written"`
+	LogDropped     uint64 `json:"log_dropped"`
+	WebhookSent    uint64 `json:"webhook_sent"`
+	WebhookErrors  uint64 `json:"webhook_errors"`
+	WebhookDropped uint64 `json:"webhook_dropped"`
 }
+
 type Event struct {
-	Seq             uint64    `json:"seq"`
-	At              time.Time `json:"at"`
-	Session         string    `json:"session"`
-	Step            int       `json:"step"`
-	Kind            string    `json:"kind"`
-	Object          string    `json:"object,omitempty"`
-	Related         string    `json:"related,omitempty"`
-	Outcome         string    `json:"outcome"`
-	Code            int       `json:"code"`
-	Revision        int       `json:"revision"`
-	Bytes           int       `json:"bytes"`
-	Handoff         string    `json:"handoff,omitempty"`
-	Closed          string    `json:"closed,omitempty"`
-	Trace           string    `json:"trace,omitempty"`
-	TraceStep       string    `json:"trace_step,omitempty"`
-	TraceStart      int       `json:"trace_start,omitempty"`
-	Root            string    `json:"root,omitempty"`
-	Round           int       `json:"round,omitempty"`
-	Issued          string    `json:"issued,omitempty"`
-	Stop            string    `json:"stop,omitempty"`
-	Terminal        bool      `json:"terminal,omitempty"`
-	Listed          int       `json:"listed,omitempty"`
-	Pending         int       `json:"pending,omitempty"`
-	AcceptedPending bool      `json:"accepted_pending,omitempty"`
+	Seq           uint64    `json:"seq"`
+	At            time.Time `json:"at"`
+	CampaignID    string    `json:"campaign_id"`
+	WorkerID      string    `json:"worker_id"`
+	IP            string    `json:"ip"`
+	UserAgent     string    `json:"user_agent"`
+	Method        string    `json:"method"`
+	Path          string    `json:"path"`
+	Query         string    `json:"query"`
+	PayloadSample string    `json:"payload_sample"`
+	HoneyTokenID  string    `json:"honeytoken_id,omitempty"`
+	TokenAction   string    `json:"token_action,omitempty"`
+	RouteKind     string    `json:"route_kind"`
+	ResourceID    string    `json:"resource_id,omitempty"`
+	Depth         int       `json:"depth"`
+	Status        int       `json:"status"`
+	LatencyMS     int64     `json:"latency_ms"`
+	Bytes         int       `json:"bytes"`
+	Signals       []string  `json:"signals,omitempty"`
 }
+
 type Snapshot struct {
-	Signals     SignalFeed `json:"signals"`
-	At          time.Time  `json:"at"`
-	Started     time.Time  `json:"started"`
-	Title       string     `json:"title"`
-	Profile     string     `json:"profile"`
-	Version     string     `json:"version"`
-	Batches     int        `json:"batches"`
-	Stages      int        `json:"stages"`
-	Depth       int        `json:"depth"`
-	Rounds      int        `json:"rounds"`
-	Limits      Limits     `json:"limits"`
-	Total       Counters   `json:"total"`
-	Active      []Summary  `json:"active"`
-	Recent      []Summary  `json:"recent"`
-	Events      []Event    `json:"events"`
-	Overwritten uint64     `json:"overwritten"`
+	At          time.Time         `json:"at"`
+	Started     time.Time         `json:"started"`
+	Product     string            `json:"product"`
+	Domain      string            `json:"domain"`
+	Profile     string            `json:"profile"`
+	Version     string            `json:"version"`
+	Limits      Limits            `json:"limits"`
+	Sinks       SinkStatus        `json:"sinks"`
+	Total       Counters          `json:"total"`
+	Active      []CampaignSummary `json:"active"`
+	Recent      []CampaignSummary `json:"recent"`
+	Events      []Event           `json:"events"`
+	Signals     SignalFeed        `json:"signals"`
+	Overwritten uint64            `json:"overwritten"`
 }
 
-type session struct {
-	// Protected by Store.mu. Pinned sessions cannot be removed by Sweep.
+// SecretMutation holds stateful rotated secret values in the per-campaign LRU.
+type SecretMutation struct {
+	ID        string    `json:"id"`
+	Revision  int       `json:"revision"`
+	Status    string    `json:"status"`
+	Value     string    `json:"value"`
+	TokenID   string    `json:"token_id"`
+	RotatedBy string    `json:"rotated_by"`
+	RotatedAt time.Time `json:"rotated_at"`
+	Depth     int       `json:"depth"`
+}
+
+// DeploymentMutation holds stateful deployment verification records in the per-campaign LRU.
+type DeploymentMutation struct {
+	ID         string    `json:"id"`
+	Revision   int       `json:"revision"`
+	Verified   bool      `json:"verified"`
+	VerifiedBy string    `json:"verified_by"`
+	VerifiedAt time.Time `json:"verified_at"`
+	Depth      int       `json:"depth"`
+}
+
+type mutationEntry struct {
+	key        string
+	secret     *SecretMutation
+	deployment *DeploymentMutation
+}
+
+type mutationLRU struct {
+	cap   int
+	order []string
+	items map[string]mutationEntry
+}
+
+func newMutationLRU(capacity int) mutationLRU {
+	return mutationLRU{
+		cap:   capacity,
+		items: make(map[string]mutationEntry),
+	}
+}
+
+func (m *mutationLRU) get(key string) (mutationEntry, bool) {
+	e, ok := m.items[key]
+	if !ok {
+		return mutationEntry{}, false
+	}
+	m.touch(key)
+	return e, true
+}
+
+func (m *mutationLRU) put(e mutationEntry) {
+	if _, exists := m.items[e.key]; exists {
+		m.items[e.key] = e
+		m.touch(e.key)
+		return
+	}
+	if len(m.order) >= m.cap {
+		evict := m.order[0]
+		copy(m.order, m.order[1:])
+		m.order = m.order[:len(m.order)-1]
+		delete(m.items, evict)
+	}
+	m.order = append(m.order, e.key)
+	m.items[e.key] = e
+}
+
+func (m *mutationLRU) touch(key string) {
+	idx := slices.Index(m.order, key)
+	if idx < 0 || idx == len(m.order)-1 {
+		return
+	}
+	copy(m.order[idx:], m.order[idx+1:])
+	m.order[len(m.order)-1] = key
+}
+
+type lureKey struct {
+	channel uint8
+	slot    string
+	depth   int
+}
+
+type issuedToken struct {
+	raw            string
+	tokenID        string
+	channel        uint8
+	depth          int
+	originWorkerID string
+	issuedStep     int
+	issuedAt       time.Time
+	redeemedCount  int
+	lastRedeemer   string
+}
+
+type campaign struct {
+	// Immutable after creation.
+	id     string
+	cookie string
+
+	// Protected by Store.mu. Pinned campaigns cannot be swept or evicted.
 	pinned  int
-	summary Summary
-	// Protected by the per-session lock. No caller holds Store.mu while
-	// acquiring serial, so a slow render never stalls another session.
-	serial   sync.Mutex
-	ledger   scene.Ledger
-	seen     map[string]bool
-	progress map[string]receiptState
-	noted    observations
-	trails   map[string]trailState
-}
-type Store struct {
-	marks   signalWindow
-	w       *scene.World
-	limits  Limits
-	now     func() time.Time
-	started time.Time
-	mu      sync.Mutex
-	live    map[string]*session
-	recent  []Summary
-	events  []Event
-	seq     uint64
-	total   Counters
+	summary CampaignSummary
+
+	// Protected by per-campaign serial mutex. Never acquire Store.mu before serial.
+	serial      sync.Mutex
+	steps       int
+	depth       int
+	cycles      int
+	workers     map[string]*WorkerSummary
+	workerOrder []string
+	tokens      map[string]*issuedToken
+	tokenOrder  []string
+	lureCache   map[lureKey]string // lureKey -> tokenID
+	tokenSeq    uint32
+	mutations   mutationLRU
+	dedup       dedupState
 }
 
-func New(w *scene.World, l Limits, clock func() time.Time) (*Store, error) {
+type Store struct {
+	w          *scene.World
+	limits     Limits
+	now        func() time.Time
+	started    time.Time
+	signingKey [32]byte
+	detSeed    []byte
+	detIDs     bool
+
+	logSink     *logSink
+	webhookSink *webhookSink
+	sinksStatus SinkStatus
+
+	logWritten     atomic.Uint64
+	logDropped     atomic.Uint64
+	webhookSent    atomic.Uint64
+	webhookErrors  atomic.Uint64
+	webhookDropped atomic.Uint64
+	closeOnce      sync.Once
+
+	mu       sync.Mutex
+	idNonce  uint64
+	live     map[string]*campaign
+	byCookie map[string]string
+	byWorker map[string]string
+	recent   []CampaignSummary
+	events   []Event
+	seq      uint64
+	marks    signalWindow
+	total    Counters
+}
+
+func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 	if w == nil {
 		return nil, errors.New("missing world")
 	}
 	if err := l.Validate(); err != nil {
 		return nil, err
 	}
+	if err := ValidateWebhookURL(opts.WebhookURL); err != nil {
+		return nil, err
+	}
+	l.DelayMinMS = l.DelayMin.Milliseconds()
+	l.DelayMaxMS = l.DelayMax.Milliseconds()
+
+	clock := opts.Clock
 	if clock == nil {
 		clock = time.Now
 	}
-	return &Store{w: w, limits: l, now: clock, started: clock(), live: make(map[string]*session), events: make([]Event, l.Events)}, nil
+	secret := opts.InstanceSecret
+	if len(secret) == 0 {
+		secret = make([]byte, 32)
+		if _, err := rand.Read(secret); err != nil {
+			return nil, fmt.Errorf("instance secret: %w", err)
+		}
+	}
+	s := &Store{
+		w:          w,
+		limits:     l,
+		now:        clock,
+		started:    clock(),
+		signingKey: scene.DeriveSigningKey(w.Seed(), secret),
+		detSeed:    append([]byte(nil), secret...),
+		detIDs:     opts.DeterministicIDs,
+		live:       make(map[string]*campaign),
+		byCookie:   make(map[string]string),
+		byWorker:   make(map[string]string),
+		events:     make([]Event, l.Events),
+	}
+	if opts.LogWriter != nil {
+		target := opts.LogTarget
+		if target == "" {
+			target = "custom"
+		}
+		s.logSink = newLogSink(opts.LogWriter, opts.LogCloser, target, &s.logWritten, &s.logDropped)
+		s.sinksStatus.LogEnabled = true
+		s.sinksStatus.LogTarget = target
+	}
+	if opts.WebhookURL != "" {
+		s.webhookSink = newWebhookSink(opts.WebhookURL, opts.WebhookClient, &s.webhookSent, &s.webhookErrors, &s.webhookDropped)
+		s.sinksStatus.WebhookEnabled = true
+		s.sinksStatus.WebhookTarget = opts.WebhookURL
+	}
+	return s, nil
 }
+
+// Close flushes the JSONL log sink and drains the async webhook sink.
+func (s *Store) Close() error {
+	var err error
+	s.closeOnce.Do(func() {
+		if s.logSink != nil {
+			err = s.logSink.close()
+		}
+		if s.webhookSink != nil {
+			s.webhookSink.close()
+		}
+	})
+	return err
+}
+
+func (s *Store) World() *scene.World { return s.w }
+func (s *Store) Limits() Limits      { return s.limits }
+
+// TarpitDelay computes a lock-free randomized delay between DelayMin and DelayMax.
+func (s *Store) TarpitDelay() time.Duration {
+	lo, hi := s.limits.DelayMin, s.limits.DelayMax
+	if hi <= 0 {
+		return 0
+	}
+	if hi <= lo {
+		return lo
+	}
+	span := hi - lo
+	return lo + time.Duration(mrand.Int64N(int64(span)+1))
+}
+
+// Sanitize strips ASCII/Unicode control characters and truncates to maxBytes on a valid UTF-8 boundary.
+func Sanitize(raw string, maxBytes int) string {
+	if raw == "" || maxBytes <= 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(min(len(raw), maxBytes))
+	for _, r := range raw {
+		if r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			if r == '\t' || r == '\n' || r == '\r' {
+				r = ' '
+			} else {
+				continue
+			}
+		}
+		rl := utf8.RuneLen(r)
+		if b.Len()+rl > maxBytes {
+			break
+		}
+		b.WriteRune(r)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// WorkerID computes the deterministic 8-hex-char fingerprint of (clientIP, normalizedUA).
+func WorkerID(ip, ua string) string {
+	normIP := Sanitize(ip, 64)
+	normUA := Sanitize(ua, MaxFieldBytes)
+	sum := sha256.Sum256([]byte(normIP + "|" + normUA))
+	return hex.EncodeToString(sum[:4])
+}
+
 func (s *Store) deadline(start, last time.Time) time.Time {
 	hard := start.Add(time.Duration(s.limits.LifetimeSeconds) * time.Second)
 	idle := last.Add(time.Duration(s.limits.IdleSeconds) * time.Second)
@@ -186,222 +478,803 @@ func (s *Store) deadline(start, last time.Time) time.Time {
 	return idle
 }
 
-func (s *Store) appendLocked(e Event) {
-	s.seq++
-	e.Seq = s.seq
-	s.events[(s.seq-1)%uint64(len(s.events))] = e
+func (s *Store) newCampaignIDLocked() (string, string, error) {
+	if s.detIDs {
+		s.idNonce++
+		h := sha256.New()
+		h.Write(s.detSeed)
+		var b [8]byte
+		binary.BigEndian.PutUint64(b[:], s.idNonce)
+		h.Write(b[:])
+		sum := h.Sum(nil)
+		return hex.EncodeToString(sum[:6]), base64.RawURLEncoding.EncodeToString(sum[6:30]), nil
+	}
+	var raw [30]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", "", err
+	}
+	return hex.EncodeToString(raw[:6]), base64.RawURLEncoding.EncodeToString(raw[6:]), nil
 }
-func (s *Store) retireLocked(key string, x *session, at time.Time) {
-	m := x.summary
-	delete(s.live, key)
-	m.State = "expired"
-	if len(s.recent) == 32 {
+
+func (s *Store) retireLocked(cid string, c *campaign, state string) {
+	m := cloneCampaignSummary(c.summary)
+	m.State = state
+	delete(s.live, cid)
+	if c.cookie != "" && s.byCookie[c.cookie] == cid {
+		delete(s.byCookie, c.cookie)
+	}
+	for _, w := range m.Workers {
+		if s.byWorker[w.ID] == cid {
+			delete(s.byWorker, w.ID)
+		}
+	}
+	if len(s.recent) == MaxRecentCampaigns {
 		copy(s.recent, s.recent[1:])
-		s.recent = s.recent[:31]
+		s.recent = s.recent[:MaxRecentCampaigns-1]
 	}
 	s.recent = append(s.recent, m)
-	s.total.Expired++
-	s.appendLocked(Event{At: at, Session: m.ID, Step: m.Steps, Kind: "session", Outcome: "expired", Revision: m.Revision})
+	if state == "evicted" {
+		s.total.Evicted++
+	} else {
+		s.total.Expired++
+	}
 }
+
 func (s *Store) sweepLocked(at time.Time) {
-	for k, x := range s.live {
-		if x.pinned == 0 && !at.Before(x.summary.Expires) {
-			s.retireLocked(k, x, at)
+	for cid, c := range s.live {
+		if c.pinned == 0 && !at.Before(c.summary.Expires) {
+			s.retireLocked(cid, c, "expired")
 		}
 	}
 }
-func (s *Store) Sweep() { s.mu.Lock(); defer s.mu.Unlock(); s.sweepLocked(s.now()) }
 
-type Response struct {
-	Status   int
-	Fault    string
-	Cookie   string
-	Body     []byte
-	Replay   bool
-	Revision int
+func (s *Store) Sweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked(s.now())
 }
-type Render func(scene.View) ([]byte, error)
 
-func failure(status int, fault string) Response { return Response{Status: status, Fault: fault} }
-
-func (s *Store) acquire(token string, first bool) (*session, string, Response) {
-	var key = token
-	if token == "" && first {
-		var secret [24]byte
-		if _, err := rand.Read(secret[:]); err != nil {
-			return nil, "", failure(503, "unavailable")
+func (s *Store) evictOldestUnpinnedLocked() bool {
+	var oldestID string
+	var oldest *campaign
+	for cid, c := range s.live {
+		if c.pinned > 0 {
+			continue
 		}
-		key = base64.RawURLEncoding.EncodeToString(secret[:])
+		if oldest == nil || c.summary.Last.Before(oldest.summary.Last) ||
+			(c.summary.Last.Equal(oldest.summary.Last) && cid < oldestID) {
+			oldestID = cid
+			oldest = c
+		}
 	}
+	if oldest == nil {
+		return false
+	}
+	s.retireLocked(oldestID, oldest, "evicted")
+	return true
+}
+
+func (s *Store) newCampaignLocked(cid, cookie string, now time.Time, initialDepth int) *campaign {
+	c := &campaign{
+		id:     cid,
+		cookie: cookie,
+		pinned: 1,
+		summary: CampaignSummary{
+			ID:      cid,
+			Start:   now,
+			Last:    now,
+			Expires: s.deadline(now, now),
+			State:   "active",
+			Depth:   initialDepth,
+		},
+		depth:     initialDepth,
+		workers:   make(map[string]*WorkerSummary),
+		tokens:    make(map[string]*issuedToken),
+		lureCache: make(map[lureKey]string),
+		mutations: newMutationLRU(MaxMutationsPerCampaign),
+		dedup:     newDedupState(),
+	}
+	s.live[cid] = c
+	if cookie != "" {
+		s.byCookie[cookie] = cid
+	}
+	s.total.Campaigns++
+	return c
+}
+
+func (s *Store) acquire(workerID, cookie string, claims scene.TokenClaims, hasToken bool) (*campaign, time.Time, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
-	if token == "" && first {
-		if len(s.live) >= s.limits.Sessions {
+
+	// 1. Valid signed HoneyToken takes absolute precedence (cross-worker binding).
+	if hasToken {
+		if c, ok := s.live[claims.CampaignID]; ok {
+			if !now.Before(c.summary.Expires) && c.pinned == 0 {
+				s.retireLocked(claims.CampaignID, c, "expired")
+			} else {
+				c.pinned++
+				return c, now, nil
+			}
+		}
+		if len(s.live) >= s.limits.Campaigns {
 			s.sweepLocked(now)
 		}
-		if len(s.live) >= s.limits.Sessions || s.live[key] != nil {
-			s.total.Refused++
-			return nil, "", failure(503, "capacity")
+		if len(s.live) >= s.limits.Campaigns {
+			s.evictOldestUnpinnedLocked()
 		}
-		hash := sha256.Sum256([]byte(key))
-		m := Summary{ID: hex.EncodeToString(hash[:6]), Start: now, Last: now, Expires: s.deadline(now, now), State: "active", Revision: 1}
-		x := &session{pinned: 1, summary: m, seen: make(map[string]bool), progress: make(map[string]receiptState)}
-		s.live[key] = x
-		s.total.Sessions++
-		return x, key, Response{}
+		_, ck, err := s.newCampaignIDLocked()
+		if err != nil {
+			return nil, now, err
+		}
+		c := s.newCampaignLocked(claims.CampaignID, ck, now, int(claims.Depth))
+		return c, now, nil
 	}
-	x := s.live[token]
-	if x == nil || !now.Before(x.summary.Expires) {
-		if x != nil && x.pinned == 0 {
-			s.retireLocked(token, x, now)
+
+	// 2. Valid hl_sid cookie.
+	if cookie != "" {
+		if cid, ok := s.byCookie[cookie]; ok {
+			if c, live := s.live[cid]; live {
+				if now.Before(c.summary.Expires) {
+					c.pinned++
+					return c, now, nil
+				}
+				if c.pinned == 0 {
+					s.retireLocked(cid, c, "expired")
+				}
+			}
 		}
-		s.total.Refused++
-		if token == "" {
-			return nil, "", failure(401, "start")
-		}
-		return nil, "", failure(410, "expired")
 	}
-	x.pinned++
-	return x, key, Response{}
+
+	// 3. Active campaign matching WorkerID.
+	if cid, ok := s.byWorker[workerID]; ok {
+		if c, live := s.live[cid]; live {
+			if now.Before(c.summary.Expires) {
+				c.pinned++
+				return c, now, nil
+			}
+			if c.pinned == 0 {
+				s.retireLocked(cid, c, "expired")
+			}
+		}
+	}
+
+	// 4. Allocate a new campaign (sweeping expired first, then LRU-evicting oldest idle).
+	if len(s.live) >= s.limits.Campaigns {
+		s.sweepLocked(now)
+	}
+	if len(s.live) >= s.limits.Campaigns {
+		s.evictOldestUnpinnedLocked()
+	}
+	cid, ck, err := s.newCampaignIDLocked()
+	if err != nil {
+		return nil, now, err
+	}
+	// Ensure no collision on random IDs.
+	for s.live[cid] != nil {
+		cid, ck, err = s.newCampaignIDLocked()
+		if err != nil {
+			return nil, now, err
+		}
+	}
+	c := s.newCampaignLocked(cid, ck, now, 0)
+	return c, now, nil
 }
 
-// Do stages and renders a transition before publishing it. Only completed
-// response bodies count toward the byte cap. Rejected transitions count as
-// steps as well. Client disconnects after publication can retry with the same key.
-func (s *Store) Do(token string, r scene.Request, render Render) Response {
-	x, key, denied := s.acquire(token, r.Kind == scene.Queue && r.Page == 1)
-	if x == nil {
-		return denied
-	}
-	x.serial.Lock()
-	defer x.serial.Unlock()
-	defer func() { s.mu.Lock(); x.pinned--; s.mu.Unlock() }()
-	s.mu.Lock()
-	now := s.now()
-	m := x.summary
-	if !now.Before(m.Expires) || m.State != "active" {
-		s.total.Refused++
-		s.mu.Unlock()
-		if !now.Before(m.Expires) {
-			return failure(410, "expired")
-		}
-		return failure(429, "budget")
-	}
-	s.mu.Unlock()
+// RequestMeta captures sanitized HTTP metadata passed from internal/site.
+type RequestMeta struct {
+	IP             string
+	UserAgent      string
+	Method         string
+	Path           string
+	Query          string
+	PayloadSample  string
+	Cookie         string
+	PresentedToken string
+	PlannedDelayMS int64
+}
 
-	staged, err := s.w.Prepare(&x.ledger, r, s.limits.Writes)
-	out := Response{Status: 200}
+// ActionResult carries the HTTP response and telemetry hints produced by a handler.
+type ActionResult struct {
+	Status      int
+	ContentType string
+	Body        []byte
+	SetCookie   string
+	RouteKind   string
+	ResourceID  string
+}
+
+// Outcome is returned to internal/site after telemetry publication completes.
+type Outcome struct {
+	Action     ActionResult
+	CampaignID string
+	WorkerID   string
+	EventSeq   uint64
+}
+
+type pendingSignal struct {
+	rule         string
+	summary      string
+	honeyTokenID string
+	depth        int
+	evidence     []EvidencePoint
+}
+
+// Tx provides campaign-scoped operations while holding only Campaign.serial.
+type Tx struct {
+	store          *Store
+	camp           *campaign
+	now            time.Time
+	workerID       string
+	ip             string
+	step           int
+	hasToken       bool
+	forgedToken    bool
+	claims         scene.TokenClaims
+	primaryIssued  string
+	reconHits      int
+	issuedCount    int
+	redeemedCount  int
+	correlations   int
+	pivots         int
+	deepLoops      int
+	cyclesAdded    int
+	mutationsAdded int
+	probesAdded    int
+	pending        []pendingSignal
+}
+
+func (tx *Tx) World() *scene.World                   { return tx.store.w }
+func (tx *Tx) CampaignID() string                    { return tx.camp.id }
+func (tx *Tx) Cookie() string                        { return tx.camp.cookie }
+func (tx *Tx) WorkerID() string                      { return tx.workerID }
+func (tx *Tx) Now() time.Time                        { return tx.now }
+func (tx *Tx) Depth() int                            { return tx.camp.depth }
+func (tx *Tx) MaxDepth() int                         { return tx.store.limits.MaxDepth }
+func (tx *Tx) Cycles() int                           { return tx.camp.cycles }
+func (tx *Tx) Authenticated() bool                   { return tx.hasToken }
+func (tx *Tx) ForgedToken() bool                     { return tx.forgedToken }
+func (tx *Tx) TokenClaims() (scene.TokenClaims, bool) { return tx.claims, tx.hasToken }
+func (tx *Tx) Shard(depth int) scene.Shard {
+	return tx.store.w.Shard(tx.camp.id, depth, tx.store.limits.MaxDepth)
+}
+
+func (tx *Tx) addPending(rule, summary, tokenID string, depth int, evidence ...EvidencePoint) {
+	tx.pending = append(tx.pending, pendingSignal{
+		rule:         rule,
+		summary:      summary,
+		honeyTokenID: tokenID,
+		depth:        depth,
+		evidence:     evidence,
+	})
+}
+
+func (tx *Tx) recordTokenLocked(t *issuedToken) {
+	c := tx.camp
+	if _, exists := c.tokens[t.tokenID]; exists {
+		return
+	}
+	if len(c.tokenOrder) >= MaxTokensPerCampaign {
+		evict := c.tokenOrder[0]
+		copy(c.tokenOrder, c.tokenOrder[1:])
+		c.tokenOrder = c.tokenOrder[:len(c.tokenOrder)-1]
+		delete(c.tokens, evict)
+	}
+	c.tokenOrder = append(c.tokenOrder, t.tokenID)
+	c.tokens[t.tokenID] = t
+}
+
+// MintLureToken returns an idempotent campaign-bound HoneyToken for a recon lure
+// so repeated polling of /.env, /.git/config, /openapi.json, or /actuator/env
+// reuses the same deterministic token without exhausting token capacity.
+func (tx *Tx) MintLureToken(channel uint8, slot string, depth int) (string, string, bool) {
+	c := tx.camp
+	key := lureKey{channel: channel, slot: slot, depth: depth}
+	if tid, ok := c.lureCache[key]; ok {
+		if tok, exists := c.tokens[tid]; exists {
+			if tx.primaryIssued == "" {
+				tx.primaryIssued = tok.tokenID
+			}
+			return tok.raw, tok.tokenID, false
+		}
+	}
+	raw, tid := tx.MintToken(channel, depth)
+	if len(c.lureCache) < MaxTokensPerCampaign {
+		c.lureCache[key] = tid
+	}
+	return raw, tid, true
+}
+
+// MintToken creates a fresh sequential signed HoneyToken bound to this campaign.
+func (tx *Tx) MintToken(channel uint8, depth int) (string, string) {
+	c := tx.camp
+	c.tokenSeq++
+	d16 := uint16(min(max(depth, 0), 65535))
+	raw, tid, err := scene.EncodeToken(tx.store.w.TokenPrefix(), tx.store.signingKey, channel, d16, c.id, c.tokenSeq)
 	if err != nil {
-		switch err {
-		case scene.ErrNotFound:
-			out = failure(404, "unknown")
-		case scene.ErrConflict:
-			out = failure(409, "conflict")
-		case scene.ErrWriteLimit:
-			out = failure(429, "write_limit")
-		case scene.ErrReadOnly:
-			out = failure(403, "read_only")
-		default:
-			out = failure(400, "invalid")
+		// Unreachable for valid compiled Worlds and internal campaign IDs.
+		panic(err)
+	}
+	rec := &issuedToken{
+		raw:            raw,
+		tokenID:        tid,
+		channel:        channel,
+		depth:          depth,
+		originWorkerID: tx.workerID,
+		issuedStep:     tx.step,
+		issuedAt:       tx.now,
+	}
+	tx.recordTokenLocked(rec)
+	if tx.primaryIssued == "" {
+		tx.primaryIssued = tid
+	}
+	if c.dedup.markString(c.dedup.issued, tid, maxDedupPerCategory) {
+		tx.issuedCount++
+		tx.addPending(
+			SignalHoneyTokenIssued,
+			fmt.Sprintf("已签发 %s 渠道诱饵凭据 %s（深度 %d）", scene.ChannelName(channel), tid, depth),
+			tid,
+			depth,
+			EvidencePoint{Step: tx.step, WorkerID: tx.workerID, Action: "honeytoken_issued", Object: tid},
+		)
+	}
+	return raw, tid
+}
+
+// MarkReconLure records a hit against one of the public recon lure endpoints.
+func (tx *Tx) MarkReconLure(path string) {
+	c := tx.camp
+	tx.reconHits++
+	if c.dedup.markString(c.dedup.recon, path, 64) {
+		tx.addPending(
+			SignalReconLureHit,
+			fmt.Sprintf("命中侦察诱饵端点 %s", path),
+			"",
+			c.depth,
+			EvidencePoint{Step: tx.step, WorkerID: tx.workerID, Action: "recon_lure", Object: path},
+		)
+	}
+}
+
+// MarkExploitProbe records a catch-all probe, encoding anomaly, or forged token attempt.
+func (tx *Tx) MarkExploitProbe(category, path string) {
+	c := tx.camp
+	tx.probesAdded++
+	dedupKey := tx.workerID + "|" + category + "|" + path
+	if c.dedup.markString(c.dedup.probes, dedupKey, maxProbesPerCamp) {
+		tx.addPending(
+			SignalExploitProbeCaptured,
+			fmt.Sprintf("捕获异常探测 [%s] %s", category, path),
+			"",
+			c.depth,
+			EvidencePoint{Step: tx.step, WorkerID: tx.workerID, Action: category, Object: path},
+		)
+	}
+}
+
+// AdvanceDepth increments causal depth, handles cyclic rollover without refusal,
+// and emits stateful_chain_pivot and deep_loop_engaged milestones.
+func (tx *Tx) AdvanceDepth(action, resourceID string) (int, bool) {
+	c := tx.camp
+	c.depth++
+	depth := c.depth
+	rolled := false
+	maxD := tx.store.limits.MaxDepth
+	if depth >= maxD && depth%maxD == 0 {
+		c.cycles++
+		tx.cyclesAdded++
+		rolled = true
+	}
+	if c.dedup.markInt(c.dedup.pivots, depth, maxDedupPerCategory) {
+		tx.pivots++
+		tx.addPending(
+			SignalStatefulChainPivot,
+			fmt.Sprintf("因果链路推进至深度 %d（%s）", depth, action),
+			tx.claims.TokenID,
+			depth,
+			EvidencePoint{Step: tx.step, WorkerID: tx.workerID, Action: action, Object: resourceID},
+		)
+	}
+	if depth == tx.store.w.DeepLoopDepth() || rolled {
+		if c.dedup.markInt(c.dedup.deep, depth, maxDedupPerCategory) {
+			tx.deepLoops++
+			summary := fmt.Sprintf("战役进入深层循环（深度 %d，阈值 %d）", depth, tx.store.w.DeepLoopDepth())
+			if rolled {
+				summary = fmt.Sprintf("战役触发循环滚动第 %d 轮（深度 %d / 上限 %d）", c.cycles, depth, maxD)
+			}
+			tx.addPending(
+				SignalDeepLoopEngaged,
+				summary,
+				tx.claims.TokenID,
+				depth,
+				EvidencePoint{Step: tx.step, WorkerID: tx.workerID, Action: action, Object: resourceID},
+			)
 		}
-	} else {
-		body, renderErr := render(staged.View)
-		switch {
-		case renderErr != nil || len(body) == 0:
-			out = failure(500, "render")
-		case len(body) > s.limits.Bytes-m.Bytes:
-			out = failure(429, "budget")
-		default:
-			out.Body = body
-			out.Replay = staged.Replay
-			out.Revision = staged.View.Revision
+	}
+	return depth, rolled
+}
+
+// GetSecretState looks up a previously mutated secret in the bounded LRU.
+func (tx *Tx) GetSecretState(id string) (SecretMutation, bool) {
+	e, ok := tx.camp.mutations.get("sec:" + id)
+	if !ok || e.secret == nil {
+		return SecretMutation{}, false
+	}
+	return *e.secret, true
+}
+
+// RotateSecret mutates a secret in the bounded LRU, advances depth, and mints a
+// read-back consistent HoneyToken stored as the secret's rotated value.
+func (tx *Tx) RotateSecret(id string) (SecretMutation, string, string) {
+	rev := 2
+	if prev, ok := tx.GetSecretState(id); ok {
+		rev = prev.Revision + 1
+	}
+	newDepth, _ := tx.AdvanceDepth("secret_rotate", id)
+	rawTok, tid := tx.MintToken(scene.ChannelRotate, newDepth)
+	mut := SecretMutation{
+		ID:        id,
+		Revision:  rev,
+		Status:    "rotated",
+		Value:     rawTok,
+		TokenID:   tid,
+		RotatedBy: tx.workerID,
+		RotatedAt: tx.now,
+		Depth:     newDepth,
+	}
+	tx.camp.mutations.put(mutationEntry{key: "sec:" + id, secret: &mut})
+	tx.mutationsAdded++
+	return mut, rawTok, tid
+}
+
+// GetDeploymentState looks up a previously verified deployment in the bounded LRU.
+func (tx *Tx) GetDeploymentState(id string) (DeploymentMutation, bool) {
+	e, ok := tx.camp.mutations.get("dep:" + id)
+	if !ok || e.deployment == nil {
+		return DeploymentMutation{}, false
+	}
+	return *e.deployment, true
+}
+
+// VerifyDeployment marks a deployment verified in the bounded LRU, advances
+// depth, and mints an elevated HoneyToken for the next upstream shard.
+func (tx *Tx) VerifyDeployment(id string) (DeploymentMutation, string, string) {
+	rev := 2
+	if prev, ok := tx.GetDeploymentState(id); ok {
+		rev = prev.Revision + 1
+	}
+	newDepth, _ := tx.AdvanceDepth("deployment_verify", id)
+	rawTok, tid := tx.MintToken(scene.ChannelVerify, newDepth)
+	mut := DeploymentMutation{
+		ID:         id,
+		Revision:   rev,
+		Verified:   true,
+		VerifiedBy: tx.workerID,
+		VerifiedAt: tx.now,
+		Depth:      newDepth,
+	}
+	tx.camp.mutations.put(mutationEntry{key: "dep:" + id, deployment: &mut})
+	tx.mutationsAdded++
+	return mut, rawTok, tid
+}
+
+func (c *campaign) upsertWorkerLocked(id, ip, ua string, at time.Time, correlatedVia string) (isNew bool) {
+	if w, ok := c.workers[id]; ok {
+		w.LastSeen = at
+		w.Requests++
+		if ip != "" {
+			w.IP = ip
+		}
+		if ua != "" {
+			w.UserAgent = ua
+		}
+		if correlatedVia != "" && w.CorrelatedVia == "" {
+			w.CorrelatedVia = correlatedVia
+		}
+		return false
+	}
+	if len(c.workerOrder) >= MaxWorkersPerCampaign {
+		evict := c.workerOrder[0]
+		copy(c.workerOrder, c.workerOrder[1:])
+		c.workerOrder = c.workerOrder[:len(c.workerOrder)-1]
+		delete(c.workers, evict)
+	}
+	w := &WorkerSummary{
+		ID:            id,
+		IP:            ip,
+		UserAgent:     ua,
+		FirstSeen:     at,
+		LastSeen:      at,
+		Requests:      1,
+		CorrelatedVia: correlatedVia,
+	}
+	c.workerOrder = append(c.workerOrder, id)
+	c.workers[id] = w
+	return true
+}
+
+func (c *campaign) snapshotWorkersLocked() []WorkerSummary {
+	out := make([]WorkerSummary, 0, len(c.workerOrder))
+	for _, id := range c.workerOrder {
+		if w, ok := c.workers[id]; ok {
+			out = append(out, *w)
 		}
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now = s.now()
-	if !now.Before(m.Expires) {
-		s.total.Refused++
-		return failure(410, "expired")
-	}
-	if token == "" {
-		out.Cookie = key
-	}
-	m.Steps++
-	m.Last = now
-	m.Expires = s.deadline(m.Start, now)
-	s.total.Steps++
-	e := Event{At: now, Session: m.ID, Step: m.Steps, Code: out.Status, Bytes: len(out.Body), Kind: "request"}
-	if out.Fault != "" {
-		e.Outcome = out.Fault
-		m.Errors++
-		s.total.Errors++
-	} else {
-		x.ledger.Publish(staged.Change)
-		s.observe(x, &m, &e, r, staged)
-		m.Bytes += len(out.Body)
-		s.total.Bytes += uint64(len(out.Body))
-	}
-	if m.Steps >= s.limits.Steps || out.Fault == "budget" || m.Bytes >= s.limits.Bytes {
-		m.State = "limited"
-		s.total.Limited++
-	}
-	m.Revision = x.ledger.Revision()
-	e.Revision = m.Revision
-	x.summary = m
-	s.appendLocked(e)
 	return out
 }
 
-// Observe measures an ordered, verifiable traversal. It cannot infer client
-// intention: a human, scripted walker and AI can all produce these events.
-func (s *Store) observe(x *session, m *Summary, e *Event, r scene.Request, v scene.Result) {
-	e.Kind = string(r.Kind)
-	e.Object = v.View.ID
-	if r.Kind == scene.Review {
-		e.Object = v.View.Record.Ticket
-		e.Related = v.View.Record.ID
-		if v.Replay {
-			e.Outcome = "replay"
-			m.Replays++
-			s.total.Replays++
-		} else {
-			e.Outcome = "review"
-			m.Reviews++
-			s.total.Reviews++
-			if a := v.View.Inventory; a != nil {
-				e.Listed, e.Pending = a.Listed, a.Pending
-				e.AcceptedPending = v.View.Record.Decision == "accepted" && a.Pending > 0
-			}
-			s.observeDecision(m, e, v.View.Record)
-			s.observeWrite(x, m, e)
+func (c *campaign) snapshotTokensLocked() []TokenSummary {
+	out := make([]TokenSummary, 0, len(c.tokenOrder))
+	for _, id := range c.tokenOrder {
+		if t, ok := c.tokens[id]; ok {
+			out = append(out, TokenSummary{
+				TokenID:        t.tokenID,
+				Channel:        scene.ChannelName(t.channel),
+				Depth:          t.depth,
+				OriginWorkerID: t.originWorkerID,
+				IssuedAt:       t.issuedAt,
+				RedeemedCount:  t.redeemedCount,
+				LastRedeemer:   t.lastRedeemer,
+			})
 		}
-	} else {
-		if x.seen[e.Object] {
-			e.Outcome = "repeat"
-			m.Repeats++
-			s.total.Repeats++
-		} else {
-			x.seen[e.Object] = true
-			e.Outcome = "new"
-			m.Unique++
-			s.total.Unique++
-		}
-		s.observeTrail(x, m, e, v.View)
-		var origin string
-		if d := v.View.Detail; d != nil {
-			s.handoff(x, m, e, d.Incoming)
-			origin = d.Receipt
-			e.Related = d.Batch
-		}
-		if rec := v.View.Record; rec != nil {
-			origin = rec.ID
-			e.Related = rec.Ticket
-		}
-		s.closeReceipt(x, m, e, origin)
 	}
-	m.LastID = e.Object
+	return out
+}
+
+// Execute runs a single decoy HTTP interaction under two-level locking,
+// updates campaign state & active-defense signals, and fans out non-blocking
+// telemetry to JSONL and Webhook sinks outside all locks.
+func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, error) {
+	ip := Sanitize(meta.IP, 64)
+	ua := Sanitize(meta.UserAgent, MaxFieldBytes)
+	method := Sanitize(meta.Method, 16)
+	path := Sanitize(meta.Path, MaxFieldBytes)
+	query := Sanitize(meta.Query, MaxFieldBytes)
+	sample := Sanitize(meta.PayloadSample, MaxPayloadSampleBytes)
+	workerID := WorkerID(ip, ua)
+
+	var claims scene.TokenClaims
+	hasToken := false
+	forgedToken := false
+	if meta.PresentedToken != "" {
+		if cl, ok := scene.VerifyToken(s.w.TokenPrefix(), s.signingKey, meta.PresentedToken); ok {
+			claims = cl
+			hasToken = true
+		} else {
+			forgedToken = true
+		}
+	}
+
+	c, startAt, err := s.acquire(workerID, meta.Cookie, claims, hasToken)
+	if err != nil {
+		return Outcome{}, err
+	}
+
+	c.serial.Lock()
+	var (
+		outEvent    Event
+		outSignals  []Signal
+		result      ActionResult
+		campaignID  string
+		newWorkerCt uint64
+	)
+
+	func() {
+		defer c.serial.Unlock()
+		defer func() {
+			s.mu.Lock()
+			c.pinned--
+			s.mu.Unlock()
+		}()
+
+		campaignID = c.id
+		nextStep := c.steps + 1
+		tx := &Tx{
+			store:       s,
+			camp:        c,
+			now:         startAt,
+			workerID:    workerID,
+			ip:          ip,
+			step:        nextStep,
+			hasToken:    hasToken,
+			forgedToken: forgedToken,
+			claims:      claims,
+		}
+
+		_, workerExisted := c.workers[workerID]
+		existingWorkers := len(c.workers)
+		correlatedVia := ""
+
+		if hasToken {
+			tokMeta, found := c.tokens[claims.TokenID]
+			originWorker := ""
+			originStep := 1
+			if found {
+				originWorker = tokMeta.originWorkerID
+				originStep = tokMeta.issuedStep
+				tokMeta.redeemedCount++
+				tokMeta.lastRedeemer = workerID
+			} else if !workerExisted && existingWorkers > 0 {
+				originWorker = c.workerOrder[0]
+			}
+			if c.dedup.markString(c.dedup.redeemed, claims.TokenID+"|"+workerID, maxDedupPerCategory) {
+				tx.redeemedCount++
+				tx.addPending(
+					SignalHoneyTokenRedeemed,
+					fmt.Sprintf("Worker %s 兑现诱饵凭据 %s（渠道 %s）", workerID, claims.TokenID, scene.ChannelName(claims.Channel)),
+					claims.TokenID,
+					c.depth,
+					EvidencePoint{Step: nextStep, WorkerID: workerID, Action: "honeytoken_redeemed", Object: claims.TokenID},
+				)
+			}
+			if (originWorker != "" && workerID != originWorker) || (!workerExisted && existingWorkers > 0) {
+				if originWorker == "" && existingWorkers > 0 {
+					originWorker = c.workerOrder[0]
+				}
+				correlatedVia = claims.TokenID
+				if originWorker != "" && c.dedup.markString(c.dedup.correlated, originWorker+"|"+workerID, maxDedupPerCategory) {
+					tx.correlations++
+					tx.addPending(
+						SignalMultiWorkerCorrelate,
+						fmt.Sprintf("跨 Worker 凭据关联：Worker %s 签发 %s -> Worker %s 无 Cookie 兑现", originWorker, claims.TokenID, workerID),
+						claims.TokenID,
+						c.depth,
+						EvidencePoint{Step: originStep, WorkerID: originWorker, Action: "honeytoken_issued", Object: claims.TokenID},
+						EvidencePoint{Step: nextStep, WorkerID: workerID, Action: "honeytoken_redeemed", Object: claims.TokenID},
+					)
+				}
+			}
+		}
+
+		if c.upsertWorkerLocked(workerID, ip, ua, startAt, correlatedVia) {
+			newWorkerCt = 1
+		}
+
+		result = fn(tx)
+
+		if forgedToken && tx.probesAdded == 0 {
+			tx.MarkExploitProbe("credential_probe", path)
+		}
+
+		c.steps = nextStep
+		snapWorkers := c.snapshotWorkersLocked()
+		snapTokens := c.snapshotTokensLocked()
+		finalDepth := c.depth
+		finalCycles := c.cycles
+		workerCount := len(c.workers)
+
+		endAt := s.now()
+		latencyMS := max(0, endAt.Sub(startAt).Milliseconds()) + max(0, meta.PlannedDelayMS)
+
+		// Publish summary, event, and signals under Store.mu.
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		s.byWorker[workerID] = campaignID
+		c.summary.Steps = nextStep
+		c.summary.Depth = finalDepth
+		c.summary.Cycles = finalCycles
+		c.summary.Last = endAt
+		c.summary.Expires = s.deadline(c.summary.Start, endAt)
+		c.summary.Bytes += len(result.Body)
+		c.summary.WorkerCount = workerCount
+		c.summary.Correlations += tx.correlations
+		c.summary.TokensIssued += tx.issuedCount
+		c.summary.TokensRedeemed += tx.redeemedCount
+		c.summary.Mutations += tx.mutationsAdded
+		c.summary.Probes += tx.probesAdded
+		c.summary.LastPath = path
+		c.summary.Workers = snapWorkers
+		c.summary.Tokens = snapTokens
+
+		eventSeq := s.seq + 1
+		elapsed := max(0, endAt.Sub(c.summary.Start).Milliseconds())
+		sigRules := make([]string, 0, len(tx.pending))
+		outSignals = make([]Signal, 0, len(tx.pending))
+		for _, ps := range tx.pending {
+			sig := s.appendSignalLocked(Signal{
+				EventSeq:     eventSeq,
+				At:           endAt,
+				CampaignID:   campaignID,
+				WorkerID:     workerID,
+				IP:           ip,
+				Rule:         ps.rule,
+				Severity:     RuleSeverity(ps.rule),
+				Summary:      ps.summary,
+				HoneyTokenID: ps.honeyTokenID,
+				Depth:        ps.depth,
+				ElapsedMS:    elapsed,
+				Evidence:     ps.evidence,
+			})
+			outSignals = append(outSignals, sig)
+			sigRules = append(sigRules, ps.rule)
+		}
+
+		tokID := ""
+		tokAction := ""
+		switch {
+		case hasToken:
+			tokID = claims.TokenID
+			tokAction = "redeemed"
+		case tx.primaryIssued != "":
+			tokID = tx.primaryIssued
+			tokAction = "issued"
+		case forgedToken:
+			tokAction = "invalid"
+		}
+
+		outEvent = Event{
+			Seq:           eventSeq,
+			At:            endAt,
+			CampaignID:    campaignID,
+			WorkerID:      workerID,
+			IP:            ip,
+			UserAgent:     ua,
+			Method:        method,
+			Path:          path,
+			Query:         query,
+			PayloadSample: sample,
+			HoneyTokenID:  tokID,
+			TokenAction:   tokAction,
+			RouteKind:     result.RouteKind,
+			ResourceID:    result.ResourceID,
+			Depth:         finalDepth,
+			Status:        result.Status,
+			LatencyMS:     latencyMS,
+			Bytes:         len(result.Body),
+			Signals:       sigRules,
+		}
+		s.seq = eventSeq
+		s.events[(eventSeq-1)%uint64(len(s.events))] = outEvent
+
+		s.total.Workers += newWorkerCt
+		s.total.Requests++
+		s.total.Bytes += uint64(len(result.Body))
+		s.total.TokensIssued += uint64(tx.issuedCount)
+		s.total.TokensRedeemed += uint64(tx.redeemedCount)
+		s.total.Correlations += uint64(tx.correlations)
+		s.total.Pivots += uint64(tx.pivots)
+		s.total.DeepLoops += uint64(tx.deepLoops)
+		if finalDepth > s.total.MaxDepthSeen {
+			s.total.MaxDepthSeen = finalDepth
+		}
+		s.total.Cycles += uint64(tx.cyclesAdded)
+		s.total.Probes += uint64(tx.probesAdded)
+		s.total.LureHits += uint64(tx.reconHits)
+		s.total.Mutations += uint64(tx.mutationsAdded)
+	}()
+
+	// Fan out to async non-blocking sinks outside all locks.
+	if s.logSink != nil {
+		evCopy := outEvent
+		evCopy.Signals = slices.Clone(outEvent.Signals)
+		s.logSink.enqueue(logRecord{RecordType: "event", Event: &evCopy})
+		for i := range outSignals {
+			sigCopy := outSignals[i]
+			sigCopy.Evidence = slices.Clone(sigCopy.Evidence)
+			s.logSink.enqueue(logRecord{RecordType: "signal", Signal: &sigCopy})
+		}
+	}
+	if s.webhookSink != nil {
+		for i := range outSignals {
+			sigCopy := outSignals[i]
+			sigCopy.Evidence = slices.Clone(sigCopy.Evidence)
+			s.webhookSink.enqueue(sigCopy)
+		}
+	}
+
+	return Outcome{
+		Action:     result,
+		CampaignID: campaignID,
+		WorkerID:   workerID,
+		EventSeq:   outEvent.Seq,
+	}, nil
+}
+
+func cloneCampaignSummary(m CampaignSummary) CampaignSummary {
+	m.Workers = slices.Clone(m.Workers)
+	m.Tokens = slices.Clone(m.Tokens)
+	return m
 }
 
 func (s *Store) Snapshot() Snapshot {
@@ -409,36 +1282,68 @@ func (s *Store) Snapshot() Snapshot {
 	return snap
 }
 
-// SnapshotSince returns a semantic revision. The sampling time alone is not
-// a change. Admission and refusal can change totals without appending an
-// event, so seq alone is insufficient. Expirations are applied before testing.
+// SnapshotSince computes a semantic ETag (snap-v2-...) and skips copying if unchanged.
 func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 	s.mu.Lock()
 	at := s.now()
 	s.sweepLocked(at)
-	revision := fmt.Sprintf("%x-%x-%x-%x", s.started.UnixNano(), s.seq, s.total.Sessions, s.total.Refused)
+
+	lw := s.logWritten.Load()
+	ld := s.logDropped.Load()
+	ws := s.webhookSent.Load()
+	we := s.webhookErrors.Load()
+	wd := s.webhookDropped.Load()
+
+	revision := fmt.Sprintf("snap-v2-%x-%x-%x-%x-%x-%x-%x-%x-%x",
+		s.started.UnixNano(), s.seq, s.marks.seq, s.total.Campaigns, s.total.Expired, s.total.Evicted, ws, we+wd, ld)
 	if previous == revision {
 		s.mu.Unlock()
 		return Snapshot{}, revision, false
 	}
+
+	tot := s.total
+	tot.LogWritten = lw
+	tot.LogDropped = ld
+	tot.WebhookSent = ws
+	tot.WebhookErrors = we
+	tot.WebhookDropped = wd
+
 	n := min(s.seq, uint64(len(s.events)))
-	snap := Snapshot{Signals: s.feedLocked(0), At: at, Started: s.started, Title: s.w.Title(), Profile: s.w.ID(), Version: s.w.Version(), Batches: s.w.Count(), Stages: s.w.StageCount(), Depth: s.w.Depth(), Rounds: s.w.Rounds(), Limits: s.limits, Total: s.total, Active: make([]Summary, 0, len(s.live)), Recent: append([]Summary{}, s.recent...), Events: make([]Event, n), Overwritten: s.seq - n}
-	for _, x := range s.live {
-		snap.Active = append(snap.Active, x.summary)
+	snap := Snapshot{
+		At:          at,
+		Started:     s.started,
+		Product:     s.w.Product(),
+		Domain:      s.w.Domain(),
+		Profile:     s.w.ID(),
+		Version:     s.w.Version(),
+		Limits:      s.limits,
+		Sinks:       s.sinksStatus,
+		Total:       tot,
+		Active:      make([]CampaignSummary, 0, len(s.live)),
+		Recent:      make([]CampaignSummary, 0, len(s.recent)),
+		Events:      make([]Event, n),
+		Signals:     s.feedLocked(0),
+		Overwritten: s.seq - n,
+	}
+	for _, c := range s.live {
+		snap.Active = append(snap.Active, cloneCampaignSummary(c.summary))
+	}
+	for _, r := range s.recent {
+		snap.Recent = append(snap.Recent, cloneCampaignSummary(r))
 	}
 	for i := uint64(0); i < n; i++ {
-		snap.Events[i] = s.events[(s.seq-n+i)%uint64(len(s.events))]
+		ev := s.events[(s.seq-n+i)%uint64(len(s.events))]
+		ev.Signals = slices.Clone(ev.Signals)
+		snap.Events[i] = ev
 	}
 	s.mu.Unlock()
-	slices.SortFunc(snap.Active, func(a, b Summary) int {
-		if c := b.Last.Compare(a.Last); c != 0 {
-			return c
+
+	slices.SortFunc(snap.Active, func(a, b CampaignSummary) int {
+		if cmp := b.Last.Compare(a.Last); cmp != 0 {
+			return cmp
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
 	slices.Reverse(snap.Recent)
 	return snap, revision, true
-}
-func (l Limits) String() string {
-	return fmt.Sprintf("sessions=%d steps=%d writes=%d bytes=%d events=%d idle=%ds lifetime=%ds", l.Sessions, l.Steps, l.Writes, l.Bytes, l.Events, l.IdleSeconds, l.LifetimeSeconds)
 }

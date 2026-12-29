@@ -1,0 +1,54 @@
+{
+  "version": "helios-v1",
+  "product": "Helios Cloud Ops",
+  "org": "Helios Internal Infrastructure",
+  "domain": "helios-ops.internal",
+  "server_header": "nginx/1.24.0",
+  "token_prefix": "hlk",
+  "seed": 31337,
+  "deep_loop_depth": 4,
+  "regions": ["us-east-1", "eu-central-1", "ap-northeast-1"],
+  "tiers": ["staging-bridge", "vault-core", "kms-quorum", "prod-replica", "root-federation"],
+  "services": [
+    {
+      "slug": "iam-gateway",
+      "name": "Internal IAM Federation Gateway",
+      "owner": "platform-security",
+      "port": 8443,
+      "summary": "Issues short-lived workload tokens and cross-shard elevation grants."
+    },
+    {
+      "slug": "vault-broker",
+      "name": "Secrets & KMS Broker",
+      "owner": "infra-vault",
+      "port": 8200,
+      "summary": "Manages encrypted database credentials, rotation policies, and shard keys."
+    },
+    {
+      "slug": "deploy-ctrl",
+      "name": "Release Verification Controller",
+      "owner": "release-eng",
+      "port": 9090,
+      "summary": "Validates signed deployment manifests before promoting KMS decryption rules."
+    },
+    {
+      "slug": "backup-archiver",
+      "name": "Encrypted Snapshot Archiver",
+      "owner": "data-platform",
+      "port": 9443,
+      "summary": "Coordinates nightly IAM and billing replica snapshots across vault shards."
+    }
+  ],
+  "lure_accounts": [
+    {
+      "username": "svc-deploy-bot",
+      "role": "ci-deployer",
+      "scope": "read:services read:nodes"
+    },
+    {
+      "username": "ops-auditor",
+      "role": "sre-readonly",
+      "scope": "read:services read:backups"
+    }
+  ]
+}
