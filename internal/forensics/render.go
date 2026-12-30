@@ -27,6 +27,7 @@ const (
 	maxSigmaListEntries = 64
 	maxSigmaPathEntries = 32
 	maxSigmaHASSHs      = 32
+	maxSigmaJA4s        = 32
 )
 
 // RenderJSON encodes rep as deterministic, pretty-printed JSON with
@@ -170,6 +171,9 @@ func RenderMarkdown(rep *Report) []byte {
 			}
 			if len(c.HASSHs) > 0 {
 				fmt.Fprintf(&b, "- **SSH HASSH 指纹**：`%s`\n", sanitizeMarkdownInline(strings.Join(c.HASSHs, ", ")))
+			}
+			if len(c.JA4s) > 0 {
+				fmt.Fprintf(&b, "- **TLS JA4 指纹**：`%s`\n", sanitizeMarkdownInline(strings.Join(c.JA4s, ", ")))
 			}
 			if len(c.DNSCanaries) > 0 {
 				fmt.Fprintf(&b, "- **DNS OOB 金丝雀域名**：`%s`\n", sanitizeMarkdownInline(strings.Join(c.DNSCanaries, ", ")))
@@ -329,6 +333,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 	tokenSet := make(map[string]bool)
 	canarySet := make(map[string]bool)
 	hasshSet := make(map[string]bool)
+	ja4Set := make(map[string]bool)
 	ipSet := make(map[string]bool)
 
 	for _, c := range norm.Campaigns {
@@ -342,6 +347,11 @@ func RenderSigmaYAML(rep *Report) []byte {
 				hasshSet[h] = true
 			}
 		}
+		for _, j := range c.JA4s {
+			if j != "" {
+				ja4Set[j] = true
+			}
+		}
 		for _, q := range c.DNSCanaries {
 			if q != "" {
 				canarySet[q] = true
@@ -351,10 +361,13 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.Path != "" && strings.HasPrefix(te.Path, "/") {
 				pathSet[te.Path] = true
 			}
+			if te.JA4 != "" {
+				ja4Set[te.JA4] = true
+			}
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || strings.HasPrefix(rk, "ai_gateway_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 			}
@@ -373,6 +386,10 @@ func RenderSigmaYAML(rep *Report) []byte {
 		case "hassh":
 			if ioc.Value != "" {
 				hasshSet[ioc.Value] = true
+			}
+		case "ja4":
+			if ioc.Value != "" {
+				ja4Set[ioc.Value] = true
 			}
 		case "dns_canary":
 			if ioc.Value != "" {
@@ -398,6 +415,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 	canaries := limitStrings(sortedKeys(canarySet), maxSigmaListEntries)
 	lateralProtos := limitStrings(sortedKeys(lateralProtoSet), maxSigmaPathEntries)
 	hasshes := limitStrings(sortedKeys(hasshSet), maxSigmaHASSHs)
+	ja4s := limitStrings(sortedKeys(ja4Set), maxSigmaJA4s)
 	ips := limitStrings(sortedKeys(ipSet), maxSigmaListEntries)
 
 	// Build MITRE tags for Rule 1.
@@ -499,13 +517,16 @@ func RenderSigmaYAML(rep *Report) []byte {
 	}
 
 	// Rule 3: Cross-Protocol Lateral Movement & Decoy Service Interaction.
-	if len(lateralProtos) > 0 || len(hasshes) > 0 {
+	if len(lateralProtos) > 0 || len(hasshes) > 0 || len(ja4s) > 0 {
 		seed3 := "forensics|sigma|lateral|" + strings.Join(lateralProtos, ",") + "|" + strings.Join(hasshes, ",")
+		if len(ja4s) > 0 {
+			seed3 += "|" + strings.Join(ja4s, ",")
+		}
 		out.WriteString("---\n")
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, mail-relay abuse, or collection across SSH (HASSH), Redis, PostgreSQL, DNS OOB, SMTP, or synthetic AI gateway decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across SSH (HASSH), Redis, PostgreSQL, DNS OOB, SMTP, WebSocket, or synthetic AI gateway decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")
@@ -534,6 +555,13 @@ func RenderSigmaYAML(rep *Report) []byte {
 			out.WriteString("    hassh:\n")
 			for _, h := range hasshes {
 				out.WriteString("      - " + yamlQuote(h) + "\n")
+			}
+		}
+		if len(ja4s) > 0 {
+			out.WriteString("  selection_tls_ja4:\n")
+			out.WriteString("    tls.ja4:\n")
+			for _, j := range ja4s {
+				out.WriteString("      - " + yamlQuote(j) + "\n")
 			}
 		}
 		out.WriteString("  condition: 1 of selection_*\n")

@@ -58,6 +58,10 @@ type conn struct {
 	done func()
 }
 
+func (c *conn) Unwrap() net.Conn {
+	return c.Conn
+}
+
 func (c *conn) Close() error {
 	err := c.Conn.Close()
 	c.once.Do(c.done)
@@ -101,6 +105,8 @@ type Endpoint struct {
 	Connections     int
 	StrictAuthority bool
 	WriteTimeout    time.Duration
+	ConnContext     func(context.Context, net.Conn) context.Context
+	WrapListener    func(net.Listener) net.Listener
 }
 
 func Run(ctx context.Context, clean func(), endpoints ...Endpoint) error {
@@ -117,10 +123,15 @@ func Run(ctx context.Context, clean func(), endpoints ...Endpoint) error {
 	errs := make(chan error, len(endpoints))
 	servers := make([]*http.Server, 0, len(endpoints))
 	for _, ep := range endpoints {
-		listener := &limited{
+		var listener net.Listener = &limited{
 			Listener: ep.Listener,
 			slots:    make(chan struct{}, ep.Connections),
 			stop:     make(chan struct{}),
+		}
+		if ep.WrapListener != nil {
+			if wrapped := ep.WrapListener(listener); wrapped != nil {
+				listener = wrapped
+			}
 		}
 		h := ep.Handler
 		if ep.StrictAuthority {
@@ -132,6 +143,7 @@ func Run(ctx context.Context, clean func(), endpoints ...Endpoint) error {
 		}
 		srv := &http.Server{
 			Handler:           h,
+			ConnContext:       ep.ConnContext,
 			ReadHeaderTimeout: 5 * time.Second,
 			ReadTimeout:       10 * time.Second,
 			WriteTimeout:      wt,

@@ -1059,3 +1059,128 @@ func TestOCSFEdgeFallbacksAndCrossWorkerInference(t *testing.T) {
 		t.Errorf("out-of-range OCSF timestamp should be clamped; GeneratedAt=%q", rep.GeneratedAt)
 	}
 }
+
+func TestJA4AndWebSocketForensicsNativeOCSFAndRenderers(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 16, 0, 0, 0, time.UTC)
+	const ja4High = "t13d1516h2_8daaf6152771_e5627efa2ab1"
+	const ja4Low = "t12i080500_0123456789ab_fedcba987654"
+
+	lines := []string{
+		// Native WebSocket event with ja4High
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339),
+				"campaign_id":   "camp-ws-tls",
+				"worker_id":     "w-tls",
+				"ip":            "198.51.100.80",
+				"user_agent":    "ws-probe/1.0",
+				"method":        "GET",
+				"path":          "/api/v1/ws",
+				"ja4":           ja4High,
+				"honeytoken_id": "ht-ws-0001",
+				"token_action":  "issued",
+				"route_kind":    "ws_decoy",
+				"depth":         0,
+				"status":        101,
+				"bytes":         128,
+			},
+		}),
+		// OCSF 2004 event for SAME worker with lexicographically smaller ja4Low
+		mustMarshalLine(t, map[string]any{
+			"class_uid":    2004,
+			"category_uid": 2,
+			"type_uid":     200401,
+			"activity_id":  1,
+			"severity_id":  1,
+			"time":         t0.Add(10 * time.Second).UnixMilli(),
+			"message":      "GET /ws -> 101 (ws_decoy)",
+			"finding_info": map[string]any{
+				"uid":          "evt-camp-ws-tls-2",
+				"title":        "Ouroboros Decoy Event: ws_decoy",
+				"types":        []string{"ws_decoy"},
+				"created_time": t0.Add(10 * time.Second).UnixMilli(),
+			},
+			"src_endpoint": map[string]any{"ip": "198.51.100.80"},
+			"unmapped": map[string]any{
+				"record_type": "event",
+				"campaign_id": "camp-ws-tls",
+				"worker_id":   "w-tls",
+				"rule":        "ws_decoy",
+				"severity":    "info",
+				"path":        "/ws",
+				"method":      "GET",
+				"status":      101,
+				"ja4":         ja4Low,
+				"bytes":       96,
+			},
+		}),
+	}
+
+	repA, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze forward failed: %v", err)
+	}
+	// Permuted order must produce identical deterministic WorkerProfile.JA4 (min lex) and CampaignReport.JA4s.
+	repB, err := Analyze(strings.NewReader(lines[1] + "\n" + lines[0] + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze reversed failed: %v", err)
+	}
+
+	if !slices.Contains(repA.Summary.Protocols, "websocket") {
+		t.Fatalf("Summary.Protocols missing websocket: %v", repA.Summary.Protocols)
+	}
+	if len(repA.Campaigns) != 1 || len(repB.Campaigns) != 1 {
+		t.Fatalf("expected 1 campaign, got %d / %d", len(repA.Campaigns), len(repB.Campaigns))
+	}
+	cA := repA.Campaigns[0]
+	cB := repB.Campaigns[0]
+	wantJA4s := []string{ja4Low, ja4High}
+	if !slices.Equal(cA.JA4s, wantJA4s) || !slices.Equal(cB.JA4s, wantJA4s) {
+		t.Fatalf("CampaignReport.JA4s mismatch: A=%v B=%v want=%v", cA.JA4s, cB.JA4s, wantJA4s)
+	}
+	if len(cA.Workers) != 1 || cA.Workers[0].JA4 != ja4Low || cB.Workers[0].JA4 != ja4Low {
+		t.Fatalf("WorkerProfile.JA4 not deterministic min-lex: A=%q B=%q want=%q", cA.Workers[0].JA4, cB.Workers[0].JA4, ja4Low)
+	}
+	if len(cA.Timeline) != 2 || cA.Timeline[0].JA4 != ja4High || cA.Timeline[1].JA4 != ja4Low || cA.Timeline[0].Protocol != "websocket" {
+		t.Fatalf("unexpected Timeline JA4/Protocol: %+v", cA.Timeline)
+	}
+
+	// Verify ja4 IOCs extracted with websocket protocol.
+	var sawLowIOC, sawHighIOC bool
+	for _, ioc := range repA.IOCs {
+		if ioc.Type == "ja4" && ioc.Value == ja4Low && slices.Contains(ioc.Protocols, "websocket") {
+			sawLowIOC = true
+		}
+		if ioc.Type == "ja4" && ioc.Value == ja4High && slices.Contains(ioc.Protocols, "websocket") {
+			sawHighIOC = true
+		}
+	}
+	if !sawLowIOC || !sawHighIOC {
+		t.Fatalf("missing ja4 IOCs: low=%v high=%v iocs=%+v", sawLowIOC, sawHighIOC, repA.IOCs)
+	}
+
+	// Verify Markdown displays TLS JA4 指纹.
+	md := string(RenderMarkdown(repA))
+	for _, want := range []string{"TLS JA4 指纹", ja4Low, ja4High, "websocket"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("RenderMarkdown missing %q", want)
+		}
+	}
+
+	// Verify Sigma YAML Rule 3 includes ws_decoy and selection_tls_ja4 (tls.ja4).
+	sigma := string(RenderSigmaYAML(repA))
+	for _, want := range []string{`"ws_decoy"`, "selection_tls_ja4:", "tls.ja4:", `"` + ja4Low + `"`, `"` + ja4High + `"`} {
+		if !strings.Contains(sigma, want) {
+			t.Errorf("RenderSigmaYAML missing %s:\n%s", want, sigma)
+		}
+	}
+
+	// Verify CSV includes ja4 rows.
+	csvOut := string(RenderIOCsCSV(repA))
+	if !strings.Contains(csvOut, "ja4,"+ja4Low+",") || !strings.Contains(csvOut, "ja4,"+ja4High+",") {
+		t.Errorf("RenderIOCsCSV missing ja4 rows:\n%s", csvOut)
+	}
+}
+

@@ -47,6 +47,7 @@ const (
 	maxTokensPerCampaign  = 256
 	maxVHostsPerCampaign  = 32
 	maxHASSHPerCampaign   = 64
+	maxJA4PerCampaign     = 64
 	maxCanaryPerCampaign  = 64
 	maxChainPerCampaign   = 64
 	maxWorkerIPs          = 32
@@ -150,6 +151,7 @@ type CampaignReport struct {
 	MITRETechniques []string        `json:"mitre_techniques"`
 	HoneyTokens     []string        `json:"honeytokens,omitempty"`
 	HASSHs          []string        `json:"hasshs,omitempty"`
+	JA4s            []string        `json:"ja4s,omitempty"`
 	DNSCanaries     []string        `json:"dns_canaries,omitempty"`
 	Workers         []WorkerProfile `json:"workers"`
 	Timeline        []TimelineEntry `json:"timeline"`
@@ -161,6 +163,7 @@ type WorkerProfile struct {
 	WorkerID      string   `json:"worker_id"`
 	IPs           []string `json:"ips"`
 	UserAgents    []string `json:"user_agents,omitempty"`
+	JA4           string   `json:"ja4,omitempty"`
 	Protocols     []string `json:"protocols"`
 	EventCount    int      `json:"event_count"`
 	SignalCount   int      `json:"signal_count"`
@@ -178,6 +181,7 @@ type TimelineEntry struct {
 	Source       string   `json:"source"` // "native" or "ocsf"
 	WorkerID     string   `json:"worker_id,omitempty"`
 	IP           string   `json:"ip,omitempty"`
+	JA4          string   `json:"ja4,omitempty"`
 	Protocol     string   `json:"protocol,omitempty"`
 	Method       string   `json:"method,omitempty"`
 	Path         string   `json:"path,omitempty"`
@@ -194,7 +198,7 @@ type TimelineEntry struct {
 
 // IOCEntry is a normalized indicator of compromise extracted during offline forensics.
 type IOCEntry struct {
-	Type            string   `json:"type"` // ipv4, ipv6, hassh, honeytoken_id, dns_canary
+	Type            string   `json:"type"` // ipv4, ipv6, hassh, ja4, honeytoken_id, dns_canary
 	Value           string   `json:"value"`
 	CampaignID      string   `json:"campaign_id"`
 	Severity        string   `json:"severity"`
@@ -231,6 +235,7 @@ type rawEvent struct {
 	Path          string    `json:"path"`
 	Query         string    `json:"query"`
 	VHost         string    `json:"vhost"`
+	JA4           string    `json:"ja4"`
 	EpochLag      int       `json:"epoch_lag"`
 	PayloadSample string    `json:"payload_sample"`
 	HoneyTokenID  string    `json:"honeytoken_id"`
@@ -291,6 +296,7 @@ type normalizedRecord struct {
 	method        string
 	path          string
 	vhost         string
+	ja4           string
 	payloadSample string
 	honeyTokenID  string
 	tokenAction   string
@@ -409,6 +415,7 @@ type workerAccum struct {
 	id            string
 	ips           map[string]bool
 	userAgents    map[string]bool
+	ja4           string
 	protocols     map[string]bool
 	correlatedVia map[string]bool
 	eventCount    int
@@ -451,6 +458,7 @@ type campaignAccum struct {
 	tokens          map[string]bool
 	tokenOrigin     map[string]string // tokenID -> origin worker/ip
 	hasshs          map[string]bool
+	ja4s            map[string]bool
 	canaries        map[string]bool
 	workers         map[string]*workerAccum
 	timeline        []timelineItem
@@ -690,6 +698,7 @@ func normalizeRawLine(raw *rawLine) (normalizedRecord, bool) {
 			method:        strings.ToUpper(cleanField(ev.Method, 32)),
 			path:          cleanField(ev.Path, maxFieldLen),
 			vhost:         cleanField(ev.VHost, maxFieldLen),
+			ja4:           cleanField(ev.JA4, 64),
 			payloadSample: cleanField(ev.PayloadSample, maxSummaryLen),
 			honeyTokenID:  cleanField(ev.HoneyTokenID, maxFieldLen),
 			tokenAction:   strings.ToLower(cleanField(ev.TokenAction, 32)),
@@ -818,6 +827,7 @@ func normalizeOCSF(raw *rawLine) normalizedRecord {
 		method:        strings.ToUpper(cleanField(unmappedString(u, "method"), 32)),
 		path:          cleanField(unmappedString(u, "path"), maxFieldLen),
 		vhost:         cleanField(unmappedString(u, "vhost"), maxFieldLen),
+		ja4:           cleanField(unmappedString(u, "ja4"), 64),
 		payloadSample: cleanField(unmappedString(u, "payload_sample"), maxSummaryLen),
 		honeyTokenID:  cleanField(unmappedString(u, "honeytoken_id"), maxFieldLen),
 		tokenAction:   strings.ToLower(cleanField(unmappedString(u, "token_action"), 32)),
@@ -956,6 +966,9 @@ func (az *analyzer) ingestRecord(rec normalizedRecord) {
 	if rec.vhost != "" && len(camp.vhosts) < maxVHostsPerCampaign {
 		camp.vhosts[rec.vhost] = true
 	}
+	if rec.ja4 != "" && len(camp.ja4s) < maxJA4PerCampaign {
+		camp.ja4s[rec.ja4] = true
+	}
 
 	// Worker attribution & Swarm correlation tracking.
 	wid := rec.workerID
@@ -973,6 +986,9 @@ func (az *analyzer) ingestRecord(rec normalizedRecord) {
 		}
 		if rec.userAgent != "" && len(w.userAgents) < maxWorkerUAs {
 			w.userAgents[rec.userAgent] = true
+		}
+		if rec.ja4 != "" && (w.ja4 == "" || rec.ja4 < w.ja4) {
+			w.ja4 = rec.ja4
 		}
 		if proto != "" {
 			w.protocols[proto] = true
@@ -1087,6 +1103,13 @@ func (az *analyzer) ingestRecord(rec normalizedRecord) {
 	if hassh != "" {
 		az.upsertIOC("hassh", hassh, cid, rec.at, "ssh", techIDs)
 	}
+	if rec.ja4 != "" {
+		ja4Proto := proto
+		if ja4Proto == "" {
+			ja4Proto = "tls"
+		}
+		az.upsertIOC("ja4", rec.ja4, cid, rec.at, ja4Proto, techIDs)
+	}
 	if canary != "" {
 		az.upsertIOC("dns_canary", canary, cid, rec.at, "dns", techIDs)
 	}
@@ -1100,6 +1123,7 @@ func (az *analyzer) ingestRecord(rec normalizedRecord) {
 			Source:       rec.source,
 			WorkerID:     wid,
 			IP:           rec.ip,
+			JA4:          rec.ja4,
 			Protocol:     proto,
 			Method:       rec.method,
 			Path:         rec.path,
@@ -1147,6 +1171,7 @@ func (az *analyzer) getOrCreateCampaign(cid string) (*campaignAccum, bool) {
 		tokens:      make(map[string]bool),
 		tokenOrigin: make(map[string]string),
 		hasshs:      make(map[string]bool),
+		ja4s:        make(map[string]bool),
 		canaries:    make(map[string]bool),
 		workers:     make(map[string]*workerAccum),
 	}
@@ -1373,6 +1398,7 @@ func (az *analyzer) buildReport() *Report {
 				WorkerID:      w.id,
 				IPs:           sortedKeys(w.ips),
 				UserAgents:    sortedKeys(w.userAgents),
+				JA4:           w.ja4,
 				Protocols:     sortedKeys(w.protocols),
 				EventCount:    w.eventCount,
 				SignalCount:   w.signalCount,
@@ -1415,6 +1441,7 @@ func (az *analyzer) buildReport() *Report {
 			MITRETechniques: nonNilStrings(sortedKeys(c.mitre)),
 			HoneyTokens:     sortedKeys(c.tokens),
 			HASSHs:          sortedKeys(c.hasshs),
+			JA4s:            sortedKeys(c.ja4s),
 			DNSCanaries:     sortedKeys(c.canaries),
 			Workers:         workers,
 			Timeline:        timeline,
@@ -1857,6 +1884,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
 		return "smtp"
+	case rk == "ws_decoy" || rk == "ws_upgrade_required" || rec.method == "WEBSOCKET" || lp == "/ws" || strings.HasSuffix(lp, "/ws"):
+		return "websocket"
 	case strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(lp, "/v1/") || lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/"):
 		return "ai_gateway"
 	case rk == "labyrinth_git" || rk == "recon_git" || lp == "/.git" || strings.HasPrefix(lp, "/.git/"):

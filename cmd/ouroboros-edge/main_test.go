@@ -3,9 +3,18 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -50,7 +59,7 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v4.1.0") {
+	if !strings.Contains(out.String(), "ouroboros-edge v4.2.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -87,6 +96,9 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-min", "200ms", "-tarpit-max", "0s"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-console", "http://127.0.0.1:8081"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-key-file", "/tmp/x"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tls-listen", "127.0.0.1:0", "-tls-cert", "/tmp/a.crt"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tls-listen", "127.0.0.1:0", "-tls-key", "/tmp/a.key"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tls-cert", "/tmp/a.crt", "-tls-key", "/tmp/a.key"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-allowlist", "bad-cidr"},
 	}
 	for _, args := range usageErrCases {
@@ -118,7 +130,7 @@ func TestCheckSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check dir exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v4.1.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
+	if !strings.Contains(out.String(), "ouroboros-edge v4.2.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
 		t.Fatalf("unexpected check output: %q", out.String())
 	}
 
@@ -363,7 +375,7 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		t.Fatalf("admin metrics status=%d ct=%q", mResp.StatusCode, mResp.Header.Get("Content-Type"))
 	}
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.1.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.2.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_requests_total 3\n") ||
 		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(mText, "ouroboros_edge_policy_reloads_total 0\n") ||
@@ -960,7 +972,7 @@ func TestServeMultiDecoyPoolAndTarpitCLI(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	_ = mResp.Body.Close()
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.1.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.2.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 1\n") ||
 		!strings.Contains(mText, fmt.Sprintf("ouroboros_edge_tarpit_ms_total %d\n", st.TarpitTotalMS)) {
 		cancel()
@@ -977,3 +989,162 @@ func TestServeMultiDecoyPoolAndTarpitCLI(t *testing.T) {
 		t.Fatal("serve multi-decoy did not shut down cleanly")
 	}
 }
+
+func writeEdgeTestPEMPair(t *testing.T, dir string, keyMode os.FileMode) (string, string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(77),
+		Subject:      pkix.Name{Organization: []string{"Edge Test"}, CommonName: "127.0.0.1"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(dir, "edge.crt")
+	keyPath := filepath.Join(dir, "edge.key")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), keyMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keyPath, keyMode); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
+}
+
+func TestServeNativeTLSProxyEndToEnd(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "origin-tls-test")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("origin-https-ok"))
+	}))
+	defer originSrv.Close()
+
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "decoy-tls-test")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("decoy-https-diverted"))
+	}))
+	defer decoySrv.Close()
+
+	// 1. Loose 0644 PEM key must be rejected (exit 1).
+	if runtime.GOOS != "windows" {
+		badCert, badKey := writeEdgeTestPEMPair(t, t.TempDir(), 0644)
+		var out, errBuf bytes.Buffer
+		ctxBad, cancelBad := context.WithCancel(context.Background())
+		cancelBad()
+		if code := run(ctxBad, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-tls-listen", "127.0.0.1:0",
+			"-tls-cert", badCert,
+			"-tls-key", badKey,
+			"-origin", originSrv.URL,
+			"-decoy", decoySrv.URL,
+		}, &out, &errBuf); code != 1 {
+			t.Fatalf("expected exit 1 for 0644 -tls-key, got %d (stderr=%s)", code, errBuf.String())
+		}
+	}
+
+	// 2. Valid 0600 PEM cert/key starts cleanly.
+	okCert, okKey := writeEdgeTestPEMPair(t, t.TempDir(), 0600)
+	{
+		var out, errBuf bytes.Buffer
+		ctxPEM, cancelPEM := context.WithCancel(context.Background())
+		cancelPEM()
+		if code := run(ctxPEM, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-tls-listen", "127.0.0.1:0",
+			"-tls-cert", okCert,
+			"-tls-key", okKey,
+			"-origin", originSrv.URL,
+			"-decoy", decoySrv.URL,
+		}, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "TLS Listen: https://") || !strings.Contains(out.String(), "PEM cert") {
+			t.Fatalf("PEM TLS serve failed: code=%d out=%q stderr=%q", code, out.String(), errBuf.String())
+		}
+	}
+
+	// 3. Live ephemeral HTTPS proxy forwards legitimate traffic to origin over real TLS.
+	var out, errBuf syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	doneCh := make(chan int, 1)
+	go func() {
+		doneCh <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-tls-listen", "127.0.0.1:0",
+			"-origin", originSrv.URL,
+			"-decoy", decoySrv.URL,
+			"-allowlist", "",
+		}, &out, &errBuf)
+	}()
+
+	var tlsURL string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Fail-Open edge proxy ready.") {
+			for _, line := range strings.Split(text, "\n") {
+				if strings.HasPrefix(line, "TLS Listen: ") {
+					rest := strings.TrimSpace(strings.TrimPrefix(line, "TLS Listen: "))
+					tlsURL, _, _ = strings.Cut(rest, " ")
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if tlsURL == "" {
+		cancel()
+		t.Fatalf("failed to parse TLS Listen URL:\n%s\nstderr=%s", out.String(), errBuf.String())
+	}
+
+	tlsClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig:   &tls.Config{InsecureSkipVerify: true},
+			ForceAttemptHTTP2: true,
+		},
+	}
+	defer tlsClient.CloseIdleConnections()
+
+	resp, err := tlsClient.Get(strings.TrimRight(tlsURL, "/") + "/api/health")
+	if err != nil {
+		cancel()
+		t.Fatalf("HTTPS GET /api/health via edge: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Backend") != "origin-tls-test" || string(body) != "origin-https-ok" {
+		cancel()
+		t.Fatalf("unexpected HTTPS origin proxy response: status=%d backend=%q body=%q", resp.StatusCode, resp.Header.Get("X-Backend"), string(body))
+	}
+
+	cancel()
+	select {
+	case code := <-doneCh:
+		if code != 0 {
+			t.Fatalf("expected exit 0 on shutdown, got %d (stderr=%s)", code, errBuf.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("edge TLS serve did not shut down cleanly")
+	}
+}
+

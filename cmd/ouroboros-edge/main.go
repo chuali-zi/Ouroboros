@@ -1,13 +1,15 @@
-// Command ouroboros-edge runs the Ouroboros v4.1.0 pure-Go Fail-Open L1-L4
+// Command ouroboros-edge runs the Ouroboros v4.2.0 pure-Go Fail-Open L1-L4
 // Shadow-Diversion and Virtual-Patching Reverse Proxy.
 package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -20,12 +22,13 @@ import (
 
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 	"github.com/chuali-zi/Ouroboros/internal/server"
+	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
 const version = edge.Version
 
-const usage = `ouroboros-edge — Ouroboros v4.1.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
-  ouroboros-edge serve -origin <url> -decoy <url[,url...]> [-listen 127.0.0.1:8000] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-tarpit-min 0s] [-tarpit-max 0s] [-admin off]
+const usage = `ouroboros-edge — Ouroboros v4.2.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
+  ouroboros-edge serve -origin <url> -decoy <url[,url...]> [-listen 127.0.0.1:8000] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-tarpit-min 0s] [-tarpit-max 0s] [-admin off]
   ouroboros-edge check -plan <defense-plan.json|dir> [-allowlist <cidrs>]
   ouroboros-edge version
 Use a subcommand with -h for detailed flags.
@@ -118,6 +121,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fs.SetOutput(stderr)
 
 	listen := fs.String("listen", "127.0.0.1:8000", "public edge HTTP listen address (e.g. 127.0.0.1:8000, :8000)")
+	tlsListen := fs.String("tls-listen", "", "optional native HTTPS edge listen address (e.g. 0.0.0.0:8443, empty=off)")
+	tlsCertFile := fs.String("tls-cert", "", "optional PEM certificate file for -tls-listen (must be paired with -tls-key)")
+	tlsKeyFile := fs.String("tls-key", "", "optional owner-only (0600) PEM private key file for -tls-listen (must be paired with -tls-cert)")
 	originURL := fs.String("origin", "", "production application origin URL (http:// or https://)")
 	decoyURL := fs.String("decoy", "", "comma-separated Ouroboros decoy upstream URL(s) (1..16 http:// or https://)")
 	planPath := fs.String("plan", "", "optional path to defense-plan.json or bridge output directory")
@@ -200,11 +206,45 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "ouroboros-edge serve: -key-file requires -console")
 		return 2
 	}
+	trimmedTLSListen := strings.TrimSpace(*tlsListen)
+	trimmedTLSCert := strings.TrimSpace(*tlsCertFile)
+	trimmedTLSKey := strings.TrimSpace(*tlsKeyFile)
+	if (trimmedTLSCert != "") != (trimmedTLSKey != "") {
+		fmt.Fprintln(stderr, "ouroboros-edge serve: -tls-cert and -tls-key must be provided together")
+		return 2
+	}
+	if trimmedTLSListen == "" && (trimmedTLSCert != "" || trimmedTLSKey != "") {
+		fmt.Fprintln(stderr, "ouroboros-edge serve: -tls-cert and -tls-key require -tls-listen")
+		return 2
+	}
 
 	allowlist, err := edge.ParseAllowlist(splitCSV(*allowlistCSV))
 	if err != nil {
 		fmt.Fprintf(stderr, "ouroboros-edge serve: -allowlist: %v\n", err)
 		return 2
+	}
+
+	var tlsCfg *tls.Config
+	if trimmedTLSListen != "" {
+		var cert tls.Certificate
+		if trimmedTLSCert != "" {
+			cert, err = tlsfp.LoadCertFiles(trimmedTLSCert, trimmedTLSKey)
+			if err != nil {
+				fmt.Fprintf(stderr, "ouroboros-edge serve: load TLS cert/key: %v\n", err)
+				return 1
+			}
+		} else {
+			cert, err = tlsfp.GenerateEphemeralCert("localhost", nil)
+			if err != nil {
+				fmt.Fprintf(stderr, "ouroboros-edge serve: generate ephemeral TLS cert: %v\n", err)
+				return 1
+			}
+		}
+		tlsCfg = &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+			NextProtos:   []string{"h2", "http/1.1"},
+		}
 	}
 
 	trimmedPlan := strings.TrimSpace(*planPath)
@@ -269,6 +309,28 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		WriteTimeout:    30 * time.Second,
 	}}
 
+	var tlsLn net.Listener
+	if trimmedTLSListen != "" {
+		tlsLn, err = server.Listen(trimmedTLSListen)
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-edge serve: -tls-listen: %v\n", err)
+			return 1
+		}
+		defer tlsLn.Close()
+		cfgCopy := tlsCfg
+		endpoints = append(endpoints, server.Endpoint{
+			Listener:        tlsLn,
+			Handler:         proxy,
+			Connections:     256,
+			StrictAuthority: false,
+			WriteTimeout:    30 * time.Second,
+			ConnContext:     tlsfp.ConnContext,
+			WrapListener: func(inner net.Listener) net.Listener {
+				return tlsfp.WrapListener(inner, cfgCopy)
+			},
+		})
+	}
+
 	adminDisplay := "off"
 	if trimmedAdmin := strings.TrimSpace(*adminAddr); trimmedAdmin != "" && trimmedAdmin != "off" {
 		adminLn, err := server.Local(trimmedAdmin)
@@ -300,6 +362,13 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	fmt.Fprintf(stdout, "ouroboros-edge %s · mode=%s · vp_status=%d · max_divert_ips=%d\n",
 		version, *mode, *vpStatus, *maxDivertIPs)
 	fmt.Fprintln(stdout, "Listen:", "http://"+publicLn.Addr().String()+"/")
+	if tlsLn != nil {
+		tlsMode := "ephemeral self-signed"
+		if trimmedTLSCert != "" {
+			tlsMode = "PEM cert"
+		}
+		fmt.Fprintf(stdout, "TLS Listen: https://%s/ (%s)\n", tlsLn.Addr().String(), tlsMode)
+	}
 	fmt.Fprintln(stdout, "Origin:", strings.TrimSpace(*originURL))
 	if len(decoyURLs) == 1 {
 		fmt.Fprintln(stdout, "Decoy:", decoyURLs[0].String())

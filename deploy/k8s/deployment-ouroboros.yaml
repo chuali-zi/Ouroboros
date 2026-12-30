@@ -26,7 +26,7 @@ metadata:
     app.kubernetes.io/name: ouroboros
     app.kubernetes.io/component: decoy
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v4.1.0
+    app.kubernetes.io/version: v4.2.0
 spec:
   replicas: 1
   selector:
@@ -39,7 +39,7 @@ spec:
         app.kubernetes.io/name: ouroboros
         app.kubernetes.io/component: decoy
         app.kubernetes.io/part-of: ouroboros
-        app.kubernetes.io/version: v4.1.0
+        app.kubernetes.io/version: v4.2.0
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -83,7 +83,7 @@ spec:
               memory: 32Mi
       containers:
         - name: ouroboros
-          image: ouroboros:v4.1.0
+          image: ouroboros:v4.2.0
           imagePullPolicy: IfNotPresent
           args:
             - "serve"
@@ -110,10 +110,24 @@ spec:
             - "-"
             - "-log-format"
             - "ocsf"
-            # Optional v4.1.0 ESMTP/SMTP decoy (disabled by default):
+            # Optional v4.2.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; prepare 0600 tls.key via initContainer):
+            # - "-tls-listen"
+            # - "0.0.0.0:8443"
+            # - "-tls-cert"
+            # - "/run/ouroboros-key/tls.crt"
+            # - "-tls-key"
+            # - "/run/ouroboros-key/tls.key"
+            # Optional v4.2.0 bounded 24/7 log file rotation (mount writable emptyDir/PVC at /var/log/ouroboros and set -log to file path):
+            # - "-log"
+            # - "/var/log/ouroboros/telemetry.jsonl"
+            # - "-log-max-bytes"
+            # - "52428800"
+            # - "-log-max-backups"
+            # - "5"
+            # Optional v4.2.0 ESMTP/SMTP decoy (disabled by default):
             # - "-smtp-listen"
             # - "0.0.0.0:2525"
-            # Optional v4.1.0 cross-node HMAC federation (prepare 0600 fed.key via initContainer):
+            # Optional v4.2.0 cross-node HMAC federation (prepare 0600 fed.key via initContainer):
             # - "-fed-listen"
             # - "0.0.0.0:8444"
             # - "-fed-peers"

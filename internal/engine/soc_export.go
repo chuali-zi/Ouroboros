@@ -35,7 +35,7 @@ var sigmaNamespaceUUID = [16]byte{
 
 // IOCRecord is a single normalized indicator of compromise exported for SIEM/SOAR ingestion.
 type IOCRecord struct {
-	Type            string   `json:"type"` // ipv4, ipv6, hassh, honeytoken_id, dns_canary
+	Type            string   `json:"type"` // ipv4, ipv6, hassh, ja4, honeytoken_id, dns_canary
 	Value           string   `json:"value"`
 	CampaignID      string   `json:"campaign_id"`
 	Severity        string   `json:"severity"`
@@ -130,7 +130,7 @@ func (s *Store) ExportSigmaYAML() []byte {
 // from Snapshot and tokenPrefix covering:
 //  1. HoneyToken prefix & OOB DNS canary abuse
 //  2. Deception recon & labyrinth surface probing
-//  3. Cross-protocol lateral movement (SSH HASSH, Redis, PostgreSQL, DNS OOB)
+//  3. Cross-protocol lateral movement (SSH HASSH, Redis, PostgreSQL, DNS OOB, SMTP, WebSocket, TLS JA4)
 //  4. Active-defense observed campaign source IPs (when campaigns have IPs)
 func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	profile := strings.TrimSpace(snap.Profile)
@@ -159,12 +159,18 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 		"/graphql":                                     true,
 	}
 	hasshSet := map[string]bool{}
+	ja4Set := map[string]bool{}
 	ipSet := map[string]bool{}
 	hasCriticalCampaign := false
 
 	for _, c := range snap.Recent {
 		if c.Correlations > 0 || c.Cycles > 0 {
 			hasCriticalCampaign = true
+		}
+		for _, j := range c.JA4s {
+			if j != "" {
+				ja4Set[j] = true
+			}
 		}
 		for _, w := range c.Workers {
 			if _, ip, ok := classifySTIXIP(w.IP); ok {
@@ -175,6 +181,11 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	for _, c := range snap.Active {
 		if c.Correlations > 0 || c.Cycles > 0 {
 			hasCriticalCampaign = true
+		}
+		for _, j := range c.JA4s {
+			if j != "" {
+				ja4Set[j] = true
+			}
 		}
 		for _, w := range c.Workers {
 			if _, ip, ok := classifySTIXIP(w.IP); ok {
@@ -194,6 +205,9 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 		if _, ip, ok := classifySTIXIP(ev.IP); ok {
 			ipSet[ip] = true
 		}
+		if ev.JA4 != "" {
+			ja4Set[ev.JA4] = true
+		}
 		if ev.RouteKind == "ssh_decoy" {
 			if h := extractHASSHFromEvent(ev); h != "" {
 				hasshSet[h] = true
@@ -212,6 +226,7 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 
 	reconPaths := sortedKeys(reconPathsMap, 32)
 	hasshes := sortedKeys(hasshSet, 32)
+	ja4s := sortedKeys(ja4Set, 32)
 	ips := sortedKeys(ipSet, 64)
 
 	var out strings.Builder
@@ -292,12 +307,12 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement (SSH HASSH, Redis, PostgreSQL, DNS OOB, SMTP)
+	// Rule 3: Cross-Protocol Lateral Movement (SSH HASSH, Redis, PostgreSQL, DNS OOB, SMTP, WebSocket, TLS JA4)
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, DNS, or SMTP Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, DNS, SMTP, or WebSocket Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement, mail-relay abuse, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL wire, UDP DNS OOB canary, or ESMTP/SMTP decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL wire, UDP DNS OOB canary, ESMTP/SMTP, or WebSocket decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
@@ -318,11 +333,19 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("      - " + yamlQuote("pg_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("dns_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("smtp_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("ws_decoy") + "\n")
 	if len(hasshes) > 0 {
 		out.WriteString("  selection_hassh:\n")
 		out.WriteString("    hassh:\n")
 		for _, h := range hasshes {
 			out.WriteString("      - " + yamlQuote(h) + "\n")
+		}
+	}
+	if len(ja4s) > 0 {
+		out.WriteString("  selection_tls_ja4:\n")
+		out.WriteString("    tls.ja4:\n")
+		for _, j := range ja4s {
+			out.WriteString("      - " + yamlQuote(j) + "\n")
 		}
 	}
 	if oobSuffix != "" {
@@ -601,7 +624,7 @@ func ExportIOCsFromSnapshot(snap Snapshot) IOCBundle {
 		}
 	}
 
-	// 1. Campaigns -> IPv4/IPv6 and HoneyToken IDs.
+	// 1. Campaigns -> IPv4/IPv6, HoneyToken IDs, and TLS JA4 fingerprints.
 	for _, camp := range campByID {
 		for _, w := range camp.Workers {
 			if ipType, canonical, ok := classifySTIXIP(w.IP); ok {
@@ -629,9 +652,15 @@ func ExportIOCsFromSnapshot(snap Snapshot) IOCBundle {
 			cnt := max(1, tok.RedeemedCount)
 			upsert("honeytoken_id", tok.TokenID, camp.ID, tok.IssuedAt, camp.Last, cnt, protocolFromChannel(tok.Channel), lbls...)
 		}
+		for _, j := range camp.JA4s {
+			if j == "" {
+				continue
+			}
+			upsert("ja4", j, camp.ID, camp.Start, camp.Last, 0, "tls", "tls-ja4")
+		}
 	}
 
-	// 2. Events -> protocol enrichment, SSH HASSH, DNS OOB canary domains, and any unlinked IPs.
+	// 2. Events -> protocol enrichment, SSH HASSH, TLS JA4, DNS OOB canary domains, and any unlinked IPs.
 	for _, ev := range snap.Events {
 		proto := protocolFromRouteKind(ev.RouteKind, ev.Method)
 		if ipType, canonical, ok := classifySTIXIP(ev.IP); ok {
@@ -645,6 +674,9 @@ func ExportIOCsFromSnapshot(snap Snapshot) IOCBundle {
 			if a := acc[k]; a != nil && a.rec.Count == 0 {
 				a.rec.Count = 1
 			}
+		}
+		if ev.JA4 != "" {
+			upsert("ja4", ev.JA4, ev.CampaignID, ev.At, ev.At, 1, proto, "tls-ja4")
 		}
 		if ev.RouteKind == "ssh_decoy" {
 			if h := extractHASSHFromEvent(ev); h != "" {
@@ -750,6 +782,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "dns"
 	case "smtp_decoy":
 		return "smtp"
+	case "ws_decoy":
+		return "websocket"
 	case "labyrinth_git":
 		return "git"
 	case "labyrinth_s3_list", "labyrinth_s3_object":
@@ -766,6 +800,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "dns"
 	case "SMTP":
 		return "smtp"
+	case "WEBSOCKET":
+		return "websocket"
 	default:
 		return "http"
 	}
@@ -801,6 +837,8 @@ func protocolFromChannel(ch string) string {
 		return "dns"
 	case "smtp":
 		return "smtp"
+	case "websocket":
+		return "websocket"
 	case "object_store":
 		return "s3"
 	case "git", "git_commit":

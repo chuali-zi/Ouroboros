@@ -19,9 +19,9 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/forge"
 )
 
-const version = "v4.1.0"
+const version = "v4.2.0"
 
-const usage = `ouroboros-forge — Ouroboros v4.1.0 Offline API-to-Scenario Compiler
+const usage = `ouroboros-forge — Ouroboros v4.2.0 Offline API-to-Scenario Compiler
   ouroboros-forge compile -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-domain ...] [-product ...] [-org ...] [-cookie-name ...] [-token-prefix ...] [-server-header ...] [-seed 0] [-deep-loop-depth 4] [-max-lures 32] [-enable-org-mesh] [-out scenario.json]
   ouroboros-forge inspect -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-json]
   ouroboros-forge diff -old <a.json> -new <b.json> [-json]

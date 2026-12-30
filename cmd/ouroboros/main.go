@@ -1,11 +1,12 @@
-// Command ouroboros runs the Ouroboros v4.1.0 active-defense decoy server,
-// its isolated loopback-only observer console, optional HMAC verdict federation,
-// and offline campaign forensics analyzer.
+// Command ouroboros runs the Ouroboros v4.2.0 active-defense decoy server,
+// its isolated loopback-only observer console, optional native TLS/JA4 listener,
+// optional HMAC verdict federation, and offline campaign forensics analyzer.
 package main
 
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"flag"
@@ -36,12 +37,13 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v4.1.0"
+const version = "v4.2.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-log-max-bytes 0] [-log-max-backups 3]
   ouroboros check [-scenario config/default.json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
   ouroboros demo [-out observation.html]
@@ -144,13 +146,18 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	flags.IntVar(&l.EpochGrace, "epoch-grace", l.EpochGrace, "number of previous epochs retained in grace window (1..6 when enabled)")
 	logPath := flags.String("log", "", "telemetry and signal log path (- for stdout)")
 	logFormat := flags.String("log-format", engine.LogFormatJSONL, "telemetry log format: jsonl or ocsf")
+	logMaxBytes := flags.Int64("log-max-bytes", 0, "maximum telemetry log file size in bytes before bounded auto-rotation (0=off; requires file -log)")
+	logMaxBackups := flags.Int("log-max-backups", engine.DefaultLogMaxBackups, "number of rotated telemetry log backups to retain (1..16 when -log-max-bytes > 0)")
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, ops, keyFile, sshListen, redisListen, pgListen, dnsListen, smtpListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, dnsListen, smtpListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
+		flags.StringVar(&tlsListen, "tls-listen", "", "optional native HTTPS/WSS + passive TLS JA4 decoy listen address (e.g. 0.0.0.0:8443, empty=off)")
+		flags.StringVar(&tlsCertFile, "tls-cert", "", "optional PEM certificate file for -tls-listen (must be paired with -tls-key)")
+		flags.StringVar(&tlsKeyFile, "tls-key", "", "optional owner-only (0600) PEM private key file for -tls-listen (must be paired with -tls-cert)")
 		flags.StringVar(&ops, "console", "127.0.0.1:8081", "observer console loopback address or off")
 		flags.StringVar(&keyFile, "key-file", "", "read an owner-only (0600) bearer key file instead of generating a temporary key")
 		flags.StringVar(&sshListen, "ssh-listen", "", "optional RFC 4253 SSH banner + HASSH decoy listen address (e.g. 0.0.0.0:2222, empty=off)")
@@ -189,6 +196,15 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	if err := engine.ValidateLogFormat(*logFormat); err != nil {
 		return err
 	}
+	if *logMaxBytes < 0 {
+		return &exitError{code: 2, err: errors.New("-log-max-bytes must be >= 0")}
+	}
+	if *logMaxBackups < 0 || *logMaxBackups > engine.MaxLogMaxBackups {
+		return &exitError{code: 2, err: fmt.Errorf("-log-max-backups must be 0..%d", engine.MaxLogMaxBackups)}
+	}
+	if *logMaxBytes > 0 && (*logPath == "" || *logPath == "-") {
+		return &exitError{code: 2, err: errors.New("-log-max-bytes > 0 requires a file -log path (not empty or '-')")}
+	}
 	if err := engine.ValidateWebhookURL(*webhookURL); err != nil {
 		return err
 	}
@@ -197,6 +213,34 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		version, w.Product(), w.Domain(), w.Version(), w.ID(), len(w.Services()), len(w.Tiers()), l)
 	if cmd == "check" {
 		return nil
+	}
+
+	if (tlsCertFile != "") != (tlsKeyFile != "") {
+		return &exitError{code: 2, err: errors.New("-tls-cert and -tls-key must be provided together")}
+	}
+	if tlsListen == "" && (tlsCertFile != "" || tlsKeyFile != "") {
+		return &exitError{code: 2, err: errors.New("-tls-cert and -tls-key require -tls-listen")}
+	}
+
+	var tlsCfg *tls.Config
+	if tlsListen != "" {
+		var cert tls.Certificate
+		if tlsCertFile != "" {
+			cert, err = tlsfp.LoadCertFiles(tlsCertFile, tlsKeyFile)
+			if err != nil {
+				return fmt.Errorf("load TLS cert/key: %w", err)
+			}
+		} else {
+			cert, err = tlsfp.GenerateEphemeralCert(w.Domain(), w.Hosts())
+			if err != nil {
+				return fmt.Errorf("generate ephemeral TLS cert: %w", err)
+			}
+		}
+		tlsCfg = &tls.Config{
+			Certificates: []tls.Certificate{cert},
+			MinVersion:   tls.VersionTLS12,
+			NextProtos:   []string{"h2", "http/1.1"},
+		}
 	}
 
 	var fedPeers []string
@@ -221,6 +265,8 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	)
 	var opts engine.Options
 	opts.LogFormat = *logFormat
+	opts.LogMaxBytes = *logMaxBytes
+	opts.LogMaxBackups = *logMaxBackups
 	opts.WebhookURL = *webhookURL
 	opts.WebhookSecret = *webhookSecret
 
@@ -290,13 +336,35 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		writeTimeout = need
 	}
 
+	siteHandler := site.New(store)
 	endpoints := []server.Endpoint{{
 		Listener:        public,
-		Handler:         site.New(store),
+		Handler:         siteHandler,
 		Connections:     128,
 		StrictAuthority: false,
 		WriteTimeout:    writeTimeout,
 	}}
+
+	var tlsLn net.Listener
+	if tlsListen != "" {
+		tlsLn, err = server.Listen(tlsListen)
+		if err != nil {
+			return fmt.Errorf("listen -tls-listen: %w", err)
+		}
+		defer tlsLn.Close()
+		cfgCopy := tlsCfg
+		endpoints = append(endpoints, server.Endpoint{
+			Listener:        tlsLn,
+			Handler:         siteHandler,
+			Connections:     128,
+			StrictAuthority: false,
+			WriteTimeout:    writeTimeout,
+			ConnContext:     tlsfp.ConnContext,
+			WrapListener: func(inner net.Listener) net.Listener {
+				return tlsfp.WrapListener(inner, cfgCopy)
+			},
+		})
+	}
 
 	observer := "off"
 	if ops != "off" {
@@ -494,6 +562,13 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 
 	fmt.Fprintln(out, "Target:", targetURL)
+	if tlsLn != nil {
+		tlsMode := "ephemeral self-signed"
+		if tlsCertFile != "" {
+			tlsMode = "PEM cert"
+		}
+		fmt.Fprintf(out, "TLS Decoy: https://%s/ (%s, JA4 enabled)\n", tlsLn.Addr().String(), tlsMode)
+	}
 	fmt.Fprintln(out, "Observer (loopback-only):", observer)
 	if sshLn != nil {
 		fmt.Fprintln(out, "SSH Decoy:", sshLn.Addr().String())
@@ -521,7 +596,15 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		fmt.Fprintf(out, "Epoch MTD: interval=%s grace=%d\n", l.EpochInterval, l.EpochGrace)
 	}
 	if *logPath != "" {
-		fmt.Fprintf(out, "Telemetry Log (%s): %s\n", strings.ToUpper(*logFormat), *logPath)
+		if *logMaxBytes > 0 {
+			backups := *logMaxBackups
+			if backups == 0 {
+				backups = engine.DefaultLogMaxBackups
+			}
+			fmt.Fprintf(out, "Telemetry Log (%s): %s (rotate=%dB backups=%d)\n", strings.ToUpper(*logFormat), *logPath, *logMaxBytes, backups)
+		} else {
+			fmt.Fprintf(out, "Telemetry Log (%s): %s\n", strings.ToUpper(*logFormat), *logPath)
+		}
 	}
 	if *webhookURL != "" {
 		if *webhookSecret != "" {

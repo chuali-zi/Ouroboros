@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -31,8 +32,10 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") || !strings.Contains(out.String(), "-cloud") || !strings.Contains(out.String(), "-redis") || !strings.Contains(out.String(), "-pg") || !strings.Contains(out.String(), "-dns") || !strings.Contains(out.String(), "-labyrinth") || !strings.Contains(out.String(), "-ai-gateway") || !strings.Contains(out.String(), "-federation") || !strings.Contains(out.String(), "-smtp") {
-		t.Fatalf("help missing flags: %q", out.String())
+	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-baseline-out", "-compare", "-max-regression-pct"} {
+		if !strings.Contains(out.String(), flagName) {
+			t.Fatalf("help missing flag %q: %q", flagName, out.String())
+		}
 	}
 
 	out.Reset()
@@ -60,6 +63,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-ai-gateway=true",
 		"-federation=true",
 		"-smtp=true",
+		"-tls=true",
+		"-ws=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -75,14 +80,14 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != "v4.1.0" {
-		t.Errorf("version=%q, want v4.1.0", rep.Version)
+	if rep.Version != "v4.2.0" {
+		t.Errorf("version=%q, want v4.2.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
-	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP {
-		t.Errorf("expected mcp/graphql/diag/cloud/redis/pg/dns/labyrinth/ai_gateway/federation/smtp true: %+v", rep)
+	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP || !rep.TLS || !rep.WS {
+		t.Errorf("expected all 13 feature flags true: %+v", rep)
 	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
@@ -120,6 +125,12 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	}
 	if rep.SMTPChecksPassed != 16 {
 		t.Errorf("smtp_checks_passed=%d, want 16", rep.SMTPChecksPassed)
+	}
+	if rep.TLSChecksPassed != 16 {
+		t.Errorf("tls_checks_passed=%d, want 16", rep.TLSChecksPassed)
+	}
+	if rep.WSChecksPassed != 16 {
+		t.Errorf("ws_checks_passed=%d, want 16", rep.WSChecksPassed)
 	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
@@ -176,13 +187,15 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-ai-gateway=false",
 		"-federation=false",
 		"-smtp=false",
+		"-tls=false",
+		"-ws=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "Meter:"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "tls_checks=0/6", "ws_checks=0/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -243,6 +256,8 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-ai-gateway=true",
 		"-federation=true",
 		"-smtp=true",
+		"-tls=true",
+		"-ws=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -253,7 +268,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 || rep.TLSChecksPassed != 4 || rep.WSChecksPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -288,6 +303,7 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 		"-mcp=true",
 		"-graphql=true",
 		"-diag=true",
+		"-ws=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -319,6 +335,9 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 	if !rep.AIGateway || rep.AIGatewayChecksPassed != 4 {
 		t.Errorf("live ai_gateway=%t ai_gateway_checks_passed=%d, want true/4", rep.AIGateway, rep.AIGatewayChecksPassed)
 	}
+	if !rep.WS || rep.WSChecksPassed != 4 {
+		t.Errorf("live ws=%t ws_checks_passed=%d, want true/4", rep.WS, rep.WSChecksPassed)
+	}
 	if rep.RolloverCampaigns != 4 {
 		t.Errorf("live rollover_campaigns=%d, want 4", rep.RolloverCampaigns)
 	}
@@ -349,6 +368,8 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		"-dns=false",
 		"-federation=false",
 		"-smtp=false",
+		"-tls=false",
+		"-ws=false",
 		"-json",
 	}, &out, &errOut)
 	if code != 1 {
@@ -389,14 +410,17 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		t.Fatalf("expected 429 failure recorded, got %+v", badRep)
 	}
 
-	// 3. Invalid CLI flags / bounds / missing scenario.
+	// 3. Invalid CLI flags / bounds / missing scenario / invalid regression pct.
 	cases := [][]string{
 		{"-campaigns", "0"},
 		{"-workers", "0"},
 		{"-depth", "0"},
 		{"-max-depth", "2"},
+		{"-max-regression-pct", "-1"},
+		{"-max-regression-pct", "101"},
 		{"-target", "ftp://invalid.local"},
 		{"-scenario", "/nonexistent/path/scenario.json"},
+		{"-compare", "/nonexistent/path/baseline.json"},
 		{"unexpected-arg"},
 	}
 	for _, tc := range cases {
@@ -405,6 +429,137 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		if got := run(context.Background(), tc, &out, &errOut); got != 1 {
 			t.Errorf("args %v: exit=%d, want 1", tc, got)
 		}
+	}
+}
+
+func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
+	dir := t.TempDir()
+	basePath := filepath.Join(dir, "baseline.json")
+
+	// 1. -baseline-out atomically writes 0644 JSON baseline.
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "3",
+		"-depth", "6",
+		"-max-depth", "4",
+		"-baseline-out", basePath,
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("baseline-out exit=%d stderr=%s", code, errOut.String())
+	}
+	fi, err := os.Lstat(basePath)
+	if err != nil {
+		t.Fatalf("stat baseline: %v", err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0644 {
+		t.Fatalf("baseline mode=%o, want 0644", fi.Mode().Perm())
+	}
+
+	// 2. -baseline-out rejects symlink target.
+	if runtime.GOOS != "windows" {
+		linkTarget := filepath.Join(dir, "victim.json")
+		_ = os.WriteFile(linkTarget, []byte("keep"), 0644)
+		linkPath := filepath.Join(dir, "baseline-link.json")
+		if err := os.Symlink(linkTarget, linkPath); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		errOut.Reset()
+		if code := run(context.Background(), []string{"-campaigns", "1", "-workers", "2", "-depth", "4", "-max-depth", "4", "-baseline-out", linkPath}, &out, &errOut); code != 1 {
+			t.Fatalf("expected exit 1 for symlink -baseline-out, got %d", code)
+		}
+		if raw, _ := os.ReadFile(linkTarget); string(raw) != "keep" {
+			t.Fatalf("symlink victim modified: %q", string(raw))
+		}
+	}
+
+	// 3. -compare against a relaxed baseline (low ops_per_sec/avg_est_adcr) -> PASS (exit 0).
+	passBase := SimReport{
+		Version:             "v4.2.0",
+		SignalRecall:        1.0,
+		CorrelationAccuracy: 1.0,
+		Status429Count:      0,
+		OpsPerSec:           1.0,
+		AvgEstADCR:          0.01,
+	}
+	passBasePath := filepath.Join(dir, "pass-baseline.json")
+	passBytes, _ := json.Marshal(passBase)
+	if err := os.WriteFile(passBasePath, passBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "3",
+		"-depth", "6",
+		"-max-depth", "4",
+		"-compare", passBasePath,
+		"-max-regression-pct", "40.0",
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("compare pass exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var passRep SimReport
+	if err := json.Unmarshal(out.Bytes(), &passRep); err != nil {
+		t.Fatalf("unmarshal pass compare report: %v", err)
+	}
+	if !passRep.Passed || passRep.Comparison == nil || !passRep.Comparison.Passed || len(passRep.Comparison.Regressions) != 0 {
+		t.Fatalf("unexpected pass comparison summary: %+v", passRep.Comparison)
+	}
+
+	// 4. -compare against an inflated ops_per_sec + avg_est_adcr baseline -> FAIL (exit 1) with structured regressions.
+	failBase := SimReport{
+		Version:             "v4.2.0",
+		SignalRecall:        1.0,
+		CorrelationAccuracy: 1.0,
+		Status429Count:      0,
+		OpsPerSec:           1e9,
+		AvgEstADCR:          999999.0,
+	}
+	failBasePath := filepath.Join(dir, "fail-baseline.json")
+	failBytes, _ := json.Marshal(failBase)
+	if err := os.WriteFile(failBasePath, failBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "3",
+		"-depth", "6",
+		"-max-depth", "4",
+		"-compare", failBasePath,
+		"-max-regression-pct", "25.0",
+		"-json",
+	}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("expected exit 1 on baseline regression, got %d", code)
+	}
+	var failRep SimReport
+	if err := json.Unmarshal(out.Bytes(), &failRep); err != nil {
+		t.Fatalf("unmarshal fail compare report: %v", err)
+	}
+	if failRep.Passed || failRep.Comparison == nil || failRep.Comparison.Passed || len(failRep.Comparison.Regressions) != 2 {
+		t.Fatalf("expected 2 regressions (ops_per_sec + avg_est_adcr), got %+v", failRep.Comparison)
+	}
+	if !strings.Contains(errOut.String(), "ops_per_sec") || !strings.Contains(errOut.String(), "avg_est_adcr") {
+		t.Fatalf("stderr missing structured regression details: %q", errOut.String())
+	}
+
+	// 5. Direct unit test of compareBaselineReports for all 5 gate conditions.
+	base := SimReport{Version: "v4.2.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
+	okCur := SimReport{SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 650, AvgEstADCR: 6.5}
+	if cmp := compareBaselineReports("b.json", base, okCur, 40.0); !cmp.Passed || len(cmp.Regressions) != 0 {
+		t.Fatalf("expected 35%% dip under 40%% limit to pass, got %+v", cmp)
+	}
+	badCur := SimReport{SignalRecall: 0.85, CorrelationAccuracy: 0.90, Status429Count: 2, OpsPerSec: 500, AvgEstADCR: 5.0}
+	cmpBad := compareBaselineReports("b.json", base, badCur, 40.0)
+	if cmpBad.Passed || len(cmpBad.Regressions) != 5 {
+		t.Fatalf("expected all 5 regressions to trigger, got %+v", cmpBad)
 	}
 }
 

@@ -74,10 +74,12 @@ function summary() {
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
+ const wsSessions = t.websocket_sessions || 0;
+ const tlsFingerprints = t.tls_fingerprints || 0;
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes - smtpProbes - aiGatewayProbes);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes - smtpProbes - aiGatewayProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -86,6 +88,8 @@ function summary() {
  const avgADCR = active > 0 ? (adcrSum / active) : 0;
  const protoCards = [
   ["HTTP / Labyrinth", num(httpProbes), "REST · MCP · GraphQL · Git/S3 迷宫", ""],
+  ["WebSocket 双向诱饵", num(wsSessions), "RFC 6455 握手 · ChannelWebSocket 诱捕", ""],
+  ["TLS JA4 指纹", num(tlsFingerprints), "ClientHello 零阻塞被动指纹识别", ""],
   ["AI Gateway / RAG", num(aiGatewayProbes), "认知摩擦膨胀 " + num(frictionInflated) + " tok", ""],
   ["SSH / HASSH 诱饵", num(sshProbes), "RFC 4253 Banner 与算法指纹", ""],
   ["Redis RESP2/RESP3", num(redisProbes), "AUTH 验签与敏感键诱捕", ""],
@@ -121,7 +125,7 @@ function campaigns() {
 
  const s = data.sinks || {}, t = data.total;
  by("sinkBrief").innerHTML =
-  '<div class="row"><span>JSONL 日志 Sink</span><b>' + (s.log_enabled ? '已启用 (' + num(t.log_written) + ' / 丢弃 ' + num(t.log_dropped) + ')' : '未启用') + '</b></div>' +
+  '<div class="row"><span>JSONL 日志 Sink</span><b>' + (s.log_enabled ? '已启用 (' + num(t.log_written) + ' / 丢弃 ' + num(t.log_dropped) + ' / 轮转 ' + num(t.log_rotations || 0) + ')' : '未启用') + '</b></div>' +
   '<div class="row"><span>Webhook 告警 Sink</span><b>' + (s.webhook_enabled ? '已启用 (' + num(t.webhook_sent) + ' / 错 ' + num(t.webhook_errors) + ' / 丢 ' + num(t.webhook_dropped) + ')' : '未启用') + '</b></div>';
 
  return matches.find(c => c.id === selected) || null;
@@ -159,6 +163,9 @@ function campaignDetail(c) {
    : '') +
   ((c.vhosts && c.vhosts.length > 0)
    ? '<div class="row muted"><span>命中虚拟主机 (' + num(c.vhosts.length) + ')</span><span class="mono">' + esc(c.vhosts.slice(0, 3).join(", ")) + (c.vhosts.length > 3 ? " …" : "") + '</span></div>'
+   : '') +
+  ((c.ja4s && c.ja4s.length > 0)
+   ? '<div class="row muted"><span>TLS JA4 指纹 (' + num(c.ja4s.length) + ')</span><span class="mono">' + esc(c.ja4s.slice(0, 2).join(", ")) + (c.ja4s.length > 2 ? " …" : "") + '</span></div>'
    : '');
 
  const workers = c.workers || [];
@@ -180,18 +187,18 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/WebSocket/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure",
+  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "mcp_sse_stream" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure" || e.route_kind === "ws_decoy",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -204,7 +211,7 @@ function events() {
    ? '<button class="eventlink" data-pick="' + esc(e.campaign_id) + '">' + esc(e.campaign_id) + '</button>'
    : '<span class="mono muted">' + esc(e.campaign_id) + '</span>';
   const reqPath = e.method + " " + e.path + (e.query ? "?" + e.query : "");
-  const pathExtra = (e.vhost ? " [" + e.vhost + "]" : "") + (e.epoch_lag ? " (lag=" + e.epoch_lag + ")" : "");
+  const pathExtra = (e.vhost ? " [" + e.vhost + "]" : "") + (e.ja4 ? " [ja4=" + e.ja4 + "]" : "") + (e.epoch_lag ? " (lag=" + e.epoch_lag + ")" : "");
   const tokCell = e.honeytoken_id ? '<span class="mono">' + esc(e.honeytoken_id) + '</span> <span class="muted">' + esc(e.token_action || "") + '</span>' : (e.token_action === "invalid" ? '<span class="pill warn">伪造凭据</span>' : "—");
   const sigPills = (e.signals || []).map(r => '<span class="pill ' + (ruleDefs[r]?.sev || "low") + '">' + esc(ruleDefs[r]?.title || r) + '</span>').join("") || "—";
   const stStyle = e.status >= 400 ? "warn" : "good";
@@ -269,19 +276,22 @@ function rules() {
   ["信任反代头 (-trust-proxy)", l.trust_proxy ? "已开启" : "已关闭"],
   ["防守执行 / 滞留 / 中断", num(t.defender_exec_us || 0) + " µs / " + num(t.stall_ms || 0) + " ms / " + num(t.client_aborts || 0)],
   ["AI 网关诱捕 / 摩擦膨胀", num(t.ai_gateway_probes || 0) + " 次 / " + num(t.friction_tokens_inflated || 0) + " tok"],
+  ["WebSocket 会话 / TLS JA4", num(t.websocket_sessions || 0) + " / " + num(t.tls_fingerprints || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
- const logLabel = s.log_enabled ? s.log_target + " (" + (s.log_format || "jsonl").toUpperCase() + ")" : "未启用";
+ const logLabel = s.log_enabled
+  ? s.log_target + " (" + (s.log_format || "jsonl").toUpperCase() + (s.log_max_bytes > 0 ? " · 轮转 " + bytes(s.log_max_bytes) + "×" + num(s.log_max_backups || 3) : "") + ")"
+  : "未启用";
  const whLabel = s.webhook_enabled ? s.webhook_target + (s.webhook_signed ? " [HMAC-SHA256]" : "") : "未启用";
  const sinkGrid = [
   ["遥测日志 Sink", logLabel],
-  ["日志已写入 / 丢弃", num(t.log_written) + " / " + num(t.log_dropped)],
+  ["日志已写入 / 丢弃 / 轮转", num(t.log_written) + " / " + num(t.log_dropped) + " / " + num(t.log_rotations || 0)],
   ["Webhook 告警 Sink", whLabel],
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (50 族 / 56 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (53 族 / 59 序列)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =

@@ -8,7 +8,7 @@ import (
 const (
 	LogFormatJSONL     = "jsonl"
 	LogFormatOCSF      = "ocsf"
-	OCSFProductVersion = "v4.1.0"
+	OCSFProductVersion = "v4.2.0"
 
 	ocsfClassDetectionFinding = 2004
 	ocsfCategoryFindings      = 2
@@ -110,6 +110,9 @@ func FormatOCSFEvent(ev Event) OCSFFinding {
 	}
 	if ev.VHost != "" {
 		unmapped["vhost"] = ev.VHost
+	}
+	if ev.JA4 != "" {
+		unmapped["ja4"] = ev.JA4
 	}
 	if ev.EpochLag > 0 {
 		unmapped["epoch_lag"] = ev.EpochLag

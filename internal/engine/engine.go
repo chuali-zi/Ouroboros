@@ -31,6 +31,7 @@ const (
 	MaxTokensPerCampaign    = 256
 	MaxMutationsPerCampaign = 256
 	MaxVHostsPerCampaign    = 16
+	MaxJA4sPerCampaign      = 8
 	MaxRecentCampaigns      = 32
 	MaxFieldBytes           = 256
 	MaxPayloadSampleBytes   = 512
@@ -106,6 +107,8 @@ type Options struct {
 	LogCloser        io.Closer
 	LogTarget        string
 	LogFormat        string
+	LogMaxBytes      int64
+	LogMaxBackups    int
 	WebhookURL       string
 	WebhookSecret    string
 	WebhookClient    *http.Client
@@ -116,6 +119,8 @@ type SinkStatus struct {
 	LogEnabled     bool   `json:"log_enabled"`
 	LogTarget      string `json:"log_target,omitempty"`
 	LogFormat      string `json:"log_format,omitempty"`
+	LogMaxBytes    int64  `json:"log_max_bytes,omitempty"`
+	LogMaxBackups  int    `json:"log_max_backups,omitempty"`
 	WebhookEnabled bool   `json:"webhook_enabled"`
 	WebhookTarget  string `json:"webhook_target,omitempty"`
 	WebhookSigned  bool   `json:"webhook_signed,omitempty"`
@@ -159,6 +164,7 @@ type CampaignSummary struct {
 	Probes         int             `json:"probes"`
 	LastPath       string          `json:"last_path"`
 	VHosts         []string        `json:"vhosts,omitempty"`
+	JA4s           []string        `json:"ja4s,omitempty"`
 	Meter          CampaignMeter   `json:"meter,omitempty"`
 	Workers        []WorkerSummary `json:"workers"`
 	Tokens         []TokenSummary  `json:"tokens"`
@@ -183,6 +189,7 @@ type Counters struct {
 	Evicted                uint64 `json:"evicted"`
 	LogWritten             uint64 `json:"log_written"`
 	LogDropped             uint64 `json:"log_dropped"`
+	LogRotations           uint64 `json:"log_rotations,omitempty"`
 	WebhookSent            uint64 `json:"webhook_sent"`
 	WebhookErrors          uint64 `json:"webhook_errors"`
 	WebhookDropped         uint64 `json:"webhook_dropped"`
@@ -198,6 +205,8 @@ type Counters struct {
 	FrictionTokensInflated uint64 `json:"friction_tokens_inflated,omitempty"`
 	FedVerdictsIngested    uint64 `json:"fed_verdicts_ingested,omitempty"`
 	FedVerdictsActive      uint64 `json:"fed_verdicts_active,omitempty"`
+	TLSFingerprints        uint64 `json:"tls_fingerprints,omitempty"`
+	WebSocketSessions      uint64 `json:"websocket_sessions,omitempty"`
 }
 
 type Event struct {
@@ -211,6 +220,7 @@ type Event struct {
 	Path          string    `json:"path"`
 	Query         string    `json:"query"`
 	VHost         string    `json:"vhost,omitempty"`
+	JA4           string    `json:"ja4,omitempty"`
 	EpochLag      int       `json:"epoch_lag,omitempty"`
 	PayloadSample string    `json:"payload_sample"`
 	HoneyTokenID  string    `json:"honeytoken_id,omitempty"`
@@ -360,6 +370,7 @@ type campaign struct {
 	tokenSeq       uint32
 	mutations      mutationLRU
 	vhosts         []string
+	ja4s           []string
 	meterTokenRing [meterTokenRingCap]uint32
 	meterRingPos   uint8
 	meterRingLen   uint8
@@ -385,6 +396,7 @@ type Store struct {
 
 	logWritten     atomic.Uint64
 	logDropped     atomic.Uint64
+	logRotations   atomic.Uint64
 	webhookSent    atomic.Uint64
 	webhookErrors  atomic.Uint64
 	webhookDropped atomic.Uint64
@@ -411,6 +423,8 @@ type Store struct {
 	totalAIGatewayProbes        uint64
 	totalFrictionTokensInflated uint64
 	totalFedVerdictsIngested    uint64
+	totalTLSFingerprints        uint64
+	totalWebSocketSessions      uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -428,6 +442,10 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		return nil, err
 	}
 	if err := ValidateLogFormat(opts.LogFormat); err != nil {
+		return nil, err
+	}
+	logMaxBytes, logMaxBackups, err := resolveLogRotationOptions(opts)
+	if err != nil {
 		return nil, err
 	}
 	logFormat := opts.LogFormat
@@ -474,10 +492,12 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		if target == "" {
 			target = "custom"
 		}
-		s.logSink = newLogSink(opts.LogWriter, opts.LogCloser, target, logFormat, &s.logWritten, &s.logDropped)
+		s.logSink = newLogSink(opts.LogWriter, opts.LogCloser, target, logFormat, logMaxBytes, logMaxBackups, &s.logWritten, &s.logDropped, &s.logRotations)
 		s.sinksStatus.LogEnabled = true
 		s.sinksStatus.LogTarget = target
 		s.sinksStatus.LogFormat = logFormat
+		s.sinksStatus.LogMaxBytes = logMaxBytes
+		s.sinksStatus.LogMaxBackups = logMaxBackups
 	}
 	if opts.WebhookURL != "" {
 		s.webhookSink = newWebhookSink(opts.WebhookURL, opts.WebhookSecret, opts.WebhookClient, &s.webhookSent, &s.webhookErrors, &s.webhookDropped)
@@ -793,6 +813,7 @@ type RequestMeta struct {
 	PayloadSample  string
 	Cookie         string
 	PresentedToken string
+	JA4            string
 	PlannedDelayMS int64
 	RouteEpochLag  int
 }
@@ -832,6 +853,7 @@ type Tx struct {
 	now              time.Time
 	workerID         string
 	ip               string
+	ja4              string
 	step             int
 	hasToken         bool
 	forgedToken      bool
@@ -850,6 +872,7 @@ type Tx struct {
 	probesAdded      int
 	frictionInflated uint64
 	aiGatewayProbes  uint64
+	wsSessions       uint64
 	pending          []pendingSignal
 }
 
@@ -857,6 +880,7 @@ func (tx *Tx) World() *scene.World                   { return tx.store.w }
 func (tx *Tx) CampaignID() string                    { return tx.camp.id }
 func (tx *Tx) Cookie() string                        { return tx.camp.cookie }
 func (tx *Tx) WorkerID() string                      { return tx.workerID }
+func (tx *Tx) JA4() string                           { return tx.ja4 }
 func (tx *Tx) Now() time.Time                        { return tx.now }
 func (tx *Tx) Step() int                             { return tx.step }
 func (tx *Tx) Depth() int                            { return tx.camp.depth }
@@ -885,6 +909,11 @@ func (tx *Tx) RecordFrictionInflation(tokens uint64) {
 // MarkAIGatewayProbe records a synthetic AI Gateway / RAG decoy interaction.
 func (tx *Tx) MarkAIGatewayProbe() {
 	tx.aiGatewayProbes++
+}
+
+// MarkWebSocketSession records an upgraded RFC 6455 WebSocket decoy session.
+func (tx *Tx) MarkWebSocketSession() {
+	tx.wsSessions++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1197,6 +1226,16 @@ func (c *campaign) recordVHostLocked(vhost string) {
 	c.vhosts = append(c.vhosts, vhost)
 }
 
+func (c *campaign) recordJA4Locked(ja4 string) {
+	if ja4 == "" || len(c.ja4s) >= MaxJA4sPerCampaign {
+		return
+	}
+	if slices.Contains(c.ja4s, ja4) {
+		return
+	}
+	c.ja4s = append(c.ja4s, ja4)
+}
+
 func (s *Store) fanOutSinks(outEvent Event, outSignals []Signal, outWorkerCount int, outCorrelatedIPs []string) {
 	if s.logSink != nil {
 		evCopy := outEvent
@@ -1241,6 +1280,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 	ip := Sanitize(meta.IP, 64)
 	ua := Sanitize(meta.UserAgent, MaxFieldBytes)
 	vhost := scene.NormalizeVHost(meta.Host)
+	ja4 := Sanitize(meta.JA4, 64)
 	method := Sanitize(meta.Method, 16)
 	path := Sanitize(meta.Path, MaxFieldBytes)
 	query := Sanitize(meta.Query, MaxFieldBytes)
@@ -1298,6 +1338,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 			now:         startAt,
 			workerID:    workerID,
 			ip:          ip,
+			ja4:         ja4,
 			step:        nextStep,
 			hasToken:    hasToken,
 			forgedToken: forgedToken,
@@ -1357,6 +1398,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 			newWorkerCt = 1
 		}
 		c.recordVHostLocked(vhost)
+		c.recordJA4Locked(ja4)
 
 		result = fn(tx)
 
@@ -1368,6 +1410,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		snapWorkers := c.snapshotWorkersLocked()
 		snapTokens := c.snapshotTokensLocked()
 		snapVHosts := append([]string(nil), c.vhosts...)
+		snapJA4s := append([]string(nil), c.ja4s...)
 		finalDepth := c.depth
 		finalCycles := c.cycles
 		workerCount := len(c.workers)
@@ -1407,6 +1450,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		c.summary.Probes += tx.probesAdded
 		c.summary.LastPath = path
 		c.summary.VHosts = snapVHosts
+		c.summary.JA4s = snapJA4s
 		c.summary.Workers = snapWorkers
 		c.summary.Tokens = snapTokens
 		c.summary.Meter.DefenderExecUS += execUS
@@ -1463,6 +1507,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 			Path:          path,
 			Query:         query,
 			VHost:         vhost,
+			JA4:           ja4,
 			EpochLag:      epochLag,
 			PayloadSample: sample,
 			HoneyTokenID:  tokID,
@@ -1499,6 +1544,14 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
 		s.totalFrictionTokensInflated += stepInflated
+		if ja4 != "" {
+			s.total.TLSFingerprints++
+			s.totalTLSFingerprints++
+		}
+		if tx.wsSessions > 0 || result.RouteKind == "ws_decoy" {
+			s.total.WebSocketSessions++
+			s.totalWebSocketSessions++
+		}
 
 		if len(outSignals) > 0 && len(outCorrelatedIPs) > 0 {
 			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
@@ -1534,6 +1587,7 @@ func cloneCampaignSummary(m CampaignSummary) CampaignSummary {
 	m.Workers = slices.Clone(m.Workers)
 	m.Tokens = slices.Clone(m.Tokens)
 	m.VHosts = slices.Clone(m.VHosts)
+	m.JA4s = slices.Clone(m.JA4s)
 	return m
 }
 
@@ -1550,12 +1604,13 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 
 	lw := s.logWritten.Load()
 	ld := s.logDropped.Load()
+	lr := s.logRotations.Load()
 	ws := s.webhookSent.Load()
 	we := s.webhookErrors.Load()
 	wd := s.webhookDropped.Load()
 
-	revision := fmt.Sprintf("snap-v2-%x-%x-%x-%x-%x-%x-%x-%x-%x-%x",
-		s.started.UnixNano(), s.seq, s.marks.seq, s.total.Campaigns, s.total.Expired, s.total.Evicted, ws, we+wd, ld, s.fedSeq)
+	revision := fmt.Sprintf("snap-v2-%x-%x-%x-%x-%x-%x-%x-%x-%x-%x-%x",
+		s.started.UnixNano(), s.seq, s.marks.seq, s.total.Campaigns, s.total.Expired, s.total.Evicted, ws, we+wd, ld, lr, s.fedSeq)
 	if previous == revision {
 		s.mu.Unlock()
 		return Snapshot{}, revision, false
@@ -1564,6 +1619,7 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 	tot := s.total
 	tot.LogWritten = lw
 	tot.LogDropped = ld
+	tot.LogRotations = lr
 	tot.WebhookSent = ws
 	tot.WebhookErrors = we
 	tot.WebhookDropped = wd

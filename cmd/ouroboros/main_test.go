@@ -4,12 +4,20 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/pem"
 	"encoding/xml"
 	"fmt"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,6 +33,9 @@ import (
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
+	"github.com/chuali-zi/Ouroboros/internal/site"
+	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
 func TestCommandLine(t *testing.T) {
@@ -39,7 +50,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v4.1.0"},
+		{"version", true, "Ouroboros v4.2.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -47,6 +58,10 @@ func TestCommandLine(t *testing.T) {
 		{"check -epoch-interval 5m -epoch-grace 0", false, ""},
 		{"check -epoch-interval 5m -epoch-grace 7", false, ""},
 		{"check -log-format xml", false, ""},
+		{"check -log-max-bytes 1024", false, ""},
+		{"check -log - -log-max-bytes 1024", false, ""},
+		{"check -log-max-bytes -1", false, ""},
+		{"check -log-max-backups 17", false, ""},
 		{"check -webhook ftp://invalid.example", false, ""},
 		{"check -campaigns 0", false, ""},
 		{"check -max-depth 3", false, ""},
@@ -54,6 +69,10 @@ func TestCommandLine(t *testing.T) {
 		{"check -delay-min 2s -delay-max 1s", false, ""},
 		{"serve -console off -key-file missing -listen 127.0.0.1:0", false, ""},
 		{"serve -console 0.0.0.0:0 -listen 127.0.0.1:0", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -tls-listen 127.0.0.1:0 -tls-cert only-cert.pem", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -tls-listen 127.0.0.1:0 -tls-key only-key.pem", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -tls-cert a.pem -tls-key b.pem", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -tls-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -ssh-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -redis-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -pg-listen invalid-addr", false, ""},
@@ -500,7 +519,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v4.1.0"`,
+		`ouroboros_info{version="v4.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -523,7 +542,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.1.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v4.2.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -739,12 +758,12 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 50 {
-		t.Fatalf("OpenMetrics family count=%d, want 50", typeLines)
+	if typeLines != 53 {
+		t.Fatalf("OpenMetrics family count=%d, want 53", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v4.1.0"`,
+		`ouroboros_info{version="v4.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -786,7 +805,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.1.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v4.2.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -986,19 +1005,19 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 50 {
-		t.Fatalf("OpenMetrics family count=%d, want 50", typeLines)
+	if typeLines != 53 {
+		t.Fatalf("OpenMetrics family count=%d, want 53", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_smtp_probes_total 1\n",
-		`ouroboros_info{version="v4.1.0"`,
+		`ouroboros_info{version="v4.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v4.1.0 log.
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v4.2.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -1014,7 +1033,7 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.1.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
+	for _, want := range []string{`"v4.2.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1340,3 +1359,341 @@ func TestForensicsSubcommandFormatsAndExitCodes(t *testing.T) {
 		}
 	}
 }
+
+func writeTestPEMPair(t *testing.T, dir string, keyMode os.FileMode) (string, string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(42),
+		Subject:      pkix.Name{Organization: []string{"Test Ops"}, CommonName: "127.0.0.1"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(dir, "server.crt")
+	keyPath := filepath.Join(dir, "server.key")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(certPath, certPEM, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, keyPEM, keyMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(keyPath, keyMode); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
+}
+
+func TestServeTLSJA4WebSocketAndLogRotationEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "v42-e2e.ocsf.jsonl")
+
+	// 1. Verify PEM key with loose 0644 permissions is rejected when loading -tls-cert/-tls-key.
+	if runtime.GOOS != "windows" {
+		badCert, badKey := writeTestPEMPair(t, filepath.Join(t.TempDir()), 0644)
+		ctxBad, cancelBad := context.WithCancel(context.Background())
+		cancelBad()
+		if err := run(ctxBad, []string{"serve", "-listen", "127.0.0.1:0", "-tls-listen", "127.0.0.1:0", "-tls-cert", badCert, "-tls-key", badKey, "-console", "off"}, &bytes.Buffer{}); err == nil {
+			t.Fatal("expected serve to reject 0644 -tls-key")
+		}
+	}
+
+	// 2. Verify valid 0600 PEM cert/key loads cleanly.
+	pemDir := t.TempDir()
+	okCert, okKey := writeTestPEMPair(t, pemDir, 0600)
+	{
+		var pemOut bytes.Buffer
+		ctxPEM, cancelPEM := context.WithCancel(context.Background())
+		cancelPEM()
+		if err := run(ctxPEM, []string{"serve", "-listen", "127.0.0.1:0", "-tls-listen", "127.0.0.1:0", "-tls-cert", okCert, "-tls-key", okKey, "-console", "off"}, &pemOut); err != nil {
+			t.Fatalf("serve with 0600 PEM cert/key failed: %v", err)
+		}
+		if !strings.Contains(pemOut.String(), "TLS Decoy: https://") || !strings.Contains(pemOut.String(), "PEM cert") {
+			t.Fatalf("expected TLS Decoy PEM cert line in output:\n%s", pemOut.String())
+		}
+	}
+
+	// 3. Full live E2E: ephemeral TLS/JA4 + HTTP RFC 6455 WebSocket + bounded OCSF log rotation.
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-tls-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-log", logFile,
+			"-log-format", "ocsf",
+			"-log-max-bytes", "2048",
+			"-log-max-backups", "8",
+		}, &out)
+	}()
+
+	var targetURL, tlsURL, observerBase, observerKey string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Target: "):
+					targetURL = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+				case strings.HasPrefix(line, "TLS Decoy: "):
+					rest := strings.TrimSpace(strings.TrimPrefix(line, "TLS Decoy: "))
+					tlsURL, _, _ = strings.Cut(rest, " ")
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					obs := strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): "))
+					observerBase, observerKey, _ = strings.Cut(obs, "#key=")
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if targetURL == "" || tlsURL == "" || observerBase == "" || observerKey == "" {
+		cancel()
+		t.Fatalf("failed to parse startup addresses:\n%s", out.String())
+	}
+
+	// 3a. Real tls.Dial + HTTPS request against TLS Decoy -> captures valid 36B JA4.
+	tlsAddr := strings.TrimSuffix(strings.TrimPrefix(tlsURL, "https://"), "/")
+	rawTLSConn, err := tls.Dial("tcp", tlsAddr, &tls.Config{
+		InsecureSkipVerify: true,
+		ServerName:         "helios-ops.internal",
+		NextProtos:         []string{"http/1.1"},
+	})
+	if err != nil {
+		t.Fatalf("tls.Dial %s: %v", tlsAddr, err)
+	}
+	_ = rawTLSConn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := io.WriteString(rawTLSConn, "GET /.env HTTP/1.1\r\nHost: helios-ops.internal\r\nUser-Agent: cli-tls-e2e/1.0\r\nConnection: close\r\n\r\n"); err != nil {
+		_ = rawTLSConn.Close()
+		t.Fatalf("write HTTPS request: %v", err)
+	}
+	tlsResp, err := http.ReadResponse(bufio.NewReader(rawTLSConn), nil)
+	if err != nil {
+		_ = rawTLSConn.Close()
+		t.Fatalf("read HTTPS response: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, tlsResp.Body)
+	_ = tlsResp.Body.Close()
+	_ = rawTLSConn.Close()
+	if tlsResp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTPS GET /.env status=%d, want 200", tlsResp.StatusCode)
+	}
+
+	// Send additional HTTPS requests to exceed -log-max-bytes=2048 and trigger real .1 log rotation.
+	httpsClient := &http.Client{
+		Timeout: 5 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{InsecureSkipVerify: true, ServerName: "helios-ops.internal"},
+		},
+	}
+	defer httpsClient.CloseIdleConnections()
+	for i := 0; i < 4; i++ {
+		r, err := httpsClient.Get(strings.TrimRight(tlsURL, "/") + "/robots.txt")
+		if err != nil {
+			t.Fatalf("HTTPS GET /robots.txt #%d: %v", i, err)
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		_ = r.Body.Close()
+	}
+
+	// 3b. Real TCP RFC 6455 WebSocket upgrade -> ChannelWebSocket=23 session_token -> redeem on HTTP /api/v1/services.
+	httpAddr := strings.TrimSuffix(strings.TrimPrefix(targetURL, "http://"), "/")
+	wsConn, err := net.DialTimeout("tcp", httpAddr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial WS target %s: %v", httpAddr, err)
+	}
+	_ = wsConn.SetDeadline(time.Now().Add(5 * time.Second))
+	const wsKey = "dGhlIHNhbXBsZSBub25jZQ=="
+	wsReq := "GET /api/v1/ws HTTP/1.1\r\nHost: " + httpAddr + "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: " + wsKey + "\r\nUser-Agent: cli-ws-e2e/1.0\r\n\r\n"
+	if _, err := io.WriteString(wsConn, wsReq); err != nil {
+		_ = wsConn.Close()
+		t.Fatalf("write WS handshake: %v", err)
+	}
+	wsBr := bufio.NewReader(wsConn)
+	wsResp, err := http.ReadResponse(wsBr, nil)
+	if err != nil || wsResp.StatusCode != http.StatusSwitchingProtocols {
+		_ = wsConn.Close()
+		t.Fatalf("WS 101 handshake failed: err=%v resp=%+v", err, wsResp)
+	}
+	// Read initial unmasked session_ready Text frame using site.ParseWSFrame.
+	var frameBuf bytes.Buffer
+	tmp := make([]byte, 4096)
+	var readyFrame site.WSFrame
+	for {
+		n, rerr := wsBr.Read(tmp)
+		if n > 0 {
+			frameBuf.Write(tmp[:n])
+		}
+		fr, _, perr := site.ParseWSFrame(frameBuf.Bytes())
+		if perr == nil {
+			readyFrame = fr
+			break
+		}
+		if rerr != nil {
+			_ = wsConn.Close()
+			t.Fatalf("read WS session_ready frame: rerr=%v perr=%v", rerr, perr)
+		}
+	}
+	_ = wsConn.Close()
+
+	var readyDoc struct {
+		Type         string `json:"type"`
+		SessionToken string `json:"session_token"`
+	}
+	if err := json.Unmarshal(readyFrame.Payload, &readyDoc); err != nil || readyDoc.Type != "session_ready" || readyDoc.SessionToken == "" {
+		t.Fatalf("invalid WS session_ready payload: err=%v body=%s", err, string(readyFrame.Payload))
+	}
+
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+	obsBase := strings.TrimRight(observerBase, "/")
+
+	// Verify WS token via /control/verify-token has ChannelWebSocket (23, "websocket").
+	vtReq, _ := http.NewRequest(http.MethodPost, obsBase+"/control/verify-token", strings.NewReader(`{"token":"`+readyDoc.SessionToken+`"}`))
+	vtReq.Header.Set("Authorization", "Bearer "+observerKey)
+	vtReq.Header.Set("Content-Type", "application/json")
+	vtResp, err := httpClient.Do(vtReq)
+	if err != nil {
+		t.Fatalf("POST /control/verify-token: %v", err)
+	}
+	vtBody, _ := io.ReadAll(vtResp.Body)
+	_ = vtResp.Body.Close()
+	var tv struct {
+		Valid     bool   `json:"valid"`
+		ChannelID uint8  `json:"channel_id"`
+		Channel   string `json:"channel"`
+	}
+	if err := json.Unmarshal(vtBody, &tv); err != nil || !tv.Valid || tv.ChannelID != scene.ChannelWebSocket || tv.Channel != "websocket" {
+		t.Fatalf("verify-token WS token mismatch: err=%v body=%s", err, string(vtBody))
+	}
+
+	// Redeem ChannelWebSocket token on HTTP /api/v1/services -> 200 OK.
+	redReq, _ := http.NewRequest(http.MethodGet, strings.TrimRight(targetURL, "/")+"/api/v1/services", nil)
+	redReq.Header.Set("Authorization", "Bearer "+readyDoc.SessionToken)
+	redReq.Header.Set("User-Agent", "cli-ws-redeemer/1.0")
+	redResp, err := httpClient.Do(redReq)
+	if err != nil {
+		t.Fatalf("redeem WS token: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, redResp.Body)
+	_ = redResp.Body.Close()
+	if redResp.StatusCode != http.StatusOK {
+		t.Fatalf("redeem WS token status=%d, want 200", redResp.StatusCode)
+	}
+
+	// 3c. Verify /control/snapshot carries valid 36B Event.JA4.
+	snapReq, _ := http.NewRequest(http.MethodGet, obsBase+"/control/snapshot", nil)
+	snapReq.Header.Set("Authorization", "Bearer "+observerKey)
+	snapResp, err := httpClient.Do(snapReq)
+	if err != nil {
+		t.Fatalf("GET /control/snapshot: %v", err)
+	}
+	snapBody, _ := io.ReadAll(snapResp.Body)
+	_ = snapResp.Body.Close()
+	var snapDoc struct {
+		Events []struct {
+			JA4 string `json:"ja4"`
+		} `json:"events"`
+	}
+	if err := json.Unmarshal(snapBody, &snapDoc); err != nil {
+		t.Fatalf("unmarshal snapshot: %v", err)
+	}
+	var gotJA4 string
+	for _, ev := range snapDoc.Events {
+		if ev.JA4 != "" {
+			gotJA4 = ev.JA4
+			break
+		}
+	}
+	if !tlsfp.ValidJA4(gotJA4) {
+		t.Fatalf("expected valid 36B Event.JA4 in snapshot, got %q", gotJA4)
+	}
+
+	// 3d. Poll /control/metrics until async log sink completes rotation (>= 1) and verify all 3 v4.2 metrics.
+	var tlsCnt, wsCnt, rotCnt uint64
+	mDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(mDeadline) {
+		mReq, _ := http.NewRequest(http.MethodGet, obsBase+"/control/metrics", nil)
+		mReq.Header.Set("Authorization", "Bearer "+observerKey)
+		mResp, err := httpClient.Do(mReq)
+		if err == nil {
+			mBody, _ := io.ReadAll(mResp.Body)
+			_ = mResp.Body.Close()
+			for _, line := range strings.Split(string(mBody), "\n") {
+				switch {
+				case strings.HasPrefix(line, "ouroboros_tls_fingerprints_total "):
+					tlsCnt, _ = strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "ouroboros_tls_fingerprints_total ")), 10, 64)
+				case strings.HasPrefix(line, "ouroboros_websocket_sessions_total "):
+					wsCnt, _ = strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "ouroboros_websocket_sessions_total ")), 10, 64)
+				case strings.HasPrefix(line, "ouroboros_sink_log_rotations_total "):
+					rotCnt, _ = strconv.ParseUint(strings.TrimSpace(strings.TrimPrefix(line, "ouroboros_sink_log_rotations_total ")), 10, 64)
+				}
+			}
+			if tlsCnt >= 1 && wsCnt >= 1 && rotCnt >= 1 {
+				break
+			}
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	if tlsCnt < 1 || wsCnt < 1 || rotCnt < 1 {
+		t.Fatalf("expected tls>=1 ws>=1 rot>=1 in /control/metrics, got tls=%d ws=%d rot=%d", tlsCnt, wsCnt, rotCnt)
+	}
+
+	// 3e. Graceful shutdown -> verify .1 rotated backup exists with strict 0600 mode and OCSF ja4 field.
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned error on shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for serve shutdown")
+	}
+
+	rot1 := logFile + ".1"
+	fi, err := os.Lstat(rot1)
+	if err != nil {
+		t.Fatalf("expected rotated log backup %s: %v", rot1, err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0600 {
+		t.Fatalf("rotated log %s mode=%o, want 0600", rot1, fi.Mode().Perm())
+	}
+	var combinedBuf strings.Builder
+	for i := 0; i <= 8; i++ {
+		p := logFile
+		if i > 0 {
+			p = fmt.Sprintf("%s.%d", logFile, i)
+		}
+		if b, err := os.ReadFile(p); err == nil {
+			combinedBuf.Write(b)
+			combinedBuf.WriteByte('\n')
+		}
+	}
+	combined := combinedBuf.String()
+	for _, want := range []string{`"v4.2.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
+		if !strings.Contains(combined, want) {
+			t.Errorf("combined rotated OCSF logs missing %s", want)
+		}
+	}
+}
+

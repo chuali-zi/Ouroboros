@@ -72,7 +72,7 @@ func appendIntMetric(buf []byte, name, help, typ string, val int64) []byte {
 	return buf
 }
 
-// renderMetrics renders the frozen 50 metric families (56 fixed time series)
+// renderMetrics renders the frozen 53 metric families (59 fixed time series)
 // in Prometheus 0.0.4 text exposition format with strictly low-cardinality labels.
 func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 	buf := make([]byte, 0, 8192)
@@ -91,7 +91,7 @@ func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 	buf = appendIntMetric(buf, "ouroboros_start_time_seconds", "Unix timestamp when the Ouroboros engine started.", "gauge", m.Started.Unix())
 
 	// 3. ouroboros_requests_total
-	buf = appendUintMetric(buf, "ouroboros_requests_total", "Total decoy requests processed across HTTP, SSH, Redis, PostgreSQL, DNS, and SMTP surfaces.", "counter", m.Total.Requests)
+	buf = appendUintMetric(buf, "ouroboros_requests_total", "Total decoy requests processed across HTTP, WebSocket, SSH, Redis, PostgreSQL, DNS, and SMTP surfaces.", "counter", m.Total.Requests)
 
 	// 4. ouroboros_outbound_bytes_total
 	buf = appendUintMetric(buf, "ouroboros_outbound_bytes_total", "Total synthetic response bytes delivered to adversaries.", "counter", m.Total.Bytes)
@@ -251,6 +251,15 @@ func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 
 	// 50. ouroboros_smtp_probes_total
 	buf = appendUintMetric(buf, "ouroboros_smtp_probes_total", "Total ESMTP/SMTP credential and mail-relay decoy probes recorded.", "counter", m.TotalSMTPProbes)
+
+	// 51. ouroboros_tls_fingerprints_total
+	buf = appendUintMetric(buf, "ouroboros_tls_fingerprints_total", "Total TLS ClientHello JA4 fingerprints captured across decoy listeners.", "counter", m.TotalTLSFingerprints)
+
+	// 52. ouroboros_websocket_sessions_total
+	buf = appendUintMetric(buf, "ouroboros_websocket_sessions_total", "Total RFC 6455 WebSocket decoy sessions upgraded.", "counter", m.TotalWebSocketSessions)
+
+	// 53. ouroboros_sink_log_rotations_total
+	buf = appendUintMetric(buf, "ouroboros_sink_log_rotations_total", "Total bounded telemetry log file rotations completed by the async log sink.", "counter", m.LogRotations)
 
 	return buf
 }

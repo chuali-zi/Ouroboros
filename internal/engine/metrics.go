@@ -49,6 +49,9 @@ type MetricsSnapshot struct {
 	TotalFrictionTokensInflated uint64
 	TotalFedVerdictsIngested    uint64
 	ActiveFedVerdicts           int
+	TotalTLSFingerprints        uint64
+	TotalWebSocketSessions      uint64
+	LogRotations                uint64
 	SignalsByRule               map[string]uint64
 	SignalsRetained             uint64
 	TotalEstClientTokens        uint64
@@ -83,6 +86,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	verdictDropped := s.verdictDropped.Load()
 	lw := s.logWritten.Load()
 	ld := s.logDropped.Load()
+	lr := s.logRotations.Load()
 	ws := s.webhookSent.Load()
 	we := s.webhookErrors.Load()
 	wd := s.webhookDropped.Load()
@@ -95,6 +99,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	tot := s.total
 	tot.LogWritten = lw
 	tot.LogDropped = ld
+	tot.LogRotations = lr
 	tot.WebhookSent = ws
 	tot.WebhookErrors = we
 	tot.WebhookDropped = wd
@@ -137,6 +142,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalAIGateway := s.totalAIGatewayProbes
 	totalFrictionInflated := s.totalFrictionTokensInflated
 	totalFedIngested := s.totalFedVerdictsIngested
+	totalTLS := s.totalTLSFingerprints
+	totalWS := s.totalWebSocketSessions
 	started := s.started
 	s.mu.Unlock()
 
@@ -168,6 +175,9 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 		TotalFrictionTokensInflated: totalFrictionInflated,
 		TotalFedVerdictsIngested:    totalFedIngested,
 		ActiveFedVerdicts:           activeFedVerdicts,
+		TotalTLSFingerprints:        totalTLS,
+		TotalWebSocketSessions:      totalWS,
+		LogRotations:                lr,
 		SignalsByRule:               sigCopy,
 		SignalsRetained:             signalsRetained,
 		TotalEstClientTokens:        totalEstTokens,

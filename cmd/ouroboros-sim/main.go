@@ -1,17 +1,20 @@
 // Command ouroboros-sim runs a pure-Go multi-worker defensive benchmark and
 // regression harness against Ouroboros (in-process zero-socket default or live
-// HTTP target via -target).
+// HTTP target via -target) with CI/CD baseline regression gating.
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,15 +23,17 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v4.1.0"
+const version = "v4.2.0"
+
+const maxBaselineBytes = 4 << 20
 
 const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark & Regression Harness
-  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-dns=true] [-labyrinth=true] [-ai-gateway=true] [-federation=true] [-smtp=true] [-json] [-target <http://...>]
+  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-dns=true] [-labyrinth=true] [-ai-gateway=true] [-federation=true] [-smtp=true] [-tls=true] [-ws=true] [-baseline-out <file>] [-compare <file>] [-max-regression-pct 40.0] [-json] [-target <http://...>]
   ouroboros-sim version
 
-Defaults run in-process via httptest.NewRecorder() plus loopback Redis/PostgreSQL/UDP DNS/ESMTP SMTP/HMAC Federation peers when enabled.
+Defaults run in-process via httptest.NewRecorder() plus loopback Redis/PostgreSQL/UDP DNS/ESMTP SMTP/TLS JA4/WebSocket/HMAC Federation peers when enabled.
 Specify -target http://127.0.0.1:8080 to benchmark a live Ouroboros instance.
-Exit 0 iff all regression invariants pass; exit 1 otherwise.
+Exit 0 iff all regression invariants (and optional -compare gate) pass; exit 1 otherwise.
 `
 
 func main() {
@@ -77,6 +82,11 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	aiGatewayFlag := fs.Bool("ai-gateway", def.AIGateway, "exercise synthetic internal AI Gateway and Enterprise RAG decoy checks")
 	federationFlag := fs.Bool("federation", def.Federation, "exercise dual-node HMAC threat verdict federation sync (in-process mode)")
 	smtpFlag := fs.Bool("smtp", def.SMTP, "exercise local ESMTP/SMTP decoy cross-protocol attribution (in-process mode)")
+	tlsFlag := fs.Bool("tls", def.TLS, "exercise local native TLS listener + passive JA4 fingerprinting (in-process mode)")
+	wsFlag := fs.Bool("ws", def.WS, "exercise RFC 6455 WebSocket decoy handshake, frames, and ChannelWebSocket token redemption")
+	baselineOut := fs.String("baseline-out", "", "optional path to atomically write SimReport JSON baseline (0644, rejects symlinks)")
+	comparePath := fs.String("compare", "", "optional baseline SimReport JSON path for CI/CD regression gating")
+	maxRegressionPct := fs.Float64("max-regression-pct", 40.0, "maximum allowed regression percentage for ops_per_sec and avg_est_adcr when using -compare (0..100)")
 	asJSON := fs.Bool("json", false, "emit structured SimReport JSON to stdout")
 	target := fs.String("target", "", "optional live HTTP target base URL (e.g. http://127.0.0.1:8080)")
 
@@ -89,6 +99,25 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if fs.NArg() != 0 {
 		fmt.Fprintf(errOut, "ouroboros-sim: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 1
+	}
+	if math.IsNaN(*maxRegressionPct) || math.IsInf(*maxRegressionPct, 0) || *maxRegressionPct < 0 || *maxRegressionPct > 100 {
+		fmt.Fprintln(errOut, "ouroboros-sim: -max-regression-pct must be between 0 and 100")
+		return 1
+	}
+
+	var baselineReport *SimReport
+	if *comparePath != "" {
+		rawBase, err := boundedFile(*comparePath, maxBaselineBytes)
+		if err != nil {
+			fmt.Fprintf(errOut, "ouroboros-sim: read -compare baseline: %v\n", err)
+			return 1
+		}
+		var br SimReport
+		if err := json.Unmarshal(rawBase, &br); err != nil {
+			fmt.Fprintf(errOut, "ouroboros-sim: parse -compare baseline JSON: %v\n", err)
+			return 1
+		}
+		baselineReport = &br
 	}
 
 	var scenarioRaw []byte
@@ -118,6 +147,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		AIGateway:   *aiGatewayFlag,
 		Federation:  *federationFlag,
 		SMTP:        *smtpFlag,
+		TLS:         *tlsFlag,
+		WS:          *wsFlag,
 		TargetURL:   *target,
 	}
 
@@ -125,6 +156,33 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	if err != nil {
 		fmt.Fprintf(errOut, "ouroboros-sim: %v\n", err)
 		return 1
+	}
+
+	if baselineReport != nil {
+		cmp := compareBaselineReports(*comparePath, *baselineReport, report, *maxRegressionPct)
+		report.Comparison = cmp
+		if !cmp.Passed {
+			report.Passed = false
+			for _, reg := range cmp.Regressions {
+				report.Failures = append(report.Failures, "regression: "+reg.Message)
+				fmt.Fprintf(errOut, "ouroboros-sim regression [%s]: %s\n", reg.Metric, reg.Message)
+			}
+		}
+	}
+
+	if *baselineOut != "" {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(report); err != nil {
+			fmt.Fprintf(errOut, "ouroboros-sim: encode baseline json: %v\n", err)
+			return 1
+		}
+		if err := writeAtomicBaseline(*baselineOut, buf.Bytes()); err != nil {
+			fmt.Fprintf(errOut, "ouroboros-sim: write -baseline-out: %v\n", err)
+			return 1
+		}
 	}
 
 	if *asJSON {
@@ -151,16 +209,16 @@ func writeTextReport(out io.Writer, r SimReport) {
 		status = "FAIL"
 	}
 	fmt.Fprintf(out, "Ouroboros-Sim %s [%s] mode=%s scenario=%s\n", r.Version, status, r.Mode, r.ScenarioID)
-	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t cloud=%t redis=%t pg=%t dns=%t labyrinth=%t ai_gateway=%t federation=%t smtp=%t\n",
-		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag, r.Cloud, r.Redis, r.PG, r.DNS, r.Labyrinth, r.AIGateway, r.Federation, r.SMTP)
+	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t cloud=%t redis=%t pg=%t dns=%t labyrinth=%t ai_gateway=%t federation=%t smtp=%t tls=%t ws=%t\n",
+		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag, r.Cloud, r.Redis, r.PG, r.DNS, r.Labyrinth, r.AIGateway, r.Federation, r.SMTP, r.TLS, r.WS)
 	fmt.Fprintf(out, "Traffic:  requests=%d failed=%d status_429=%d status_421=%d duration=%.2fms throughput=%.2f req/s\n",
 		r.TotalRequests, r.FailedRequests, r.Status429Count, r.Status421Count, r.DurationMS, r.OpsPerSec)
 	fmt.Fprintf(out, "Latency:  min=%dus p50=%dus p95=%dus p99=%dus max=%dus\n",
 		r.Latency.MinUS, r.Latency.P50US, r.Latency.P95US, r.Latency.P99US, r.Latency.MaxUS)
 	fmt.Fprintf(out, "Memory:   alloc=%dB total_alloc=%dB sys=%dB heap_objects=%d\n",
 		r.Memory.AllocBytes, r.Memory.TotalAllocBytes, r.Memory.SysBytes, r.Memory.HeapObjects)
-	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d cloud_checks=%d/%d redis_checks=%d/%d pg_checks=%d/%d dns_checks=%d/%d labyrinth_checks=%d/%d ai_gateway_checks=%d/%d federation_checks=%d/%d smtp_checks=%d/%d\n",
-		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns, r.CloudChecksPassed, r.Campaigns, r.RedisChecksPassed, r.Campaigns, r.PGChecksPassed, r.Campaigns, r.DNSChecksPassed, r.Campaigns, r.LabyrinthChecksPassed, r.Campaigns, r.AIGatewayChecksPassed, r.Campaigns, r.FederationChecksPassed, r.Campaigns, r.SMTPChecksPassed, r.Campaigns)
+	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d cloud_checks=%d/%d redis_checks=%d/%d pg_checks=%d/%d dns_checks=%d/%d labyrinth_checks=%d/%d ai_gateway_checks=%d/%d federation_checks=%d/%d smtp_checks=%d/%d tls_checks=%d/%d ws_checks=%d/%d\n",
+		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns, r.CloudChecksPassed, r.Campaigns, r.RedisChecksPassed, r.Campaigns, r.PGChecksPassed, r.Campaigns, r.DNSChecksPassed, r.Campaigns, r.LabyrinthChecksPassed, r.Campaigns, r.AIGatewayChecksPassed, r.Campaigns, r.FederationChecksPassed, r.Campaigns, r.SMTPChecksPassed, r.Campaigns, r.TLSChecksPassed, r.Campaigns, r.WSChecksPassed, r.Campaigns)
 	if len(r.CarriersExercised) > 0 {
 		keys := make([]string, 0, len(r.CarriersExercised))
 		for k := range r.CarriersExercised {
@@ -186,12 +244,84 @@ func writeTextReport(out io.Writer, r SimReport) {
 			fmt.Fprintf(out, "Signals:  %s\n", strings.Join(parts, " "))
 		}
 	}
+	if r.Comparison != nil {
+		cStatus := "PASS"
+		if !r.Comparison.Passed {
+			cStatus = "FAIL"
+		}
+		fmt.Fprintf(out, "Compare:  [%s] baseline=%s max_regression_pct=%.2f regressions=%d\n",
+			cStatus, r.Comparison.BaselinePath, r.Comparison.MaxRegressionPct, len(r.Comparison.Regressions))
+		for _, reg := range r.Comparison.Regressions {
+			fmt.Fprintf(out, "  - [%s] %s\n", reg.Metric, reg.Message)
+		}
+	}
 	if len(r.Failures) > 0 {
 		fmt.Fprintln(out, "Failures:")
 		for _, f := range r.Failures {
 			fmt.Fprintf(out, "  - %s\n", f)
 		}
 	}
+}
+
+func writeAtomicBaseline(path string, data []byte) error {
+	cleanPath := strings.TrimSpace(path)
+	if cleanPath == "" || cleanPath == "-" {
+		return errors.New("baseline output path must be a regular file path")
+	}
+	checkTarget := func() error {
+		fi, err := os.Lstat(cleanPath)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			return errors.New("baseline output path must not be a symlink")
+		}
+		if !fi.Mode().IsRegular() {
+			return errors.New("baseline output path must be a regular file")
+		}
+		return nil
+	}
+	if err := checkTarget(); err != nil {
+		return err
+	}
+	dir := filepath.Dir(cleanPath)
+	tmp, err := os.CreateTemp(dir, ".ouroboros-sim-baseline-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0644); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := checkTarget(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, cleanPath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func boundedFile(path string, limit int64) ([]byte, error) {

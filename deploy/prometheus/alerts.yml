@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v4.1.0.
-# Every metric name and label strictly matches the frozen v4.1.0 OpenMetrics contract.
+# Prometheus alerting rules for Ouroboros v4.2.0.
+# Every metric name and label strictly matches the frozen v4.2.0 OpenMetrics contract (53 Core + 15 Edge = 68 families).
 
 groups:
   - name: ouroboros_active_defense
@@ -74,6 +74,16 @@ groups:
           summary: "Ouroboros ESMTP/SMTP decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} ESMTP/SMTP decoy session(s) in the last 5m; inspect /control/snapshot, STIX smtp-decoy labels, or Sigma T1071.003 rules for credential replay and mail-relay abuse."
 
+      - alert: OuroborosWebSocketDecoyProbed
+        expr: increase(ouroboros_websocket_sessions_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros RFC 6455 WebSocket decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} WebSocket decoy session(s) in the last 5m; inspect /control/snapshot, STIX websocket-decoy/x_ouroboros_ja4 indicators, or Sigma ws_decoy rules."
+
       - alert: OuroborosAIGatewayDecoyProbed
         expr: increase(ouroboros_ai_gateway_probes_total[5m]) > 0
         for: 0m
@@ -105,6 +115,16 @@ groups:
         annotations:
           summary: "Ouroboros telemetry log sink is dropping records"
           description: "ouroboros_sink_log_dropped_total increased by {{ $value | printf \"%.0f\" }} in 5m; check disk I/O or container log driver backpressure."
+
+      - alert: OuroborosSinkLogRotationsHigh
+        expr: increase(ouroboros_sink_log_rotations_total[15m]) > 10
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros telemetry log sink rotation rate is elevated"
+          description: "ouroboros_sink_log_rotations_total increased by {{ $value | printf \"%.0f\" }} in 15m; review -log-max-bytes / -log-max-backups sizing and inspect for flood activity."
 
       - alert: OuroborosSinkWebhookDropped
         expr: increase(ouroboros_sink_webhook_dropped_total[5m]) > 0

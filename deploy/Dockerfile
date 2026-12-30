@@ -23,7 +23,7 @@ FROM gcr.io/distroless/static-debian12:nonroot
 
 LABEL org.opencontainers.image.title="Ouroboros Active Defense Suite" \
       org.opencontainers.image.description="Zero-dependency Go active-defense cyclic honeypot, Fail-Open shadow-diversion edge proxy, bridge, forge, and simulator." \
-      org.opencontainers.image.version="v4.1.0" \
+      org.opencontainers.image.version="v4.2.0" \
       org.opencontainers.image.source="https://github.com/chuali-zi/Ouroboros"
 
 COPY --from=builder /out/ouroboros /out/ouroboros-bridge /out/ouroboros-edge /out/ouroboros-forge /out/ouroboros-sim /usr/local/bin/

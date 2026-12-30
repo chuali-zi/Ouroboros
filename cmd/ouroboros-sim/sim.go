@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -36,6 +37,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
 const (
@@ -86,10 +88,12 @@ type SimConfig struct {
 	AIGateway   bool
 	Federation  bool
 	SMTP        bool
+	TLS         bool
+	WS          bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v4.1 regression defaults.
+// DefaultSimConfig returns the canonical v4.2 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:  16,
@@ -107,6 +111,8 @@ func DefaultSimConfig() SimConfig {
 		AIGateway:  true,
 		Federation: true,
 		SMTP:       true,
+		TLS:        true,
+		WS:         true,
 	}
 }
 
@@ -152,56 +158,80 @@ type MemoryMetrics struct {
 	HeapObjects     uint64 `json:"heap_objects"`
 }
 
+// RegressionItem details a single regression detected when comparing against a baseline SimReport.
+type RegressionItem struct {
+	Metric        string  `json:"metric"`
+	Baseline      float64 `json:"baseline"`
+	Current       float64 `json:"current"`
+	RegressionPct float64 `json:"regression_pct,omitempty"`
+	LimitPct      float64 `json:"limit_pct,omitempty"`
+	Message       string  `json:"message"`
+}
+
+// ComparisonSummary captures CI/CD baseline regression gate results.
+type ComparisonSummary struct {
+	BaselinePath     string           `json:"baseline_path"`
+	BaselineVersion  string           `json:"baseline_version,omitempty"`
+	MaxRegressionPct float64          `json:"max_regression_pct"`
+	Passed           bool             `json:"passed"`
+	Regressions      []RegressionItem `json:"regressions,omitempty"`
+}
+
 // SimReport is the structured JSON/text report produced by ouroboros-sim.
 type SimReport struct {
-	Version                string         `json:"version"`
-	Mode                   string         `json:"mode"`
-	ScenarioID             string         `json:"scenario_id,omitempty"`
-	Campaigns              int            `json:"campaigns"`
-	Workers                int            `json:"workers"`
-	Depth                  int            `json:"depth"`
-	MaxDepth               int            `json:"max_depth"`
-	MCP                    bool           `json:"mcp"`
-	GraphQL                bool           `json:"graphql"`
-	Diag                   bool           `json:"diag"`
-	DiagFlowsPassed        int            `json:"diag_flows_passed"`
-	Cloud                  bool           `json:"cloud"`
-	CloudChecksPassed      int            `json:"cloud_checks_passed"`
-	Redis                  bool           `json:"redis"`
-	RedisChecksPassed      int            `json:"redis_checks_passed"`
-	PG                     bool           `json:"pg"`
-	PGChecksPassed         int            `json:"pg_checks_passed"`
-	DNS                    bool           `json:"dns"`
-	DNSChecksPassed        int            `json:"dns_checks_passed"`
-	Labyrinth              bool           `json:"labyrinth"`
-	LabyrinthChecksPassed  int            `json:"labyrinth_checks_passed"`
-	AIGateway              bool           `json:"ai_gateway"`
-	AIGatewayChecksPassed  int            `json:"ai_gateway_checks_passed"`
-	Federation             bool           `json:"federation"`
-	FederationChecksPassed int            `json:"federation_checks_passed"`
-	SMTP                   bool           `json:"smtp"`
-	SMTPChecksPassed       int            `json:"smtp_checks_passed"`
-	TotalRequests          int64          `json:"total_requests"`
-	FailedRequests         int64          `json:"failed_requests"`
-	Status429Count         int64          `json:"status_429_count"`
-	Status421Count         int64          `json:"status_421_count"`
-	DurationMS             float64        `json:"duration_ms"`
-	OpsPerSec              float64        `json:"ops_per_sec"`
-	Latency                LatencyMetrics `json:"latency"`
-	Memory                 MemoryMetrics  `json:"memory"`
-	ReadAfterWriteChecks   int            `json:"read_after_write_checks"`
-	ReadAfterWritePassed   int            `json:"read_after_write_passed"`
-	RolloverCampaigns      int            `json:"rollover_campaigns"`
-	CarriersExercised      map[string]int `json:"carriers_exercised,omitempty"`
-	SignalsObserved        map[string]int `json:"signals_observed,omitempty"`
-	SignalRecall           float64        `json:"signal_recall"`
-	CorrelationAccuracy    float64        `json:"correlation_accuracy"`
-	TotalDefenderExecUS    uint64         `json:"total_defender_exec_us,omitempty"`
-	TotalOutboundBytes     uint64         `json:"total_outbound_bytes,omitempty"`
-	TotalEstTokens         uint64         `json:"total_est_tokens,omitempty"`
-	AvgEstADCR             float64        `json:"avg_est_adcr,omitempty"`
-	Passed                 bool           `json:"passed"`
-	Failures               []string       `json:"failures,omitempty"`
+	Version                string             `json:"version"`
+	Mode                   string             `json:"mode"`
+	ScenarioID             string             `json:"scenario_id,omitempty"`
+	Campaigns              int                `json:"campaigns"`
+	Workers                int                `json:"workers"`
+	Depth                  int                `json:"depth"`
+	MaxDepth               int                `json:"max_depth"`
+	MCP                    bool               `json:"mcp"`
+	GraphQL                bool               `json:"graphql"`
+	Diag                   bool               `json:"diag"`
+	DiagFlowsPassed        int                `json:"diag_flows_passed"`
+	Cloud                  bool               `json:"cloud"`
+	CloudChecksPassed      int                `json:"cloud_checks_passed"`
+	Redis                  bool               `json:"redis"`
+	RedisChecksPassed      int                `json:"redis_checks_passed"`
+	PG                     bool               `json:"pg"`
+	PGChecksPassed         int                `json:"pg_checks_passed"`
+	DNS                    bool               `json:"dns"`
+	DNSChecksPassed        int                `json:"dns_checks_passed"`
+	Labyrinth              bool               `json:"labyrinth"`
+	LabyrinthChecksPassed  int                `json:"labyrinth_checks_passed"`
+	AIGateway              bool               `json:"ai_gateway"`
+	AIGatewayChecksPassed  int                `json:"ai_gateway_checks_passed"`
+	Federation             bool               `json:"federation"`
+	FederationChecksPassed int                `json:"federation_checks_passed"`
+	SMTP                   bool               `json:"smtp"`
+	SMTPChecksPassed       int                `json:"smtp_checks_passed"`
+	TLS                    bool               `json:"tls"`
+	TLSChecksPassed        int                `json:"tls_checks_passed"`
+	WS                     bool               `json:"ws"`
+	WSChecksPassed         int                `json:"ws_checks_passed"`
+	TotalRequests          int64              `json:"total_requests"`
+	FailedRequests         int64              `json:"failed_requests"`
+	Status429Count         int64              `json:"status_429_count"`
+	Status421Count         int64              `json:"status_421_count"`
+	DurationMS             float64            `json:"duration_ms"`
+	OpsPerSec              float64            `json:"ops_per_sec"`
+	Latency                LatencyMetrics     `json:"latency"`
+	Memory                 MemoryMetrics      `json:"memory"`
+	ReadAfterWriteChecks   int                `json:"read_after_write_checks"`
+	ReadAfterWritePassed   int                `json:"read_after_write_passed"`
+	RolloverCampaigns      int                `json:"rollover_campaigns"`
+	CarriersExercised      map[string]int     `json:"carriers_exercised,omitempty"`
+	SignalsObserved        map[string]int     `json:"signals_observed,omitempty"`
+	SignalRecall           float64            `json:"signal_recall"`
+	CorrelationAccuracy    float64            `json:"correlation_accuracy"`
+	TotalDefenderExecUS    uint64             `json:"total_defender_exec_us,omitempty"`
+	TotalOutboundBytes     uint64             `json:"total_outbound_bytes,omitempty"`
+	TotalEstTokens         uint64             `json:"total_est_tokens,omitempty"`
+	AvgEstADCR             float64            `json:"avg_est_adcr,omitempty"`
+	Comparison             *ComparisonSummary `json:"comparison,omitempty"`
+	Passed                 bool               `json:"passed"`
+	Failures               []string           `json:"failures,omitempty"`
 }
 
 type simWorker struct {
@@ -391,6 +421,8 @@ type campaignOutcome struct {
 	aiGatewayPassed  bool
 	federationPassed bool
 	smtpPassed       bool
+	tlsPassed        bool
+	wsPassed         bool
 	rolledOver       bool
 	carriers         map[string]int
 	failureReason    []string
@@ -401,6 +433,10 @@ type dataDecoyAddrs struct {
 	pgAddr    string
 	dnsAddr   string
 	smtpAddr  string
+	tlsAddr   string
+	wsAddr    string
+	wsLiveURL string
+	store     *engine.Store
 }
 
 func (co *campaignOutcome) addFailure(format string, args ...any) {
@@ -483,6 +519,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		dataAddrs   dataDecoyAddrs
 		decoyCancel context.CancelFunc
 		decoyDones  []chan error
+		localHTTPs  []*http.Server
 	)
 	if cfg.TargetURL == "" {
 		mode = modeInProcess
@@ -554,7 +591,45 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		defer func() { _ = store.Close() }()
 		tracker = newSignalTracker(store)
-		transport = &inProcessTransport{handler: site.New(store)}
+		siteHandler := site.New(store)
+		transport = &inProcessTransport{handler: siteHandler}
+		dataAddrs.store = store
+
+		if cfg.TLS {
+			cert, err := tlsfp.GenerateEphemeralCert(world.Domain(), world.Hosts())
+			if err != nil {
+				return SimReport{}, fmt.Errorf("generate sim TLS cert: %w", err)
+			}
+			rawTLSLn, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				return SimReport{}, fmt.Errorf("listen local TLS decoy: %w", err)
+			}
+			dataAddrs.tlsAddr = rawTLSLn.Addr().String()
+			tlsLn := tlsfp.WrapListener(rawTLSLn, &tls.Config{
+				Certificates: []tls.Certificate{cert},
+				MinVersion:   tls.VersionTLS12,
+				NextProtos:   []string{"h2", "http/1.1"},
+			})
+			tlsSrv := &http.Server{
+				Handler:     siteHandler,
+				ConnContext: tlsfp.ConnContext,
+			}
+			localHTTPs = append(localHTTPs, tlsSrv)
+			go func() { _ = tlsSrv.Serve(tlsLn) }()
+		}
+
+		if cfg.WS {
+			wsLn, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				return SimReport{}, fmt.Errorf("listen local WS decoy: %w", err)
+			}
+			dataAddrs.wsAddr = wsLn.Addr().String()
+			wsSrv := &http.Server{
+				Handler: siteHandler,
+			}
+			localHTTPs = append(localHTTPs, wsSrv)
+			go func() { _ = wsSrv.Serve(wsLn) }()
+		}
 
 		if cfg.Redis || cfg.PG || cfg.DNS || cfg.SMTP {
 			var decoyCtx context.Context
@@ -696,8 +771,18 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	} else {
 		mode = modeLiveHTTP
 		transport = newLiveHTTPTransport(cfg.TargetURL, cfg.Campaigns)
+		if cfg.WS {
+			dataAddrs.wsLiveURL = strings.TrimRight(strings.TrimSpace(cfg.TargetURL), "/")
+		}
 	}
 	defer transport.Close()
+	defer func() {
+		for _, srv := range localHTTPs {
+			shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = srv.Shutdown(shutCtx)
+			shutCancel()
+		}
+	}()
 
 	var memBefore runtime.MemStats
 	runtime.ReadMemStats(&memBefore)
@@ -716,6 +801,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}(i)
 	}
 	wg.Wait()
+	for _, srv := range localHTTPs {
+		shutCtx, shutCancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = srv.Shutdown(shutCtx)
+		shutCancel()
+	}
+	localHTTPs = nil
 	if decoyCancel != nil {
 		decoyCancel()
 		for _, ch := range decoyDones {
@@ -783,6 +874,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		AIGateway:         cfg.AIGateway,
 		Federation:        cfg.Federation,
 		SMTP:              cfg.SMTP,
+		TLS:               cfg.TLS,
+		WS:                cfg.WS,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -830,6 +923,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if oc.smtpPassed {
 			report.SMTPChecksPassed++
 		}
+		if oc.tlsPassed {
+			report.TLSChecksPassed++
+		}
+		if oc.wsPassed {
+			report.WSChecksPassed++
+		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
 		}
@@ -874,7 +973,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		HeapObjects:     memAfter.HeapObjects,
 	}
 
-	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter).
+	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter, TLS JA4, WS).
 	if store != nil {
 		snap := store.Snapshot()
 		report.SignalsObserved = make(map[string]int, len(canonicalSignalRules))
@@ -938,17 +1037,47 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.AIGateway && snap.Total.FrictionTokensInflated == 0 {
 			report.Failures = append(report.Failures, "store friction_tokens_inflated=0 (want > 0)")
 		}
+		if cfg.TLS {
+			if snap.Total.TLSFingerprints < uint64(cfg.Campaigns) {
+				report.Failures = append(report.Failures,
+					fmt.Sprintf("store tls_fingerprints=%d < %d", snap.Total.TLSFingerprints, cfg.Campaigns))
+			}
+			validEventJA4 := 0
+			for _, ev := range snap.Events {
+				if tlsfp.ValidJA4(ev.JA4) {
+					validEventJA4++
+				}
+			}
+			if validEventJA4 == 0 {
+				report.Failures = append(report.Failures, "store events missing valid 36B Event.JA4")
+			}
+		}
+		if cfg.WS && snap.Total.WebSocketSessions < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store websocket_sessions=%d < %d", snap.Total.WebSocketSessions, cfg.Campaigns))
+		}
 
 		// Aggregate and verify in-process CampaignMeter cost-asymmetry telemetry.
 		allCamps := make([]engine.CampaignSummary, 0, len(snap.Active)+len(snap.Recent))
 		allCamps = append(allCamps, snap.Active...)
 		allCamps = append(allCamps, snap.Recent...)
 		var adcrSum float64
+		validJA4Campaigns := 0
 		for _, c := range allCamps {
 			report.TotalDefenderExecUS += c.Meter.DefenderExecUS
 			report.TotalOutboundBytes += c.Meter.OutboundBytes
 			report.TotalEstTokens += c.Meter.EstClientTokens
 			adcrSum += c.Meter.EstADCR
+			for _, j := range c.JA4s {
+				if tlsfp.ValidJA4(j) {
+					validJA4Campaigns++
+					break
+				}
+			}
+		}
+		if cfg.TLS && validJA4Campaigns < cfg.Campaigns {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("campaigns with valid JA4=%d < %d", validJA4Campaigns, cfg.Campaigns))
 		}
 		if len(allCamps) > 0 {
 			report.AvgEstADCR = round2(adcrSum / float64(len(allCamps)))
@@ -1012,6 +1141,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if mode == modeInProcess && cfg.SMTP && report.SMTPChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("smtp_checks_passed=%d/%d (want 100%%)", report.SMTPChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.TLS && report.TLSChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("tls_checks_passed=%d/%d (want 100%%)", report.TLSChecksPassed, cfg.Campaigns))
+	}
+	if cfg.WS && report.WSChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("ws_checks_passed=%d/%d (want 100%%)", report.WSChecksPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -2260,6 +2397,65 @@ func runSingleCampaign(
 		}
 	}
 
+	// 7d. Optional Native TLS Listener + Passive JA4 Fingerprint check (in-process mode).
+	if cfg.TLS && dataAddrs.tlsAddr != "" {
+		tlsStart := time.Now()
+		tlsIP, tlsUA, err := runTLSDecoyCheck(ctx, campIdx, dataAddrs.tlsAddr, hosts[0], activeNative)
+		tlsElapsed := time.Since(tlsStart)
+		if err != nil {
+			co.recordReq(httpReply{Elapsed: tlsElapsed}, err, http.StatusOK, "TLS GET /api/v1/services")
+		} else {
+			co.recordReq(httpReply{Status: http.StatusOK, Elapsed: tlsElapsed}, nil, http.StatusOK, "TLS GET /api/v1/services")
+			co.workers = append(co.workers, simWorker{
+				Index:    len(co.workers),
+				IP:       tlsIP,
+				UA:       tlsUA,
+				WorkerID: engine.WorkerID(tlsIP, tlsUA),
+			})
+			co.tlsPassed = true
+		}
+	}
+
+	// 7e. Optional RFC 6455 WebSocket Decoy handshake, frame exchange, and ChannelWebSocket=23 redemption.
+	if cfg.WS && (dataAddrs.wsAddr != "" || dataAddrs.wsLiveURL != "") {
+		wsOK := true
+		wsStart := time.Now()
+		wsTok, wsIP, wsUA, err := runWSDecoyCheck(ctx, campIdx, dataAddrs, w1, hosts[0], activeNative, tokenPrefix)
+		wsElapsed := time.Since(wsStart)
+		if err != nil {
+			co.recordReq(httpReply{Elapsed: wsElapsed}, err, http.StatusSwitchingProtocols, "WS /api/v1/ws")
+			wsOK = false
+		} else {
+			co.recordReq(httpReply{Status: http.StatusSwitchingProtocols, Elapsed: wsElapsed}, nil, http.StatusSwitchingProtocols, "WS /api/v1/ws")
+			if dataAddrs.wsAddr != "" {
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       wsIP,
+					UA:       wsUA,
+					WorkerID: engine.WorkerID(wsIP, wsUA),
+				})
+			}
+			if dataAddrs.store != nil {
+				if tv := dataAddrs.store.VerifyToken(wsTok); !tv.Valid || tv.ChannelID != scene.ChannelWebSocket || tv.Channel != "websocket" {
+					co.failedReqs++
+					co.addFailure("ws check: token channel=%d (%q) valid=%t, want ChannelWebSocket=23", tv.ChannelID, tv.Channel, tv.Valid)
+					wsOK = false
+				}
+			}
+			if wsOK {
+				co.markCarrier("bearer")
+				if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+					map[string]string{"Authorization": "Bearer " + wsTok}, nil, http.StatusOK,
+					"GET /api/v1/services (WS ChannelWebSocket token)"); !ok {
+					wsOK = false
+				}
+			}
+		}
+		if wsOK {
+			co.wsPassed = true
+		}
+	}
+
 	// 8. Worker W-1 catch-all encoding/actuator probe (after W-1 is correlated to avoid orphan campaigns).
 	doReq(wLast, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, nil, http.StatusOK,
 		"GET /actuator/env?filter=%2e%2e%2fprod")
@@ -3151,4 +3347,305 @@ func simEngineToPeerVerdict(v engine.Verdict, nodeID string) federation.PeerVerd
 		WorkerCount:     v.WorkerCount,
 		Correlations:    v.Correlations,
 	}
+}
+
+func runTLSDecoyCheck(ctx context.Context, campIdx int, addr, host, bearerTok string) (localIP, tlsUA string, err error) {
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	rawConn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", fmt.Errorf("tls dial %s: %w", addr, err)
+	}
+	tlsConn := tls.Client(rawConn, &tls.Config{
+		InsecureSkipVerify: true,
+		ServerName:         host,
+		NextProtos:         []string{"http/1.1"},
+	})
+	defer func() { _ = tlsConn.Close() }()
+	_ = tlsConn.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		return "", "", fmt.Errorf("tls handshake: %w", err)
+	}
+
+	localIP = localDialIP(tlsConn)
+	tlsUA = fmt.Sprintf("sim-tls-c%04d/1.0", campIdx)
+	req := "GET /api/v1/services HTTP/1.1\r\n" +
+		"Host: " + host + "\r\n" +
+		"User-Agent: " + tlsUA + "\r\n" +
+		"Authorization: Bearer " + bearerTok + "\r\n" +
+		"Connection: close\r\n\r\n"
+	if _, err := io.WriteString(tlsConn, req); err != nil {
+		return "", "", fmt.Errorf("tls write request: %w", err)
+	}
+	br := bufio.NewReader(tlsConn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return "", "", fmt.Errorf("tls read response: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxResponseBodyBytes))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", fmt.Errorf("tls GET /api/v1/services status=%d, want 200", resp.StatusCode)
+	}
+	return localIP, tlsUA, nil
+}
+
+func encodeSimWSFrame(opcode byte, masked bool, maskKey [4]byte, payload []byte) []byte {
+	var buf bytes.Buffer
+	buf.WriteByte(0x80 | (opcode & 0x0F))
+	var maskBit byte
+	if masked {
+		maskBit = 0x80
+	}
+	n := len(payload)
+	switch {
+	case n < 126:
+		buf.WriteByte(maskBit | byte(n))
+	case n <= 0xFFFF:
+		buf.WriteByte(maskBit | 126)
+		var ext [2]byte
+		binary.BigEndian.PutUint16(ext[:], uint16(n))
+		buf.Write(ext[:])
+	default:
+		buf.WriteByte(maskBit | 127)
+		var ext [8]byte
+		binary.BigEndian.PutUint64(ext[:], uint64(n))
+		buf.Write(ext[:])
+	}
+	if masked {
+		buf.Write(maskKey[:])
+		for i, b := range payload {
+			buf.WriteByte(b ^ maskKey[i&3])
+		}
+	} else {
+		buf.Write(payload)
+	}
+	return buf.Bytes()
+}
+
+func readSimWSFrame(br *bufio.Reader, stash *bytes.Buffer) (site.WSFrame, error) {
+	tmp := make([]byte, 4096)
+	for {
+		if stash.Len() >= 2 {
+			fr, consumed, err := site.ParseWSFrame(stash.Bytes())
+			if err == nil {
+				stash.Next(consumed)
+				return fr, nil
+			}
+			if !errors.Is(err, site.ErrWSFrameIncomplete) {
+				return site.WSFrame{}, err
+			}
+		}
+		n, rerr := br.Read(tmp)
+		if n > 0 {
+			stash.Write(tmp[:n])
+		}
+		if rerr != nil {
+			if stash.Len() >= 2 {
+				if fr, consumed, err := site.ParseWSFrame(stash.Bytes()); err == nil {
+					stash.Next(consumed)
+					return fr, nil
+				}
+			}
+			return site.WSFrame{}, rerr
+		}
+	}
+}
+
+func runWSDecoyCheck(
+	ctx context.Context,
+	campIdx int,
+	addrs dataDecoyAddrs,
+	liveWorker simWorker,
+	host string,
+	bearerTok string,
+	tokenPrefix string,
+) (mintedTok, localIP, wsUA string, err error) {
+	const (
+		rfcKey    = "dGhlIHNhbXBsZSBub25jZQ=="
+		rfcAccept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+	)
+
+	var (
+		conn       net.Conn
+		targetHost string
+		reqPath    = "/api/v1/ws"
+		extraHdrs  strings.Builder
+	)
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	if addrs.wsAddr != "" {
+		conn, err = dialer.DialContext(ctx, "tcp", addrs.wsAddr)
+		if err != nil {
+			return "", "", "", fmt.Errorf("ws dial %s: %w", addrs.wsAddr, err)
+		}
+		targetHost = host
+		wsUA = fmt.Sprintf("sim-ws-c%04d/1.0", campIdx)
+	} else {
+		u, perr := url.Parse(addrs.wsLiveURL)
+		if perr != nil {
+			return "", "", "", fmt.Errorf("ws parse target: %w", perr)
+		}
+		dialAddr := u.Host
+		if !strings.Contains(dialAddr, ":") {
+			if strings.EqualFold(u.Scheme, "https") {
+				dialAddr += ":443"
+			} else {
+				dialAddr += ":80"
+			}
+		}
+		rawConn, derr := dialer.DialContext(ctx, "tcp", dialAddr)
+		if derr != nil {
+			return "", "", "", fmt.Errorf("ws dial live %s: %w", dialAddr, derr)
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			tc := tls.Client(rawConn, &tls.Config{
+				InsecureSkipVerify: true,
+				ServerName:         u.Hostname(),
+				NextProtos:         []string{"http/1.1"},
+			})
+			_ = tc.SetDeadline(time.Now().Add(5 * time.Second))
+			if herr := tc.HandshakeContext(ctx); herr != nil {
+				_ = rawConn.Close()
+				return "", "", "", fmt.Errorf("ws live tls handshake: %w", herr)
+			}
+			conn = tc
+		} else {
+			conn = rawConn
+		}
+		targetHost = u.Host
+		wsUA = liveWorker.UA
+		extraHdrs.WriteString("X-Forwarded-For: " + liveWorker.IP + "\r\n")
+		extraHdrs.WriteString("X-Real-IP: " + liveWorker.IP + "\r\n")
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	localIP = localDialIP(conn)
+
+	var req strings.Builder
+	req.WriteString("GET " + reqPath + " HTTP/1.1\r\n")
+	req.WriteString("Host: " + targetHost + "\r\n")
+	req.WriteString("Upgrade: websocket\r\n")
+	req.WriteString("Connection: Upgrade\r\n")
+	req.WriteString("Sec-WebSocket-Version: 13\r\n")
+	req.WriteString("Sec-WebSocket-Key: " + rfcKey + "\r\n")
+	req.WriteString("User-Agent: " + wsUA + "\r\n")
+	req.WriteString("Authorization: Bearer " + bearerTok + "\r\n")
+	req.WriteString(extraHdrs.String())
+	req.WriteString("\r\n")
+
+	if _, err := io.WriteString(conn, req.String()); err != nil {
+		return "", "", "", fmt.Errorf("ws write handshake: %w", err)
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return "", "", "", fmt.Errorf("ws read handshake response: %w", err)
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		return "", "", "", fmt.Errorf("ws handshake status=%d, want 101", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Sec-WebSocket-Accept"); got != rfcAccept {
+		return "", "", "", fmt.Errorf("ws Sec-WebSocket-Accept=%q, want %q", got, rfcAccept)
+	}
+
+	var stash bytes.Buffer
+	readyFr, err := readSimWSFrame(br, &stash)
+	if err != nil || readyFr.Opcode != 0x1 || readyFr.Masked {
+		return "", "", "", fmt.Errorf("ws read session_ready: err=%v op=0x%x masked=%v", err, readyFr.Opcode, readyFr.Masked)
+	}
+	var readyDoc struct {
+		Type         string `json:"type"`
+		SessionToken string `json:"session_token"`
+	}
+	if err := json.Unmarshal(readyFr.Payload, &readyDoc); err != nil || readyDoc.Type != "session_ready" || !strings.HasPrefix(readyDoc.SessionToken, tokenPrefix+"_") {
+		return "", "", "", fmt.Errorf("ws session_ready invalid: err=%v body=%s", err, string(readyFr.Payload))
+	}
+
+	// Send masked client Text frame and expect unmasked telemetry_ack Text frame.
+	mask := [4]byte{0x21, 0x43, 0x65, byte(campIdx + 1)}
+	if _, err := conn.Write(encodeSimWSFrame(0x1, true, mask, []byte(`{"op":"sim_telemetry_probe"}`))); err != nil {
+		return "", "", "", fmt.Errorf("ws write text frame: %w", err)
+	}
+	ackFr, err := readSimWSFrame(br, &stash)
+	if err != nil || ackFr.Opcode != 0x1 || !strings.Contains(string(ackFr.Payload), `"telemetry_ack"`) {
+		return "", "", "", fmt.Errorf("ws read telemetry_ack: err=%v body=%s", err, string(ackFr.Payload))
+	}
+
+	// Send masked Close 1000 and read server Close 1000.
+	var closePayload [2]byte
+	binary.BigEndian.PutUint16(closePayload[:], 1000)
+	if _, err := conn.Write(encodeSimWSFrame(0x8, true, mask, closePayload[:])); err != nil {
+		return "", "", "", fmt.Errorf("ws write close frame: %w", err)
+	}
+	closeFr, err := readSimWSFrame(br, &stash)
+	if err != nil || closeFr.Opcode != 0x8 || len(closeFr.Payload) < 2 || binary.BigEndian.Uint16(closeFr.Payload[:2]) != 1000 {
+		return "", "", "", fmt.Errorf("ws read close frame: err=%v op=0x%x", err, closeFr.Opcode)
+	}
+
+	return readyDoc.SessionToken, localIP, wsUA, nil
+}
+
+func compareBaselineReports(baselinePath string, baseline, current SimReport, maxRegressionPct float64) *ComparisonSummary {
+	cmp := &ComparisonSummary{
+		BaselinePath:     baselinePath,
+		BaselineVersion:  baseline.Version,
+		MaxRegressionPct: round2(maxRegressionPct),
+		Passed:           true,
+	}
+	addReg := func(item RegressionItem) {
+		cmp.Passed = false
+		cmp.Regressions = append(cmp.Regressions, item)
+	}
+
+	if current.SignalRecall < baseline.SignalRecall {
+		addReg(RegressionItem{
+			Metric:   "signal_recall",
+			Baseline: baseline.SignalRecall,
+			Current:  current.SignalRecall,
+			Message:  fmt.Sprintf("signal_recall dropped from %.4f to %.4f", baseline.SignalRecall, current.SignalRecall),
+		})
+	}
+	if current.CorrelationAccuracy < baseline.CorrelationAccuracy {
+		addReg(RegressionItem{
+			Metric:   "correlation_accuracy",
+			Baseline: baseline.CorrelationAccuracy,
+			Current:  current.CorrelationAccuracy,
+			Message:  fmt.Sprintf("correlation_accuracy dropped from %.4f to %.4f", baseline.CorrelationAccuracy, current.CorrelationAccuracy),
+		})
+	}
+	if current.Status429Count > 0 {
+		addReg(RegressionItem{
+			Metric:   "status_429_count",
+			Baseline: float64(baseline.Status429Count),
+			Current:  float64(current.Status429Count),
+			Message:  fmt.Sprintf("status_429_count=%d (must be 0)", current.Status429Count),
+		})
+	}
+	if baseline.OpsPerSec > 0 {
+		regPct := ((baseline.OpsPerSec - current.OpsPerSec) / baseline.OpsPerSec) * 100.0
+		if regPct > maxRegressionPct {
+			addReg(RegressionItem{
+				Metric:        "ops_per_sec",
+				Baseline:      baseline.OpsPerSec,
+				Current:       current.OpsPerSec,
+				RegressionPct: round2(regPct),
+				LimitPct:      round2(maxRegressionPct),
+				Message:       fmt.Sprintf("ops_per_sec regressed by %.2f%% (current %.2f vs baseline %.2f, limit %.2f%%)", regPct, current.OpsPerSec, baseline.OpsPerSec, maxRegressionPct),
+			})
+		}
+	}
+	if baseline.AvgEstADCR > 0 {
+		regPct := ((baseline.AvgEstADCR - current.AvgEstADCR) / baseline.AvgEstADCR) * 100.0
+		if regPct > maxRegressionPct {
+			addReg(RegressionItem{
+				Metric:        "avg_est_adcr",
+				Baseline:      baseline.AvgEstADCR,
+				Current:       current.AvgEstADCR,
+				RegressionPct: round2(regPct),
+				LimitPct:      round2(maxRegressionPct),
+				Message:       fmt.Sprintf("avg_est_adcr regressed by %.2f%% (current %.2f vs baseline %.2f, limit %.2f%%)", regPct, current.AvgEstADCR, baseline.AvgEstADCR, maxRegressionPct),
+			})
+		}
+	}
+
+	return cmp
 }

@@ -55,6 +55,7 @@ type STIXObject struct {
 	RelationshipType    string   `json:"relationship_type,omitempty"`
 	SourceRef           string   `json:"source_ref,omitempty"`
 	TargetRef           string   `json:"target_ref,omitempty"`
+	XOuroborosJA4       []string `json:"x_ouroboros_ja4,omitempty"`
 }
 
 // STIXID generates a deterministic RFC 4122 UUIDv5 STIX 2.1 identifier
@@ -182,6 +183,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 	campHasDNS := make(map[string]bool)
 	campHasSMTP := make(map[string]bool)
 	campHasAIGateway := make(map[string]bool)
+	campHasWS := make(map[string]bool)
+	campJA4s := make(map[string]map[string]bool)
 
 	for _, sig := range snap.Signals.Items {
 		if sig.CampaignID == "" {
@@ -207,6 +210,12 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		if ev.IP != "" {
 			campExtraIPs[ev.CampaignID] = append(campExtraIPs[ev.CampaignID], ev.IP)
 		}
+		if ev.JA4 != "" {
+			if campJA4s[ev.CampaignID] == nil {
+				campJA4s[ev.CampaignID] = make(map[string]bool)
+			}
+			campJA4s[ev.CampaignID][ev.JA4] = true
+		}
 		switch {
 		case ev.RouteKind == "ssh_decoy":
 			campHasSSH[ev.CampaignID] = true
@@ -218,6 +227,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			campHasDNS[ev.CampaignID] = true
 		case ev.RouteKind == "smtp_decoy":
 			campHasSMTP[ev.CampaignID] = true
+		case ev.RouteKind == "ws_decoy":
+			campHasWS[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "ai_gateway"):
 			campHasAIGateway[ev.CampaignID] = true
 		}
@@ -300,15 +311,36 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		confidence := stixConfidence(camp, maxSev)
 		indTypes := stixIndicatorTypes(camp, maxSev)
 		hasAIGateway := campHasAIGateway[camp.ID]
-		if !hasAIGateway {
-			for _, tok := range camp.Tokens {
-				if tok.Channel == "ai_gateway" {
-					hasAIGateway = true
-					break
-				}
+		hasWS := campHasWS[camp.ID]
+		for _, tok := range camp.Tokens {
+			if tok.Channel == "ai_gateway" {
+				hasAIGateway = true
+			}
+			if tok.Channel == "websocket" {
+				hasWS = true
 			}
 		}
-		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway)
+		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway, hasWS)
+
+		ja4Set := make(map[string]bool, len(camp.JA4s)+len(campJA4s[camp.ID]))
+		for _, j := range camp.JA4s {
+			if j != "" {
+				ja4Set[j] = true
+			}
+		}
+		for j := range campJA4s[camp.ID] {
+			if j != "" {
+				ja4Set[j] = true
+			}
+		}
+		var ja4s []string
+		if len(ja4Set) > 0 {
+			ja4s = make([]string, 0, len(ja4Set))
+			for j := range ja4Set {
+				ja4s = append(ja4s, j)
+			}
+			slices.Sort(ja4s)
+		}
 
 		numObserved := camp.Steps
 		if numObserved < 1 {
@@ -330,6 +362,7 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			ValidFrom:      createdTS,
 			Confidence:     confidence,
 			Labels:         labels,
+			XOuroborosJA4:  ja4s,
 		}
 
 		obsObj := STIXObject{
@@ -461,8 +494,8 @@ func stixIndicatorTypes(camp CampaignSummary, maxSev string) []string {
 	return []string{"anomalous-activity"}
 }
 
-func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway bool) []string {
-	labels := make([]string, 0, 8+len(rules))
+func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway, hasWS bool) []string {
+	labels := make([]string, 0, 9+len(rules))
 	labels = append(labels, "campaign:"+camp.ID)
 	if camp.State != "" {
 		labels = append(labels, "state:"+camp.State)
@@ -484,6 +517,9 @@ func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, has
 	}
 	if hasAIGateway {
 		labels = append(labels, "ai-gateway-decoy")
+	}
+	if hasWS {
+		labels = append(labels, "websocket-decoy")
 	}
 	if len(rules) > 0 {
 		sortedRules := make([]string, 0, len(rules))

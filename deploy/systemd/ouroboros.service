@@ -1,5 +1,5 @@
 [Unit]
-Description=Ouroboros v4.1.0 Active-Defense Cyclic Honeypot & Observer Console
+Description=Ouroboros v4.2.0 Active-Defense Cyclic Honeypot & Observer Console
 Documentation=https://github.com/chuali-zi/Ouroboros
 After=network-online.target
 Wants=network-online.target
@@ -27,7 +27,8 @@ ExecStartPre=/usr/local/bin/ouroboros check \
   -trust-proxy \
   -log-format ocsf
 
-# Optional v4.1.0 ESMTP/SMTP decoy & cross-node HMAC federation flags (append to ExecStart as needed):
+# Optional v4.2.0 native HTTPS/WSS + passive TLS JA4, ESMTP/SMTP decoy & cross-node HMAC federation flags:
+#   -tls-listen 0.0.0.0:8443  (optional: -tls-cert /etc/ouroboros/tls.crt -tls-key /etc/ouroboros/tls.key with 0600 non-symlink key)
 #   -smtp-listen 0.0.0.0:2525
 #   -fed-listen 10.0.1.10:8444 -fed-peers https://10.0.1.11:8444/federation/ingest -fed-key-file /etc/ouroboros/fed.key -node-id dmz-node-a
 ExecStart=/usr/local/bin/ouroboros serve \
@@ -47,7 +48,9 @@ ExecStart=/usr/local/bin/ouroboros serve \
   -delay-max 900ms \
   -trust-proxy \
   -log /var/log/ouroboros/telemetry.jsonl \
-  -log-format ocsf
+  -log-format ocsf \
+  -log-max-bytes 52428800 \
+  -log-max-backups 5
 
 Restart=on-failure
 RestartSec=3s

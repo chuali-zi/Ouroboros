@@ -238,6 +238,7 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelGitCommit, "git_commit"},
 		{ChannelAIGateway, "ai_gateway"},
 		{ChannelSMTP, "smtp"},
+		{ChannelWebSocket, "websocket"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -296,18 +297,18 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 	if ChannelGit != 2 || ChannelName(ChannelGit) != "git" {
 		t.Fatalf("unexpected existing git channel: id=%d name=%q", ChannelGit, ChannelName(ChannelGit))
 	}
-	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 {
-		t.Fatalf("unexpected v3.2/v3.3/v4.0/v4.1 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d",
-			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP)
+	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 {
+		t.Fatalf("unexpected v3.2/v3.3/v4.0/v4.1/v4.2 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d",
+			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket)
 	}
-	if len(channelNames) != 22 {
-		t.Fatalf("expected 22 registered channels, got %d", len(channelNames))
+	if len(channelNames) != 23 {
+		t.Fatalf("expected 23 registered channels, got %d", len(channelNames))
 	}
-	if ChannelName(23) != "unknown" {
-		t.Fatalf("ChannelName(23)=%q, want unknown", ChannelName(23))
+	if ChannelName(24) != "unknown" {
+		t.Fatalf("ChannelName(24)=%q, want unknown", ChannelName(24))
 	}
-	if _, _, err := EncodeToken("dpp", key, 23, 0, cid, 1); err == nil {
-		t.Fatal("EncodeToken accepted unknown channel 23")
+	if _, _, err := EncodeToken("dpp", key, 24, 0, cid, 1); err == nil {
+		t.Fatal("EncodeToken accepted unknown channel 24")
 	}
 }
 

@@ -1,4 +1,4 @@
-# Ouroboros v4.1.0 Production-Style Local/DMZ Compose Stack
+# Ouroboros v4.2.0 Production-Style Local/DMZ Compose Stack
 #
 # Architecture:
 #   - `ouroboros` owns the shared pod network namespace so `ouroboros-edge` and
@@ -21,7 +21,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ouroboros:v4.1.0
+    image: ouroboros:v4.2.0
     user: "65532:65532"
     read_only: true
     cap_drop:
@@ -32,16 +32,16 @@ services:
     ports:
       # Public Fail-Open edge reverse proxy (served by ouroboros-edge in shared netns)
       - "8000:8000"
-      # Optional direct decoy HTTP debug on host loopback (remove and switch -listen to 127.0.0.1:8080 for strict edge-only ingress)
+      # Optional direct decoy HTTP/WebSocket (or HTTPS/WSS with TLS) debug on host loopback
       - "127.0.0.1:8080:8080"
       # RFC 4253 SSH Banner + HASSH decoy listener
       - "2222:2222"
-      # Optional v4.1.0 data-plane, OOB DNS & ESMTP/SMTP protocol decoys (uncomment with -redis-listen / -pg-listen / -dns-listen / -smtp-listen below):
+      # Optional v4.2.0 data-plane, OOB DNS & ESMTP/SMTP protocol decoys (uncomment with -redis-listen / -pg-listen / -dns-listen / -smtp-listen below):
       # - "6379:6379"
       # - "5432:5432"
       # - "5353:5353/udp"
       # - "2525:2525"
-      # Optional v4.1.0 cross-node HMAC federation listener (keep on private VPN/VPC subnet only):
+      # Optional v4.2.0 cross-node HMAC federation listener (keep on private VPN/VPC subnet only):
       # - "127.0.0.1:8444:8444"
       # Prometheus UI/API strictly bound to host loopback (served by prometheus in shared netns)
       - "127.0.0.1:9090:9090"
@@ -51,7 +51,14 @@ services:
       - "0.0.0.0:8080"
       - "-ssh-listen"
       - "0.0.0.0:2222"
-      # Optional v4.1.0 Redis RESP2/RESP3, PostgreSQL v3.0, UDP DNS OOB canary, and ESMTP/SMTP decoys (disabled by default):
+      # Optional v4.2.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; -tls-key requires 0600 non-symlink):
+      # - "-tls-listen"
+      # - "0.0.0.0:8443"
+      # - "-tls-cert"
+      # - "/etc/ouroboros/tls.crt"
+      # - "-tls-key"
+      # - "/etc/ouroboros/tls.key"
+      # Optional v4.2.0 Redis RESP2/RESP3, PostgreSQL v3.0, UDP DNS OOB canary, and ESMTP/SMTP decoys (disabled by default):
       # - "-redis-listen"
       # - "0.0.0.0:6379"
       # - "-pg-listen"
@@ -60,7 +67,7 @@ services:
       # - "0.0.0.0:5353"
       # - "-smtp-listen"
       # - "0.0.0.0:2525"
-      # Optional v4.1.0 cross-node HMAC threat verdict federation (disabled by default):
+      # Optional v4.2.0 cross-node HMAC threat verdict federation (disabled by default):
       # - "-fed-listen"
       # - "0.0.0.0:8444"
       # - "-fed-peers"
@@ -88,6 +95,13 @@ services:
       - "-"
       - "-log-format"
       - "ocsf"
+      # Optional v4.2.0 bounded 24/7 log file rotation (requires a writable file path for -log instead of "-"):
+      # - "-log"
+      # - "/var/log/ouroboros/telemetry.jsonl"
+      # - "-log-max-bytes"
+      # - "52428800"
+      # - "-log-max-backups"
+      # - "5"
     volumes:
       # Must be a regular file (non-symlink) with mode 0600 owned by 65532:65532.
       - "${OUROBOROS_KEY_FILE:-./secrets/console.key}:/etc/ouroboros/console.key:ro"
@@ -95,7 +109,7 @@ services:
       - ouroboros_internal
 
   ouroboros-edge:
-    image: ouroboros:v4.1.0
+    image: ouroboros:v4.2.0
     entrypoint:
       - "/usr/local/bin/ouroboros-edge"
     user: "65532:65532"
@@ -117,7 +131,7 @@ services:
       - "http://origin:9000"
       - "-decoy"
       - "http://127.0.0.1:8080"
-      # Optional v4.1.0 multi-decoy consistent-hash failover pool (comma-separated, up to 16 nodes) & L3/L4 adaptive Tarpit:
+      # Optional v4.2.0 multi-decoy consistent-hash failover pool (comma-separated, up to 16 nodes) & L3/L4 adaptive Tarpit:
       # - "-decoy"
       # - "http://127.0.0.1:8080,http://decoy-standby.internal:8080"
       # - "-tarpit-min"
