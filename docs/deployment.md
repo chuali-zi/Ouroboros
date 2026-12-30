@@ -1,21 +1,25 @@
-# Ouroboros v1.0 构建、配置与生产部署指南
+# Ouroboros v2.0.0 构建、配置与生产部署指南
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [主动防御评估体系](evaluation.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Bridge 与 Sim 指南](bridge.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
 
-本文档提供 Ouroboros v1.0 的离线构建方式、全量 CLI 子命令与参数契约、`config/default.json` 场景配置与 `safejson` 强校验规范，以及面向生产蜜网 / DMZ、Nginx 反向代理、systemd、Docker、ELK/Loki/Splunk 与 SOAR/WAF 联动的标准运维实践。
+本文档提供 **Ouroboros v2.0.0** 三枚零依赖二进制的离线构建方式、全量 CLI 参数契约（含 `-log-format` 与 `-webhook-secret`）、`config/default.json` 与 v2.0 可选字段（`cookie_name` / `hosts` / `custom_lures`）强校验规范，以及生产蜜网 / DMZ、边缘 `/control/verdict` & `/control/verify-token` 核验集成、OCSF `2004` 与 Signed Webhook v2 运维实践。
 
 ---
 
-## 1. 源码构建
+## 1. 源码构建（三枚纯标准库二进制）
 
-Ouroboros v1.0 严格仅依赖 **Go 1.22+ 标准库**（`go.mod` 无任何外部包依赖，无需 CGO），可在离线环境直接产出单文件静态二进制：
+Ouroboros v2.0.0 严格仅依赖 **Go 1.22+ 标准库**（`go.mod` 无任何外部包依赖，无需 CGO），可在离线环境直接产出全套静态二进制：
 
 ```bash
-# 本地快速构建
-go build -trimpath -o ouroboros ./cmd/ouroboros
+# 本地快速构建全部三枚二进制
+go build -trimpath -o ouroboros        ./cmd/ouroboros
+go build -trimpath -o ouroboros-bridge ./cmd/ouroboros-bridge
+go build -trimpath -o ouroboros-sim    ./cmd/ouroboros-sim
 
 # 生产发布静态构建（零 CGO，剥离符号表）
-CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros ./cmd/ouroboros
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros        ./cmd/ouroboros
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-bridge ./cmd/ouroboros-bridge
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-sim    ./cmd/ouroboros-sim
 
 # 交叉编译示例（Linux amd64 / arm64）
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o ouroboros-linux-amd64 ./cmd/ouroboros
@@ -26,23 +30,25 @@ CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o our
 
 ```bash
 ./ouroboros version
-# 输出格式：Ouroboros v1.0.0 <go-version> <os>/<arch>
+./ouroboros-bridge version
+./ouroboros-sim version
+# 统一版本标识：v2.0.0 <go-version> <os>/<arch>
 ```
 
 ---
 
 ## 2. 完整 CLI 参考
 
-Ouroboros 提供 4 个子命令：`serve`、`check`、`demo`、`version`。所有子命令均不接受未声明的位置参数，且启动前严格校验参数边界。
+### 2.1 `ouroboros` 主引擎子命令总览
 
-### 2.1 子命令总览
+`ouroboros` 提供 4 个子命令：`serve`、`check`、`demo`、`version`。所有子命令均不接受未声明的位置参数，且启动前严格校验参数边界。
 
 | 子命令 | 用途 | 示例 |
 |---|---|---|
-| `ouroboros version` | 输出版本号、Go 编译器版本与目标平台 | `ouroboros version` |
-| `ouroboros demo [-out observation.html]` | 运行零套接字 14 步多 Worker ARTEX 确定性回放并生成自包含离线 HTML 观测报告（`-out -` 写往 stdout；文件路径采用 `O_CREATE\|O_EXCL` 防止误覆盖） | `ouroboros demo -out report.html` |
-| `ouroboros check [flags]` | 编译并校验内置或自定义 `-scenario` 配置及全部引擎限额/下沉参数，不打开任何网络端口 | `ouroboros check -scenario /etc/ouroboros/corp.json` |
-| `ouroboros serve [flags]` | 启动对外诱捕监听端口（`-listen`）与独立的本地只读观测台（`-console`），支持 `SIGINT`/`SIGTERM` 优雅停机与下沉刷盘 | `ouroboros serve -listen 0.0.0.0:8080 -console 127.0.0.1:8081` |
+| `ouroboros version` | 输出版本号（`v2.0.0`）、Go 编译器版本与目标平台 | `ouroboros version` |
+| `ouroboros demo [-out observation.html]` | 运行零套接字 **16 步**多 Worker（含 MCP JSON-RPC 跨协议）确定性回放并生成自包含离线 HTML 报告（`-out -` 写往 stdout；文件路径采用 `O_CREATE\|O_EXCL` 防止误覆盖） | `ouroboros demo -out report.html` |
+| `ouroboros check [flags]` | 编译并校验内置或自定义 `-scenario` 配置及全部引擎限额/下沉参数，不打开任何网络端口 | `ouroboros check -scenario /etc/ouroboros/corp.json -log-format ocsf` |
+| `ouroboros serve [flags]` | 启动对外诱捕监听端口（`-listen`）与独立的本地回环观测/核验台（`-console`），支持 `SIGINT`/`SIGTERM` 优雅停机与下沉刷盘 | `ouroboros serve -listen 0.0.0.0:8080 -console 127.0.0.1:8081` |
 
 ### 2.2 `check` 与 `serve` 共享参数契约
 
@@ -54,19 +60,39 @@ Ouroboros 提供 4 个子命令：`serve`、`check`、`demo`、`version`。所�
 | `-events` | `int` | `2048` | `64..16384` | 内存事件环形缓冲区容量 |
 | `-idle` | `int` | `900` | `1..86400`（秒） | 单战役空闲过期时长 |
 | `-lifetime` | `int` | `7200` | `idle..86400`（秒） | 单战役绝对生命周期上限 |
-| `-delay-min` | `time.Duration` | `0` | `0..10s` | 锁外 Tarpit 响应延迟下限（如 `150ms`） |
-| `-delay-max` | `time.Duration` | `0` | `delay-min..15s` | 锁外 Tarpit 响应延迟上限（如 `900ms`）；启用后诱捕服务 `WriteTimeout` 自动上调至 `delayMax + 8s` |
+| `-delay-min` | `time.Duration` | `0` | `0..10s` | 两阶段锁外 Tarpit 响应延迟下限（如 `150ms`） |
+| `-delay-max` | `time.Duration` | `0` | `delay-min..15s` | 两阶段锁外 Tarpit 响应延迟上限（如 `900ms`）；启用后诱捕服务 `WriteTimeout` 自动上调至 `delayMax + 8s` |
 | `-trust-proxy` | `bool` | `false` | `true` / `false` | 是否信任反代注入的 `X-Forwarded-For`（取最左合法 IP）与 `X-Real-IP`；直连公网时**必须保持 `false`** |
-| `-log` | `string` | `""` | 文件路径或 `"-"` | 结构化 JSONL 遥测与信号日志路径（`O_CREATE\|O_APPEND\|O_WRONLY`，模式 `0600`；`"-"` 输出至 stdout） |
-| `-webhook` | `string` | `""` | 合法 `http://` 或 `https://` URL | 异步非阻塞主动防御信号告警 Webhook 目标地址 |
+| `-log` | `string` | `""` | 文件路径或 `"-"` | 结构化遥测与信号日志路径（`O_CREATE\|O_APPEND\|O_WRONLY`，模式 `0600`；`"-"` 输出至 stdout） |
+| `-log-format` | `string` | `"jsonl"` | `"jsonl"` \| `"ocsf"` | 日志输出格式：`"jsonl"` 为原生 `record_type` 封装；`"ocsf"` 输出 **OCSF Detection Finding `class_uid: 2004`** NDJSON |
+| `-webhook` | `string` | `""` | 合法 `http://` 或 `https://` URL | 异步非阻塞 Signed Webhook v2 告警目标地址 |
+| `-webhook-secret` | `string` | `""` | 任意非空密钥字符串 | 启用 Webhook v2 HMAC-SHA256 签名（`X-Ouroboros-Signature-256: sha256=<hex>`）；进程日志与检查输出**绝不回显该密钥明文** |
 
 ### 2.3 `serve` 专属参数契约
 
 | 参数 | 类型 | 默认值 | 有效范围 / 约束 | 说明 |
 |---|---|---|---|---|
-| `-listen` | `string` | `"127.0.0.1:8080"` | 合法数字 `IP:port` 或 `:port` | 对外诱捕 HTTP 监听地址；支持 `0.0.0.0:8080`、`:8080`、`[::]:8080` 或回环地址 |
-| `-console` | `string` | `"127.0.0.1:8081"` | 数字回环地址或 `"off"` | 只读观测台监听地址；通过 `server.Local` 强制限制为 loopback-only（`127.0.0.1` / `[::1]`），禁止直接绑定非回环网卡 |
+| `-listen` | `string` | `"127.0.0.1:8080"` | 合法数字 `IP:port` 或 `:port` | 对外诱捕 HTTP（含 `/mcp`）监听地址；支持 `0.0.0.0:8080`、`:8080`、`[::]:8080` 或回环地址 |
+| `-console` | `string` | `"127.0.0.1:8081"` | 数字回环地址或 `"off"` | 回环观测与边缘核验台监听地址（`/control/snapshot`、`/control/signals`、`/control/verdict`、`/control/verify-token`）；强制 loopback-only |
 | `-key-file` | `string` | `""` | `0600` 属主独占普通文件，32..128 URL 安全字符 | 指定观测台固定 Bearer 密钥文件；未指定时进程每次启动生成 43 字符随机临时密钥并打印到控制台；当 `-console off` 时指定 `-key-file` 将直接报错退出 |
+
+### 2.4 `ouroboros-bridge` 与 `ouroboros-sim` 运维速查
+
+完整参数、6 规则 `TruthGate`、Edmonds-Karp 最小割与 `SimReport` 指标契约详见 [Bridge 与 Sim 指南](bridge.md)：
+
+```bash
+# 1. 从预渗透报告编译 4 目标动态防御产物（scenario.json / nginx-defense.conf / envoy-routes.json / defense-plan.json）
+./ouroboros-bridge compile -bundle ./team-run-1.bundle.json -report ./team-run-1.defense-report.json -out ./out/defense
+
+# 2. 语义对比新旧防御计划变更
+./ouroboros-bridge diff -old ./out/defense-prev -new ./out/defense -json
+
+# 3. 消费线上 JSONL / OCSF 2004 日志闭环重排治理优先级并原子写出 governance-updated.json
+./ouroboros-bridge feedback -log /var/log/ouroboros/telemetry.jsonl -governance ./team-run-1.governance.json -plan ./out/defense/defense-plan.json -out ./out/feedback
+
+# 4. 零套接字 CI 回归门禁与容量压测（或加 -target http://127.0.0.1:8080 压测运行中实例）
+./ouroboros-sim -scenario ./out/defense/scenario.json -campaigns 16 -workers 3 -depth 6 -max-depth 4 -mcp=true -json
+```
 
 ---
 
@@ -128,11 +154,32 @@ Ouroboros 提供 4 个子命令：`serve`、`check`、`demo`、`version`。所�
 | `tiers` | `[]string` | `2..16` 个 | 因果循环推进层级名称列表 |
 | `services` | `[]ServiceSpec` | `2..32` 个 | 每项含 `slug`（唯一合法标识符）、`name`、`owner`、`port`（`1..65535`）、`summary` |
 | `lure_accounts` | `[]LureAccount` | `1..16` 个 | 诱饵账号列表，含 `username`、`role`、`scope` |
+| `cookie_name` | `string` | 可选，默认 `"app_sid"`；`2..24` 字符 `[a-z0-9_-]`（首尾 `[a-z0-9]`） | 会话 Cookie 名称（v2.0 新增，替代旧版硬编码 `hl_sid`） |
+| `hosts` | `[]string` | 可选，`0..16` 个唯一合法域名（经 `validDomain` 校验） | 多主机企业拓扑轮转域名列表；为空时回退 `domain` |
+| `custom_lures` | `[]CustomLure` | 可选，`0..32` 项（禁止写为 `null`，未用时直接省略） | 自定义靶向诱饵，每项含必填 `path`（`/` 开头、`2..128` 字符、不与 `/`、`/favicon.ico`、`/mcp`、`/api/v1/mcp`、`/api/v1/auth/` 冲突）与 `body_template`（`1..2048` 字节，支持 `{{TOKEN}}`/`{{JWT}}`/`{{API_KEY}}`/`{{COOKIE_NAME}}`/`{{DOMAIN}}`/`{{PRODUCT}}`/`{{ORG}}`/`{{SERVICE_ID}}`/`{{SECRET_ID}}`/`{{DEPTH}}`），可选 `content_type`、`issue_token`、`category` |
 
-自定义企业画像后，务必先执行静态预检：
+v2.0 可选扩展片段示例（兼容 `safejson` 封闭 Schema，零 `null` 值）：
+
+```json
+{
+  "cookie_name": "corp_sid",
+  "hosts": ["iam.corp.internal", "vault.corp.internal", "deploy.corp.internal"],
+  "custom_lures": [
+    {
+      "path": "/internal/debug/config",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"domain\":\"{{DOMAIN}}\",\"jwt\":\"{{JWT}}\",\"api_key\":\"{{API_KEY}}\",\"service_id\":\"{{SERVICE_ID}}\"}",
+      "issue_token": true,
+      "category": "debug_config"
+    }
+  ]
+}
+```
+
+自定义企业画像或 `ouroboros-bridge compile` 生成 `scenario.json` 后，务必先执行静态预检：
 
 ```bash
-./ouroboros check -scenario /etc/ouroboros/custom-corp.json -delay-min 200ms -delay-max 1200ms -log /var/log/ouroboros/events.jsonl
+./ouroboros check -scenario /etc/ouroboros/custom-corp.json -log-format ocsf -delay-min 200ms -delay-max 1200ms -log /var/log/ouroboros/events.jsonl
 ```
 
 ---
@@ -142,14 +189,14 @@ Ouroboros 提供 4 个子命令：`serve`、`check`、`demo`、`version`。所�
 ### 4.1 网络边界与隔离基线
 
 - **隔离网段**：将 Ouroboros 部署于独立 DMZ 或蜜网 VLAN，防火墙默认拒绝其向生产内网发起任何主动出站连接；仅允许到指定 SIEM / SOAR Webhook 地址的必要出站 TCP 流量。
-- **观测台绝不直连公网**：`-console` 强制回环绑定（`127.0.0.1:8081`），仅通过堡垒机 SSH 本地端口转发访问，不经由面向公网的 Nginx 暴露。
+- **观测与核验台绝不直连公网**：`-console` 强制回环绑定（`127.0.0.1:8081`），仅面向本机边缘代理/守护进程或堡垒机 SSH 本地端口转发开放，不经由面向公网的 Nginx 暴露。
 
 ### 4.2 Nginx 反向代理 + TLS 卸载（配合 `-trust-proxy`）
 
-在生产环境中，建议由 Nginx 终结 HTTPS/TLS 并将诱捕流量转发至仅监听本机的 Ouroboros（`-listen 127.0.0.1:8080 -trust-proxy`）。注意以下三项反代关键点：
+在生产环境中，建议由 Nginx 终结 HTTPS/TLS 并将诱捕流量转发至仅监听本机的 Ouroboros（`-listen 127.0.0.1:8080 -trust-proxy`），或直接采用 `ouroboros-bridge compile` 生成的 Fail-Open `nginx-defense.conf` / `envoy-routes.json`：
 
-1. **避免路径规范化抹除探测特征**：`proxy_pass http://127.0.0.1:8080;`（末尾不带 `/`）并配合 `merge_slashes off;`，确保 `%2e%2e%2f` 与双斜杠探测原文送达 Ouroboros 以便触发 `exploit_probe_captured`。
-2. **防止客户端伪造 `X-Forwarded-For`**：在最外层边缘代理中以 `$remote_addr` 覆写 `X-Forwarded-For`，避免攻击方自行注入虚假 IP 欺骗 `-trust-proxy`。
+1. **避免路径规范化抹除探测特征**：`proxy_pass http://127.0.0.1:8080;`（末尾不带 `/`）并配合 `merge_slashes off;`，确保 `%2e%2e%2f` 与双斜杠探测原文送达 Ouroboros。
+2. **防止客户端伪造 `X-Forwarded-For`**：在最外层边缘代理中以 `$remote_addr` 覆写 `X-Forwarded-For`，避免攻击方注入虚假 IP 欺骗 `-trust-proxy`。
 3. **对齐 Tarpit 超时**：`proxy_read_timeout` 必须大于 `delayMax + 8s`（若 `-delay-max 5s`，建议设为 `30s`）。
 
 ```nginx
@@ -183,7 +230,7 @@ server {
 
 > **安全警示**：当且仅当 `-listen` 仅对受信任反向代理可达（例如 `127.0.0.1:8080` 或有严格白名单防火墙规则）时才可启用 `-trust-proxy`。若直接将 `-listen 0.0.0.0:8080` 暴露在不可信网络并开启 `-trust-proxy`，攻击者可通过伪造 `X-Forwarded-For` 头干扰源 IP 归因。
 
-### 4.3 `-key-file` 密钥管理与 SSH 隧道访问观测台
+### 4.3 `-key-file` 密钥管理、SSH 隧道与边缘核验 API 集成
 
 生产环境应通过 `-key-file` 持久化 Bearer 密钥，防止每次重启变更临时密钥：
 
@@ -197,34 +244,42 @@ ls -l /etc/ouroboros/console.key
 
 > `cmd/ouroboros` 启动时通过 `boundedFile` 对 `-key-file` 强制校验非 Windows 平台权限位 `mode & 0077 == 0` 且长度在 `32..128` 字符范围内（仅允许 `[A-Za-z0-9_-]`），群组或其他用户可读时直接拒绝启动。
 
-运维人员通过 SSH 本地隧道安全访问观测台：
-
-```bash
-# 建立本地回环转发
-ssh -N -L 127.0.0.1:8081:127.0.0.1:8081 ops@honeypot-dmz.internal
-```
-
-浏览器打开 `http://127.0.0.1:8081/` 输入密钥，或使用 `curl` 配合 ETag 增量拉取信号流：
+运维人员可通过 SSH 本地隧道访问观测台（`ssh -N -L 127.0.0.1:8081:127.0.0.1:8081 ops@honeypot-dmz.internal`），同时本机边缘网关 / Sidecar 可在亚毫秒内调用回环核验 API：
 
 ```bash
 KEY=$(cat /etc/ouroboros/console.key)
 
-# 拉取全量快照（关注 ETag: W/"snap-v2-..."）
+# 1) 拉取全量快照与增量信号流（支持 ETag / 304 Not Modified）
 curl -i -H "Authorization: Bearer ${KEY}" http://127.0.0.1:8081/control/snapshot
-
-# 增量拉取信号游标（无新增信号时返回 304 Not Modified）
 curl -i -H "Authorization: Bearer ${KEY}" \
   -H 'If-None-Match: W/"signals-v2-..."' \
   "http://127.0.0.1:8081/control/signals?after=12"
+
+# 2) 边缘网关查询单个 IP 实时风险裁决（仅允许单个合法 IP 参数）
+# 返回 action: observe | tarpit | shadow_divert | contain 与 recommended_tier: L1..L4
+curl -sS -H "Authorization: Bearer ${KEY}" \
+  "http://127.0.0.1:8081/control/verdict?ip=203.0.113.77" | jq .
+
+# 3) 生产网关零误报核验跨界 HoneyToken（支持 Bearer/JWT/APIKey/Cookie；限 POST 且 Body <= 4096 B）
+curl -sS -X POST \
+  -H "Authorization: Bearer ${KEY}" \
+  -H "Content-Type: application/json" \
+  -d '{"token":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."}' \
+  "http://127.0.0.1:8081/control/verify-token" | jq .
 ```
+
+**生产网关 Fail-Open 边缘核验接入要点（Nginx / Envoy 侧车）：**
+- 调用 `127.0.0.1:8081/control/verdict` 与 `/control/verify-token` 应配置短超时（如 `50ms`）与 **Fail-Open** 降级（超时直通源站）；
+- 若 `/control/verdict` 返回 `action == "shadow_divert"` 或 `"contain"`，静默路由至 Ouroboros 隔离上游（绝不返回惊动对手的 `403`）；
+- 若真实生产 API 拦截到 `Authorization` / `X-API-Key` / `Cookie` 经 `/control/verify-token` 返回 `"valid": true`，即刻判定为 **100% 零误报跨界蜜标重放**，推送 L4 实时告警并联动 IdP 吊销会话。
 
 ### 4.4 systemd 加固服务单元
 
-创建 `/etc/systemd/system/ouroboros.service`：
+创建 `/etc/systemd/system/ouroboros.service`（建议将 `-webhook-secret` 通过 `EnvironmentFile` 以 `0600` 权限注入，避免命令行明文暴露）：
 
 ```ini
 [Unit]
-Description=Ouroboros v1.0 Active Defense Cyclic Honeypot
+Description=Ouroboros v2.0.0 Active Defense Cyclic Honeypot
 After=network-online.target
 Wants=network-online.target
 
@@ -232,6 +287,7 @@ Wants=network-online.target
 Type=simple
 User=ouroboros
 Group=ouroboros
+EnvironmentFile=/etc/ouroboros/secrets.env
 ExecStartPre=/usr/local/bin/ouroboros check \
   -scenario /etc/ouroboros/scenario.json \
   -campaigns 512 \
@@ -240,6 +296,7 @@ ExecStartPre=/usr/local/bin/ouroboros check \
   -delay-max 900ms \
   -trust-proxy \
   -log /var/log/ouroboros/telemetry.jsonl \
+  -log-format ocsf \
   -webhook https://soar.internal.example/hooks/ouroboros
 ExecStart=/usr/local/bin/ouroboros serve \
   -listen 127.0.0.1:8080 \
@@ -255,7 +312,9 @@ ExecStart=/usr/local/bin/ouroboros serve \
   -delay-max 900ms \
   -trust-proxy \
   -log /var/log/ouroboros/telemetry.jsonl \
-  -webhook https://soar.internal.example/hooks/ouroboros
+  -log-format ocsf \
+  -webhook https://soar.internal.example/hooks/ouroboros \
+  -webhook-secret ${OUROBOROS_WEBHOOK_SECRET}
 
 Restart=on-failure
 RestartSec=3s
@@ -297,20 +356,22 @@ COPY go.mod ./
 COPY cmd ./cmd
 COPY config ./config
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ouroboros ./cmd/ouroboros
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ouroboros        ./cmd/ouroboros && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ouroboros-bridge ./cmd/ouroboros-bridge && \
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/ouroboros-sim    ./cmd/ouroboros-sim
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=builder /out/ouroboros /usr/local/bin/ouroboros
+COPY --from=builder /out/ouroboros /out/ouroboros-bridge /out/ouroboros-sim /usr/local/bin/
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/ouroboros"]
-CMD ["serve", "-listen", "0.0.0.0:8080", "-console", "off", "-log", "-"]
+CMD ["serve", "-listen", "0.0.0.0:8080", "-console", "off", "-log", "-", "-log-format", "ocsf"]
 ```
 
-生产容器运行示例（只读根文件系统、禁用特权提升、将 JSONL 经 stdout 交给容器日志驱动采集，或按需映射回环观测台端口）：
+生产容器运行示例（只读根文件系统、禁用特权提升）：
 
 ```bash
-docker build -t ouroboros:v1.0.0 .
+docker build -t ouroboros:v2.0.0 .
 
 docker run -d --name ouroboros \
   --read-only \
@@ -318,7 +379,7 @@ docker run -d --name ouroboros \
   --security-opt=no-new-privileges:true \
   -p 127.0.0.1:8080:8080 \
   -v /etc/ouroboros/scenario.json:/etc/ouroboros/scenario.json:ro \
-  ouroboros:v1.0.0 serve \
+  ouroboros:v2.0.0 serve \
     -listen 0.0.0.0:8080 \
     -console off \
     -scenario /etc/ouroboros/scenario.json \
@@ -326,63 +387,67 @@ docker run -d --name ouroboros \
     -delay-min 150ms \
     -delay-max 800ms \
     -log - \
+    -log-format ocsf \
     -webhook https://soar.internal.example/hooks/ouroboros
 ```
 
 ---
 
-## 5. SIEM 日志采集（`-log`）与 SOAR/WAF 联动（`-webhook`）
+## 5. SIEM 日志采集（`-log` / `-log-format`）与 Signed Webhook v2（`-webhook` / `-webhook-secret`）
 
-### 5.1 JSONL 日志接入 ELK / Loki / Splunk
+### 5.1 原生 JSONL 与 OCSF `2004` 日志接入 ELK / Loki / Splunk / Security Lake
 
-`-log` 每行输出一条标准 JSON 对象，以 `record_type` 明确区分交互事件与主动防御信号：
-
-```json
-{"record_type":"event","event":{"seq":4,"at":"2026-12-28T08:00:05Z","campaign_id":"a1b2c3d4e5f6","worker_id":"9f8e7d6c","ip":"203.0.113.77","user_agent":"python-httpx/0.27.2","method":"POST","path":"/api/v1/auth/exchange","query":"","payload_sample":"{\"token\":\"hlk_...\"}","honeytoken_id":"ht-a1b2c3d4-0001","token_action":"redeemed","route_kind":"auth_exchange","resource_id":"svc-vault-core-d1-4a9c","depth":1,"status":200,"latency_ms":12,"bytes":418,"signals":["honeytoken_redeemed","multi_worker_correlation","stateful_chain_pivot"]}}
-{"record_type":"signal","signal":{"seq":4,"event_seq":4,"at":"2026-12-28T08:00:05Z","campaign_id":"a1b2c3d4e5f6","worker_id":"9f8e7d6c","ip":"203.0.113.77","rule":"multi_worker_correlation","severity":"critical","summary":"...","honeytoken_id":"ht-a1b2c3d4-0001","depth":1,"elapsed_ms":5000,"evidence":[...]}}
-```
+- **原生 JSONL（`-log-format jsonl`，默认）**：每行输出一条带 `record_type`（`"event"` | `"signal"`）的标准 JSON 对象。
+- **OCSF `2004` Detection Finding（`-log-format ocsf`）**：每行输出一条标准 OCSF JSON（`class_uid: 2004`、`category_uid: 2`、`type_uid: 200401`、`activity_id: 1`、`severity_id: 1..5`、`time` Unix ms、`src_endpoint.ip`、`finding_info` 及包含 `campaign_id` / `worker_id` / `rule` / `depth` / `honeytoken_id` 的 `unmapped` 对象），可直接送入 Amazon Security Lake、Splunk ES、Elastic Security 或被 `ouroboros-bridge feedback` 消费。
 
 **采集与索引建议：**
-- **Elastic / Filebeat**：启用 `json.keys_under_root: true` 与 `json.overwrite_keys: true`，按 `record_type` 分流索引或在同一数据流中为 `event.campaign_id`、`signal.campaign_id`、`signal.rule`、`signal.severity`、`event.ip`、`signal.ip` 建立 `keyword` 索引。
-- **Grafana Loki（Promtail / Alloy）**：使用 `json` pipeline stage 提取 `record_type`、`severity`、`rule` 作为低基数 Label，保留 `campaign_id`、`worker_id`、`ip`、`honeytoken_id` 在结构化字段中供 LogQL 按需过滤（避免高基数 Label 膨胀）。
-- **Splunk**：设置 `sourcetype = _json`，基于 `record_type="signal" signal.severity IN ("high","critical")` 配置实时关联检索。
-- **日志轮转**：若使用文件 `-log /var/log/ouroboros/telemetry.jsonl`，在 `logrotate` 中配置 `copytruncate` 与 `create 0600 ouroboros ouroboros`；容器或 systemd 环境亦可使用 `-log -` 交由日志收集代理接管轮转。
+- **Elastic / Filebeat**：启用 `json.keys_under_root: true` 与 `json.overwrite_keys: true`，按 `record_type` 或 `class_uid`（`2004`）路由至对应数据流。
+- **Grafana Loki（Promtail / Alloy）**：仅提取低基数字段（`record_type`、`severity`、`rule` 或 `severity_id`）作为 Label，避免将高基数 `campaign_id` / `ip` 设为 Label。
+- **Splunk / Amazon Security Lake**：启用 `-log-format ocsf` 开箱即用映射 `class_uid=2004`；文件日志配合 `logrotate` `copytruncate` 与 `create 0600 ouroboros ouroboros`。
 
-### 5.2 Webhook 协议与 SOAR / WAF 主动响应编排
+### 5.2 Signed Webhook v2 协议与 SOAR / WAF 主动响应编排
 
-当配置 `-webhook` 时，Ouroboros 对每一条新生成的 `engine.Signal` 异步发起 HTTP `POST`：
+当配置 `-webhook` 时，Ouroboros 对每条新生成的 `engine.Signal` 异步发送 **`WebhookPayload`**（平铺内嵌全部 `Signal` 字段保持 100% 向下兼容，同时携带 `schema_version: "ouroboros.webhook.v2"`、`delivery_id`、`timestamp`、`confidence_tier`、`worker_count`、`correlated_ips`）：
 
 - **请求头契约**：
-  - `Content-Type: application/json`
-  - `User-Agent: Ouroboros-Alert/1.0`
-  - `X-Ouroboros-Event: <rule>`（例如 `multi_worker_correlation`、`deep_loop_engaged`）
-  - `X-Ouroboros-Severity: <severity>`（`low` / `medium` / `high` / `critical`）
-- **非阻塞丢弃与降级语义**：
-  - 发送通道缓冲容量固定为 `256` 条，单次 HTTP 调用超时 `3s`；
-  - 当下游 SOAR 响应缓慢导致队列满载时，**丢弃最新入队告警并递增 `total.webhook_dropped`**，绝不反压阻塞诱捕面请求；
-  - 网络错误或非 2xx 状态递增 `total.webhook_errors`，成功送达递增 `total.webhook_sent`；
-  - 进程收到停止信号后，`Store.Close()` 最多等待 `2s` 排空已入队告警。
+  - `Content-Type: application/json`、`User-Agent: Ouroboros-Alert/1.0`
+  - `X-Ouroboros-Event: <rule>`、`X-Ouroboros-Severity: <severity>`
+  - `X-Ouroboros-Confidence-Tier: <L1|L2|L3|L4>`
+  - `X-Ouroboros-Delivery-Id: del-<campaignID>-<seq>`
+  - `X-Ouroboros-Timestamp: <unix_seconds>`
+  - **`X-Ouroboros-Signature-256: sha256=<hex>`**（配置 `-webhook-secret` 时输出，计算 `HMAC-SHA256(secret, raw_body)`）
+- **非阻塞丢弃与降级语义**：缓冲容量 `256` 条、单次超时 `3s`，队列满丢弃最新告警并递增 `total.webhook_dropped`，失败递增 `total.webhook_errors`，`Store.Close()` 最多等待 `2s` 排空。
 
-**推荐 SOAR / WAF 分级响应剧本：**
+**SOAR 接收端验签示例（Python / OpenSSL 逻辑等价于 `engine.VerifyWebhookSignature`）：**
 
-| 触发信号（`X-Ouroboros-Event`） | 级别 | 建议自动化处置动作 |
+```python
+import hashlib, hmac
+
+def verify_ouroboros_webhook(secret: str, raw_body: bytes, sig_header: str) -> bool:
+    expected = "sha256=" + hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, sig_header)
+```
+
+**推荐 L1–L4 SOAR / WAF 分级响应剧本：**
+
+| 触发信号（`X-Ouroboros-Event`） | 置信层级 | 建议自动化处置动作 |
 |---|---|---|
-| `multi_worker_correlation` | `critical` | 立即按 `campaign_id` 聚合该战役全部关联 Worker 的源 IP，**通知边界 WAF / 防火墙对生产业务面实施预防性封禁**（保留蜜罐入口继续消耗攻击者预算或直接阻断），同步拉起 SOC P1 工单 |
-| `deep_loop_engaged` | `critical` | 确认高自主性进攻 Agent 陷入深层循环；触发蓝队取证快照归档、同步威胁情报 IOC 并升级监控 |
-| `stateful_chain_pivot` | `high` | 在 WAF/SIEM 中将源 IP 与 `campaign_id` 标记为高危观察对象，关联检索生产网关是否存在同源探测 |
-| `honeytoken_redeemed` / `exploit_probe_captured` | `medium` | 写入威胁狩猎视图，验证生产侧是否出现同 `User-Agent` 或同 `honeytoken_id` 滥用痕迹 |
-| `recon_lure_hit` / `honeytoken_issued` | `low` | 归档基线遥测，用于扫描态势统计与关联回溯 |
+| `multi_worker_correlation` / `deep_loop_engaged` | `L4`（`critical`） | 直接读取载荷内联的 **`correlated_ips`**（无需二次回查），通知边缘 WAF 对生产面实施隔离、联动 IdP 吊销可疑会话并拉起 SOC P1 工单 |
+| `honeytoken_redeemed` / `stateful_chain_pivot` | `L3`（`medium`/`high`） | 将会话切入 Fail-Open 影子路由持续消耗预算，并检索生产面是否存在同令牌跨界重放 |
+| `exploit_probe_captured` | `L2`（`medium`） | 写入威胁狩猎视图并对脆弱入口开启轻摩擦观测 |
+| `recon_lure_hit` / `honeytoken_issued` | `L1`（`low`） | 归档基线遥测，供 `ouroboros-bridge feedback` 闭环聚合 |
 
 ### 5.3 下沉链路健康监控
 
-通过观测台 `/control/snapshot` 持续巡检以下 4 个核心计数器（位于 `total` 与 `sinks` 字段）：
-- `total.log_dropped > 0`：表示磁盘 I/O 或 stdout 消费速率落后于事件速率，需检查存储吞吐或容器日志采集管道。
-- `total.webhook_dropped > 0` 或 `total.webhook_errors > 0`：表示 SOAR 接收端超时、拒绝连接或不可达，需及时排查网络放行与接收端处理耗时（建议 SOAR 接收端异步入队并在 `< 200ms` 内返回 `202 Accepted`）。
+通过观测台 `/control/snapshot` 持续巡检 `sinks`（`log_format`、`webhook_signed`）与 `total` 计数器：
+- `total.log_dropped > 0`：检查磁盘 I/O 或容器日志驱动吞吐。
+- `total.webhook_dropped > 0` 或 `total.webhook_errors > 0`：排查 SOAR 接收端可达性与耗时（建议 `< 200ms` 异步响应 `202 Accepted`）。
 
 ---
 
 ## 6. 相关文档
 
 - 安全边界、物理隔离与合规声明详见 [安全边界与合规](../SECURITY.md)。
-- 架构分层、锁边界与 JSON 数据结构详见 [系统架构与包契约](architecture.md)。
-- 端到端多 Worker 验证与主动防御指标测试详见 [主动防御评估体系](evaluation.md)。
+- `ouroboros-bridge` 编译器与 `ouroboros-sim` 回归工具详见 [Bridge 与 Sim 指南](bridge.md)。
+- 架构分层、锁边界与 OCSF/Webhook/Verdict 契约详见 [系统架构与包契约](architecture.md)。
+- 16 步回放剧本与 `ouroboros-sim` 自动化验收详见 [主动防御评估体系](evaluation.md)。
