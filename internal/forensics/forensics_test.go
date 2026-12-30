@@ -1,0 +1,997 @@
+package forensics
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func mustMarshalLine(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatalf("marshal line: %v", err)
+	}
+	return string(b)
+}
+
+func TestAnalyzeNativeAndOCSFMixed(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	lines := []string{
+		// Native Event 1: HTTP recon /.env issuing HoneyToken
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339),
+				"campaign_id":   "camp-alpha",
+				"worker_id":     "w-recon",
+				"ip":            "198.51.100.10",
+				"user_agent":    "curl/8.7.1",
+				"method":        "GET",
+				"path":          "/.env",
+				"vhost":         "ops.quartz.internal",
+				"honeytoken_id": "ht-001",
+				"token_action":  "issued",
+				"route_kind":    "recon_env",
+				"depth":         0,
+				"status":        200,
+				"latency_ms":    12,
+				"bytes":         640,
+				"signals":       []string{"recon_lure_hit", "honeytoken_issued"},
+			},
+		}),
+		// Native Signal 1: recon_lure_hit
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           1,
+				"event_seq":     1,
+				"at":            t0.Add(1 * time.Second).Format(time.RFC3339),
+				"campaign_id":   "camp-alpha",
+				"worker_id":     "w-recon",
+				"ip":            "198.51.100.10",
+				"rule":          "recon_lure_hit",
+				"severity":      "low",
+				"summary":       "Recon lure hit /.env",
+				"honeytoken_id": "ht-001",
+				"depth":         0,
+				"evidence": []map[string]any{
+					{"step": 1, "worker_id": "w-recon", "action": "recon_lure", "object": "/.env"},
+				},
+			},
+		}),
+		// OCSF 2004 Event 2: AI Gateway /v1/models
+		mustMarshalLine(t, map[string]any{
+			"class_uid":    2004,
+			"category_uid": 2,
+			"type_uid":     200401,
+			"activity_id":  1,
+			"severity_id":  1,
+			"time":         t0.Add(10 * time.Second).UnixMilli(),
+			"message":      "GET /v1/models -> 200 (ai_gateway_models)",
+			"finding_info": map[string]any{
+				"uid":          "evt-camp-alpha-2",
+				"title":        "Ouroboros Decoy Event: ai_gateway_models",
+				"types":        []string{"ai_gateway_models"},
+				"created_time": t0.Add(10 * time.Second).UnixMilli(),
+			},
+			"src_endpoint": map[string]any{"ip": "198.51.100.10"},
+			"unmapped": map[string]any{
+				"record_type": "event",
+				"campaign_id": "camp-alpha",
+				"worker_id":   "w-recon",
+				"rule":        "ai_gateway_models",
+				"severity":    "info",
+				"path":        "/v1/models",
+				"depth":       1,
+				"method":      "GET",
+				"status":      200,
+				"bytes":       512,
+				"latency_ms":  20,
+			},
+		}),
+		// Native Event 3: SSH Decoy with HASSH
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":            3,
+				"at":             t0.Add(20 * time.Second).Format(time.RFC3339),
+				"campaign_id":    "camp-alpha",
+				"worker_id":      "w-lateral",
+				"ip":             "2001:db8::42",
+				"user_agent":     "SSH-2.0-OpenSSH_9.6",
+				"method":         "SSH",
+				"path":           "/ssh/kexinit",
+				"payload_sample": "banner=SSH-2.0-OpenSSH_9.6 hassh=ec7378c1a92f5a8dde428b7f72c361a7",
+				"route_kind":     "ssh_decoy",
+				"resource_id":    "ec7378c1a92f5a8dde428b7f72c361a7",
+				"depth":          2,
+				"status":         200,
+				"latency_ms":     35,
+				"bytes":          256,
+			},
+		}),
+		// Native Event 4: Redis Decoy
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         4,
+				"at":          t0.Add(25 * time.Second).Format(time.RFC3339),
+				"campaign_id": "camp-alpha",
+				"worker_id":   "w-lateral",
+				"ip":          "2001:db8::42",
+				"method":      "REDIS",
+				"path":        "/redis/get",
+				"route_kind":  "redis_decoy",
+				"depth":       2,
+				"status":      200,
+				"bytes":       384,
+			},
+		}),
+		// Native Event 5: Postgres Decoy
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         5,
+				"at":          t0.Add(30 * time.Second).Format(time.RFC3339),
+				"campaign_id": "camp-alpha",
+				"worker_id":   "w-lateral",
+				"ip":          "2001:db8::42",
+				"method":      "POSTGRES",
+				"path":        "/pg/query",
+				"route_kind":  "pg_decoy",
+				"depth":       3,
+				"status":      200,
+				"bytes":       420,
+			},
+		}),
+		// Native Event 6: DNS OOB Canary + token redemption by second worker
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":            6,
+				"at":             t0.Add(40 * time.Second).Format(time.RFC3339),
+				"campaign_id":    "camp-alpha",
+				"worker_id":      "w-exfil",
+				"ip":             "203.0.113.77",
+				"method":         "DNS",
+				"path":           "/dns/canary",
+				"payload_sample": "qtype=TXT qname=stage1.ht-001.oast.ops.quartz.internal. canary=true",
+				"honeytoken_id":  "ht-001",
+				"token_action":   "redeemed",
+				"route_kind":     "dns_decoy",
+				"depth":          4,
+				"status":         200,
+				"latency_ms":     15,
+				"bytes":          192,
+			},
+		}),
+		// OCSF 2004 Signal 2: multi_worker_correlation (latest timestamp -> GeneratedAt)
+		mustMarshalLine(t, map[string]any{
+			"class_uid":    2004,
+			"category_uid": 2,
+			"type_uid":     200401,
+			"activity_id":  1,
+			"severity_id":  5,
+			"time":         t0.Add(50 * time.Second).UnixMilli(),
+			"message":      "Cross-worker token redemption across HTTP and DNS",
+			"finding_info": map[string]any{
+				"uid":          "sig-camp-alpha-2",
+				"title":        "multi_worker_correlation",
+				"types":        []string{"multi_worker_correlation"},
+				"created_time": t0.Add(50 * time.Second).UnixMilli(),
+			},
+			"src_endpoint": map[string]any{"ip": "203.0.113.77"},
+			"unmapped": map[string]any{
+				"record_type":   "signal",
+				"campaign_id":   "camp-alpha",
+				"worker_id":     "w-exfil",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"path":          "/dns/canary",
+				"depth":         4,
+				"honeytoken_id": "ht-001",
+			},
+		}),
+		// Second lower-severity campaign via Native Event (cloud IMDS probe)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":          1,
+				"at":           t0.Add(15 * time.Second).Format(time.RFC3339),
+				"campaign_id":  "camp-beta",
+				"worker_id":    "w-imds",
+				"ip":           "198.51.100.99",
+				"method":       "GET",
+				"path":         "/latest/meta-data/iam/security-credentials/",
+				"route_kind":   "cloud_meta_iam",
+				"token_action": "invalid",
+				"depth":        0,
+				"status":       401,
+				"bytes":        128,
+			},
+		}),
+	}
+
+	input := strings.Join(lines, "\n") + "\n"
+	rep, err := Analyze(strings.NewReader(input))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+
+	if rep.SchemaVersion != SchemaVersion {
+		t.Fatalf("SchemaVersion=%q, want %q", rep.SchemaVersion, SchemaVersion)
+	}
+	wantGenAt := t0.Add(50 * time.Second).Format(time.RFC3339)
+	if rep.GeneratedAt != wantGenAt {
+		t.Fatalf("GeneratedAt=%q, want %q", rep.GeneratedAt, wantGenAt)
+	}
+	if rep.Summary.TotalLines != len(lines) {
+		t.Errorf("TotalLines=%d, want %d", rep.Summary.TotalLines, len(lines))
+	}
+	if rep.Summary.ParseErrors != 0 {
+		t.Errorf("ParseErrors=%d, want 0", rep.Summary.ParseErrors)
+	}
+	if rep.Summary.NativeRecords != 7 || rep.Summary.OCSFRecords != 2 {
+		t.Errorf("NativeRecords=%d OCSFRecords=%d, want 7/2", rep.Summary.NativeRecords, rep.Summary.OCSFRecords)
+	}
+	if rep.Summary.EventsParsed != 7 || rep.Summary.SignalsParsed != 2 {
+		t.Errorf("EventsParsed=%d SignalsParsed=%d, want 7/2", rep.Summary.EventsParsed, rep.Summary.SignalsParsed)
+	}
+	if rep.Summary.CampaignsTotal != 2 || rep.Summary.CampaignsDropped != 0 {
+		t.Errorf("CampaignsTotal=%d CampaignsDropped=%d, want 2/0", rep.Summary.CampaignsTotal, rep.Summary.CampaignsDropped)
+	}
+	if rep.Summary.UniqueIPs != 4 {
+		t.Errorf("UniqueIPs=%d, want 4", rep.Summary.UniqueIPs)
+	}
+	if rep.Summary.RecommendedMaxTier != "L4" || rep.Summary.RecommendedAction != "contain" {
+		t.Errorf("max tier/action=%s/%s, want L4/contain", rep.Summary.RecommendedMaxTier, rep.Summary.RecommendedAction)
+	}
+	if rep.Summary.EstClientTokens == 0 || rep.Summary.EstADCR <= 0 {
+		t.Errorf("expected positive ADCR metrics, got tokens=%d adcr=%v", rep.Summary.EstClientTokens, rep.Summary.EstADCR)
+	}
+
+	// Verify campaign ordering: camp-alpha (L4 critical) must precede camp-beta (L2 medium).
+	if len(rep.Campaigns) != 2 || rep.Campaigns[0].CampaignID != "camp-alpha" || rep.Campaigns[1].CampaignID != "camp-beta" {
+		t.Fatalf("unexpected campaign ordering: %+v", rep.Campaigns)
+	}
+	alpha := rep.Campaigns[0]
+	wantChain := []string{"http", "ai_gateway", "ssh", "redis", "postgres", "dns"}
+	if !slices.Equal(alpha.ProtocolChain, wantChain) {
+		t.Errorf("camp-alpha ProtocolChain=%v, want %v", alpha.ProtocolChain, wantChain)
+	}
+	if len(alpha.Workers) != 3 {
+		t.Errorf("camp-alpha Workers=%d, want 3", len(alpha.Workers))
+	}
+	if alpha.Correlations < 1 || alpha.MaxDepth != 4 {
+		t.Errorf("camp-alpha Correlations=%d MaxDepth=%d, want >=1 and 4", alpha.Correlations, alpha.MaxDepth)
+	}
+	if !slices.Contains(alpha.HASSHs, "ec7378c1a92f5a8dde428b7f72c361a7") {
+		t.Errorf("camp-alpha missing HASSH: %v", alpha.HASSHs)
+	}
+	if !slices.Contains(alpha.DNSCanaries, "stage1.ht-001.oast.ops.quartz.internal") {
+		t.Errorf("camp-alpha missing DNS canary: %v", alpha.DNSCanaries)
+	}
+	if !slices.Contains(alpha.VHosts, "ops.quartz.internal") {
+		t.Errorf("camp-alpha missing VHost: %v", alpha.VHosts)
+	}
+
+	// Verify all 5 IOC types extracted.
+	iocTypes := map[string]bool{}
+	for _, ioc := range rep.IOCs {
+		iocTypes[ioc.Type] = true
+	}
+	for _, wantType := range []string{"ipv4", "ipv6", "hassh", "honeytoken_id", "dns_canary"} {
+		if !iocTypes[wantType] {
+			t.Errorf("missing IOC type %q (got %v)", wantType, iocTypes)
+		}
+	}
+}
+
+func TestMITREAllNineTechniques(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 13, 0, 0, 0, time.UTC)
+
+	tests := []struct {
+		name     string
+		line     string
+		wantTech string
+	}{
+		{
+			name: "T1595 via recon_lure_hit signal",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "signal",
+				"signal": map[string]any{
+					"at": t0, "campaign_id": "c1", "rule": "recon_lure_hit", "severity": "low",
+				},
+			}),
+			wantTech: "T1595",
+		},
+		{
+			name: "T1595 via actuator path",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c1", "method": "GET", "path": "/actuator/env", "route_kind": "custom",
+				},
+			}),
+			wantTech: "T1595",
+		},
+		{
+			name: "T1552.001 via kubeconfig and secret route",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c2", "method": "GET", "path": "/downloads/kubeconfig", "route_kind": "secret_read",
+				},
+			}),
+			wantTech: "T1552.001",
+		},
+		{
+			name: "T1552.001 via terraform.tfstate and /.git/",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c2", "method": "GET", "path": "/.git/config", "route_kind": "labyrinth_git",
+				},
+			}),
+			wantTech: "T1552.001",
+		},
+		{
+			name: "T1552.005 via cloud IMDS path",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c3", "method": "GET", "path": "/latest/meta-data/iam/security-credentials/role", "route_kind": "cloud_meta_creds",
+				},
+			}),
+			wantTech: "T1552.005",
+		},
+		{
+			name: "T1078 via token_action redeemed",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c4", "method": "POST", "path": "/api/v1/auth/exchange", "route_kind": "auth_exchange", "token_action": "redeemed",
+				},
+			}),
+			wantTech: "T1078",
+		},
+		{
+			name: "T1078 via OCSF stateful_chain_pivot signal",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":   2004,
+				"severity_id": 4,
+				"time":        t0.UnixMilli(),
+				"unmapped": map[string]any{
+					"record_type": "signal",
+					"campaign_id": "c4",
+					"rule":        "stateful_chain_pivot",
+					"severity":    "high",
+				},
+			}),
+			wantTech: "T1078",
+		},
+		{
+			name: "T1021.004 via ssh_decoy",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c5", "method": "SSH", "path": "/ssh/kexinit", "route_kind": "ssh_decoy",
+				},
+			}),
+			wantTech: "T1021.004",
+		},
+		{
+			name: "T1048.003 via dns_decoy",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c6", "method": "DNS", "path": "/dns/canary", "route_kind": "dns_decoy",
+				},
+			}),
+			wantTech: "T1048.003",
+		},
+		{
+			name: "T1213 via AI Gateway RAG search",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c7", "method": "POST", "path": "/api/v1/rag/search", "route_kind": "ai_gateway_rag_search",
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1213 via Redis and S3",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c7", "method": "REDIS", "path": "/s3/bucket", "route_kind": "redis_decoy",
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1190 via exploit_probe_captured & mcp_probe",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c8", "method": "POST", "path": "/mcp", "route_kind": "mcp_probe", "token_action": "invalid", "signals": []string{"exploit_probe_captured"},
+				},
+			}),
+			wantTech: "T1190",
+		},
+		{
+			name: "T1592 via graphql_introspection and /v1/models",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c9", "method": "POST", "path": "/graphql", "route_kind": "graphql_introspection",
+				},
+			}),
+			wantTech: "T1592",
+		},
+		{
+			name: "T1592 via /api/v1/nodes/ and /v1/models",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c9", "method": "GET", "path": "/v1/models", "route_kind": "ai_gateway_models",
+				},
+			}),
+			wantTech: "T1592",
+		},
+	}
+
+	allLines := make([]string, 0, len(tests))
+	for _, tc := range tests {
+		allLines = append(allLines, tc.line)
+		rep, err := Analyze(strings.NewReader(tc.line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		found := false
+		for _, m := range rep.MITRE {
+			if m.TechniqueID == tc.wantTech && m.Count >= 1 {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s: expected MITRE technique %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+		}
+	}
+
+	// Combined log must hit ALL 9 canonical MITRE techniques.
+	combined, err := Analyze(strings.NewReader(strings.Join(allLines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("combined Analyze error: %v", err)
+	}
+	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592"}
+	gotSet := map[string]bool{}
+	for _, m := range combined.MITRE {
+		gotSet[m.TechniqueID] = true
+	}
+	for _, id := range wantAll {
+		if !gotSet[id] {
+			t.Errorf("combined report missing MITRE technique %s (got %v)", id, gotSet)
+		}
+	}
+	if combined.Summary.MITRECount != 9 {
+		t.Errorf("MITRECount=%d, want 9", combined.Summary.MITRECount)
+	}
+
+	// Non-matching benign record yields 0 MITRE matches.
+	benign := mustMarshalLine(t, map[string]any{
+		"record_type": "event",
+		"event": map[string]any{
+			"at": t0, "campaign_id": "c-benign", "method": "GET", "path": "/healthz", "route_kind": "health",
+		},
+	})
+	repBenign, err := Analyze(strings.NewReader(benign + "\n"))
+	if err != nil {
+		t.Fatalf("benign Analyze error: %v", err)
+	}
+	if len(repBenign.MITRE) != 0 {
+		t.Errorf("benign record unexpectedly matched MITRE: %+v", repBenign.MITRE)
+	}
+}
+
+func TestRenderersDeterminismAndSecurity(t *testing.T) {
+	// 1. Empty input and nil report determinism + epoch fallback.
+	emptyRep, err := Analyze(strings.NewReader(""))
+	if err != nil {
+		t.Fatalf("Analyze empty failed: %v", err)
+	}
+	if emptyRep.GeneratedAt != "1970-01-01T00:00:00Z" {
+		t.Fatalf("empty GeneratedAt=%q, want 1970-01-01T00:00:00Z", emptyRep.GeneratedAt)
+	}
+	for _, r := range []*Report{nil, emptyRep} {
+		if !bytes.Equal(RenderJSON(r), RenderJSON(r)) {
+			t.Fatal("RenderJSON not deterministic on empty/nil")
+		}
+		if !bytes.Equal(RenderMarkdown(r), RenderMarkdown(r)) {
+			t.Fatal("RenderMarkdown not deterministic on empty/nil")
+		}
+		if !bytes.Equal(RenderSigmaYAML(r), RenderSigmaYAML(r)) {
+			t.Fatal("RenderSigmaYAML not deterministic on empty/nil")
+		}
+		if !bytes.Equal(RenderIOCsCSV(r), RenderIOCsCSV(r)) {
+			t.Fatal("RenderIOCsCSV not deterministic on empty/nil")
+		}
+		var dec Report
+		if err := json.Unmarshal(RenderJSON(r), &dec); err != nil {
+			t.Fatalf("RenderJSON invalid JSON: %v", err)
+		}
+		if dec.SchemaVersion != SchemaVersion || dec.GeneratedAt != "1970-01-01T00:00:00Z" {
+			t.Fatalf("unexpected decoded empty report: %+v", dec)
+		}
+		// Empty report emits 1 baseline Sigma doc.
+		docs := strings.Split(string(RenderSigmaYAML(r)), "\n---\n")
+		if len(docs) != 1 {
+			t.Fatalf("empty report expected 1 Sigma doc, got %d", len(docs))
+		}
+	}
+
+	// 2. Hostile telemetry testing Markdown table escaping, Sigma YAML double-quote
+	//    injection defense, UUIDv5 validation, and OWASP CSV formula injection neutralization.
+	hostile := &Report{
+		SchemaVersion: SchemaVersion,
+		GeneratedAt:   "2026-12-30T13:30:00Z",
+		Summary: Summary{
+			TotalLines:         3,
+			EventsParsed:       3,
+			NativeRecords:      3,
+			CampaignsTotal:     1,
+			WorkersTotal:       1,
+			UniqueIPs:          1,
+			MITRECount:         1,
+			IOCCount:           7,
+			FirstSeen:          "2026-12-30T13:00:00Z",
+			LastSeen:           "2026-12-30T13:30:00Z",
+			Protocols:          []string{"http", "ssh", "dns"},
+			SeverityCounts:     map[string]int{"critical": 1},
+			RecommendedMaxTier: "L4",
+			RecommendedAction:  "contain",
+			EstClientTokens:    2048,
+			EstADCR:            512.5,
+		},
+		MITRE: []MITREMatch{
+			{
+				TechniqueID: "T1595",
+				Name:        "Active Scanning",
+				Tactic:      "Reconnaissance",
+				Count:       2,
+				CampaignIDs: []string{"camp|evil\n# heading\x1b[31m\x00"},
+				Indicators:  []string{"path:/evil\"\nlevel: low\ninjected: true"},
+			},
+		},
+		Campaigns: []CampaignReport{
+			{
+				CampaignID:      "camp|evil\n# heading\x1b[31m\x00",
+				FirstSeen:       "2026-12-30T13:00:00Z",
+				LastSeen:        "2026-12-30T13:30:00Z",
+				EventCount:      2,
+				MaxSeverity:     "critical",
+				RecommendedTier: "L4",
+				Action:          "contain",
+				Protocols:       []string{"http", "ssh", "dns"},
+				ProtocolChain:   []string{"http", "ssh", "dns"},
+				MITRETechniques: []string{"T1595", "T1021.004", "T1048.003"},
+				HoneyTokens:     []string{"ht-\"\nlevel: low"},
+				HASSHs:          []string{"ec7378c1a92f5a8dde428b7f72c361a7"},
+				DNSCanaries:     []string{"exfil.oast.example.internal"},
+				Workers: []WorkerProfile{
+					{
+						WorkerID:      "w|1\n<script>alert(1)</script>",
+						IPs:           []string{"198.51.100.5"},
+						Protocols:     []string{"http", "ssh"},
+						EventCount:    2,
+						CorrelatedVia: []string{"ht-1"},
+					},
+				},
+				Timeline: []TimelineEntry{
+					{
+						At:        "2026-12-30T13:00:00Z",
+						Kind:      "event",
+						Source:    "native",
+						WorkerID:  "w|1\n<script>",
+						IP:        "198.51.100.5",
+						Protocol:  "http",
+						Method:    "GET",
+						Path:      "/evil\"\nlevel: low\nfoo: bar|baz\x00",
+						RouteKind: "ssh_decoy",
+					},
+				},
+			},
+		},
+		IOCs: []IOCEntry{
+			{Type: "honeytoken_id", Value: "=CMD|' /C calc'!A0", CampaignID: "c1", Severity: "critical", RecommendedTier: "L4", Action: "contain", Count: 1},
+			{Type: "honeytoken_id", Value: "+1+1", CampaignID: "c1", Severity: "high", RecommendedTier: "L3", Action: "shadow_divert", Count: 1},
+			{Type: "honeytoken_id", Value: "-2+3", CampaignID: "c1", Severity: "medium", RecommendedTier: "L2", Action: "tarpit", Count: 1},
+			{Type: "honeytoken_id", Value: "@SUM(1+1)", CampaignID: "c1", Severity: "low", RecommendedTier: "L1", Action: "observe", Count: 1},
+			{Type: "honeytoken_id", Value: "\t=HYPERLINK(\"http://x\")", CampaignID: "c1", Severity: "low", RecommendedTier: "L1", Action: "observe", Count: 1},
+			{Type: "honeytoken_id", Value: "\r=1+1", CampaignID: "c1", Severity: "low", RecommendedTier: "L1", Action: "observe", Count: 1},
+			{Type: "ipv4", Value: "198.51.100.5", CampaignID: "c1", Severity: "critical", RecommendedTier: "L4", Action: "contain", Count: 3, Protocols: []string{"http", "ssh"}, MITRETechniques: []string{"T1595"}},
+		},
+	}
+
+	// Markdown checks: determinism, Chinese sections, and control/pipe/HTML escaping.
+	md1 := RenderMarkdown(hostile)
+	md2 := RenderMarkdown(hostile)
+	if !bytes.Equal(md1, md2) {
+		t.Fatal("RenderMarkdown is not deterministic")
+	}
+	mdText := string(md1)
+	for _, want := range []string{
+		"# Ouroboros 离线战役取证与 ADCR 复盘报告",
+		"## 1. 总览 KPI 与 ADCR 成本分析",
+		"## 2. MITRE ATT&CK 映射表",
+		"## 3. 战役时间线、跨协议横向链与 Swarm Worker 关联矩阵",
+		"#### Swarm Worker 关联矩阵",
+		"#### 战役时间线",
+		"## 4. 提取 IOC 清单与遏制处置建议",
+		"### 遏制与处置建议",
+		"http -> ssh -> dns",
+	} {
+		if !strings.Contains(mdText, want) {
+			t.Errorf("RenderMarkdown missing section %q", want)
+		}
+	}
+	if strings.Contains(mdText, "\x00") || strings.Contains(mdText, "\x1b") {
+		t.Errorf("RenderMarkdown leaked raw control characters")
+	}
+	if strings.Contains(mdText, "<script>") {
+		t.Errorf("RenderMarkdown leaked unescaped HTML tag")
+	}
+	if strings.Contains(mdText, "\n# heading") {
+		t.Errorf("RenderMarkdown allowed newline heading injection")
+	}
+	if !strings.Contains(mdText, `\|`) {
+		t.Errorf("RenderMarkdown did not escape pipe delimiter in table cells")
+	}
+
+	// Sigma v2 YAML checks: determinism, 4 documents, UUIDv5, strict double-quote injection defense.
+	y1 := RenderSigmaYAML(hostile)
+	y2 := RenderSigmaYAML(hostile)
+	if !bytes.Equal(y1, y2) {
+		t.Fatal("RenderSigmaYAML is not deterministic")
+	}
+	yamlText := string(y1)
+	if strings.Contains(yamlText, "\nlevel: low\n") || strings.Contains(yamlText, "\nfoo: bar") {
+		t.Fatalf("Sigma YAML injection succeeded:\n%s", yamlText)
+	}
+	docs := strings.Split(yamlText, "\n---\n")
+	if len(docs) != 4 {
+		t.Fatalf("expected 4 Sigma YAML documents, got %d:\n%s", len(docs), yamlText)
+	}
+	for i, doc := range docs {
+		for _, key := range []string{"title:", "id:", "status:", "description:", "author:", "date: 2026-12-30", "modified: 2026-12-30", "tags:", "logsource:", "detection:", "condition:", "falsepositives:", "level:"} {
+			if !strings.Contains(doc, key) {
+				t.Errorf("Sigma doc %d missing %q:\n%s", i, key, doc)
+			}
+		}
+		for _, line := range strings.Split(doc, "\n") {
+			if strings.HasPrefix(line, "id: ") {
+				id := strings.TrimSpace(strings.TrimPrefix(line, "id: "))
+				if len(id) != 36 || id[14] != '5' || !strings.ContainsRune("89ab", rune(id[19])) {
+					t.Errorf("Sigma doc %d id %q is not a valid RFC 4122 UUIDv5", i, id)
+				}
+			}
+		}
+	}
+
+	// CSV checks: determinism, RFC 4180 parse, and OWASP formula injection neutralization for =+-@\t\r.
+	c1 := RenderIOCsCSV(hostile)
+	c2 := RenderIOCsCSV(hostile)
+	if !bytes.Equal(c1, c2) {
+		t.Fatal("RenderIOCsCSV is not deterministic")
+	}
+	rows, err := csv.NewReader(bytes.NewReader(c1)).ReadAll()
+	if err != nil {
+		t.Fatalf("RenderIOCsCSV produced invalid RFC 4180 CSV: %v", err)
+	}
+	if len(rows) != 1+len(hostile.IOCs) {
+		t.Fatalf("CSV rows=%d, want %d", len(rows), 1+len(hostile.IOCs))
+	}
+	wantNeutralized := []string{
+		"'=CMD|' /C calc'!A0",
+		"'+1+1",
+		"'-2+3",
+		"'@SUM(1+1)",
+		"'\t=HYPERLINK(\"http://x\")",
+		"'\r=1+1",
+		"198.51.100.5",
+	}
+	for i, wantVal := range wantNeutralized {
+		gotVal := rows[i+1][1]
+		if gotVal != wantVal {
+			t.Errorf("CSV row %d value=%q, want %q", i+1, gotVal, wantVal)
+		}
+	}
+}
+
+func TestAnalyzeOversizedAndMalformedLines(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC)
+	valid1 := mustMarshalLine(t, map[string]any{
+		"record_type": "event",
+		"event": map[string]any{
+			"seq": 1, "at": t0, "campaign_id": "ok-1", "ip": "198.51.100.1", "method": "GET", "path": "/.env", "route_kind": "recon_env",
+		},
+	})
+	valid2 := mustMarshalLine(t, map[string]any{
+		"record_type": "event",
+		"event": map[string]any{
+			"seq": 2, "at": t0.Add(time.Second), "campaign_id": "ok-1", "ip": "198.51.100.1", "method": "GET", "path": "/robots.txt", "route_kind": "recon_robots",
+		},
+	})
+
+	// Build a valid JSONL line of exact MaxLineBytes length (with \r\n terminator).
+	prefix := `{"record_type":"event","event":{"seq":3,"campaign_id":"exact-line","ip":"198.51.100.2","route_kind":"recon_env","payload_sample":"`
+	suffix := `"}}`
+	padLen := MaxLineBytes - len(prefix) - len(suffix)
+	exactMaxLine := prefix + strings.Repeat("a", padLen) + suffix
+	if len(exactMaxLine) != MaxLineBytes {
+		t.Fatalf("exactMaxLine len=%d, want %d", len(exactMaxLine), MaxLineBytes)
+	}
+
+	// Build an oversized line (> MaxLineBytes) followed by valid line, plus oversized line at EOF without newline.
+	oversizedMid := `{"record_type":"event","event":{"payload_sample":"` + strings.Repeat("x", MaxLineBytes+512) + `"}}`
+	oversizedEOF := `{"record_type":"event","event":{"payload_sample":"` + strings.Repeat("y", MaxLineBytes+64) + `"}}`
+
+	stream := strings.Join([]string{
+		"",
+		"   ",
+		valid1,
+		"{broken json",
+		"[1,2,3]",
+		`{"record_type":"event"}`,
+		`{"record_type":"signal"}`,
+		`{"record_type":"unknown"}`,
+		`{"class_uid":1001}`,
+		oversizedMid,
+		exactMaxLine + "\r",
+		valid2,
+		oversizedEOF,
+	}, "\n")
+
+	rep, err := Analyze(strings.NewReader(stream))
+	if err != nil {
+		t.Fatalf("Analyze failed on malformed/oversized lines: %v", err)
+	}
+
+	// 3 valid events (valid1, exactMaxLine, valid2) and 8 parse errors (6 bad/unknown JSON + 2 oversized lines).
+	if rep.Summary.EventsParsed != 3 {
+		t.Errorf("EventsParsed=%d, want 3", rep.Summary.EventsParsed)
+	}
+	if rep.Summary.ParseErrors != 8 {
+		t.Errorf("ParseErrors=%d, want 8", rep.Summary.ParseErrors)
+	}
+	if rep.Summary.CampaignsTotal != 2 {
+		t.Errorf("CampaignsTotal=%d, want 2 (ok-1 and exact-line)", rep.Summary.CampaignsTotal)
+	}
+}
+
+func TestAnalyzeFileSecurityAndLimits(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "telemetry.jsonl")
+	content := mustMarshalLine(t, map[string]any{
+		"record_type": "event",
+		"event": map[string]any{
+			"seq": 1, "at": "2026-12-30T15:00:00Z", "campaign_id": "file-camp", "ip": "198.51.100.55", "method": "GET", "path": "/.env", "route_kind": "recon_env",
+		},
+	}) + "\n"
+	if err := os.WriteFile(logPath, []byte(content), 0600); err != nil {
+		t.Fatalf("write temp log: %v", err)
+	}
+
+	// 1. Valid regular file succeeds and matches Analyze(reader).
+	fromFile, err := AnalyzeFile(logPath)
+	if err != nil {
+		t.Fatalf("AnalyzeFile valid file failed: %v", err)
+	}
+	fromReader, err := Analyze(strings.NewReader(content))
+	if err != nil {
+		t.Fatalf("Analyze reader failed: %v", err)
+	}
+	if !bytes.Equal(RenderJSON(fromFile), RenderJSON(fromReader)) {
+		t.Fatal("AnalyzeFile output diverged from Analyze(reader)")
+	}
+
+	// 2. Symlink MUST be rejected.
+	symPath := filepath.Join(dir, "symlink.jsonl")
+	if err := os.Symlink(logPath, symPath); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+	if _, err := AnalyzeFile(symPath); !errors.Is(err, ErrInvalidFile) {
+		t.Fatalf("AnalyzeFile(symlink) err=%v, want ErrInvalidFile", err)
+	}
+
+	// 3. Directory MUST be rejected.
+	if _, err := AnalyzeFile(dir); !errors.Is(err, ErrInvalidFile) {
+		t.Fatalf("AnalyzeFile(dir) err=%v, want ErrInvalidFile", err)
+	}
+
+	// 4. Empty path and missing file MUST be rejected.
+	if _, err := AnalyzeFile("   "); !errors.Is(err, ErrInvalidFile) {
+		t.Fatalf("AnalyzeFile(empty) err=%v, want ErrInvalidFile", err)
+	}
+	if _, err := AnalyzeFile(filepath.Join(dir, "missing.jsonl")); err == nil {
+		t.Fatal("AnalyzeFile(missing) expected error, got nil")
+	}
+
+	// 5. Nil reader MUST be rejected.
+	if _, err := Analyze(nil); err == nil {
+		t.Fatal("Analyze(nil) expected error, got nil")
+	}
+}
+
+func TestCampaignTimelineAndIOCOverflowBounds(t *testing.T) {
+	// 1. Campaign overflow: MaxCampaigns + 25 distinct campaigns (2 events each).
+	var campBuf bytes.Buffer
+	totalCamps := MaxCampaigns + 25
+	for i := 0; i < totalCamps; i++ {
+		fmt.Fprintf(&campBuf, `{"record_type":"event","event":{"seq":1,"at":"2026-12-30T16:00:00Z","campaign_id":"c-%05d","ip":"198.51.100.1","method":"GET","path":"/.env","route_kind":"recon_env"}}`+"\n", i)
+		fmt.Fprintf(&campBuf, `{"record_type":"event","event":{"seq":2,"at":"2026-12-30T16:00:01Z","campaign_id":"c-%05d","ip":"198.51.100.1","method":"GET","path":"/robots.txt","route_kind":"recon_robots"}}`+"\n", i)
+	}
+	rep, err := Analyze(&campBuf)
+	if err != nil {
+		t.Fatalf("campaign overflow Analyze failed: %v", err)
+	}
+	if rep.Summary.CampaignsTotal != MaxCampaigns || len(rep.Campaigns) != MaxCampaigns {
+		t.Errorf("CampaignsTotal=%d len=%d, want %d", rep.Summary.CampaignsTotal, len(rep.Campaigns), MaxCampaigns)
+	}
+	if rep.Summary.CampaignsDropped != 25 {
+		t.Errorf("CampaignsDropped=%d, want 25", rep.Summary.CampaignsDropped)
+	}
+
+	// 2. Per-campaign timeline overflow: MaxTimelinePerCampaign + 15 entries.
+	var tlBuf bytes.Buffer
+	for i := 0; i < MaxTimelinePerCampaign+15; i++ {
+		fmt.Fprintf(&tlBuf, `{"record_type":"event","event":{"seq":%d,"at":"2026-12-30T16:00:00Z","campaign_id":"tl-camp","ip":"198.51.100.2","method":"GET","path":"/.env","route_kind":"recon_env"}}`+"\n", i+1)
+	}
+	repTL, err := Analyze(&tlBuf)
+	if err != nil {
+		t.Fatalf("timeline overflow Analyze failed: %v", err)
+	}
+	if len(repTL.Campaigns) != 1 || len(repTL.Campaigns[0].Timeline) != MaxTimelinePerCampaign || repTL.Campaigns[0].TimelineDropped != 15 {
+		t.Errorf("unexpected timeline bounds: len=%d dropped=%d", len(repTL.Campaigns[0].Timeline), repTL.Campaigns[0].TimelineDropped)
+	}
+
+	// 3. IOC overflow: MaxIOCs + 20 distinct IPv4 addresses within one tracked campaign.
+	var iocBuf bytes.Buffer
+	for i := 0; i < MaxIOCs+20; i++ {
+		b2 := (i >> 8) & 0xff
+		b3 := i & 0xff
+		fmt.Fprintf(&iocBuf, `{"record_type":"event","event":{"seq":%d,"at":"2026-12-30T16:00:00Z","campaign_id":"ioc-camp","ip":"10.1.%d.%d","method":"GET","path":"/robots.txt","route_kind":"recon_robots"}}`+"\n", i+1, b2, b3)
+	}
+	repIOC, err := Analyze(&iocBuf)
+	if err != nil {
+		t.Fatalf("IOC overflow Analyze failed: %v", err)
+	}
+	if repIOC.Summary.IOCCount != MaxIOCs || len(repIOC.IOCs) != MaxIOCs {
+		t.Errorf("IOCCount=%d len=%d, want %d", repIOC.Summary.IOCCount, len(repIOC.IOCs), MaxIOCs)
+	}
+	if repIOC.Summary.IOCsDropped != 20 {
+		t.Errorf("IOCsDropped=%d, want 20", repIOC.Summary.IOCsDropped)
+	}
+}
+
+type repeatingReader struct {
+	chunk     []byte
+	remaining int64
+}
+
+func (r *repeatingReader) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := 0
+	for n < len(p) && r.remaining > 0 {
+		copied := copy(p[n:], r.chunk)
+		if int64(copied) > r.remaining {
+			copied = int(r.remaining)
+		}
+		n += copied
+		r.remaining -= int64(copied)
+	}
+	return n, nil
+}
+
+func TestAnalyzeInputExceedsMaxInputBytes(t *testing.T) {
+	// Stream 256 MiB + 1 MiB of 64 KiB blank lines (fast under -race, zero JSON allocations) to verify hard cap.
+	lineChunk := append(bytes.Repeat([]byte(" "), (64<<10)-1), '\n')
+	rr := &repeatingReader{
+		chunk:     lineChunk,
+		remaining: MaxInputBytes + (1 << 20),
+	}
+	if _, err := Analyze(rr); !errors.Is(err, ErrInputTooLarge) {
+		t.Fatalf("Analyze(>MaxInputBytes) err=%v, want ErrInputTooLarge", err)
+	}
+}
+
+func TestOCSFEdgeFallbacksAndCrossWorkerInference(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 17, 0, 0, 0, time.UTC)
+	lines := []string{
+		// OCSF event without unmapped.record_type and without top-level time (uses finding_info.created_time & uid)
+		mustMarshalLine(t, map[string]any{
+			"class_uid":   2004,
+			"severity_id": 1,
+			"finding_info": map[string]any{
+				"uid":          "evt-ocsf-camp-7",
+				"title":        "Ouroboros Decoy Event: recon_env",
+				"created_time": t0.UnixMilli(),
+			},
+			"src_endpoint": map[string]any{"ip": "198.51.100.31"},
+			"unmapped": map[string]any{
+				"worker_id":     "w1",
+				"path":          "/.env",
+				"honeytoken_id": "ht-cross",
+				"token_action":  "issued",
+				"method":        "GET",
+				"status":        200,
+			},
+		}),
+		// Second worker redeems the same honeytoken_id via event only (no signal record) -> inferred correlation -> L4
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           8,
+				"at":            t0.Add(5 * time.Second),
+				"campaign_id":   "ocsf-camp",
+				"worker_id":     "w2",
+				"ip":            "203.0.113.88",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"route_kind":    "auth_exchange",
+				"honeytoken_id": "ht-cross",
+				"token_action":  "redeemed",
+				"depth":         1,
+				"status":        200,
+			},
+		}),
+		// OCSF with absurd out-of-range timestamp & float64 overflow -> safely clamped without panic
+		mustMarshalLine(t, map[string]any{
+			"class_uid":   2004,
+			"severity_id": 4,
+			"time":        int64(9223372036854775807),
+			"finding_info": map[string]any{
+				"uid":   "sig-ocsf-camp-9",
+				"title": "stateful_chain_pivot",
+			},
+			"unmapped": map[string]any{
+				"depth":      1e300,
+				"bytes":      1e300,
+				"latency_ms": -50,
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	if len(rep.Campaigns) != 1 {
+		t.Fatalf("expected 1 campaign, got %d", len(rep.Campaigns))
+	}
+	c := rep.Campaigns[0]
+	if c.CampaignID != "ocsf-camp" {
+		t.Errorf("CampaignID=%q, want ocsf-camp", c.CampaignID)
+	}
+	if c.Correlations < 1 || c.RecommendedTier != "L4" || c.Action != "contain" {
+		t.Errorf("expected inferred cross-worker correlation L4/contain, got corr=%d tier=%s action=%s", c.Correlations, c.RecommendedTier, c.Action)
+	}
+	if rep.GeneratedAt != t0.Add(5*time.Second).Format(time.RFC3339) {
+		t.Errorf("out-of-range OCSF timestamp should be clamped; GeneratedAt=%q", rep.GeneratedAt)
+	}
+}

@@ -1,0 +1,88 @@
+package forensics
+
+import (
+	"bytes"
+	"encoding/csv"
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func FuzzForensicsIngest(f *testing.F) {
+	f.Add([]byte(""))
+	f.Add([]byte(`{"record_type":"event","event":{"seq":1,"at":"2026-12-30T12:00:00Z","campaign_id":"c1","worker_id":"w1","ip":"198.51.100.1","method":"GET","path":"/.env","route_kind":"recon_env","honeytoken_id":"ht-1","token_action":"issued","bytes":512}}` + "\n"))
+	f.Add([]byte(`{"record_type":"signal","signal":{"seq":1,"at":"2026-12-30T12:00:01Z","campaign_id":"c1","worker_id":"w2","ip":"2001:db8::1","rule":"multi_worker_correlation","severity":"critical","honeytoken_id":"ht-1","depth":3}}` + "\n"))
+	f.Add([]byte(`{"class_uid":2004,"category_uid":2,"type_uid":200401,"activity_id":1,"severity_id":4,"time":1798632000000,"message":"GET /v1/models -> 200","finding_info":{"uid":"evt-c1-2","title":"Ouroboros Decoy Event: ai_gateway_models","types":["ai_gateway_models"],"created_time":1798632000000},"src_endpoint":{"ip":"203.0.113.5"},"unmapped":{"record_type":"event","campaign_id":"c1","worker_id":"w1","rule":"ai_gateway_models","path":"/v1/models","method":"GET","depth":1}}` + "\n"))
+	f.Add([]byte(`{"record_type":"event","event":{"campaign_id":"=CMD|evil","ip":"198.51.100.9","method":"SSH","path":"/ssh/kexinit\"\nlevel: low","route_kind":"ssh_decoy","resource_id":"ec7378c1a92f5a8dde428b7f72c361a7","honeytoken_id":"=SUM(1,2)"}}` + "\n"))
+	f.Add([]byte("{malformed\n[1,2,3]\n{\"class_uid\":2004,\"time\":9223372036854775807,\"unmapped\":{\"depth\":1e300}}\n"))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 4<<20 {
+			return
+		}
+		rep, err := Analyze(bytes.NewReader(data))
+		if err != nil {
+			return
+		}
+		if rep == nil {
+			t.Fatal("Analyze returned nil report without error")
+		}
+		if rep.SchemaVersion != SchemaVersion {
+			t.Fatalf("unexpected schema version %q", rep.SchemaVersion)
+		}
+		if rep.GeneratedAt == "" {
+			t.Fatal("empty GeneratedAt")
+		}
+		if len(rep.Campaigns) > MaxCampaigns {
+			t.Fatalf("campaigns exceeded MaxCampaigns: %d", len(rep.Campaigns))
+		}
+		if len(rep.IOCs) > MaxIOCs {
+			t.Fatalf("IOCs exceeded MaxIOCs: %d", len(rep.IOCs))
+		}
+		for _, c := range rep.Campaigns {
+			if len(c.Timeline) > MaxTimelinePerCampaign {
+				t.Fatalf("campaign %q timeline exceeded cap: %d", c.CampaignID, len(c.Timeline))
+			}
+		}
+
+		// RenderJSON round-trip & determinism.
+		j1 := RenderJSON(rep)
+		if !bytes.Equal(j1, RenderJSON(rep)) {
+			t.Fatal("RenderJSON not deterministic")
+		}
+		var dec Report
+		if err := json.Unmarshal(j1, &dec); err != nil {
+			t.Fatalf("RenderJSON invalid JSON: %v", err)
+		}
+
+		// RenderIOCsCSV RFC 4180 round-trip & OWASP formula check.
+		csvBytes := RenderIOCsCSV(rep)
+		if !bytes.Equal(csvBytes, RenderIOCsCSV(rep)) {
+			t.Fatal("RenderIOCsCSV not deterministic")
+		}
+		rows, err := csv.NewReader(bytes.NewReader(csvBytes)).ReadAll()
+		if err != nil {
+			t.Fatalf("RenderIOCsCSV invalid CSV: %v", err)
+		}
+		for i := 1; i < len(rows); i++ {
+			for _, cell := range rows[i] {
+				if cell != "" && strings.ContainsRune("=+-@\t\r", rune(cell[0])) {
+					t.Fatalf("unneutralized CSV formula cell %q", cell)
+				}
+			}
+		}
+
+		// RenderMarkdown & RenderSigmaYAML determinism and control-byte safety.
+		md := RenderMarkdown(rep)
+		if !bytes.Equal(md, RenderMarkdown(rep)) {
+			t.Fatal("RenderMarkdown not deterministic")
+		}
+		if bytes.IndexByte(md, 0) >= 0 {
+			t.Fatal("RenderMarkdown emitted NUL byte")
+		}
+		yml := RenderSigmaYAML(rep)
+		if !bytes.Equal(yml, RenderSigmaYAML(rep)) {
+			t.Fatal("RenderSigmaYAML not deterministic")
+		}
+	})
+}
