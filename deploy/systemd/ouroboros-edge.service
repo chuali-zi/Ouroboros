@@ -1,5 +1,5 @@
 [Unit]
-Description=Ouroboros v4.2.0 Fail-Open L1-L4 Shadow-Diversion Edge Proxy
+Description=Ouroboros v5.0.0 Fail-Open L1-L4 Shadow-Diversion Edge Proxy
 Documentation=https://github.com/chuali-zi/Ouroboros
 After=network-online.target ouroboros.service
 Wants=network-online.target ouroboros.service
@@ -21,7 +21,7 @@ ExecStartPre=/usr/local/bin/ouroboros-edge check \
   -plan /etc/ouroboros/defense-plan.json \
   -allowlist ${OUROBOROS_EDGE_ALLOWLIST}
 
-# Optional v4.2.0 multi-decoy consistent-hash pool (comma-separated) & L3/L4 adaptive Tarpit flags:
+# Optional v5.0.0 multi-decoy consistent-hash pool (comma-separated) & L3/L4 adaptive Tarpit flags:
 #   -decoy http://127.0.0.1:8080,http://10.0.1.11:8080 -tarpit-min 200ms -tarpit-max 1200ms
 ExecStart=/usr/local/bin/ouroboros-edge serve \
   -listen 0.0.0.0:8000 \

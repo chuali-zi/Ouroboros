@@ -187,3 +187,21 @@ func BenchmarkSiteWSParseFrame(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSiteContainerAPI(b *testing.B) {
+	s, _ := newBenchSite(b)
+	payload := `{"Image":"alpine:3.20","Cmd":["/bin/sh","-c","id"],"HostConfig":{"Privileged":true,"Binds":["/:/host"]}}`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/containers/create", strings.NewReader(payload))
+		req.RemoteAddr = "198.51.100.28:40005"
+		req.Header.Set("User-Agent", "Docker-Client/26.1.4 (linux)")
+		req.Header.Set("Content-Type", "application/json")
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			b.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+}

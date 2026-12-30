@@ -71,15 +71,17 @@ function summary() {
  const sshProbes = t.ssh_probes || 0;
  const redisProbes = t.redis_probes || 0;
  const pgProbes = t.pg_probes || 0;
+ const mysqlProbes = t.mysql_probes || 0;
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
+ const containerAPIProbes = t.container_api_probes || 0;
  const wsSessions = t.websocket_sessions || 0;
  const tlsFingerprints = t.tls_fingerprints || 0;
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes - smtpProbes - aiGatewayProbes - wsSessions);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -88,12 +90,14 @@ function summary() {
  const avgADCR = active > 0 ? (adcrSum / active) : 0;
  const protoCards = [
   ["HTTP / Labyrinth", num(httpProbes), "REST · MCP · GraphQL · Git/S3 迷宫", ""],
+  ["Docker / OCI 容器 API", num(containerAPIProbes), "容器逃逸诱捕 · Registry v2 · ChannelContainerAPI", ""],
   ["WebSocket 双向诱饵", num(wsSessions), "RFC 6455 握手 · ChannelWebSocket 诱捕", ""],
   ["TLS JA4 指纹", num(tlsFingerprints), "ClientHello 零阻塞被动指纹识别", ""],
   ["AI Gateway / RAG", num(aiGatewayProbes), "认知摩擦膨胀 " + num(frictionInflated) + " tok", ""],
   ["SSH / HASSH 诱饵", num(sshProbes), "RFC 4253 Banner 与算法指纹", ""],
   ["Redis RESP2/RESP3", num(redisProbes), "AUTH 验签与敏感键诱捕", ""],
   ["PostgreSQL v3.0", num(pgProbes), "线缆握手与敏感表诱捕", ""],
+  ["MySQL v10 诱饵", num(mysqlProbes), "协议握手 · 敏感表诱捕 · ChannelMySQL", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
@@ -187,18 +191,18 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/WebSocket/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/MySQL/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "mcp_sse_stream" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure" || e.route_kind === "ws_decoy",
+  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || (e.route_kind || "").startsWith("container_api_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "mcp_sse_stream" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure" || e.route_kind === "ws_decoy",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -277,6 +281,7 @@ function rules() {
   ["防守执行 / 滞留 / 中断", num(t.defender_exec_us || 0) + " µs / " + num(t.stall_ms || 0) + " ms / " + num(t.client_aborts || 0)],
   ["AI 网关诱捕 / 摩擦膨胀", num(t.ai_gateway_probes || 0) + " 次 / " + num(t.friction_tokens_inflated || 0) + " tok"],
   ["WebSocket 会话 / TLS JA4", num(t.websocket_sessions || 0) + " / " + num(t.tls_fingerprints || 0)],
+  ["MySQL v10 / Docker OCI", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
  const logLabel = s.log_enabled
@@ -291,7 +296,7 @@ function rules() {
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (53 族 / 59 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (55 族 / 61 序列)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =

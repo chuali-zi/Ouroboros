@@ -59,7 +59,7 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v4.2.0") {
+	if !strings.Contains(out.String(), "ouroboros-edge v5.0.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -130,7 +130,7 @@ func TestCheckSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check dir exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v4.2.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
+	if !strings.Contains(out.String(), "ouroboros-edge v5.0.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
 		t.Fatalf("unexpected check output: %q", out.String())
 	}
 
@@ -375,7 +375,7 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		t.Fatalf("admin metrics status=%d ct=%q", mResp.StatusCode, mResp.Header.Get("Content-Type"))
 	}
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.2.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.0.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_requests_total 3\n") ||
 		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(mText, "ouroboros_edge_policy_reloads_total 0\n") ||
@@ -972,7 +972,7 @@ func TestServeMultiDecoyPoolAndTarpitCLI(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	_ = mResp.Body.Close()
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.2.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.0.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 1\n") ||
 		!strings.Contains(mText, fmt.Sprintf("ouroboros_edge_tarpit_ms_total %d\n", st.TarpitTotalMS)) {
 		cancel()

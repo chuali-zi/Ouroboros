@@ -207,6 +207,8 @@ type Counters struct {
 	FedVerdictsActive      uint64 `json:"fed_verdicts_active,omitempty"`
 	TLSFingerprints        uint64 `json:"tls_fingerprints,omitempty"`
 	WebSocketSessions      uint64 `json:"websocket_sessions,omitempty"`
+	MySQLProbes            uint64 `json:"mysql_probes,omitempty"`
+	ContainerAPIProbes     uint64 `json:"container_api_probes,omitempty"`
 }
 
 type Event struct {
@@ -425,6 +427,8 @@ type Store struct {
 	totalFedVerdictsIngested    uint64
 	totalTLSFingerprints        uint64
 	totalWebSocketSessions      uint64
+	totalMySQLProbes            uint64
+	totalContainerAPIProbes     uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -871,9 +875,10 @@ type Tx struct {
 	mutationsAdded   int
 	probesAdded      int
 	frictionInflated uint64
-	aiGatewayProbes  uint64
-	wsSessions       uint64
-	pending          []pendingSignal
+	aiGatewayProbes    uint64
+	wsSessions         uint64
+	containerAPIProbes uint64
+	pending            []pendingSignal
 }
 
 func (tx *Tx) World() *scene.World                   { return tx.store.w }
@@ -914,6 +919,11 @@ func (tx *Tx) MarkAIGatewayProbe() {
 // MarkWebSocketSession records an upgraded RFC 6455 WebSocket decoy session.
 func (tx *Tx) MarkWebSocketSession() {
 	tx.wsSessions++
+}
+
+// MarkContainerAPIProbe records a synthetic Docker/OCI Container API decoy interaction.
+func (tx *Tx) MarkContainerAPIProbe() {
+	tx.containerAPIProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1540,9 +1550,11 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.Mutations += uint64(tx.mutationsAdded)
 		s.total.DefenderExecUS += execUS
 		s.total.AIGatewayProbes += tx.aiGatewayProbes
+		s.total.ContainerAPIProbes += tx.containerAPIProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
+		s.totalContainerAPIProbes += tx.containerAPIProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++

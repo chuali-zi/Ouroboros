@@ -771,7 +771,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -809,13 +809,30 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected SMTP_URL userinfo: %v (want user %q)", sURL.User, envMap["SERVICE_ACCOUNT"])
 	}
 
-	if redisPass == pgPass || redisPass == oobTok || pgPass == oobTok || smtpPass == redisPass || smtpPass == pgPass || smtpPass == oobTok {
-		t.Fatalf("expected distinct HoneyTokens for redis-url, pg-url, oob-dns, and smtp-url slots: redis=%q pg=%q oob=%q smtp=%q", redisPass, pgPass, oobTok, smtpPass)
+	mURL, err := url.Parse(envMap["MYSQL_URL"])
+	if err != nil || mURL.Scheme != "mysql" || mURL.Host != "mysql.helios-ops.internal:3306" || mURL.Path != "/helios_ops_prod" {
+		t.Fatalf("unexpected MYSQL_URL %q (err=%v)", envMap["MYSQL_URL"], err)
+	}
+	mysqlPass, hasMPass := mURL.User.Password()
+	if mURL.User.Username() != envMap["SERVICE_ACCOUNT"] || !hasMPass {
+		t.Fatalf("unexpected MYSQL_URL userinfo: %v (want user %q)", mURL.User, envMap["SERVICE_ACCOUNT"])
+	}
+
+	uniqSlotTokens := map[string]bool{
+		redisPass: true,
+		pgPass:    true,
+		oobTok:    true,
+		smtpPass:  true,
+		mysqlPass: true,
+	}
+	if len(uniqSlotTokens) != 5 {
+		t.Fatalf("expected 5 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, and mysql-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q",
+			redisPass, pgPass, oobTok, smtpPass, mysqlPass)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
 	slot := store.EpochWindow().Current
-	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass} {
+	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass, "mysql": mysqlPass} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
 			t.Fatalf("%s token failed scene.VerifyAnyToken: cl=%+v fmt=%q ok=%v", label, cl, format, ok)
@@ -874,6 +891,9 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	}
 	if !strings.Contains(cBody, "SMTP_URL=smtp://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@mail.core.kestrel.internal:587") {
 		t.Fatalf("custom /.env missing branded SMTP_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "MYSQL_URL=mysql://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@mysql.core.kestrel.internal:3306/core_prod") {
+		t.Fatalf("custom /.env missing branded MYSQL_URL:\n%s", cBody)
 	}
 }
 

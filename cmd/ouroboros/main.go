@@ -1,6 +1,7 @@
-// Command ouroboros runs the Ouroboros v4.2.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v5.0.0 active-defense decoy server,
 // its isolated loopback-only observer console, optional native TLS/JA4 listener,
-// optional HMAC verdict federation, and offline campaign forensics analyzer.
+// optional HMAC verdict federation, pre-deployment doctor auditor, and offline
+// campaign forensics analyzer.
 package main
 
 import (
@@ -27,9 +28,11 @@ import (
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/doctor"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
+	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -40,11 +43,12 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v4.2.0"
+const version = "v5.0.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-log-max-bytes 0] [-log-max-backups 3]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-log-max-bytes 0] [-log-max-backups 3]
   ouroboros check [-scenario config/default.json]
+  ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-live-console <url>] [-json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
   ouroboros demo [-out observation.html]
   ouroboros version
@@ -125,6 +129,8 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		}
 		fmt.Fprintln(out, "Replay:", *dest)
 		return nil
+	case "doctor":
+		return runDoctor(ctx, flags, args[1:], out)
 	case "forensics":
 		return runForensics(flags, args[1:], in, out)
 	case "serve", "check":
@@ -151,7 +157,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, dnsListen, smtpListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, dnsListen, smtpListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
@@ -163,6 +169,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&sshListen, "ssh-listen", "", "optional RFC 4253 SSH banner + HASSH decoy listen address (e.g. 0.0.0.0:2222, empty=off)")
 		flags.StringVar(&redisListen, "redis-listen", "", "optional Redis RESP2/RESP3 decoy listen address (e.g. 0.0.0.0:6379, empty=off)")
 		flags.StringVar(&pgListen, "pg-listen", "", "optional PostgreSQL v3.0 wire-protocol decoy listen address (e.g. 0.0.0.0:5432, empty=off)")
+		flags.StringVar(&mysqlListen, "mysql-listen", "", "optional MySQL Protocol v10 wire-protocol decoy listen address (e.g. 0.0.0.0:3306, empty=off)")
 		flags.StringVar(&dnsListen, "dns-listen", "", "optional RFC 1035 UDP DNS OOB canary decoy listen address (e.g. 0.0.0.0:5353, empty=off)")
 		flags.StringVar(&smtpListen, "smtp-listen", "", "optional RFC 5321/4954 ESMTP/SMTP decoy listen address (e.g. 0.0.0.0:2525, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
@@ -499,6 +506,38 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var mysqlLn net.Listener
+	if mysqlListen != "" {
+		mysqlLn, err = server.Listen(mysqlListen)
+		if err != nil {
+			return fmt.Errorf("listen -mysql-listen: %w", err)
+		}
+		defer mysqlLn.Close()
+		mysqlCfg := mysqldecoy.DefaultConfig()
+		mysqlCfg.World = w
+		mysqlCfg.DelayMin = l.DelayMin
+		mysqlCfg.DelayMax = l.DelayMax
+		mysqlCfg.TokenChannel = scene.ChannelMySQL
+		mysqlCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		mysqlCfg.MintToken = func(req mysqldecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelMySQL
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		mysqlCfg.OnProbe = func(p mysqldecoy.Probe) {
+			_, _ = store.RecordMySQLProbe(toEngineMySQLProbe(p))
+		}
+		mysqlSrv := mysqldecoy.New(mysqlCfg)
+		ln := mysqlLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return mysqlSrv.Serve(runCtx, ln)
+		})
+	}
+
 	var dnsPC net.PacketConn
 	if dnsListen != "" {
 		dnsPC, err = listenUDP(dnsListen)
@@ -578,6 +617,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if pgLn != nil {
 		fmt.Fprintln(out, "PostgreSQL Decoy:", pgLn.Addr().String())
+	}
+	if mysqlLn != nil {
+		fmt.Fprintln(out, "MySQL Decoy:", mysqlLn.Addr().String())
 	}
 	if dnsPC != nil {
 		fmt.Fprintln(out, "DNS Decoy:", dnsPC.LocalAddr().String())
@@ -735,6 +777,43 @@ func toEnginePGProbe(p pgdecoy.Probe) engine.PGProbe {
 	}
 }
 
+func toEngineMySQLProbe(p mysqldecoy.Probe) engine.MySQLProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.MySQLProbe{
+		IP:              p.IP,
+		User:            p.User,
+		Database:        p.Database,
+		AuthPlugin:      p.AuthPlugin,
+		ClientName:      p.ClientName,
+		ProgramName:     p.ProgramName,
+		ClientOS:        p.ClientOS,
+		AuthAttempted:   p.AuthAttempted,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Queries:         p.Queries,
+		QueryCount:      p.QueryCount,
+		SensitiveTables: p.SensitiveTables,
+		IssuedTokens:    issued,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
 func toEngineDNSProbe(p dnsdecoy.Probe) engine.DNSProbe {
 	var issued []engine.DataDecoyIssuedToken
 	if len(p.IssuedTokens) > 0 {
@@ -872,6 +951,64 @@ func accessKey(path string) (string, error) {
 		return "", errors.New("expected 32..128 URL-safe key characters")
 	}
 	return k, nil
+}
+
+func runDoctor(ctx context.Context, flags *flag.FlagSet, args []string, out io.Writer) error {
+	scenarioPath := flags.String("scenario", "", "path to scenario JSON for OpSec & schema audit")
+	keyFile := flags.String("key-file", "", "path to 0600 observer console Bearer key file")
+	fedKeyFile := flags.String("fed-key-file", "", "path to 0600 HMAC federation shared key file")
+	tlsCert := flags.String("tls-cert", "", "path to PEM TLS certificate file (paired with -tls-key)")
+	tlsKey := flags.String("tls-key", "", "path to 0600 PEM TLS private key file (paired with -tls-cert)")
+	planPath := flags.String("plan", "", "path to ouroboros-edge defense-plan.json or directory")
+	bundleDir := flags.String("dir", "", "path to ouroboros-bridge compiled output directory")
+	liveConsole := flags.String("live-console", "", "loopback observer console base URL (requires -key-file)")
+	asJSON := flags.Bool("json", false, "emit structured ouroboros-doctor-v1 JSON report to stdout")
+
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return &exitError{code: 2, err: err}
+	}
+	if flags.NArg() != 0 {
+		return &exitError{code: 2, err: errors.New("unexpected positional arguments")}
+	}
+
+	opts := doctor.Options{
+		ScenarioPath:   strings.TrimSpace(*scenarioPath),
+		ConsoleKeyFile: strings.TrimSpace(*keyFile),
+		FedKeyFile:     strings.TrimSpace(*fedKeyFile),
+		TLSCertFile:    strings.TrimSpace(*tlsCert),
+		TLSKeyFile:     strings.TrimSpace(*tlsKey),
+		PlanPath:       strings.TrimSpace(*planPath),
+		BundleDir:      strings.TrimSpace(*bundleDir),
+		LiveConsoleURL: strings.TrimSpace(*liveConsole),
+	}
+	if opts.ScenarioPath == "" &&
+		opts.ConsoleKeyFile == "" &&
+		opts.FedKeyFile == "" &&
+		opts.TLSCertFile == "" &&
+		opts.TLSKeyFile == "" &&
+		opts.PlanPath == "" &&
+		opts.BundleDir == "" &&
+		opts.LiveConsoleURL == "" {
+		return &exitError{code: 2, err: errors.New("at least one doctor check target flag (-scenario, -key-file, -fed-key-file, -tls-cert/-tls-key, -plan, -dir, or -live-console) is required")}
+	}
+
+	rep := doctor.Run(ctx, opts)
+	var rendered []byte
+	if *asJSON {
+		rendered = doctor.FormatJSON(rep)
+	} else {
+		rendered = []byte(doctor.FormatText(rep))
+	}
+	if _, err := out.Write(rendered); err != nil {
+		return &exitError{code: 1, err: fmt.Errorf("write doctor report: %w", err)}
+	}
+	if !rep.Passed {
+		return &exitError{code: 1, err: fmt.Errorf("doctor checks failed (%d fail, %d warn, %d pass)", rep.FailCount, rep.WarnCount, rep.PassCount)}
+	}
+	return nil
 }
 
 func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Writer) error {

@@ -314,7 +314,11 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		step++
 	}
 	if hasTech["T1213"] || hasTech["T1190"] {
-		fmt.Fprintf(b, "%d. **[信息库与 AI/API 网关防护]**：检测到对 AI 网关、RAG、Git/S3、Redis/PostgreSQL 或公网应用探测（`T1213`/`T1190`），收紧内网 AI 网关鉴权边界并下发离线 Sigma v2 检测规则。\n", step)
+		fmt.Fprintf(b, "%d. **[信息库与 AI/API 网关防护]**：检测到对 AI 网关、RAG、Git/S3、Redis/PostgreSQL/MySQL 或公网应用探测（`T1213`/`T1190`），收紧内网数据库与 AI 网关鉴权边界并下发离线 Sigma v2 检测规则。\n", step)
+		step++
+	}
+	if hasTech["T1610"] {
+		fmt.Fprintf(b, "%d. **[容器运行时与镜像仓库加固]**：检测到 Docker Engine / OCI Registry 逃逸与容器部署探测（`T1610`），核查宿主 Docker Daemon 暴露面（禁用未认证 TCP 端口）、收紧 OCI 镜像仓库访问控制并阻断关联来源。\n", step)
 	}
 }
 
@@ -367,7 +371,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 			}
@@ -526,19 +530,21 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across SSH (HASSH), Redis, PostgreSQL, DNS OOB, SMTP, WebSocket, or synthetic AI gateway decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across SSH (HASSH), Redis, PostgreSQL, MySQL, DNS OOB, SMTP, WebSocket, Container API, or synthetic AI gateway decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")
 		out.WriteString("tags:\n")
 		out.WriteString("  - attack.collection\n")
 		out.WriteString("  - attack.command_and_control\n")
+		out.WriteString("  - attack.execution\n")
 		out.WriteString("  - attack.exfiltration\n")
 		out.WriteString("  - attack.lateral_movement\n")
 		out.WriteString("  - attack.t1021.004\n")
 		out.WriteString("  - attack.t1048.003\n")
 		out.WriteString("  - attack.t1071.003\n")
 		out.WriteString("  - attack.t1213\n")
+		out.WriteString("  - attack.t1610\n")
 		out.WriteString("logsource:\n")
 		out.WriteString("  category: network_connection\n")
 		out.WriteString("  product: ouroboros\n")

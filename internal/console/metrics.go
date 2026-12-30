@@ -72,7 +72,7 @@ func appendIntMetric(buf []byte, name, help, typ string, val int64) []byte {
 	return buf
 }
 
-// renderMetrics renders the frozen 53 metric families (59 fixed time series)
+// renderMetrics renders the frozen 55 metric families (61 fixed time series)
 // in Prometheus 0.0.4 text exposition format with strictly low-cardinality labels.
 func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 	buf := make([]byte, 0, 8192)
@@ -91,7 +91,7 @@ func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 	buf = appendIntMetric(buf, "ouroboros_start_time_seconds", "Unix timestamp when the Ouroboros engine started.", "gauge", m.Started.Unix())
 
 	// 3. ouroboros_requests_total
-	buf = appendUintMetric(buf, "ouroboros_requests_total", "Total decoy requests processed across HTTP, WebSocket, SSH, Redis, PostgreSQL, DNS, and SMTP surfaces.", "counter", m.Total.Requests)
+	buf = appendUintMetric(buf, "ouroboros_requests_total", "Total decoy requests processed across HTTP, WebSocket, Container API, SSH, Redis, PostgreSQL, MySQL, DNS, and SMTP surfaces.", "counter", m.Total.Requests)
 
 	// 4. ouroboros_outbound_bytes_total
 	buf = appendUintMetric(buf, "ouroboros_outbound_bytes_total", "Total synthetic response bytes delivered to adversaries.", "counter", m.Total.Bytes)
@@ -142,7 +142,7 @@ func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 	buf = appendUintMetric(buf, "ouroboros_cycles_total", "Total full causal-depth cyclic rollovers completed.", "counter", m.Total.Cycles)
 
 	// 20. ouroboros_probes_total
-	buf = appendUintMetric(buf, "ouroboros_probes_total", "Total exploit, encoding, credential, SSH, Redis, PostgreSQL, DNS, and SMTP probes captured.", "counter", m.Total.Probes)
+	buf = appendUintMetric(buf, "ouroboros_probes_total", "Total exploit, encoding, credential, Container API, SSH, Redis, PostgreSQL, MySQL, DNS, and SMTP probes captured.", "counter", m.Total.Probes)
 
 	// 21. ouroboros_lure_hits_total
 	buf = appendUintMetric(buf, "ouroboros_lure_hits_total", "Total hits against reconnaissance lure endpoints.", "counter", m.Total.LureHits)
@@ -260,6 +260,12 @@ func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 
 	// 53. ouroboros_sink_log_rotations_total
 	buf = appendUintMetric(buf, "ouroboros_sink_log_rotations_total", "Total bounded telemetry log file rotations completed by the async log sink.", "counter", m.LogRotations)
+
+	// 54. ouroboros_mysql_probes_total
+	buf = appendUintMetric(buf, "ouroboros_mysql_probes_total", "Total MySQL Protocol v10 wire-protocol decoy probes recorded.", "counter", m.TotalMySQLProbes)
+
+	// 55. ouroboros_container_api_probes_total
+	buf = appendUintMetric(buf, "ouroboros_container_api_probes_total", "Total synthetic Docker Engine and OCI Registry v2 container API decoy probes recorded.", "counter", m.TotalContainerAPIProbes)
 
 	return buf
 }

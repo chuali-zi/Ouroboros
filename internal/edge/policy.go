@@ -1,4 +1,4 @@
-// Package edge implements Ouroboros v4.2.0 ouroboros-edge: a pure-Go,
+// Package edge implements Ouroboros v5.0.0 ouroboros-edge: a pure-Go,
 // stdlib-only, Fail-Open L1-L4 shadow-diversion and surgical virtual-patching
 // reverse proxy backed by defense-plan.json, multi-decoy consistent-hash pools,
 // adaptive L3/L4 tarpit, and the Ouroboros Console verdict bus (HTTP RPC + SSE).
@@ -27,7 +27,7 @@ import (
 
 const (
 	// Version is the semantic version of ouroboros-edge.
-	Version = "v4.2.0"
+	Version = "v5.0.0"
 
 	// MaxPolicyBytes caps a loaded defense-plan.json document at 8 MiB.
 	MaxPolicyBytes = 8 << 20

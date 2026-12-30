@@ -263,6 +263,7 @@ const (
 	protoPG
 	protoDNS
 	protoSMTP
+	protoMySQL
 )
 
 type dataDecoyInput struct {
@@ -853,6 +854,9 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		case protoSMTP:
 			s.total.SMTPProbes++
 			s.totalSMTPProbes++
+		case protoMySQL:
+			s.total.MySQLProbes++
+			s.totalMySQLProbes++
 		}
 
 		if len(outCorrelatedIPs) > 0 {

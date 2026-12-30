@@ -137,6 +137,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	pgPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "pg-url", 0)
 	oobTok, _, _ := tx.MintLureToken(scene.ChannelEnv, "oob-dns", 0)
 	smtpPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "smtp-url", 0)
+	mysqlPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "mysql-url", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -159,6 +160,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"DATABASE_URL=postgres://" + svcAccount + ":" + pgPass + "@pg." + w.Domain() + ":5432/" + dbName + "?sslmode=prefer",
 		"OOB_TELEMETRY_HOST=" + oobTok + ".oast." + w.Domain(),
 		"SMTP_URL=smtp://" + svcAccount + ":" + smtpPass + "@mail." + w.Domain() + ":587",
+		"MYSQL_URL=mysql://" + svcAccount + ":" + mysqlPass + "@mysql." + w.Domain() + ":3306/" + dbName,
 		"",
 	}, "\n")
 	return engine.ActionResult{

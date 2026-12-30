@@ -217,3 +217,112 @@ func FuzzWSFrameParser(f *testing.F) {
 		}
 	})
 }
+
+func FuzzContainerAPIRequest(f *testing.F) {
+	w, err := scene.Compile(config.Default)
+	if err != nil {
+		f.Fatal(err)
+	}
+	l := engine.Defaults()
+	l.DelayMin = 0
+	l.DelayMax = 0
+	now := time.Date(2026, 12, 30, 17, 0, 0, 0, time.UTC)
+	store, err := engine.New(w, l, engine.Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("fuzz-ctapi-secret-0123456789abcd"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = store.Close() })
+	s := New(store)
+
+	fixedRoutes := []string{
+		"/_ping",
+		"/version",
+		"/containers/json",
+		"/images/json",
+		"/containers/create",
+		"/v2",
+		"/v2/",
+		"/v2/_catalog",
+	}
+	methods := []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodDelete,
+	}
+
+	f.Add(uint8(0), uint8(0), "", "")
+	f.Add(uint8(1), uint8(0), "", "")
+	f.Add(uint8(2), uint8(0), "", "")
+	f.Add(uint8(3), uint8(0), "", "")
+	f.Add(uint8(4), uint8(2), "", `{"Image":"alpine:latest","Cmd":["/bin/sh","-c","FUZZ_CTR_REFLECT_X9Z"],"HostConfig":{"Privileged":true,"Binds":["/:/host"]}}`)
+	f.Add(uint8(4), uint8(2), "", `{invalid-json`)
+	f.Add(uint8(4), uint8(2), "", `[]`)
+	f.Add(uint8(4), uint8(2), "", `{"Image":"x","Cmd":["`+strings.Repeat("A", maxBodyParseBytes+128)+`"]}`)
+	f.Add(uint8(5), uint8(0), "", "")
+	f.Add(uint8(6), uint8(0), "", "")
+	f.Add(uint8(7), uint8(0), "", "")
+	f.Add(uint8(8), uint8(0), "helios-ops/vault-gateway", "")
+	f.Add(uint8(8), uint8(0), "fuzz-ctr-reflect-x9z/app", "")
+	f.Add(uint8(8), uint8(0), "../etc/passwd", "")
+	f.Add(uint8(8), uint8(0), "UPPER/BAD", "")
+	f.Add(uint8(8), uint8(0), "a/b/c/d/e", "")
+	f.Add(uint8(8), uint8(0), strings.Repeat("a", maxOCIRepoNameBytes+8), "")
+	f.Add(uint8(8), uint8(0), "", "")
+
+	f.Fuzz(func(t *testing.T, routeIdx, methodIdx uint8, repo, body string) {
+		method := methods[int(methodIdx)%len(methods)]
+		var path string
+		if int(routeIdx)%(len(fixedRoutes)+1) < len(fixedRoutes) {
+			path = fixedRoutes[int(routeIdx)%(len(fixedRoutes)+1)]
+		} else {
+			// Sanitize characters that would make httptest.NewRequest panic on invalid URL syntax.
+			cleanRepo := strings.Map(func(r rune) rune {
+				if r < 0x21 || r > 0x7e || r == '?' || r == '#' || r == '%' || r == '\\' {
+					return -1
+				}
+				return r
+			}, repo)
+			if len(cleanRepo) > 200 {
+				cleanRepo = cleanRepo[:200]
+			}
+			path = "/v2/" + cleanRepo + "/tags/list"
+		}
+		if len(body) > maxBodyParseBytes+256 {
+			body = body[:maxBodyParseBytes+256]
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.88:55556"
+		req.Header.Set("User-Agent", "fuzz-container/1.0")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+
+		switch rec.Code {
+		case http.StatusOK, http.StatusCreated, http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge:
+		default:
+			t.Fatalf("%s %s unexpected status %d: %s", method, path, rec.Code, rec.Body.String())
+		}
+		if method != http.MethodHead {
+			respBody := rec.Body.String()
+			if strings.Contains(respBody, "FUZZ_CTR_REFLECT_X9Z") || strings.Contains(respBody, "fuzz-ctr-reflect-x9z") {
+				t.Fatalf("%s %s reflected untrusted input sentinel!", method, path)
+			}
+			if path == "/_ping" && rec.Code == http.StatusOK {
+				if respBody != "OK" {
+					t.Fatalf("GET /_ping body=%q, want OK", respBody)
+				}
+			} else {
+				var decoded any
+				if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+					t.Fatalf("%s %s returned non-JSON body (%d): %v", method, path, rec.Code, err)
+				}
+			}
+		}
+	})
+}

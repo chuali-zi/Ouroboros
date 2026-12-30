@@ -392,6 +392,13 @@ var mitreCatalog = []mitreSpec{
 		tacticTag: "attack.command_and_control",
 		techTag:   "attack.t1071.003",
 	},
+	{
+		id:        "T1610",
+		name:      "Deploy Container",
+		tactic:    "Execution",
+		tacticTag: "attack.execution",
+		techTag:   "attack.t1610",
+	},
 }
 
 var mitreByID = func() map[string]mitreSpec {
@@ -1593,7 +1600,7 @@ type mitreHit struct {
 	indicator string
 }
 
-// matchMITRE evaluates all 10 deterministic MITRE ATT&CK rules against a single
+// matchMITRE evaluates all 11 deterministic MITRE ATT&CK rules against a single
 // normalized telemetry record and returns hits in canonical catalog order.
 func matchMITRE(rec normalizedRecord) []mitreHit {
 	rk := strings.ToLower(rec.routeKind)
@@ -1672,6 +1679,10 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 	// 10. T1071.003: Application Layer Protocol: Mail Protocols (SMTP)
 	if ind, ok := matchT1071003(rk, method, paths); ok {
 		hits = append(hits, mitreHit{id: "T1071.003", indicator: ind})
+	}
+	// 11. T1610: Deploy Container (Docker Engine / OCI Registry)
+	if ind, ok := matchT1610(rk, paths, rec.summary); ok {
+		hits = append(hits, mitreHit{id: "T1610", indicator: ind})
 	}
 
 	return hits
@@ -1782,14 +1793,16 @@ func matchT1213(rk, method string, paths []string) (string, bool) {
 		strings.HasPrefix(rk, "labyrinth_s3_") ||
 		rk == "redis_decoy" ||
 		rk == "pg_decoy" ||
+		rk == "mysql_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
 		if p == "/s3" || strings.HasPrefix(p, "/s3/") ||
+			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
 			strings.HasPrefix(p, "/v1/") ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
@@ -1848,6 +1861,26 @@ func matchT1071003(rk, method string, paths []string) (string, bool) {
 	return "", false
 }
 
+func matchT1610(rk string, paths []string, summary string) (string, bool) {
+	if strings.HasPrefix(rk, "container_api_") {
+		return "route:" + rk, true
+	}
+	if strings.Contains(strings.ToLower(summary), "container_escape_attempt") {
+		return "action:container_escape_attempt", true
+	}
+	for _, p := range paths {
+		if p == "container_escape_attempt" ||
+			p == "/containers/create" ||
+			p == "/containers/json" ||
+			p == "/images/json" ||
+			p == "/v2" ||
+			strings.HasPrefix(p, "/v2/") {
+			return "path:" + p, true
+		}
+	}
+	return "", false
+}
+
 func computeOfflineADCR(estClientTokens, eventCount, outboundBytes uint64) float64 {
 	if estClientTokens == 0 {
 		return 0
@@ -1880,12 +1913,25 @@ func inferProtocol(rec normalizedRecord) string {
 		return "redis"
 	case rk == "pg_decoy" || rec.method == "POSTGRES":
 		return "postgres"
+	case rk == "mysql_decoy" || rec.method == "MYSQL" || lp == "/mysql" || strings.HasPrefix(lp, "/mysql/"):
+		return "mysql"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
 		return "smtp"
 	case rk == "ws_decoy" || rk == "ws_upgrade_required" || rec.method == "WEBSOCKET" || lp == "/ws" || strings.HasSuffix(lp, "/ws"):
 		return "websocket"
+	case strings.HasPrefix(rk, "container_api_") ||
+		lp == "/_ping" ||
+		lp == "/version" ||
+		lp == "/containers/json" ||
+		lp == "/containers/create" ||
+		strings.HasPrefix(lp, "/containers/") ||
+		lp == "/images/json" ||
+		strings.HasPrefix(lp, "/images/") ||
+		lp == "/v2" ||
+		strings.HasPrefix(lp, "/v2/"):
+		return "container_api"
 	case strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(lp, "/v1/") || lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/"):
 		return "ai_gateway"
 	case rk == "labyrinth_git" || rk == "recon_git" || lp == "/.git" || strings.HasPrefix(lp, "/.git/"):
@@ -1908,6 +1954,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 	return rk == "ssh_decoy" ||
 		rk == "redis_decoy" ||
 		rk == "pg_decoy" ||
+		rk == "mysql_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||
@@ -1915,6 +1962,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "decoy_actuator" ||
 		strings.HasPrefix(rk, "catch_all") ||
 		strings.HasPrefix(rk, "ai_gateway_") ||
+		strings.HasPrefix(rk, "container_api_") ||
 		rec.tokenAction == "invalid"
 }
 

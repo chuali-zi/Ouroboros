@@ -244,8 +244,8 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
@@ -262,6 +262,10 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode smtp_url: %v", err)
 	}
+	k8sMySQLBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["mysql_url"])
+	if err != nil {
+		t.Fatalf("decode mysql_url: %v", err)
+	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
 		t.Fatalf("unexpected K8s redis_url %q (err=%v)", string(k8sRedisBytes), err)
@@ -277,8 +281,13 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected K8s smtp_url %q (err=%v)", string(k8sSMTPBytes), err)
 	}
 	ksPass, _ := ksURL.User.Password()
-	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok {
-		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q want=%q", krPass, kpPass, ksPass, rawTok)
+	kmURL, err := url.Parse(string(k8sMySQLBytes))
+	if err != nil || kmURL.Scheme != "mysql" || kmURL.Host != "mysql.helios-ops.internal:3306" || kmURL.Path != "/helios_ops_prod" || kmURL.User.Username() == "" {
+		t.Fatalf("unexpected K8s mysql_url %q (err=%v)", string(k8sMySQLBytes), err)
+	}
+	kmPass, _ := kmURL.User.Password()
+	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q want=%q", krPass, kpPass, ksPass, kmPass, rawTok)
 	}
 	slot := store.EpochWindow().Current
 	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, krPass); !ok || cl.Channel != scene.ChannelK8sAPI {
@@ -286,6 +295,9 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	}
 	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, ksPass); !ok || cl.Channel != scene.ChannelK8sAPI {
 		t.Fatalf("K8s smtp_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
+	}
+	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, kmPass); !ok || cl.Channel != scene.ChannelK8sAPI {
+		t.Fatalf("K8s mysql_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
 	}
 
 	// Worker B redeems K8s token via Bearer on POST /graphql.

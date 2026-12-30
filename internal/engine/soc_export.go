@@ -217,7 +217,8 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 			strings.HasPrefix(ev.RouteKind, "labyrinth_") ||
 			strings.HasPrefix(ev.RouteKind, "cloud_meta_") ||
 			strings.HasPrefix(ev.RouteKind, "k8s_") ||
-			strings.HasPrefix(ev.RouteKind, "ai_gateway") {
+			strings.HasPrefix(ev.RouteKind, "ai_gateway") ||
+			strings.HasPrefix(ev.RouteKind, "container_api_") {
 			if p := Sanitize(ev.Path, 128); p != "" && strings.HasPrefix(p, "/") {
 				reconPathsMap[p] = true
 			}
@@ -307,21 +308,23 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement (SSH HASSH, Redis, PostgreSQL, DNS OOB, SMTP, WebSocket, TLS JA4)
+	// Rule 3: Cross-Protocol Lateral Movement & Container Escape (SSH HASSH, Redis, PostgreSQL, MySQL, DNS OOB, SMTP, WebSocket, Container API, TLS JA4)
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, DNS, SMTP, or WebSocket Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, DNS, SMTP, WebSocket, or Container API Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL wire, UDP DNS OOB canary, ESMTP/SMTP, or WebSocket decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL, MySQL, UDP DNS OOB canary, ESMTP/SMTP, WebSocket, or Docker/OCI Container API decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
 	out.WriteString("tags:\n")
 	out.WriteString("  - attack.lateral_movement\n")
+	out.WriteString("  - attack.execution\n")
 	out.WriteString("  - attack.exfiltration\n")
 	out.WriteString("  - attack.t1021\n")
 	out.WriteString("  - attack.t1048\n")
 	out.WriteString("  - attack.t1071.003\n")
+	out.WriteString("  - attack.t1610\n")
 	out.WriteString("logsource:\n")
 	out.WriteString("  category: network_connection\n")
 	out.WriteString("  product: ouroboros\n")
@@ -331,9 +334,13 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("      - " + yamlQuote("ssh_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("redis_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("pg_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("mysql_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("dns_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("smtp_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("ws_decoy") + "\n")
+	out.WriteString("  selection_container_api:\n")
+	out.WriteString("    route_kind|startswith:\n")
+	out.WriteString("      - " + yamlQuote("container_api_") + "\n")
 	if len(hasshes) > 0 {
 		out.WriteString("  selection_hassh:\n")
 		out.WriteString("    hassh:\n")
@@ -771,6 +778,9 @@ func protocolFromRouteKind(routeKind, method string) string {
 	if strings.HasPrefix(routeKind, "ai_gateway") {
 		return "ai_gateway"
 	}
+	if strings.HasPrefix(routeKind, "container_api_") {
+		return "container_api"
+	}
 	switch routeKind {
 	case "ssh_decoy":
 		return "ssh"
@@ -778,6 +788,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "redis"
 	case "pg_decoy":
 		return "postgres"
+	case "mysql_decoy":
+		return "mysql"
 	case "dns_decoy":
 		return "dns"
 	case "smtp_decoy":
@@ -796,6 +808,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "redis"
 	case "POSTGRES":
 		return "postgres"
+	case "MYSQL":
+		return "mysql"
 	case "DNS":
 		return "dns"
 	case "SMTP":
@@ -816,6 +830,8 @@ func protocolFromUA(ua string) string {
 		return "redis"
 	case strings.HasPrefix(lower, "pg-client"):
 		return "postgres"
+	case strings.HasPrefix(lower, "mysql-client"):
+		return "mysql"
 	case strings.HasPrefix(lower, "dns-client"):
 		return "dns"
 	case strings.HasPrefix(lower, "smtp-client"):
@@ -829,10 +845,14 @@ func protocolFromChannel(ch string) string {
 	switch ch {
 	case "ai_gateway":
 		return "ai_gateway"
+	case "container_api":
+		return "container_api"
 	case "redis":
 		return "redis"
 	case "postgres":
 		return "postgres"
+	case "mysql":
+		return "mysql"
 	case "dns":
 		return "dns"
 	case "smtp":

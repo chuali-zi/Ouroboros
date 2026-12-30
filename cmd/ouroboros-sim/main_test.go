@@ -32,7 +32,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-baseline-out", "-compare", "-max-regression-pct"} {
+	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-mysql", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-container", "-baseline-out", "-compare", "-max-regression-pct"} {
 		if !strings.Contains(out.String(), flagName) {
 			t.Fatalf("help missing flag %q: %q", flagName, out.String())
 		}
@@ -58,6 +58,7 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-cloud=true",
 		"-redis=true",
 		"-pg=true",
+		"-mysql=true",
 		"-dns=true",
 		"-labyrinth=true",
 		"-ai-gateway=true",
@@ -65,6 +66,7 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-smtp=true",
 		"-tls=true",
 		"-ws=true",
+		"-container=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -80,14 +82,14 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != "v4.2.0" {
-		t.Errorf("version=%q, want v4.2.0", rep.Version)
+	if rep.Version != "v5.0.0" {
+		t.Errorf("version=%q, want v5.0.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
-	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP || !rep.TLS || !rep.WS {
-		t.Errorf("expected all 13 feature flags true: %+v", rep)
+	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.MySQL || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP || !rep.TLS || !rep.WS || !rep.Container {
+		t.Errorf("expected all 15 feature flags true: %+v", rep)
 	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
@@ -111,6 +113,9 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if rep.PGChecksPassed != 16 {
 		t.Errorf("pg_checks_passed=%d, want 16", rep.PGChecksPassed)
 	}
+	if rep.MySQLChecksPassed != 16 {
+		t.Errorf("mysql_checks_passed=%d, want 16", rep.MySQLChecksPassed)
+	}
 	if rep.DNSChecksPassed != 16 {
 		t.Errorf("dns_checks_passed=%d, want 16", rep.DNSChecksPassed)
 	}
@@ -131,6 +136,9 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	}
 	if rep.WSChecksPassed != 16 {
 		t.Errorf("ws_checks_passed=%d, want 16", rep.WSChecksPassed)
+	}
+	if rep.ContainerChecksPassed != 16 {
+		t.Errorf("container_checks_passed=%d, want 16", rep.ContainerChecksPassed)
 	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
@@ -182,6 +190,7 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-cloud=false",
 		"-redis=false",
 		"-pg=false",
+		"-mysql=false",
 		"-dns=false",
 		"-labyrinth=false",
 		"-ai-gateway=false",
@@ -189,13 +198,14 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-smtp=false",
 		"-tls=false",
 		"-ws=false",
+		"-container=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "tls_checks=0/6", "ws_checks=0/6", "Meter:"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "mysql_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "tls_checks=0/6", "ws_checks=0/6", "container_checks=0/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -251,6 +261,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-diag=true",
 		"-redis=true",
 		"-pg=true",
+		"-mysql=true",
 		"-dns=true",
 		"-labyrinth=true",
 		"-ai-gateway=true",
@@ -258,6 +269,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-smtp=true",
 		"-tls=true",
 		"-ws=true",
+		"-container=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -268,7 +280,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 || rep.TLSChecksPassed != 4 || rep.WSChecksPassed != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.MySQLChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 || rep.TLSChecksPassed != 4 || rep.WSChecksPassed != 4 || rep.ContainerChecksPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -304,6 +316,7 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 		"-graphql=true",
 		"-diag=true",
 		"-ws=true",
+		"-container=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -338,6 +351,12 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 	if !rep.WS || rep.WSChecksPassed != 4 {
 		t.Errorf("live ws=%t ws_checks_passed=%d, want true/4", rep.WS, rep.WSChecksPassed)
 	}
+	if !rep.Container || rep.ContainerChecksPassed != 4 {
+		t.Errorf("live container=%t container_checks_passed=%d, want true/4", rep.Container, rep.ContainerChecksPassed)
+	}
+	if rep.MySQLChecksPassed != 0 {
+		t.Errorf("live mysql_checks_passed=%d, want 0 (skipped in live_http mode)", rep.MySQLChecksPassed)
+	}
 	if rep.RolloverCampaigns != 4 {
 		t.Errorf("live rollover_campaigns=%d, want 4", rep.RolloverCampaigns)
 	}
@@ -365,6 +384,7 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		"-mcp=true",
 		"-redis=false",
 		"-pg=false",
+		"-mysql=false",
 		"-dns=false",
 		"-federation=false",
 		"-smtp=false",
@@ -477,7 +497,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 3. -compare against a relaxed baseline (low ops_per_sec/avg_est_adcr) -> PASS (exit 0).
 	passBase := SimReport{
-		Version:             "v4.2.0",
+		Version:             "v5.0.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -513,7 +533,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 4. -compare against an inflated ops_per_sec + avg_est_adcr baseline -> FAIL (exit 1) with structured regressions.
 	failBase := SimReport{
-		Version:             "v4.2.0",
+		Version:             "v5.0.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -551,7 +571,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 	}
 
 	// 5. Direct unit test of compareBaselineReports for all 5 gate conditions.
-	base := SimReport{Version: "v4.2.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
+	base := SimReport{Version: "v5.0.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
 	okCur := SimReport{SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 650, AvgEstADCR: 6.5}
 	if cmp := compareBaselineReports("b.json", base, okCur, 40.0); !cmp.Passed || len(cmp.Regressions) != 0 {
 		t.Fatalf("expected 35%% dip under 40%% limit to pass, got %+v", cmp)

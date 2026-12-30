@@ -239,6 +239,8 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelAIGateway, "ai_gateway"},
 		{ChannelSMTP, "smtp"},
 		{ChannelWebSocket, "websocket"},
+		{ChannelMySQL, "mysql"},
+		{ChannelContainerAPI, "container_api"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -297,18 +299,18 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 	if ChannelGit != 2 || ChannelName(ChannelGit) != "git" {
 		t.Fatalf("unexpected existing git channel: id=%d name=%q", ChannelGit, ChannelName(ChannelGit))
 	}
-	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 {
-		t.Fatalf("unexpected v3.2/v3.3/v4.0/v4.1/v4.2 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d",
-			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket)
+	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 || ChannelMySQL != 24 || ChannelContainerAPI != 25 {
+		t.Fatalf("unexpected v3.2/v3.3/v4.0/v4.1/v4.2/v5.0 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d mysql=%d container_api=%d",
+			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket, ChannelMySQL, ChannelContainerAPI)
 	}
-	if len(channelNames) != 23 {
-		t.Fatalf("expected 23 registered channels, got %d", len(channelNames))
+	if len(channelNames) != 25 {
+		t.Fatalf("expected 25 registered channels, got %d", len(channelNames))
 	}
-	if ChannelName(24) != "unknown" {
-		t.Fatalf("ChannelName(24)=%q, want unknown", ChannelName(24))
+	if ChannelName(26) != "unknown" {
+		t.Fatalf("ChannelName(26)=%q, want unknown", ChannelName(26))
 	}
-	if _, _, err := EncodeToken("dpp", key, 24, 0, cid, 1); err == nil {
-		t.Fatal("EncodeToken accepted unknown channel 24")
+	if _, _, err := EncodeToken("dpp", key, 26, 0, cid, 1); err == nil {
+		t.Fatal("EncodeToken accepted unknown channel 26")
 	}
 }
 

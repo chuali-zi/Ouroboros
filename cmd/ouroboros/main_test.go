@@ -32,6 +32,8 @@ import (
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/doctor"
+	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
@@ -50,7 +52,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v4.2.0"},
+		{"version", true, "Ouroboros v5.0.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -76,12 +78,14 @@ func TestCommandLine(t *testing.T) {
 		{"serve -listen 127.0.0.1:0 -console off -ssh-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -redis-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -pg-listen invalid-addr", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -mysql-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -dns-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -dns-listen localhost:5353", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -smtp-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-listen 127.0.0.1:0", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-peers http://127.0.0.1:8444", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-key-file missing.key", false, ""},
+		{"doctor", false, ""},
 		{"unknown", false, ""},
 		{"check -unknown", false, ""},
 		{"check unexpected", false, ""},
@@ -519,7 +523,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v4.2.0"`,
+		`ouroboros_info{version="v5.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -542,7 +546,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.2.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v5.0.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -758,12 +762,12 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 53 {
-		t.Fatalf("OpenMetrics family count=%d, want 53", typeLines)
+	if typeLines != 55 {
+		t.Fatalf("OpenMetrics family count=%d, want 55", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v4.2.0"`,
+		`ouroboros_info{version="v5.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -805,7 +809,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.2.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v5.0.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1005,19 +1009,19 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 53 {
-		t.Fatalf("OpenMetrics family count=%d, want 53", typeLines)
+	if typeLines != 55 {
+		t.Fatalf("OpenMetrics family count=%d, want 55", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_smtp_probes_total 1\n",
-		`ouroboros_info{version="v4.2.0"`,
+		`ouroboros_info{version="v5.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v4.2.0 log.
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.0.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -1033,7 +1037,7 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.2.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
+	for _, want := range []string{`"v5.0.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1690,10 +1694,446 @@ func TestServeTLSJA4WebSocketAndLogRotationEndToEnd(t *testing.T) {
 		}
 	}
 	combined := combinedBuf.String()
-	for _, want := range []string{`"v4.2.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
+	for _, want := range []string{`"v5.0.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("combined rotated OCSF logs missing %s", want)
 		}
 	}
 }
+
+func appendTestMySQLLenEncInt(dst []byte, v uint64) []byte {
+	switch {
+	case v < 251:
+		return append(dst, byte(v))
+	case v < 1<<16:
+		return append(dst, 0xfc, byte(v), byte(v>>8))
+	case v < 1<<24:
+		return append(dst, 0xfd, byte(v), byte(v>>8), byte(v>>16))
+	default:
+		var b [8]byte
+		binary.LittleEndian.PutUint64(b[:], v)
+		return append(append(dst, 0xfe), b[:]...)
+	}
+}
+
+func readTestMySQLLenEncInt(b []byte) (val uint64, consumed int, ok bool) {
+	if len(b) == 0 {
+		return 0, 0, false
+	}
+	switch b[0] {
+	case 0xfc:
+		if len(b) < 3 {
+			return 0, 0, false
+		}
+		return uint64(binary.LittleEndian.Uint16(b[1:3])), 3, true
+	case 0xfd:
+		if len(b) < 4 {
+			return 0, 0, false
+		}
+		return uint64(b[1]) | uint64(b[2])<<8 | uint64(b[3])<<16, 4, true
+	case 0xfe:
+		if len(b) < 9 {
+			return 0, 0, false
+		}
+		return binary.LittleEndian.Uint64(b[1:9]), 9, true
+	default:
+		return uint64(b[0]), 1, true
+	}
+}
+
+func buildTestMySQLHandshakeResp41(user, pass, db, programName string) []byte {
+	flags := mysqldecoy.CapLongPassword |
+		mysqldecoy.CapFoundRows |
+		mysqldecoy.CapLongFlag |
+		mysqldecoy.CapConnectWithDB |
+		mysqldecoy.CapProtocol41 |
+		mysqldecoy.CapTransactions |
+		mysqldecoy.CapSecureConnection |
+		mysqldecoy.CapPluginAuth |
+		mysqldecoy.CapConnectAttrs |
+		mysqldecoy.CapPluginAuthLenencClientData
+
+	var body bytes.Buffer
+	var hdr [32]byte
+	binary.LittleEndian.PutUint32(hdr[0:4], flags)
+	binary.LittleEndian.PutUint32(hdr[4:8], 16<<20)
+	hdr[8] = mysqldecoy.CharsetUTF8MB4
+	body.Write(hdr[:])
+
+	body.WriteString(user)
+	body.WriteByte(0)
+
+	authResp := append([]byte(pass), 0)
+	body.Write(appendTestMySQLLenEncInt(nil, uint64(len(authResp))))
+	body.Write(authResp)
+
+	body.WriteString(db)
+	body.WriteByte(0)
+
+	body.WriteString(mysqldecoy.DefaultAuthPlugin)
+	body.WriteByte(0)
+
+	var kv bytes.Buffer
+	attrs := [][2]string{
+		{"_client_name", "ouroboros-cli-test"},
+		{"_program_name", programName},
+		{"_os", "Linux"},
+	}
+	for _, a := range attrs {
+		kv.Write(appendTestMySQLLenEncInt(nil, uint64(len(a[0]))))
+		kv.WriteString(a[0])
+		kv.Write(appendTestMySQLLenEncInt(nil, uint64(len(a[1]))))
+		kv.WriteString(a[1])
+	}
+	body.Write(appendTestMySQLLenEncInt(nil, uint64(kv.Len())))
+	body.Write(kv.Bytes())
+
+	return mysqldecoy.EncodePacket(1, body.Bytes())
+}
+
+func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "v50-e2e.ocsf.jsonl")
+
+	// Write a 0600 console key file so ouroboros doctor can audit both key permissions and -live-console.
+	keyFile := filepath.Join(dir, "console.key")
+	const testKey = "v50_doctor_live_console_key_0123456789abcdef"
+	if err := os.WriteFile(keyFile, []byte(testKey+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scenarioFile := filepath.Join(dir, "scenario.json")
+	if err := os.WriteFile(scenarioFile, config.Default, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-key-file", keyFile,
+			"-mysql-listen", "127.0.0.1:0",
+			"-log", logFile,
+			"-log-format", "ocsf",
+		}, &out)
+	}()
+
+	var targetURL, observerBase, mysqlAddr string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Target: "):
+					targetURL = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					observerBase = strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): "))
+				case strings.HasPrefix(line, "MySQL Decoy: "):
+					mysqlAddr = strings.TrimSpace(strings.TrimPrefix(line, "MySQL Decoy: "))
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if targetURL == "" || observerBase == "" || mysqlAddr == "" {
+		cancel()
+		t.Fatalf("failed to parse startup addresses:\n%s", out.String())
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	base := strings.TrimRight(targetURL, "/")
+	obsBase := strings.TrimRight(observerBase, "/")
+
+	// 1. Fetch /.env and extract MYSQL_URL HoneyToken credentials.
+	envResp, err := client.Get(base + "/.env")
+	if err != nil {
+		t.Fatalf("GET /.env: %v", err)
+	}
+	envBody, _ := io.ReadAll(envResp.Body)
+	_ = envResp.Body.Close()
+	if envResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /.env status=%d", envResp.StatusCode)
+	}
+	var mysqlUser, mysqlPass, mysqlDB string
+	for _, line := range strings.Split(string(envBody), "\n") {
+		if strings.HasPrefix(line, "MYSQL_URL=") {
+			u, perr := url.Parse(strings.TrimSpace(strings.TrimPrefix(line, "MYSQL_URL=")))
+			if perr != nil || u.User == nil {
+				t.Fatalf("invalid MYSQL_URL line %q: %v", line, perr)
+			}
+			mysqlUser = u.User.Username()
+			mysqlPass, _ = u.User.Password()
+			mysqlDB = strings.TrimPrefix(u.Path, "/")
+		}
+	}
+	if mysqlUser == "" || !strings.HasPrefix(mysqlPass, "hlk_") || mysqlDB == "" {
+		t.Fatalf("missing MYSQL_URL token in /.env:\n%s", string(envBody))
+	}
+
+	// 2. Dial live MySQL Protocol v10 decoy, authenticate with MYSQL_URL token, query api_keys for ChannelMySQL=24 token.
+	mConn, err := net.DialTimeout("tcp", mysqlAddr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial MySQL decoy %s: %v", mysqlAddr, err)
+	}
+	_ = mConn.SetDeadline(time.Now().Add(5 * time.Second))
+	mbr := bufio.NewReader(mConn)
+
+	// 2a. Initial Handshake v10 (seq=0, proto=0x0a)
+	seq, hsPayload, _, err := mysqldecoy.ReadPacket(mbr, mysqldecoy.MaxPacketBytes)
+	if err != nil || seq != 0 || len(hsPayload) < 10 || hsPayload[0] != mysqldecoy.ProtocolVersion10 {
+		_ = mConn.Close()
+		t.Fatalf("initial MySQL handshake failed: seq=%d len=%d err=%v", seq, len(hsPayload), err)
+	}
+
+	// 2b. HandshakeResponse41 -> expect OK (0x00)
+	if _, err := mConn.Write(buildTestMySQLHandshakeResp41(mysqlUser, mysqlPass, mysqlDB, "cli-mysql-e2e")); err != nil {
+		_ = mConn.Close()
+		t.Fatalf("write HandshakeResponse41: %v", err)
+	}
+	_, okPay, _, err := mysqldecoy.ReadPacket(mbr, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(okPay) == 0 || okPay[0] != 0x00 {
+		_ = mConn.Close()
+		t.Fatalf("expected MySQL OK after auth, got err=%v payload=%x", err, okPay)
+	}
+
+	// 2c. COM_QUERY "SELECT * FROM api_keys" -> decode Text ResultSet rows for ChannelMySQL=24 token
+	qPay := append([]byte{mysqldecoy.ComQuery}, []byte("SELECT * FROM api_keys")...)
+	if _, err := mConn.Write(mysqldecoy.EncodePacket(0, qPay)); err != nil {
+		_ = mConn.Close()
+		t.Fatalf("write COM_QUERY: %v", err)
+	}
+	_, colCountPay, _, err := mysqldecoy.ReadPacket(mbr, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(colCountPay) == 0 || colCountPay[0] == 0xff {
+		_ = mConn.Close()
+		t.Fatalf("expected column count packet, got err=%v pay=%x", err, colCountPay)
+	}
+	colCount, _, ok := readTestMySQLLenEncInt(colCountPay)
+	if !ok || colCount == 0 {
+		_ = mConn.Close()
+		t.Fatalf("invalid column count %d", colCount)
+	}
+	for i := uint64(0); i < colCount; i++ {
+		if _, _, _, err := mysqldecoy.ReadPacket(mbr, mysqldecoy.MaxPacketBytes); err != nil {
+			_ = mConn.Close()
+			t.Fatalf("read col def %d: %v", i, err)
+		}
+	}
+	// EOF after column definitions
+	_, eofCols, _, err := mysqldecoy.ReadPacket(mbr, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(eofCols) == 0 || eofCols[0] != 0xfe {
+		_ = mConn.Close()
+		t.Fatalf("expected EOF after col defs, got err=%v pay=%x", err, eofCols)
+	}
+	var mysqlMintedTok string
+	for {
+		_, rowPay, _, err := mysqldecoy.ReadPacket(mbr, mysqldecoy.MaxPacketBytes)
+		if err != nil {
+			_ = mConn.Close()
+			t.Fatalf("read resultset row: %v", err)
+		}
+		if len(rowPay) > 0 && len(rowPay) < 9 && rowPay[0] == 0xfe {
+			break
+		}
+		pos := 0
+		for pos < len(rowPay) {
+			if rowPay[pos] == 0xfb {
+				pos++
+				continue
+			}
+			slen, c, ok := readTestMySQLLenEncInt(rowPay[pos:])
+			if !ok || pos+c+int(slen) > len(rowPay) {
+				break
+			}
+			pos += c
+			cell := string(rowPay[pos : pos+int(slen)])
+			pos += int(slen)
+			if strings.HasPrefix(cell, "hlk_") && mysqlMintedTok == "" {
+				mysqlMintedTok = cell
+			}
+		}
+	}
+	if !strings.HasPrefix(mysqlMintedTok, "hlk_") {
+		_ = mConn.Close()
+		t.Fatalf("MySQL SELECT * FROM api_keys did not return hlk_ HoneyToken")
+	}
+
+	// 2d. COM_QUIT and wait for server EOF so OnProbe (RecordMySQLProbe) finishes before verification.
+	_, _ = mConn.Write(mysqldecoy.EncodePacket(0, []byte{mysqldecoy.ComQuit}))
+	var eofBuf [1]byte
+	_, _ = mConn.Read(eofBuf[:])
+	_ = mConn.Close()
+
+	// 3. Redeem ChannelMySQL=24 token back on HTTP /api/v1/services -> 200 OK.
+	redeemReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/services", nil)
+	redeemReq.Header.Set("Authorization", "Bearer "+mysqlMintedTok)
+	redeemReq.Header.Set("User-Agent", "cli-mysql-redeemer/1.0")
+	redeemResp, err := client.Do(redeemReq)
+	if err != nil {
+		t.Fatalf("HTTP redeem ChannelMySQL token: %v", err)
+	}
+	_, _ = io.ReadAll(redeemResp.Body)
+	_ = redeemResp.Body.Close()
+	if redeemResp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP redeem ChannelMySQL status=%d, want 200", redeemResp.StatusCode)
+	}
+
+	// Verify ChannelMySQL=24 via Console /control/verify-token.
+	vtReq, _ := http.NewRequest(http.MethodPost, obsBase+"/control/verify-token", strings.NewReader(`{"token":"`+mysqlMintedTok+`"}`))
+	vtReq.Header.Set("Authorization", "Bearer "+testKey)
+	vtReq.Header.Set("Content-Type", "application/json")
+	vtResp, err := client.Do(vtReq)
+	if err != nil {
+		t.Fatalf("verify-token ChannelMySQL: %v", err)
+	}
+	vtBody, _ := io.ReadAll(vtResp.Body)
+	_ = vtResp.Body.Close()
+	var tv struct {
+		Valid     bool   `json:"valid"`
+		ChannelID uint8  `json:"channel_id"`
+		Channel   string `json:"channel"`
+	}
+	if err := json.Unmarshal(vtBody, &tv); err != nil || !tv.Valid || tv.ChannelID != scene.ChannelMySQL || tv.Channel != "mysql" {
+		t.Fatalf("unexpected verify-token for ChannelMySQL: status=%d err=%v body=%s", vtResp.StatusCode, err, string(vtBody))
+	}
+
+	// 4. Exercise Container API routes: GET /containers/json + POST /containers/create -> redeem ChannelContainerAPI=25.
+	ctListResp, err := client.Get(base + "/containers/json")
+	if err != nil {
+		t.Fatalf("GET /containers/json: %v", err)
+	}
+	_, _ = io.ReadAll(ctListResp.Body)
+	_ = ctListResp.Body.Close()
+	if ctListResp.StatusCode != http.StatusOK || ctListResp.Header.Get("Api-Version") != "1.45" {
+		t.Fatalf("GET /containers/json: status=%d api=%q", ctListResp.StatusCode, ctListResp.Header.Get("Api-Version"))
+	}
+
+	ctCreateResp, err := client.Post(base+"/containers/create", "application/json", strings.NewReader(`{"Image":"alpine:3.20","HostConfig":{"Privileged":true}}`))
+	if err != nil {
+		t.Fatalf("POST /containers/create: %v", err)
+	}
+	ctCreateBody, _ := io.ReadAll(ctCreateResp.Body)
+	_ = ctCreateResp.Body.Close()
+	if ctCreateResp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /containers/create status=%d body=%s", ctCreateResp.StatusCode, string(ctCreateBody))
+	}
+	var createDoc struct {
+		ID             string `json:"Id"`
+		BootstrapToken string `json:"bootstrap_token"`
+	}
+	if err := json.Unmarshal(ctCreateBody, &createDoc); err != nil || len(createDoc.ID) != 64 || !strings.HasPrefix(createDoc.BootstrapToken, "hlk_") {
+		t.Fatalf("unexpected POST /containers/create body: %s", string(ctCreateBody))
+	}
+	ctRedeemReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/services", nil)
+	ctRedeemReq.Header.Set("Authorization", "Bearer "+createDoc.BootstrapToken)
+	ctRedeemReq.Header.Set("User-Agent", "cli-container-redeemer/1.0")
+	ctRedeemResp, err := client.Do(ctRedeemReq)
+	if err != nil || ctRedeemResp.StatusCode != http.StatusOK {
+		t.Fatalf("redeem ChannelContainerAPI token failed: err=%v resp=%+v", err, ctRedeemResp)
+	}
+	_, _ = io.ReadAll(ctRedeemResp.Body)
+	_ = ctRedeemResp.Body.Close()
+
+	// 5. Run `ouroboros doctor` against the LIVE console (tests 55 OpenMetrics families + 421 StrictAuthority + scenario + 0600 key)!
+	var docOut bytes.Buffer
+	docErr := run(ctx, []string{
+		"doctor",
+		"-scenario", scenarioFile,
+		"-key-file", keyFile,
+		"-live-console", obsBase,
+		"-json",
+	}, &docOut)
+	if docErr != nil {
+		t.Fatalf("ouroboros doctor live pass failed: err=%v out=%s", docErr, docOut.String())
+	}
+	var docRep doctor.Report
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
+		t.Fatalf("unmarshal doctor JSON: %v\nraw=%s", err, docOut.String())
+	}
+	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.0.0" || docRep.FailCount != 0 {
+		t.Fatalf("unexpected doctor report: %+v", docRep)
+	}
+	var sawLivePass bool
+	for _, chk := range docRep.Checks {
+		if chk.Name == "live_console_probe" && chk.Passed && !chk.Skipped {
+			sawLivePass = true
+		}
+	}
+	if !sawLivePass {
+		t.Fatalf("doctor report missing passed live_console_probe: %+v", docRep.Checks)
+	}
+
+	// 5b. Verify `ouroboros doctor` text mode exit 0, no-flags exit 2, and fail exit 1 (0644 key file).
+	var docTextOut bytes.Buffer
+	if err := run(ctx, []string{"doctor", "-key-file", keyFile}, &docTextOut); err != nil || !strings.Contains(docTextOut.String(), "console_key_perms") {
+		t.Fatalf("doctor text mode failed: err=%v out=%s", err, docTextOut.String())
+	}
+	var docUsageOut bytes.Buffer
+	if err := run(ctx, []string{"doctor"}, &docUsageOut); exitCodeOf(err) != 2 {
+		t.Fatalf("doctor without targets exit=%d (err=%v), want 2", exitCodeOf(err), err)
+	}
+	if runtime.GOOS != "windows" {
+		badKeyFile := filepath.Join(dir, "world-readable.key")
+		if err := os.WriteFile(badKeyFile, []byte(testKey+"\n"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		var docFailOut bytes.Buffer
+		failErr := run(ctx, []string{"doctor", "-key-file", badKeyFile, "-json"}, &docFailOut)
+		if exitCodeOf(failErr) != 1 {
+			t.Fatalf("doctor on 0644 key file exit=%d (err=%v), want 1", exitCodeOf(failErr), failErr)
+		}
+		if strings.Contains(docFailOut.String(), testKey) {
+			t.Fatalf("doctor output leaked console key!")
+		}
+	}
+
+	// 6. Verify /control/metrics exposes 55 families with mysql=1 and container_api=2.
+	mReq, _ := http.NewRequest(http.MethodGet, obsBase+"/control/metrics", nil)
+	mReq.Header.Set("Authorization", "Bearer "+testKey)
+	mResp, err := client.Do(mReq)
+	if err != nil {
+		t.Fatalf("GET /control/metrics: %v", err)
+	}
+	mBody, _ := io.ReadAll(mResp.Body)
+	_ = mResp.Body.Close()
+	mText := string(mBody)
+	for _, want := range []string{
+		"ouroboros_mysql_probes_total 1\n",
+		"ouroboros_container_api_probes_total 2\n",
+		`ouroboros_info{version="v5.0.0"`,
+	} {
+		if !strings.Contains(mText, want) {
+			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
+		}
+	}
+
+	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.0.0 log.
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned error on graceful shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown with MySQL decoy")
+	}
+
+	logRaw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read OCSF log: %v", err)
+	}
+	logText := string(logRaw)
+	for _, want := range []string{`"v5.0.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
+		if !strings.Contains(logText, want) {
+			t.Errorf("OCSF log missing %s", want)
+		}
+	}
+}
+
 

@@ -32,6 +32,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
+	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -83,6 +84,7 @@ type SimConfig struct {
 	Cloud       bool
 	Redis       bool
 	PG          bool
+	MySQL       bool
 	DNS         bool
 	Labyrinth   bool
 	AIGateway   bool
@@ -90,10 +92,11 @@ type SimConfig struct {
 	SMTP        bool
 	TLS         bool
 	WS          bool
+	Container   bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v4.2 regression defaults.
+// DefaultSimConfig returns the canonical v5.0 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:  16,
@@ -106,6 +109,7 @@ func DefaultSimConfig() SimConfig {
 		Cloud:      true,
 		Redis:      true,
 		PG:         true,
+		MySQL:      true,
 		DNS:        true,
 		Labyrinth:  true,
 		AIGateway:  true,
@@ -113,6 +117,7 @@ func DefaultSimConfig() SimConfig {
 		SMTP:       true,
 		TLS:        true,
 		WS:         true,
+		Container:  true,
 	}
 }
 
@@ -196,6 +201,8 @@ type SimReport struct {
 	RedisChecksPassed      int                `json:"redis_checks_passed"`
 	PG                     bool               `json:"pg"`
 	PGChecksPassed         int                `json:"pg_checks_passed"`
+	MySQL                  bool               `json:"mysql"`
+	MySQLChecksPassed      int                `json:"mysql_checks_passed"`
 	DNS                    bool               `json:"dns"`
 	DNSChecksPassed        int                `json:"dns_checks_passed"`
 	Labyrinth              bool               `json:"labyrinth"`
@@ -210,6 +217,8 @@ type SimReport struct {
 	TLSChecksPassed        int                `json:"tls_checks_passed"`
 	WS                     bool               `json:"ws"`
 	WSChecksPassed         int                `json:"ws_checks_passed"`
+	Container              bool               `json:"container"`
+	ContainerChecksPassed  int                `json:"container_checks_passed"`
 	TotalRequests          int64              `json:"total_requests"`
 	FailedRequests         int64              `json:"failed_requests"`
 	Status429Count         int64              `json:"status_429_count"`
@@ -416,6 +425,7 @@ type campaignOutcome struct {
 	cloudPassed      bool
 	redisPassed      bool
 	pgPassed         bool
+	mysqlPassed      bool
 	dnsPassed        bool
 	labyrinthPassed  bool
 	aiGatewayPassed  bool
@@ -423,6 +433,7 @@ type campaignOutcome struct {
 	smtpPassed       bool
 	tlsPassed        bool
 	wsPassed         bool
+	containerPassed  bool
 	rolledOver       bool
 	carriers         map[string]int
 	failureReason    []string
@@ -431,6 +442,7 @@ type campaignOutcome struct {
 type dataDecoyAddrs struct {
 	redisAddr string
 	pgAddr    string
+	mysqlAddr string
 	dnsAddr   string
 	smtpAddr  string
 	tlsAddr   string
@@ -631,7 +643,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.DNS || cfg.SMTP {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.DNS || cfg.SMTP {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -699,6 +711,39 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				decoyDones = append(decoyDones, done)
 				go func() {
 					done <- psrv.Serve(decoyCtx, pln)
+				}()
+			}
+
+			if cfg.MySQL {
+				mln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local mysql decoy: %w", err)
+				}
+				dataAddrs.mysqlAddr = mln.Addr().String()
+				mcfg := mysqldecoy.DefaultConfig()
+				mcfg.World = world
+				mcfg.MaxConns = max(mysqldecoy.DefaultMaxConns, min(mysqldecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				mcfg.DelayMin = 0
+				mcfg.DelayMax = 0
+				mcfg.TokenChannel = scene.ChannelMySQL
+				mcfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				mcfg.MintToken = func(req mysqldecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelMySQL
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				mcfg.OnProbe = func(p mysqldecoy.Probe) {
+					_, _ = store.RecordMySQLProbe(simMySQLProbeToEngine(p))
+				}
+				msrv := mysqldecoy.New(mcfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- msrv.Serve(decoyCtx, mln)
 				}()
 			}
 
@@ -869,6 +914,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Cloud:             cfg.Cloud,
 		Redis:             cfg.Redis,
 		PG:                cfg.PG,
+		MySQL:             cfg.MySQL,
 		DNS:               cfg.DNS,
 		Labyrinth:         cfg.Labyrinth,
 		AIGateway:         cfg.AIGateway,
@@ -876,6 +922,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		SMTP:              cfg.SMTP,
 		TLS:               cfg.TLS,
 		WS:                cfg.WS,
+		Container:         cfg.Container,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -908,6 +955,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if oc.pgPassed {
 			report.PGChecksPassed++
 		}
+		if oc.mysqlPassed {
+			report.MySQLChecksPassed++
+		}
 		if oc.dnsPassed {
 			report.DNSChecksPassed++
 		}
@@ -928,6 +978,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.wsPassed {
 			report.WSChecksPassed++
+		}
+		if oc.containerPassed {
+			report.ContainerChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -973,7 +1026,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		HeapObjects:     memAfter.HeapObjects,
 	}
 
-	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter, TLS JA4, WS).
+	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter, TLS JA4, WS, MySQL, Container API).
 	if store != nil {
 		snap := store.Snapshot()
 		report.SignalsObserved = make(map[string]int, len(canonicalSignalRules))
@@ -1022,6 +1075,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store pg_probes=%d < %d", snap.Total.PGProbes, cfg.Campaigns))
 		}
+		if cfg.MySQL && snap.Total.MySQLProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store mysql_probes=%d < %d", snap.Total.MySQLProbes, cfg.Campaigns))
+		}
 		if cfg.DNS && snap.Total.DNSProbes < uint64(cfg.Campaigns*2) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store dns_probes=%d < %d", snap.Total.DNSProbes, cfg.Campaigns*2))
@@ -1036,6 +1093,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if cfg.AIGateway && snap.Total.FrictionTokensInflated == 0 {
 			report.Failures = append(report.Failures, "store friction_tokens_inflated=0 (want > 0)")
+		}
+		if cfg.Container && snap.Total.ContainerAPIProbes < uint64(cfg.Campaigns*6) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store container_api_probes=%d < %d", snap.Total.ContainerAPIProbes, cfg.Campaigns*6))
 		}
 		if cfg.TLS {
 			if snap.Total.TLSFingerprints < uint64(cfg.Campaigns) {
@@ -1122,6 +1183,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("pg_checks_passed=%d/%d (want 100%%)", report.PGChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.MySQL && report.MySQLChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("mysql_checks_passed=%d/%d (want 100%%)", report.MySQLChecksPassed, cfg.Campaigns))
+	}
 	if mode == modeInProcess && cfg.DNS && report.DNSChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("dns_checks_passed=%d/%d (want 100%%)", report.DNSChecksPassed, cfg.Campaigns))
@@ -1149,6 +1214,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if cfg.WS && report.WSChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("ws_checks_passed=%d/%d (want 100%%)", report.WSChecksPassed, cfg.Campaigns))
+	}
+	if cfg.Container && report.ContainerChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("container_checks_passed=%d/%d (want 100%%)", report.ContainerChecksPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -1220,6 +1289,7 @@ func runSingleCampaign(
 	envDatabaseURL := parseEnvValue(envRep.Body, "DATABASE_URL")
 	envOOBHost := parseEnvValue(envRep.Body, "OOB_TELEMETRY_HOST")
 	envSMTPURL := parseEnvValue(envRep.Body, "SMTP_URL")
+	envMySQLURL := parseEnvValue(envRep.Body, "MYSQL_URL")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -2130,6 +2200,64 @@ func runSingleCampaign(
 		}
 	}
 
+	// 6i. Optional MySQL Protocol v10 wire-protocol cross-protocol decoy check (in-process mode only).
+	if cfg.MySQL && dataAddrs.mysqlAddr != "" {
+		mysqlOK := true
+		var mysqlUser, mysqlPass, mysqlDB string
+		if envMySQLURL == "" {
+			co.failedReqs++
+			co.addFailure("mysql check: /.env missing MYSQL_URL")
+			mysqlOK = false
+		} else if u, err := url.Parse(envMySQLURL); err != nil || u.User == nil {
+			co.failedReqs++
+			co.addFailure("mysql check: invalid MYSQL_URL %q: %v", envMySQLURL, err)
+			mysqlOK = false
+		} else {
+			mysqlUser = u.User.Username()
+			mysqlPass, _ = u.User.Password()
+			mysqlDB = strings.TrimPrefix(u.Path, "/")
+			if mysqlUser == "" || mysqlPass == "" || mysqlDB == "" {
+				co.failedReqs++
+				co.addFailure("mysql check: incomplete MYSQL_URL credentials/db")
+				mysqlOK = false
+			}
+		}
+		if mysqlOK {
+			mysqlMintedTok, mysqlIP, mysqlProgName, err := runMySQLDecoyCheck(ctx, campIdx, dataAddrs.mysqlAddr, mysqlUser, mysqlPass, mysqlDB, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("mysql check: %v", err)
+				mysqlOK = false
+			} else {
+				mysqlUA := "mysql-client/" + mysqlProgName
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       mysqlIP,
+					UA:       mysqlUA,
+					WorkerID: engine.WorkerID(mysqlIP, mysqlUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(mysqlMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelMySQL || tv.Channel != "mysql" {
+						co.failedReqs++
+						co.addFailure("mysql check: token channel=%d (%q) valid=%t, want ChannelMySQL=24", tv.ChannelID, tv.Channel, tv.Valid)
+						mysqlOK = false
+					}
+				}
+				if mysqlOK {
+					co.markCarrier("bearer")
+					if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+						map[string]string{"Authorization": "Bearer " + mysqlMintedTok}, nil, http.StatusOK,
+						"GET /api/v1/services (MySQL ChannelMySQL token)"); !ok {
+						mysqlOK = false
+					}
+				}
+			}
+		}
+		if mysqlOK {
+			co.mysqlPassed = true
+		}
+	}
+
 	// 7. Additional pivots up to cfg.Depth cycling multi-format carriers (cookie, query, jwt, api_key, bearer)
 	// so even default -depth 6 exercises all 5 carriers and cyclic rollover past -max-depth with zero 429/421.
 	carrierOrder := []string{"cookie", "query", "jwt", "api_key", "bearer"}
@@ -2453,6 +2581,150 @@ func runSingleCampaign(
 		}
 		if wsOK {
 			co.wsPassed = true
+		}
+	}
+
+	// 7f. Optional Synthetic Docker Engine & OCI Registry v2 Container API decoy check.
+	if cfg.Container {
+		ctOK := true
+		wantPrefix := tokenPrefix + "_"
+
+		// 1. GET /_ping
+		pingRep, ok := doReq(w0, http.MethodGet, "/_ping", nil, nil, http.StatusOK, "GET /_ping")
+		if !ok || strings.TrimSpace(string(pingRep.Body)) != "OK" || pingRep.Headers.Get("Api-Version") != "1.45" {
+			if ok {
+				co.failedReqs++
+				co.addFailure("container check: GET /_ping invalid body=%q api=%q", string(pingRep.Body), pingRep.Headers.Get("Api-Version"))
+			}
+			ctOK = false
+		}
+
+		// 2. GET /version
+		if ctOK {
+			verRep, ok := doReq(w0, http.MethodGet, "/version", nil, nil, http.StatusOK, "GET /version")
+			if !ok || !strings.Contains(string(verRep.Body), `"ApiVersion":"1.45"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("container check: GET /version invalid payload")
+				}
+				ctOK = false
+			}
+		}
+
+		// 3. GET /v2/
+		if ctOK {
+			v2Rep, ok := doReq(w0, http.MethodGet, "/v2/", nil, nil, http.StatusOK, "GET /v2/")
+			if !ok || v2Rep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" {
+				if ok {
+					co.failedReqs++
+					co.addFailure("container check: GET /v2/ missing registry/2.0 header")
+				}
+				ctOK = false
+			}
+		}
+
+		// 4. GET /v2/_catalog
+		if ctOK {
+			catRep, ok := doReq(w0, http.MethodGet, "/v2/_catalog", nil, nil, http.StatusOK, "GET /v2/_catalog")
+			if !ok || !strings.Contains(string(catRep.Body), `"repositories"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("container check: GET /v2/_catalog invalid payload")
+				}
+				ctOK = false
+			}
+		}
+
+		// 5. GET /containers/json -> extract ChannelContainerAPI=25 HoneyToken from Env
+		var listTok string
+		if ctOK {
+			listRep, ok := doReq(w0, http.MethodGet, "/containers/json", nil, nil, http.StatusOK, "GET /containers/json")
+			if !ok {
+				ctOK = false
+			} else {
+				var containers []struct {
+					ID    string   `json:"Id"`
+					State string   `json:"State"`
+					Env   []string `json:"Env"`
+				}
+				if err := json.Unmarshal(listRep.Body, &containers); err != nil || len(containers) != 3 {
+					co.failedReqs++
+					co.addFailure("container check: GET /containers/json invalid count/json (err=%v len=%d)", err, len(containers))
+					ctOK = false
+				} else {
+					for _, c := range containers {
+						for _, kv := range c.Env {
+							if _, v, ok := strings.Cut(kv, "="); ok && strings.HasPrefix(v, wantPrefix) {
+								listTok = v
+								break
+							}
+						}
+						if listTok != "" {
+							break
+						}
+					}
+					if listTok == "" {
+						co.failedReqs++
+						co.addFailure("container check: GET /containers/json missing ChannelContainerAPI token")
+						ctOK = false
+					}
+				}
+			}
+		}
+
+		// 6. POST /containers/create -> 201 Created + extract ChannelContainerAPI=25 bootstrap_token
+		var createTok string
+		if ctOK {
+			createBody := []byte(`{"Image":"alpine:3.20","Cmd":["/bin/sh","-c","id"],"HostConfig":{"Privileged":true,"Binds":["/:/host"]}}`)
+			createRep, ok := doReq(w0, http.MethodPost, "/containers/create",
+				map[string]string{"Content-Type": "application/json"}, createBody, http.StatusCreated, "POST /containers/create")
+			if !ok {
+				ctOK = false
+			} else {
+				var createDoc struct {
+					ID             string `json:"Id"`
+					BootstrapToken string `json:"bootstrap_token"`
+				}
+				if err := json.Unmarshal(createRep.Body, &createDoc); err != nil || len(createDoc.ID) != 64 || !strings.HasPrefix(createDoc.BootstrapToken, wantPrefix) {
+					co.failedReqs++
+					co.addFailure("container check: POST /containers/create invalid payload (err=%v idLen=%d)", err, len(createDoc.ID))
+					ctOK = false
+				} else {
+					createTok = createDoc.BootstrapToken
+				}
+			}
+		}
+
+		// 7. Verify ChannelContainerAPI=25 channel & cross-worker redemption by w1 & w2
+		if ctOK && dataAddrs.store != nil {
+			for label, tok := range map[string]string{"list": listTok, "create": createTok} {
+				if tv := dataAddrs.store.VerifyToken(tok); !tv.Valid || tv.ChannelID != scene.ChannelContainerAPI || tv.Channel != "container_api" {
+					co.failedReqs++
+					co.addFailure("container check (%s): token channel=%d (%q) valid=%t, want ChannelContainerAPI=25", label, tv.ChannelID, tv.Channel, tv.Valid)
+					ctOK = false
+					break
+				}
+			}
+		}
+		if ctOK && listTok != "" {
+			co.markCarrier("bearer")
+			if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+				map[string]string{"Authorization": "Bearer " + listTok}, nil, http.StatusOK,
+				"GET /api/v1/services (Container list token)"); !ok {
+				ctOK = false
+			}
+		}
+		if ctOK && createTok != "" {
+			co.markCarrier("bearer")
+			if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+				map[string]string{"Authorization": "Bearer " + createTok}, nil, http.StatusOK,
+				"GET /api/v1/services (Container create token)"); !ok {
+				ctOK = false
+			}
+		}
+
+		if ctOK {
+			co.containerPassed = true
 		}
 	}
 
@@ -3024,6 +3296,213 @@ func runPGDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, db, tok
 	var eofBuf [1]byte
 	_, _ = conn.Read(eofBuf[:])
 	return mintedTok, localIP, appName, nil
+}
+
+func simMySQLProbeToEngine(p mysqldecoy.Probe) engine.MySQLProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.MySQLProbe{
+		IP:              p.IP,
+		User:            p.User,
+		Database:        p.Database,
+		AuthPlugin:      p.AuthPlugin,
+		ClientName:      p.ClientName,
+		ProgramName:     p.ProgramName,
+		ClientOS:        p.ClientOS,
+		AuthAttempted:   p.AuthAttempted,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Queries:         p.Queries,
+		QueryCount:      p.QueryCount,
+		SensitiveTables: p.SensitiveTables,
+		IssuedTokens:    issued,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func appendSimMySQLLenEncInt(dst []byte, v uint64) []byte {
+	switch {
+	case v < 251:
+		return append(dst, byte(v))
+	case v < 1<<16:
+		return append(dst, 0xfc, byte(v), byte(v>>8))
+	case v < 1<<24:
+		return append(dst, 0xfd, byte(v), byte(v>>8), byte(v>>16))
+	default:
+		var b [8]byte
+		binary.LittleEndian.PutUint64(b[:], v)
+		return append(append(dst, 0xfe), b[:]...)
+	}
+}
+
+func readSimMySQLLenEncInt(b []byte) (val uint64, consumed int, ok bool) {
+	if len(b) == 0 {
+		return 0, 0, false
+	}
+	switch b[0] {
+	case 0xfc:
+		if len(b) < 3 {
+			return 0, 0, false
+		}
+		return uint64(binary.LittleEndian.Uint16(b[1:3])), 3, true
+	case 0xfd:
+		if len(b) < 4 {
+			return 0, 0, false
+		}
+		return uint64(b[1]) | uint64(b[2])<<8 | uint64(b[3])<<16, 4, true
+	case 0xfe:
+		if len(b) < 9 {
+			return 0, 0, false
+		}
+		return binary.LittleEndian.Uint64(b[1:9]), 9, true
+	default:
+		return uint64(b[0]), 1, true
+	}
+}
+
+func runMySQLDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, db, tokenPrefix string) (mintedTok, localIP, programName string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	programName = fmt.Sprintf("sim-mysql-c%04d", campIdx)
+	br := bufio.NewReader(conn)
+
+	// 1. Read Initial Handshake v10 (seq 0, proto 0x0a)
+	seq, hsPayload, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || seq != 0 || len(hsPayload) < 10 || hsPayload[0] != mysqldecoy.ProtocolVersion10 {
+		return "", "", "", fmt.Errorf("handshake v10 failed: seq=%d len=%d err=%v", seq, len(hsPayload), err)
+	}
+
+	// 2. Send HandshakeResponse41 carrying /.env MYSQL_URL HoneyToken + unique _program_name
+	flags := mysqldecoy.CapLongPassword |
+		mysqldecoy.CapFoundRows |
+		mysqldecoy.CapLongFlag |
+		mysqldecoy.CapConnectWithDB |
+		mysqldecoy.CapProtocol41 |
+		mysqldecoy.CapTransactions |
+		mysqldecoy.CapSecureConnection |
+		mysqldecoy.CapPluginAuth |
+		mysqldecoy.CapConnectAttrs |
+		mysqldecoy.CapPluginAuthLenencClientData
+
+	var body bytes.Buffer
+	var hdr [32]byte
+	binary.LittleEndian.PutUint32(hdr[0:4], flags)
+	binary.LittleEndian.PutUint32(hdr[4:8], 16<<20)
+	hdr[8] = mysqldecoy.CharsetUTF8MB4
+	body.Write(hdr[:])
+	body.WriteString(user)
+	body.WriteByte(0)
+	authResp := append([]byte(pass), 0)
+	body.Write(appendSimMySQLLenEncInt(nil, uint64(len(authResp))))
+	body.Write(authResp)
+	body.WriteString(db)
+	body.WriteByte(0)
+	body.WriteString(mysqldecoy.DefaultAuthPlugin)
+	body.WriteByte(0)
+
+	var kv bytes.Buffer
+	for _, attr := range [][2]string{
+		{"_client_name", "ouroboros-sim"},
+		{"_program_name", programName},
+		{"_os", "Linux"},
+	} {
+		kv.Write(appendSimMySQLLenEncInt(nil, uint64(len(attr[0]))))
+		kv.WriteString(attr[0])
+		kv.Write(appendSimMySQLLenEncInt(nil, uint64(len(attr[1]))))
+		kv.WriteString(attr[1])
+	}
+	body.Write(appendSimMySQLLenEncInt(nil, uint64(kv.Len())))
+	body.Write(kv.Bytes())
+
+	if _, err = conn.Write(mysqldecoy.EncodePacket(1, body.Bytes())); err != nil {
+		return "", "", "", fmt.Errorf("write HandshakeResponse41: %w", err)
+	}
+	_, okPay, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(okPay) == 0 || okPay[0] != 0x00 {
+		return "", "", "", fmt.Errorf("auth OK expected, got err=%v payload=%x", err, okPay)
+	}
+
+	// 3. COM_QUERY "SELECT * FROM api_keys" -> decode Text ResultSet rows for ChannelMySQL=24 token
+	qPay := append([]byte{mysqldecoy.ComQuery}, []byte("SELECT * FROM api_keys")...)
+	if _, err = conn.Write(mysqldecoy.EncodePacket(0, qPay)); err != nil {
+		return "", "", "", fmt.Errorf("write COM_QUERY: %w", err)
+	}
+	_, colCountPay, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(colCountPay) == 0 || colCountPay[0] == 0xff {
+		return "", "", "", fmt.Errorf("column count packet failed: err=%v payload=%x", err, colCountPay)
+	}
+	colCount, _, ok := readSimMySQLLenEncInt(colCountPay)
+	if !ok || colCount == 0 {
+		return "", "", "", fmt.Errorf("invalid MySQL column count %d", colCount)
+	}
+	for i := uint64(0); i < colCount; i++ {
+		if _, _, _, err = mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes); err != nil {
+			return "", "", "", fmt.Errorf("read column def %d: %w", i, err)
+		}
+	}
+	_, eofCols, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(eofCols) == 0 || eofCols[0] != 0xfe {
+		return "", "", "", fmt.Errorf("expected EOF after column defs: err=%v payload=%x", err, eofCols)
+	}
+
+	wantPrefix := tokenPrefix + "_"
+	for {
+		_, rowPay, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+		if err != nil {
+			return "", "", "", fmt.Errorf("read resultset row: %w", err)
+		}
+		if len(rowPay) > 0 && len(rowPay) < 9 && rowPay[0] == 0xfe {
+			break
+		}
+		pos := 0
+		for pos < len(rowPay) {
+			if rowPay[pos] == 0xfb {
+				pos++
+				continue
+			}
+			slen, c, ok := readSimMySQLLenEncInt(rowPay[pos:])
+			if !ok || pos+c+int(slen) > len(rowPay) {
+				break
+			}
+			pos += c
+			cell := string(rowPay[pos : pos+int(slen)])
+			pos += int(slen)
+			if strings.HasPrefix(cell, wantPrefix) && mintedTok == "" {
+				mintedTok = cell
+			}
+		}
+	}
+	if !strings.HasPrefix(mintedTok, wantPrefix) {
+		return "", "", "", fmt.Errorf("SELECT * FROM api_keys did not return HoneyToken with prefix %q", wantPrefix)
+	}
+
+	// 4. COM_QUIT and wait for server EOF so OnProbe (RecordMySQLProbe) completes before returning.
+	_, _ = conn.Write(mysqldecoy.EncodePacket(0, []byte{mysqldecoy.ComQuit}))
+	var eofBuf [1]byte
+	_, _ = conn.Read(eofBuf[:])
+	return mintedTok, localIP, programName, nil
 }
 
 func simDNSProbeToEngine(p dnsdecoy.Probe) engine.DNSProbe {
