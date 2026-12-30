@@ -1,5 +1,5 @@
 [Unit]
-Description=Ouroboros v3.2.0 Fail-Open L1-L4 Shadow-Diversion Edge Proxy
+Description=Ouroboros v3.3.0 Fail-Open L1-L4 Shadow-Diversion Edge Proxy
 Documentation=https://github.com/chuali-zi/Ouroboros
 After=network-online.target ouroboros.service
 Wants=network-online.target ouroboros.service
@@ -31,6 +31,7 @@ ExecStart=/usr/local/bin/ouroboros-edge serve \
   -mode ${OUROBOROS_EDGE_MODE} \
   -allowlist ${OUROBOROS_EDGE_ALLOWLIST} \
   -admin 127.0.0.1:8001
+ExecReload=/bin/kill -HUP $MAINPID
 
 Restart=on-failure
 RestartSec=3s

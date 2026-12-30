@@ -43,6 +43,7 @@ type MetricsSnapshot struct {
 	TotalSSHProbes       uint64
 	TotalRedisProbes     uint64
 	TotalPGProbes        uint64
+	TotalDNSProbes       uint64
 	SignalsByRule        map[string]uint64
 	SignalsRetained      uint64
 	TotalEstClientTokens uint64
@@ -124,6 +125,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalSSH := s.totalSSHProbes
 	totalRedis := s.totalRedisProbes
 	totalPG := s.totalPGProbes
+	totalDNS := s.totalDNSProbes
 	started := s.started
 	s.mu.Unlock()
 
@@ -149,6 +151,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 		TotalSSHProbes:       totalSSH,
 		TotalRedisProbes:     totalRedis,
 		TotalPGProbes:        totalPG,
+		TotalDNSProbes:       totalDNS,
 		SignalsByRule:        sigCopy,
 		SignalsRetained:      signalsRetained,
 		TotalEstClientTokens: totalEstTokens,

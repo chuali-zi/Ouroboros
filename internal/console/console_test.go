@@ -95,8 +95,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v3.2") {
-		t.Fatal("static shell footer missing OUROBOROS v3.2")
+	if !strings.Contains(body, "OUROBOROS v3.3") {
+		t.Fatal("static shell footer missing OUROBOROS v3.3")
 	}
 	pageText := string(page)
 	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "http://", "https://"} {
@@ -105,9 +105,18 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		}
 	}
 	scriptText := string(script)
-	for _, mustHave := range []string{"/control/verdicts/stream", "/control/export/stix21", "/control/metrics", `by("metricsPre").textContent`} {
+	for _, mustHave := range []string{
+		"/control/verdicts/stream",
+		"/control/export/stix21",
+		"/control/export/sigma",
+		"/control/export/iocs.json",
+		"/control/export/iocs.csv",
+		"/control/metrics",
+		"DNS OOB Canary",
+		`by("metricsPre").textContent`,
+	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v3.2 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v3.3 feature marker %q", mustHave)
 		}
 	}
 }
@@ -468,6 +477,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_epoch_grace_slots", "gauge"},
 		{"ouroboros_redis_probes_total", "counter"},
 		{"ouroboros_pg_probes_total", "counter"},
+		{"ouroboros_dns_probes_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -481,7 +491,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 50)
+		sampleOrder := make([]string, 0, 51)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -505,8 +515,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 44 || len(gotTypes) != 44 || len(sampleOrder) != 50 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 44/44/50)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 45 || len(gotTypes) != 45 || len(sampleOrder) != 51 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 45/45/51)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -548,8 +558,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" {
-		t.Fatalf("expected initial redis/pg probes at 0, got redis=%s pg=%s", s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" {
+		t.Fatalf("expected initial redis/pg/dns probes at 0, got redis=%s pg=%s dns=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`])
 	}
 	if s0[`ouroboros_epoch_enabled`] != "0" || s0[`ouroboros_epoch_current_index`] != "0" || s0[`ouroboros_epoch_grace_slots`] != "0" {
 		t.Fatalf("expected disabled epoch metrics at 0, got enabled=%s idx=%s grace=%s",
@@ -561,7 +572,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + cross-worker + SSH + Redis + PG + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + cross-worker + SSH + Redis + PG + DNS + stall telemetry, then verify metrics & zero PII/secret leaks.
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
 		tx.MarkReconLure("/.env")
@@ -626,6 +637,22 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.RecordDNSProbe(engine.DNSProbe{
+		IP:            "192.0.2.43",
+		QName:         "secret_pii_exfil.oast.helios-ops.internal",
+		QType:         "TXT",
+		RCode:         "NOERROR",
+		IsCanary:      true,
+		TokenValid:    true,
+		TokenFormat:   fmtName,
+		TokenEpochLag: lag,
+		TokenClaims:   claims,
+		ExfilLabel:    "secret_pii_exfil",
+		BytesWritten:  140,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.RecordStall(out1.CampaignID, 50, true)
 
 	r1 := doGet(c, "GET", "/control/metrics", auth)
@@ -635,7 +662,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	body1 := r1.Body.String()
 	// Ensure zero high-cardinality or sensitive values leak into metrics output.
 	for _, forbidden := range []string{
-		testKey, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42",
+		testKey, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43",
 		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
 		"secret_pii", out1.CampaignID, out1.WorkerID, rawTok,
 	} {
@@ -644,20 +671,21 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "5" || s1["ouroboros_ssh_probes_total"] != "1" ||
+	if s1["ouroboros_requests_total"] != "6" || s1["ouroboros_ssh_probes_total"] != "1" ||
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "5" ||
-		s1["ouroboros_correlations_total"] != "3" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_dns_probes_total"] != "1" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "6" ||
+		s1["ouroboros_correlations_total"] != "4" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s dns=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
-			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"],
+			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_dns_probes_total"],
 			s1["ouroboros_campaigns_active"], s1["ouroboros_workers_active"],
 			s1["ouroboros_correlations_total"], s1["ouroboros_meter_tarpit_ms_total"],
 			s1["ouroboros_meter_client_aborts_total"])
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "3" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "3" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "4" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "4" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -679,7 +707,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_meter_tokens_burned_total"] != s1["ouroboros_meter_tokens_burned_total"] ||
 		s2["ouroboros_ssh_probes_total"] != s1["ouroboros_ssh_probes_total"] ||
 		s2["ouroboros_redis_probes_total"] != s1["ouroboros_redis_probes_total"] ||
-		s2["ouroboros_pg_probes_total"] != s1["ouroboros_pg_probes_total"] {
+		s2["ouroboros_pg_probes_total"] != s1["ouroboros_pg_probes_total"] ||
+		s2["ouroboros_dns_probes_total"] != s1["ouroboros_dns_probes_total"] {
 		t.Fatalf("monotonicity violated across expiry: before=%v after=%v", s1, s2)
 	}
 }
@@ -696,8 +725,9 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		EpochGraceSlots:   3,
 		TotalRedisProbes:  7,
 		TotalPGProbes:     9,
-	}, "v3.2.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v3.2.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+		TotalDNSProbes:    11,
+	}, "v3.3.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v3.3.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -711,13 +741,14 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_epoch_current_index 123456\n") ||
 		!strings.Contains(rendered, "ouroboros_epoch_grace_slots 3\n") ||
 		!strings.Contains(rendered, "ouroboros_redis_probes_total 7\n") ||
-		!strings.Contains(rendered, "ouroboros_pg_probes_total 9\n") {
+		!strings.Contains(rendered, "ouroboros_pg_probes_total 9\n") ||
+		!strings.Contains(rendered, "ouroboros_dns_probes_total 11\n") {
 		t.Fatalf("enabled epoch/data decoy metrics mismatch:\n%s", rendered)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v3.2.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v3.3.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -744,4 +775,164 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 	}
 	<-done
 }
+
+func TestSOCExportEndpointsSecurityAndETag304(t *testing.T) {
+	c, s, _ := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	endpoints := []struct {
+		path      string
+		wantCT    string
+		wantDisp  string
+		etagPref  string
+		checkBody func(t *testing.T, body string, populated bool)
+	}{
+		{
+			path:     "/control/export/sigma",
+			wantCT:   engine.SigmaYAMLContentType,
+			wantDisp: `attachment; filename="ouroboros-sigma-rules.yml"`,
+			etagPref: `W/"sigma-`,
+			checkBody: func(t *testing.T, body string, populated bool) {
+				if !strings.Contains(body, "title:") || !strings.Contains(body, `"hlk_"`) {
+					t.Fatalf("sigma YAML missing expected headers/prefix:\n%s", body)
+				}
+				if populated && !strings.Contains(body, `"198.51.100.91"`) {
+					t.Fatalf("populated sigma YAML missing campaign IP:\n%s", body)
+				}
+			},
+		},
+		{
+			path:     "/control/export/iocs.json",
+			wantCT:   engine.IOCJSONContentType,
+			wantDisp: `attachment; filename="ouroboros-iocs.json"`,
+			etagPref: `W/"iocs-json-`,
+			checkBody: func(t *testing.T, body string, populated bool) {
+				var bundle engine.IOCBundle
+				if err := json.Unmarshal([]byte(body), &bundle); err != nil {
+					t.Fatalf("invalid iocs.json: %v", err)
+				}
+				if bundle.SchemaVersion != engine.IOCSchemaVersion {
+					t.Fatalf("schema_version=%q want %q", bundle.SchemaVersion, engine.IOCSchemaVersion)
+				}
+				if populated && bundle.Total < 2 {
+					t.Fatalf("expected >=2 IOCs after live activity, got %d", bundle.Total)
+				}
+			},
+		},
+		{
+			path:     "/control/export/iocs.csv",
+			wantCT:   engine.IOCCSVContentType,
+			wantDisp: `attachment; filename="ouroboros-iocs.csv"`,
+			etagPref: `W/"iocs-csv-`,
+			checkBody: func(t *testing.T, body string, populated bool) {
+				if !strings.HasPrefix(body, "type,value,campaign_id,") {
+					t.Fatalf("unexpected iocs.csv header:\n%s", body)
+				}
+				if populated && !strings.Contains(body, "198.51.100.91") {
+					t.Fatalf("populated iocs.csv missing campaign IP:\n%s", body)
+				}
+			},
+		},
+	}
+
+	// 1. Security boundaries + initial 200 + ETag/304 before live traffic.
+	initialTags := make([]string, len(endpoints))
+	for i, ep := range endpoints {
+		// Unauthenticated -> 401 without ETag.
+		r401 := doGet(c, "GET", ep.path, nil)
+		if r401.Code != http.StatusUnauthorized || r401.Header().Get("ETag") != "" {
+			t.Fatalf("GET %s unauth: code=%d etag=%q", ep.path, r401.Code, r401.Header().Get("ETag"))
+		}
+		// Cross-origin -> 403.
+		r403 := doGet(c, "GET", ep.path, http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}})
+		if r403.Code != http.StatusForbidden {
+			t.Fatalf("GET %s cross-origin: code=%d want 403", ep.path, r403.Code)
+		}
+		// Cross-site -> 403.
+		r403s := doGet(c, "GET", ep.path, http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}})
+		if r403s.Code != http.StatusForbidden {
+			t.Fatalf("GET %s cross-site: code=%d want 403", ep.path, r403s.Code)
+		}
+		// Non-GET -> 405 Allow: GET.
+		r405 := doGet(c, "POST", ep.path, auth)
+		if r405.Code != http.StatusMethodNotAllowed || r405.Header().Get("Allow") != http.MethodGet {
+			t.Fatalf("POST %s: code=%d allow=%q", ep.path, r405.Code, r405.Header().Get("Allow"))
+		}
+		// Query strings rejected -> 400.
+		for _, qPath := range []string{ep.path + "?format=raw", ep.path + "?"} {
+			r400 := doGet(c, "GET", qPath, auth)
+			if r400.Code != http.StatusBadRequest {
+				t.Fatalf("GET %s: code=%d want 400", qPath, r400.Code)
+			}
+		}
+
+		// Valid GET -> 200 with exact headers + ETag.
+		r200 := doGet(c, "GET", ep.path, auth)
+		if r200.Code != http.StatusOK {
+			t.Fatalf("GET %s: code=%d", ep.path, r200.Code)
+		}
+		if r200.Header().Get("Content-Type") != ep.wantCT {
+			t.Fatalf("GET %s Content-Type=%q want %q", ep.path, r200.Header().Get("Content-Type"), ep.wantCT)
+		}
+		if r200.Header().Get("Content-Disposition") != ep.wantDisp {
+			t.Fatalf("GET %s Content-Disposition=%q want %q", ep.path, r200.Header().Get("Content-Disposition"), ep.wantDisp)
+		}
+		tag := r200.Header().Get("ETag")
+		if !strings.HasPrefix(tag, ep.etagPref) {
+			t.Fatalf("GET %s ETag=%q want prefix %q", ep.path, tag, ep.etagPref)
+		}
+		initialTags[i] = tag
+		ep.checkBody(t, r200.Body.String(), false)
+
+		// Repeat with If-None-Match -> 304 Not Modified.
+		h304 := auth.Clone()
+		h304.Set("If-None-Match", tag)
+		r304 := doGet(c, "GET", ep.path, h304)
+		if r304.Code != http.StatusNotModified || r304.Body.Len() != 0 || r304.Header().Get("ETag") != tag {
+			t.Fatalf("GET %s conditional: code=%d len=%d etag=%q", ep.path, r304.Code, r304.Body.Len(), r304.Header().Get("ETag"))
+		}
+	}
+
+	// 2. Record live HTTP + DNS activity -> ETag rotates and exports include fresh IOCs/rules.
+	var oobTok string
+	_, err := s.Execute(engine.RequestMeta{IP: "198.51.100.91", UserAgent: "curl/8.7.1", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		oobTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "oob-dns", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), oobTok)
+	if !ok {
+		t.Fatal("verify oobTok failed")
+	}
+	_, err = s.RecordDNSProbe(engine.DNSProbe{
+		IP:            "203.0.113.95",
+		QName:         "exfil." + strings.ToLower(oobTok) + ".oast.helios-ops.internal",
+		QType:         "TXT",
+		RCode:         "NOERROR",
+		IsCanary:      true,
+		TokenValid:    true,
+		TokenFormat:   fmtName,
+		TokenEpochLag: lag,
+		TokenClaims:   cl,
+		ExfilLabel:    "exfil",
+		BytesWritten:  128,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, ep := range endpoints {
+		h := auth.Clone()
+		h.Set("If-None-Match", initialTags[i])
+		rec := doGet(c, "GET", ep.path, h)
+		if rec.Code != http.StatusOK || rec.Header().Get("ETag") == initialTags[i] {
+			t.Fatalf("GET %s after activity: code=%d oldTag=%q newTag=%q", ep.path, rec.Code, initialTags[i], rec.Header().Get("ETag"))
+		}
+		ep.checkBody(t, rec.Body.String(), true)
+	}
+}
+
 

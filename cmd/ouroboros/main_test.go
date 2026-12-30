@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net"
@@ -20,6 +22,7 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 )
 
@@ -35,7 +38,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v3.2.0"},
+		{"version", true, "Ouroboros v3.3.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -53,6 +56,8 @@ func TestCommandLine(t *testing.T) {
 		{"serve -listen 127.0.0.1:0 -console off -ssh-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -redis-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -pg-listen invalid-addr", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -dns-listen invalid-addr", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -dns-listen localhost:5353", false, ""},
 		{"unknown", false, ""},
 		{"check -unknown", false, ""},
 		{"check unexpected", false, ""},
@@ -103,6 +108,7 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 		"-ssh-listen", "127.0.0.1:0",
 		"-redis-listen", "127.0.0.1:0",
 		"-pg-listen", "127.0.0.1:0",
+		"-dns-listen", "127.0.0.1:0",
 		"-epoch-interval", "10m",
 		"-epoch-grace", "2",
 		"-log", logFile,
@@ -117,7 +123,7 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 		t.Fatalf("serve failed: %v", err)
 	}
 	out := b.String()
-	for _, want := range []string{"Target:", "Observer (loopback-only):", "SSH Decoy:", "Redis Decoy:", "PostgreSQL Decoy:", "Epoch MTD:", "Telemetry Log (OCSF):", "(HMAC-SHA256 signed)"} {
+	for _, want := range []string{"Target:", "Observer (loopback-only):", "SSH Decoy:", "Redis Decoy:", "PostgreSQL Decoy:", "DNS Decoy:", "Epoch MTD:", "Telemetry Log (OCSF):", "(HMAC-SHA256 signed)"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("serve output missing %q:\n%s", want, out)
 		}
@@ -488,7 +494,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v3.2.0"`,
+		`ouroboros_info{version="v3.3.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -511,7 +517,270 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v3.2.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v3.3.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+		if !strings.Contains(logText, want) {
+			t.Errorf("OCSF log missing %s", want)
+		}
+	}
+}
+
+func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "v33-e2e.ocsf.jsonl")
+
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-dns-listen", "127.0.0.1:0",
+			"-max-depth", "4",
+			"-log", logFile,
+			"-log-format", "ocsf",
+		}, &out)
+	}()
+
+	var targetURL, observerBase, observerKey, dnsAddr string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Target: "):
+					targetURL = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					obs := strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): "))
+					observerBase, observerKey, _ = strings.Cut(obs, "#key=")
+				case strings.HasPrefix(line, "DNS Decoy: "):
+					dnsAddr = strings.TrimSpace(strings.TrimPrefix(line, "DNS Decoy: "))
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if targetURL == "" || observerBase == "" || observerKey == "" || dnsAddr == "" {
+		cancel()
+		t.Fatalf("failed to parse startup addresses:\n%s", out.String())
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	base := strings.TrimRight(targetURL, "/")
+	obsBase := strings.TrimRight(observerBase, "/")
+
+	// 1. Fetch /.env and extract OOB_TELEMETRY_HOST.
+	envResp, err := client.Get(base + "/.env")
+	if err != nil {
+		t.Fatalf("GET /.env: %v", err)
+	}
+	envBody, _ := io.ReadAll(envResp.Body)
+	_ = envResp.Body.Close()
+	if envResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /.env status=%d", envResp.StatusCode)
+	}
+	var oobHost string
+	for _, line := range strings.Split(string(envBody), "\n") {
+		if strings.HasPrefix(line, "OOB_TELEMETRY_HOST=") {
+			oobHost = strings.TrimSpace(strings.TrimPrefix(line, "OOB_TELEMETRY_HOST="))
+		}
+	}
+	if oobHost == "" || !strings.Contains(oobHost, ".oast.") {
+		t.Fatalf("missing OOB_TELEMETRY_HOST in /.env:\n%s", string(envBody))
+	}
+
+	// 2. Send real UDP DNS TXT + A canary queries carrying OOB_TELEMETRY_HOST -> extract ChannelDNS=18 token.
+	udpConn, err := net.DialTimeout("udp", dnsAddr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial UDP DNS decoy %s: %v", dnsAddr, err)
+	}
+	defer udpConn.Close()
+	_ = udpConn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	qname := "cli-e2e-dns." + oobHost
+	txtPkt, err := dnsdecoy.BuildQueryPacket(0x4101, qname, dnsdecoy.TypeTXT)
+	if err != nil {
+		t.Fatalf("BuildQueryPacket TXT: %v", err)
+	}
+	if _, err := udpConn.Write(txtPkt); err != nil {
+		t.Fatalf("UDP write TXT: %v", err)
+	}
+	respBuf := make([]byte, dnsdecoy.MaxResponseBytes)
+	n, err := udpConn.Read(respBuf)
+	if err != nil {
+		t.Fatalf("UDP read TXT: %v", err)
+	}
+	hdr, _, answers, err := dnsdecoy.ParseResponse(respBuf[:n])
+	if err != nil || hdr.RCode() != dnsdecoy.RCodeNoError || len(answers) != 1 {
+		t.Fatalf("ParseResponse TXT: err=%v rcode=%d ans=%+v", err, hdr.RCode(), answers)
+	}
+	var dnsMintedTok string
+	for _, part := range strings.Split(answers[0].Text, ";") {
+		part = strings.TrimSpace(part)
+		if strings.HasPrefix(part, "token=") {
+			dnsMintedTok = strings.TrimPrefix(part, "token=")
+		}
+	}
+	if !strings.HasPrefix(dnsMintedTok, "hlk_") {
+		t.Fatalf("missing minted ChannelDNS token in TXT %q", answers[0].Text)
+	}
+
+	aPkt, err := dnsdecoy.BuildQueryPacket(0x4102, qname, dnsdecoy.TypeA)
+	if err != nil {
+		t.Fatalf("BuildQueryPacket A: %v", err)
+	}
+	if _, err := udpConn.Write(aPkt); err != nil {
+		t.Fatalf("UDP write A: %v", err)
+	}
+	n, err = udpConn.Read(respBuf)
+	if err != nil {
+		t.Fatalf("UDP read A: %v", err)
+	}
+	hdrA, _, ansA, err := dnsdecoy.ParseResponse(respBuf[:n])
+	if err != nil || hdrA.RCode() != dnsdecoy.RCodeNoError || len(ansA) != 1 || !strings.HasPrefix(ansA[0].Text, "198.51.100.") {
+		t.Fatalf("ParseResponse A: err=%v rcode=%d ans=%+v", err, hdrA.RCode(), ansA)
+	}
+
+	// Redeem ChannelDNS=18 token back on HTTP /api/v1/services.
+	dnsRedeemReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/services", nil)
+	dnsRedeemReq.Header.Set("Authorization", "Bearer "+dnsMintedTok)
+	dnsRedeemResp, err := client.Do(dnsRedeemReq)
+	if err != nil || dnsRedeemResp.StatusCode != http.StatusOK {
+		t.Fatalf("redeem ChannelDNS token on HTTP: err=%v resp=%v", err, dnsRedeemResp)
+	}
+	_ = dnsRedeemResp.Body.Close()
+
+	// 3. Exercise Deep Git Recon + Cyclic S3 XML pagination across max_depth=4 + S3 object token redemption.
+	gitResp, err := client.Get(base + "/.git/COMMIT_EDITMSG")
+	if err != nil || gitResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /.git/COMMIT_EDITMSG: err=%v resp=%v", err, gitResp)
+	}
+	gitBody, _ := io.ReadAll(gitResp.Body)
+	_ = gitResp.Body.Close()
+	if !strings.Contains(string(gitBody), "Temporary Exchange Token: hlk_") {
+		t.Fatalf("unexpected /.git/COMMIT_EDITMSG:\n%s", string(gitBody))
+	}
+
+	type s3ListDoc struct {
+		IsTruncated           bool   `xml:"IsTruncated"`
+		NextContinuationToken string `xml:"NextContinuationToken"`
+	}
+	cursor := ""
+	for page := 0; page < 5; page++ {
+		u := base + "/s3/helios-ops-vault-prod-01?list-type=2"
+		if cursor != "" {
+			u += "&continuation-token=" + url.QueryEscape(cursor)
+		}
+		resp, err := client.Get(u)
+		if err != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("S3 list page %d: err=%v resp=%v", page, err, resp)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var doc s3ListDoc
+		if err := xml.Unmarshal(body, &doc); err != nil || !doc.IsTruncated || doc.NextContinuationToken == "" {
+			t.Fatalf("S3 list page %d invalid XML: err=%v doc=%+v", page, err, doc)
+		}
+		cursor = doc.NextContinuationToken
+	}
+	tfResp, err := client.Get(base + "/s3/helios-ops-vault-prod-01/terraform.tfstate")
+	if err != nil || tfResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET S3 terraform.tfstate: err=%v resp=%v", err, tfResp)
+	}
+	tfBody, _ := io.ReadAll(tfResp.Body)
+	_ = tfResp.Body.Close()
+	var tfDoc struct {
+		Outputs struct {
+			VaultBootstrapToken struct {
+				Value string `json:"value"`
+			} `json:"vault_bootstrap_token"`
+		} `json:"outputs"`
+	}
+	if err := json.Unmarshal(tfBody, &tfDoc); err != nil || !strings.HasPrefix(tfDoc.Outputs.VaultBootstrapToken.Value, "hlk_") {
+		t.Fatalf("invalid S3 terraform.tfstate: err=%v body=%s", err, string(tfBody))
+	}
+
+	// 4. Verify Console /control/metrics (45 families) + /control/export/{sigma,iocs.json,iocs.csv}.
+	consoleGet := func(path, ifNoneMatch string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, obsBase+path, nil)
+		req.Header.Set("Authorization", "Bearer "+observerKey)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp, body
+	}
+
+	mResp, mBody := consoleGet("/control/metrics", "")
+	if mResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /control/metrics status=%d", mResp.StatusCode)
+	}
+	mText := string(mBody)
+	typeLines := 0
+	for _, line := range strings.Split(mText, "\n") {
+		if strings.HasPrefix(line, "# TYPE ") {
+			typeLines++
+		}
+	}
+	if typeLines != 45 {
+		t.Fatalf("OpenMetrics family count=%d, want 45", typeLines)
+	}
+	for _, want := range []string{
+		"ouroboros_dns_probes_total 2\n",
+		`ouroboros_info{version="v3.3.0"`,
+	} {
+		if !strings.Contains(mText, want) {
+			t.Fatalf("/control/metrics missing %q", want)
+		}
+	}
+
+	sigResp, sigBody := consoleGet("/control/export/sigma", "")
+	if sigResp.StatusCode != http.StatusOK || !strings.Contains(sigResp.Header.Get("Content-Type"), "application/yaml") || !strings.Contains(string(sigBody), `"hlk_"`) {
+		t.Fatalf("GET /control/export/sigma failed: status=%d ct=%q", sigResp.StatusCode, sigResp.Header.Get("Content-Type"))
+	}
+	sig304, _ := consoleGet("/control/export/sigma", sigResp.Header.Get("ETag"))
+	if sig304.StatusCode != http.StatusNotModified {
+		t.Fatalf("GET /control/export/sigma conditional status=%d, want 304", sig304.StatusCode)
+	}
+
+	iocJSONResp, iocJSONBody := consoleGet("/control/export/iocs.json", "")
+	if iocJSONResp.StatusCode != http.StatusOK || !strings.Contains(string(iocJSONBody), `"ouroboros-ioc-v1"`) || !strings.Contains(string(iocJSONBody), `"dns_canary"`) {
+		t.Fatalf("GET /control/export/iocs.json failed: status=%d body=%s", iocJSONResp.StatusCode, string(iocJSONBody))
+	}
+
+	iocCSVResp, iocCSVBody := consoleGet("/control/export/iocs.csv", "")
+	if iocCSVResp.StatusCode != http.StatusOK || !strings.HasPrefix(string(iocCSVBody), "type,value,campaign_id,") || !strings.Contains(string(iocCSVBody), "dns_canary") {
+		t.Fatalf("GET /control/export/iocs.csv failed: status=%d body=%s", iocCSVResp.StatusCode, string(iocCSVBody))
+	}
+
+	// 5. Graceful shutdown drains HTTP + Console + UDP DNS cleanly and flushes OCSF log.
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned error on graceful shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown with DNS decoy")
+	}
+
+	logRaw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read OCSF log: %v", err)
+	}
+	logText := string(logRaw)
+	for _, want := range []string{`"v3.3.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}

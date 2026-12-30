@@ -383,6 +383,11 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 		return res
 	}
 
+	// C3. Deep Git Recon & Cyclic S3 XML Object Store Labyrinth
+	if res, handled := s.handleLabyrinth(tx, r, normPath); handled {
+		return res
+	}
+
 	// D. Scenario Custom Lures (e.g., bridge-compiled shadow diversion lures)
 	if lure, ok := tx.World().LookupCustomLure(normPath); ok {
 		return s.handleCustomLure(tx, lure)

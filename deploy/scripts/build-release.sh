@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-VERSION="${VERSION:-v3.2.0}"
+VERSION="${VERSION:-v3.3.0}"
 TARGETS="${TARGETS:-linux/amd64 linux/arm64 darwin/arm64}"
 OUT_DIR="${OUT_DIR:-dist/${VERSION}}"
 

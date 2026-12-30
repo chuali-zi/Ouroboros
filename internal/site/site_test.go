@@ -756,7 +756,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -779,20 +779,25 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if pURL.User.Username() == "" || !hasPPass {
 		t.Fatalf("unexpected DATABASE_URL userinfo: %v", pURL.User)
 	}
-	if redisPass == pgPass {
-		t.Fatalf("expected distinct HoneyTokens for redis-url and pg-url slots, both=%q", redisPass)
+	oobHost := envMap["OOB_TELEMETRY_HOST"]
+	if !strings.HasSuffix(oobHost, ".oast.helios-ops.internal") {
+		t.Fatalf("unexpected OOB_TELEMETRY_HOST %q", oobHost)
+	}
+	oobTok := strings.TrimSuffix(oobHost, ".oast.helios-ops.internal")
+	if redisPass == pgPass || redisPass == oobTok || pgPass == oobTok {
+		t.Fatalf("expected distinct HoneyTokens for redis-url, pg-url, and oob-dns slots: redis=%q pg=%q oob=%q", redisPass, pgPass, oobTok)
 	}
 
-	// Verify both embedded passwords cryptographically via scene.VerifyAnyToken and store.VerifyToken.
+	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
 	slot := store.EpochWindow().Current
-	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass} {
+	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
-			t.Fatalf("%s password failed scene.VerifyAnyToken: cl=%+v fmt=%q ok=%v", label, cl, format, ok)
+			t.Fatalf("%s token failed scene.VerifyAnyToken: cl=%+v fmt=%q ok=%v", label, cl, format, ok)
 		}
 		tv := store.VerifyToken(pass)
 		if !tv.Valid || tv.ChannelID != scene.ChannelEnv {
-			t.Fatalf("%s password failed store.VerifyToken: %+v", label, tv)
+			t.Fatalf("%s token failed store.VerifyToken: %+v", label, tv)
 		}
 	}
 
@@ -828,7 +833,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 
 	cEnv := doReq(cSite, "GET", "/.env", "198.51.100.34", "curl/8.7.1", nil, "")
 	cBody := cEnv.Body.String()
-	for _, forbidden := range []string{"helios", "hl_sid", "hlia", "ouroboros"} {
+	for _, forbidden := range []string{"helios", "hl_sid", "hlia", "hlk", "ouroboros"} {
 		if strings.Contains(strings.ToLower(cBody), forbidden) {
 			t.Fatalf("custom /.env leaked %q:\n%s", forbidden, cBody)
 		}
@@ -838,6 +843,9 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	}
 	if !strings.Contains(cBody, "DATABASE_URL=postgres://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@pg.core.kestrel.internal:5432/core_prod?sslmode=prefer") {
 		t.Fatalf("custom /.env missing branded DATABASE_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "OOB_TELEMETRY_HOST=ksk_") || !strings.Contains(cBody, ".oast.core.kestrel.internal") {
+		t.Fatalf("custom /.env missing branded OOB_TELEMETRY_HOST:\n%s", cBody)
 	}
 }
 

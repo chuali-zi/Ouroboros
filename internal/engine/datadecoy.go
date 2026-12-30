@@ -256,6 +256,14 @@ func (s *Store) acquireForDataDecoy(ip, workerID string, claims scene.TokenClaim
 	return c, now, nil
 }
 
+type dataDecoyProto uint8
+
+const (
+	protoRedis dataDecoyProto = iota + 1
+	protoPG
+	protoDNS
+)
+
 type dataDecoyInput struct {
 	ip            string
 	ua            string
@@ -278,7 +286,7 @@ type dataDecoyInput struct {
 	issuedTokens  []DataDecoyIssuedToken
 	eventBytes    int
 	stallMS       int64
-	isRedis       bool
+	protoKind     dataDecoyProto
 }
 
 func sanitizeList(items []string, capN, maxItemBytes int) []string {
@@ -406,7 +414,7 @@ func (s *Store) RecordRedisProbe(probe RedisProbe) (Outcome, error) {
 		issuedTokens:  probe.IssuedTokens,
 		eventBytes:    eventBytes,
 		stallMS:       max(int64(0), probe.StallMS),
-		isRedis:       true,
+		protoKind:     protoRedis,
 	})
 }
 
@@ -520,7 +528,7 @@ func (s *Store) RecordPGProbe(probe PGProbe) (Outcome, error) {
 		issuedTokens:  probe.IssuedTokens,
 		eventBytes:    eventBytes,
 		stallMS:       max(int64(0), probe.StallMS),
-		isRedis:       false,
+		protoKind:     protoPG,
 	})
 }
 
@@ -820,12 +828,16 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		s.total.DefenderExecUS += execUS
 		s.total.StallMS += uint64(in.stallMS)
 		s.totalEstClientTokens += stepEstTokens
-		if in.isRedis {
+		switch in.protoKind {
+		case protoRedis:
 			s.total.RedisProbes++
 			s.totalRedisProbes++
-		} else {
+		case protoPG:
 			s.total.PGProbes++
 			s.totalPGProbes++
+		case protoDNS:
+			s.total.DNSProbes++
+			s.totalDNSProbes++
 		}
 
 		if len(outCorrelatedIPs) > 0 {

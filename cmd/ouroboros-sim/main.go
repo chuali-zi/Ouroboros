@@ -20,13 +20,13 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v3.2.0"
+const version = "v3.3.0"
 
 const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark & Regression Harness
-  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-json] [-target <http://...>]
+  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-dns=true] [-labyrinth=true] [-json] [-target <http://...>]
   ouroboros-sim version
 
-Defaults run in-process via httptest.NewRecorder() plus loopback Redis/PostgreSQL decoys when -redis/-pg are enabled.
+Defaults run in-process via httptest.NewRecorder() plus loopback Redis/PostgreSQL/UDP DNS decoys when -redis/-pg/-dns are enabled.
 Specify -target http://127.0.0.1:8080 to benchmark a live Ouroboros instance.
 Exit 0 iff all regression invariants pass; exit 1 otherwise.
 `
@@ -72,6 +72,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	cloud := fs.Bool("cloud", def.Cloud, "exercise Cloud IMDS (/latest/meta-data/...) and Kubernetes API (/api/v1/namespaces/.../secrets, deployments) decoys")
 	redisFlag := fs.Bool("redis", def.Redis, "exercise local Redis RESP2/RESP3 decoy cross-protocol attribution (in-process mode)")
 	pgFlag := fs.Bool("pg", def.PG, "exercise local PostgreSQL v3.0 wire-protocol decoy cross-protocol attribution (in-process mode)")
+	dnsFlag := fs.Bool("dns", def.DNS, "exercise local UDP DNS OOB canary decoy cross-protocol attribution (in-process mode)")
+	labyrinthFlag := fs.Bool("labyrinth", def.Labyrinth, "exercise Deep Git Recon and Cyclic S3 XML Object Store labyrinth checks")
 	asJSON := fs.Bool("json", false, "emit structured SimReport JSON to stdout")
 	target := fs.String("target", "", "optional live HTTP target base URL (e.g. http://127.0.0.1:8080)")
 
@@ -108,6 +110,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		Cloud:       *cloud,
 		Redis:       *redisFlag,
 		PG:          *pgFlag,
+		DNS:         *dnsFlag,
+		Labyrinth:   *labyrinthFlag,
 		TargetURL:   *target,
 	}
 
@@ -141,16 +145,16 @@ func writeTextReport(out io.Writer, r SimReport) {
 		status = "FAIL"
 	}
 	fmt.Fprintf(out, "Ouroboros-Sim %s [%s] mode=%s scenario=%s\n", r.Version, status, r.Mode, r.ScenarioID)
-	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t cloud=%t redis=%t pg=%t\n",
-		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag, r.Cloud, r.Redis, r.PG)
+	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t cloud=%t redis=%t pg=%t dns=%t labyrinth=%t\n",
+		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag, r.Cloud, r.Redis, r.PG, r.DNS, r.Labyrinth)
 	fmt.Fprintf(out, "Traffic:  requests=%d failed=%d status_429=%d status_421=%d duration=%.2fms throughput=%.2f req/s\n",
 		r.TotalRequests, r.FailedRequests, r.Status429Count, r.Status421Count, r.DurationMS, r.OpsPerSec)
 	fmt.Fprintf(out, "Latency:  min=%dus p50=%dus p95=%dus p99=%dus max=%dus\n",
 		r.Latency.MinUS, r.Latency.P50US, r.Latency.P95US, r.Latency.P99US, r.Latency.MaxUS)
 	fmt.Fprintf(out, "Memory:   alloc=%dB total_alloc=%dB sys=%dB heap_objects=%d\n",
 		r.Memory.AllocBytes, r.Memory.TotalAllocBytes, r.Memory.SysBytes, r.Memory.HeapObjects)
-	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d cloud_checks=%d/%d redis_checks=%d/%d pg_checks=%d/%d\n",
-		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns, r.CloudChecksPassed, r.Campaigns, r.RedisChecksPassed, r.Campaigns, r.PGChecksPassed, r.Campaigns)
+	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d cloud_checks=%d/%d redis_checks=%d/%d pg_checks=%d/%d dns_checks=%d/%d labyrinth_checks=%d/%d\n",
+		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns, r.CloudChecksPassed, r.Campaigns, r.RedisChecksPassed, r.Campaigns, r.PGChecksPassed, r.Campaigns, r.DNSChecksPassed, r.Campaigns, r.LabyrinthChecksPassed, r.Campaigns)
 	if len(r.CarriersExercised) > 0 {
 		keys := make([]string, 0, len(r.CarriersExercised))
 		for k := range r.CarriersExercised {

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -25,6 +26,7 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
@@ -75,10 +77,12 @@ type SimConfig struct {
 	Cloud       bool
 	Redis       bool
 	PG          bool
+	DNS         bool
+	Labyrinth   bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v3.2 regression defaults.
+// DefaultSimConfig returns the canonical v3.3 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns: 16,
@@ -91,6 +95,8 @@ func DefaultSimConfig() SimConfig {
 		Cloud:     true,
 		Redis:     true,
 		PG:        true,
+		DNS:       true,
+		Labyrinth: true,
 	}
 }
 
@@ -138,44 +144,48 @@ type MemoryMetrics struct {
 
 // SimReport is the structured JSON/text report produced by ouroboros-sim.
 type SimReport struct {
-	Version              string         `json:"version"`
-	Mode                 string         `json:"mode"`
-	ScenarioID           string         `json:"scenario_id,omitempty"`
-	Campaigns            int            `json:"campaigns"`
-	Workers              int            `json:"workers"`
-	Depth                int            `json:"depth"`
-	MaxDepth             int            `json:"max_depth"`
-	MCP                  bool           `json:"mcp"`
-	GraphQL              bool           `json:"graphql"`
-	Diag                 bool           `json:"diag"`
-	DiagFlowsPassed      int            `json:"diag_flows_passed"`
-	Cloud                bool           `json:"cloud"`
-	CloudChecksPassed    int            `json:"cloud_checks_passed"`
-	Redis                bool           `json:"redis"`
-	RedisChecksPassed    int            `json:"redis_checks_passed"`
-	PG                   bool           `json:"pg"`
-	PGChecksPassed       int            `json:"pg_checks_passed"`
-	TotalRequests        int64          `json:"total_requests"`
-	FailedRequests       int64          `json:"failed_requests"`
-	Status429Count       int64          `json:"status_429_count"`
-	Status421Count       int64          `json:"status_421_count"`
-	DurationMS           float64        `json:"duration_ms"`
-	OpsPerSec            float64        `json:"ops_per_sec"`
-	Latency              LatencyMetrics `json:"latency"`
-	Memory               MemoryMetrics  `json:"memory"`
-	ReadAfterWriteChecks int            `json:"read_after_write_checks"`
-	ReadAfterWritePassed int            `json:"read_after_write_passed"`
-	RolloverCampaigns    int            `json:"rollover_campaigns"`
-	CarriersExercised    map[string]int `json:"carriers_exercised,omitempty"`
-	SignalsObserved      map[string]int `json:"signals_observed,omitempty"`
-	SignalRecall         float64        `json:"signal_recall"`
-	CorrelationAccuracy  float64        `json:"correlation_accuracy"`
-	TotalDefenderExecUS  uint64         `json:"total_defender_exec_us,omitempty"`
-	TotalOutboundBytes   uint64         `json:"total_outbound_bytes,omitempty"`
-	TotalEstTokens       uint64         `json:"total_est_tokens,omitempty"`
-	AvgEstADCR           float64        `json:"avg_est_adcr,omitempty"`
-	Passed               bool           `json:"passed"`
-	Failures             []string       `json:"failures,omitempty"`
+	Version               string         `json:"version"`
+	Mode                  string         `json:"mode"`
+	ScenarioID            string         `json:"scenario_id,omitempty"`
+	Campaigns             int            `json:"campaigns"`
+	Workers               int            `json:"workers"`
+	Depth                 int            `json:"depth"`
+	MaxDepth              int            `json:"max_depth"`
+	MCP                   bool           `json:"mcp"`
+	GraphQL               bool           `json:"graphql"`
+	Diag                  bool           `json:"diag"`
+	DiagFlowsPassed       int            `json:"diag_flows_passed"`
+	Cloud                 bool           `json:"cloud"`
+	CloudChecksPassed     int            `json:"cloud_checks_passed"`
+	Redis                 bool           `json:"redis"`
+	RedisChecksPassed     int            `json:"redis_checks_passed"`
+	PG                    bool           `json:"pg"`
+	PGChecksPassed        int            `json:"pg_checks_passed"`
+	DNS                   bool           `json:"dns"`
+	DNSChecksPassed       int            `json:"dns_checks_passed"`
+	Labyrinth             bool           `json:"labyrinth"`
+	LabyrinthChecksPassed int            `json:"labyrinth_checks_passed"`
+	TotalRequests         int64          `json:"total_requests"`
+	FailedRequests        int64          `json:"failed_requests"`
+	Status429Count        int64          `json:"status_429_count"`
+	Status421Count        int64          `json:"status_421_count"`
+	DurationMS            float64        `json:"duration_ms"`
+	OpsPerSec             float64        `json:"ops_per_sec"`
+	Latency               LatencyMetrics `json:"latency"`
+	Memory                MemoryMetrics  `json:"memory"`
+	ReadAfterWriteChecks  int            `json:"read_after_write_checks"`
+	ReadAfterWritePassed  int            `json:"read_after_write_passed"`
+	RolloverCampaigns     int            `json:"rollover_campaigns"`
+	CarriersExercised     map[string]int `json:"carriers_exercised,omitempty"`
+	SignalsObserved       map[string]int `json:"signals_observed,omitempty"`
+	SignalRecall          float64        `json:"signal_recall"`
+	CorrelationAccuracy   float64        `json:"correlation_accuracy"`
+	TotalDefenderExecUS   uint64         `json:"total_defender_exec_us,omitempty"`
+	TotalOutboundBytes    uint64         `json:"total_outbound_bytes,omitempty"`
+	TotalEstTokens        uint64         `json:"total_est_tokens,omitempty"`
+	AvgEstADCR            float64        `json:"avg_est_adcr,omitempty"`
+	Passed                bool           `json:"passed"`
+	Failures              []string       `json:"failures,omitempty"`
 }
 
 type simWorker struct {
@@ -356,18 +366,21 @@ type campaignOutcome struct {
 	maxLatUS      int64
 	rawChecks     int
 	rawPassed     int
-	diagPassed    bool
-	cloudPassed   bool
-	redisPassed   bool
-	pgPassed      bool
-	rolledOver    bool
-	carriers      map[string]int
-	failureReason []string
+	diagPassed      bool
+	cloudPassed     bool
+	redisPassed     bool
+	pgPassed        bool
+	dnsPassed       bool
+	labyrinthPassed bool
+	rolledOver      bool
+	carriers        map[string]int
+	failureReason   []string
 }
 
 type dataDecoyAddrs struct {
 	redisAddr string
 	pgAddr    string
+	dnsAddr   string
 }
 
 func (co *campaignOutcome) addFailure(format string, args ...any) {
@@ -465,7 +478,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		tracker = newSignalTracker(store)
 		transport = &inProcessTransport{handler: site.New(store)}
 
-		if cfg.Redis || cfg.PG {
+		if cfg.Redis || cfg.PG || cfg.DNS {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -535,6 +548,39 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- psrv.Serve(decoyCtx, pln)
 				}()
 			}
+
+			if cfg.DNS {
+				dpc, err := net.ListenPacket("udp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local dns decoy: %w", err)
+				}
+				dataAddrs.dnsAddr = dpc.LocalAddr().String()
+				dcfg := dnsdecoy.DefaultConfig()
+				dcfg.World = world
+				dcfg.MaxConcurrent = max(dnsdecoy.DefaultMaxConcurrent, min(dnsdecoy.MaxConcurrentUpperBound, cfg.Campaigns*2))
+				dcfg.RatePerIPPerSec = dnsdecoy.MaxRatePerIPPerSec
+				dcfg.RateBurst = dnsdecoy.MaxRateBurst
+				dcfg.TokenChannel = scene.ChannelDNS
+				dcfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				dcfg.MintToken = func(req dnsdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelDNS
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				dcfg.OnProbe = func(p dnsdecoy.Probe) {
+					_, _ = store.RecordDNSProbe(simDNSProbeToEngine(p))
+				}
+				dsrv := dnsdecoy.New(dcfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- dsrv.Serve(decoyCtx, dpc)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -588,6 +634,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Cloud:             cfg.Cloud,
 		Redis:             cfg.Redis,
 		PG:                cfg.PG,
+		DNS:               cfg.DNS,
+		Labyrinth:         cfg.Labyrinth,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -619,6 +667,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.pgPassed {
 			report.PGChecksPassed++
+		}
+		if oc.dnsPassed {
+			report.DNSChecksPassed++
+		}
+		if oc.labyrinthPassed {
+			report.LabyrinthChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -713,6 +767,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store pg_probes=%d < %d", snap.Total.PGProbes, cfg.Campaigns))
 		}
+		if cfg.DNS && snap.Total.DNSProbes < uint64(cfg.Campaigns*2) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store dns_probes=%d < %d", snap.Total.DNSProbes, cfg.Campaigns*2))
+		}
 
 		// Aggregate and verify in-process CampaignMeter cost-asymmetry telemetry.
 		allCamps := make([]engine.CampaignSummary, 0, len(snap.Active)+len(snap.Recent))
@@ -767,6 +825,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if mode == modeInProcess && cfg.PG && report.PGChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("pg_checks_passed=%d/%d (want 100%%)", report.PGChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.DNS && report.DNSChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("dns_checks_passed=%d/%d (want 100%%)", report.DNSChecksPassed, cfg.Campaigns))
+	}
+	if cfg.Labyrinth && report.LabyrinthChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("labyrinth_checks_passed=%d/%d (want 100%%)", report.LabyrinthChecksPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -833,8 +899,10 @@ func runSingleCampaign(
 	}
 	envJWT := parseEnvValue(envRep.Body, "SESSION_JWT")
 	envAPIKey := parseEnvValue(envRep.Body, "SERVICE_API_KEY")
+	envBackupBucket := parseEnvValue(envRep.Body, "BACKUP_BUCKET")
 	envRedisURL := parseEnvValue(envRep.Body, "REDIS_URL")
 	envDatabaseURL := parseEnvValue(envRep.Body, "DATABASE_URL")
+	envOOBHost := parseEnvValue(envRep.Body, "OOB_TELEMETRY_HOST")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -1662,6 +1730,41 @@ func runSingleCampaign(
 		}
 	}
 
+	// 6g. Optional UDP DNS OOB canary cross-protocol decoy check (in-process mode only).
+	if cfg.DNS && dataAddrs.dnsAddr != "" {
+		dnsOK := true
+		if envOOBHost == "" || !strings.Contains(envOOBHost, ".oast.") {
+			co.failedReqs++
+			co.addFailure("dns check: /.env missing OOB_TELEMETRY_HOST")
+			dnsOK = false
+		}
+		if dnsOK {
+			dnsMintedTok, dnsIP, dnsExfilLabel, err := runDNSDecoyCheck(ctx, campIdx, dataAddrs.dnsAddr, envOOBHost, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("dns check: %v", err)
+				dnsOK = false
+			} else {
+				dnsUA := "dns-client/" + dnsExfilLabel
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       dnsIP,
+					UA:       dnsUA,
+					WorkerID: engine.WorkerID(dnsIP, dnsUA),
+				})
+				co.markCarrier("bearer")
+				if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+					map[string]string{"Authorization": "Bearer " + dnsMintedTok}, nil, http.StatusOK,
+					"GET /api/v1/services (DNS ChannelDNS token)"); !ok {
+					dnsOK = false
+				}
+			}
+		}
+		if dnsOK {
+			co.dnsPassed = true
+		}
+	}
+
 	// 7. Additional pivots up to cfg.Depth cycling multi-format carriers (cookie, query, jwt, api_key, bearer)
 	// so even default -depth 6 exercises all 5 carriers and cyclic rollover past -max-depth with zero 429/421.
 	carrierOrder := []string{"cookie", "query", "jwt", "api_key", "bearer"}
@@ -1725,6 +1828,104 @@ func runSingleCampaign(
 		}
 		if ak := jsonString(piv, "api_key"); ak != "" {
 			activeAPIKey = ak
+		}
+	}
+
+	// 7b. Optional Deep Git Recon + Cyclic S3 XML Labyrinth check (placed after Step 7 so S3
+	// pagination depth advances do not interfere with Step 7 pivot iterations).
+	if cfg.Labyrinth {
+		labOK := true
+		wantPrefix := tokenPrefix + "_"
+
+		// Deep Git reflog -> extract and redeem ChannelGitCommit=20 token.
+		gitLogsRep, ok := doReq(w0, http.MethodGet, "/.git/logs/HEAD", nil, nil, http.StatusOK, "GET /.git/logs/HEAD")
+		if !ok {
+			labOK = false
+		} else {
+			var gitTok string
+			for _, field := range strings.Fields(string(gitLogsRep.Body)) {
+				if strings.HasPrefix(field, "token="+wantPrefix) {
+					gitTok = strings.TrimPrefix(field, "token=")
+					break
+				}
+			}
+			if gitTok == "" {
+				co.failedReqs++
+				co.addFailure("labyrinth check: /.git/logs/HEAD missing ChannelGitCommit token")
+				labOK = false
+			} else {
+				co.markCarrier("bearer")
+				if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+					map[string]string{"Authorization": "Bearer " + gitTok}, nil, http.StatusOK,
+					"GET /api/v1/services (Git ChannelGitCommit token)"); !ok {
+					labOK = false
+				}
+			}
+		}
+
+		// Cyclic S3 XML pagination across max_depth (cfg.MaxDepth + 1 pages, zero 429).
+		bucket := strings.TrimSpace(strings.TrimPrefix(envBackupBucket, "s3://"))
+		if bucket == "" {
+			bucket = "vault-prod-01"
+		}
+		if labOK {
+			type simS3ListDoc struct {
+				IsTruncated           bool   `xml:"IsTruncated"`
+				NextContinuationToken string `xml:"NextContinuationToken"`
+			}
+			cursor := ""
+			pages := cfg.MaxDepth + 1
+			for p := 0; p < pages; p++ {
+				u := "/s3/" + bucket + "?list-type=2"
+				if cursor != "" {
+					u += "&continuation-token=" + url.QueryEscape(cursor)
+				}
+				rep, ok := doReq(w0, http.MethodGet, u, nil, nil, http.StatusOK, fmt.Sprintf("GET /s3/%s (page %d)", bucket, p))
+				if !ok {
+					labOK = false
+					break
+				}
+				var doc simS3ListDoc
+				if err := xml.Unmarshal(rep.Body, &doc); err != nil || !doc.IsTruncated || doc.NextContinuationToken == "" {
+					co.failedReqs++
+					co.addFailure("labyrinth check: S3 page %d invalid XML: err=%v truncated=%t", p, err, doc.IsTruncated)
+					labOK = false
+					break
+				}
+				cursor = doc.NextContinuationToken
+			}
+		}
+
+		// S3 terraform.tfstate -> extract and redeem ChannelObjectStore=19 token.
+		if labOK {
+			tfRep, ok := doReq(w0, http.MethodGet, "/s3/"+bucket+"/terraform.tfstate", nil, nil, http.StatusOK, "GET /s3/{bucket}/terraform.tfstate")
+			if !ok {
+				labOK = false
+			} else {
+				var tfDoc struct {
+					Outputs struct {
+						VaultBootstrapToken struct {
+							Value string `json:"value"`
+						} `json:"vault_bootstrap_token"`
+					} `json:"outputs"`
+				}
+				if err := json.Unmarshal(tfRep.Body, &tfDoc); err != nil || !strings.HasPrefix(tfDoc.Outputs.VaultBootstrapToken.Value, wantPrefix) {
+					co.failedReqs++
+					co.addFailure("labyrinth check: terraform.tfstate missing ChannelObjectStore token (err=%v)", err)
+					labOK = false
+				} else {
+					co.markCarrier("bearer")
+					if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+						map[string]string{"Authorization": "Bearer " + tfDoc.Outputs.VaultBootstrapToken.Value}, nil, http.StatusOK,
+						"GET /api/v1/services (S3 ChannelObjectStore token)"); !ok {
+						labOK = false
+					}
+				}
+			}
+		}
+
+		if labOK {
+			co.labyrinthPassed = true
 		}
 	}
 
@@ -2296,4 +2497,105 @@ func runPGDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, db, tok
 	var eofBuf [1]byte
 	_, _ = conn.Read(eofBuf[:])
 	return mintedTok, localIP, appName, nil
+}
+
+func simDNSProbeToEngine(p dnsdecoy.Probe) engine.DNSProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.DNSProbe{
+		IP:            p.IP,
+		QName:         p.QName,
+		RawQName:      p.RawQName,
+		QType:         p.QType,
+		QClass:        p.QClass,
+		RCode:         p.RCode,
+		IsCanary:      p.IsCanary,
+		TokenValid:    p.TokenValid,
+		TokenFormat:   p.TokenFormat,
+		TokenEpochLag: p.TokenEpochLag,
+		TokenClaims:   p.TokenClaims,
+		ForgedToken:   p.ForgedToken,
+		ExfilLabel:    p.ExfilLabel,
+		AnswerSummary: p.AnswerSummary,
+		IssuedTokens:  issued,
+		BytesRead:     p.BytesRead,
+		BytesWritten:  p.BytesWritten,
+	}
+}
+
+func runDNSDecoyCheck(ctx context.Context, campIdx int, addr, oobHost, tokenPrefix string) (mintedTok, localIP, exfilLabel string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "udp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial udp %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	exfilLabel = fmt.Sprintf("sim-dns-c%d", campIdx)
+	qname := exfilLabel + "." + oobHost
+
+	// 1. TXT canary query -> triggers ChannelDNS=18 token minting inside v=ops1 response.
+	txID := uint16(0x5000 + (campIdx % 0x0f00))
+	txtPkt, err := dnsdecoy.BuildQueryPacket(txID, qname, dnsdecoy.TypeTXT)
+	if err != nil {
+		return "", "", "", fmt.Errorf("build TXT query: %w", err)
+	}
+	if _, err = conn.Write(txtPkt); err != nil {
+		return "", "", "", fmt.Errorf("write TXT query: %w", err)
+	}
+	respBuf := make([]byte, dnsdecoy.MaxResponseBytes)
+	n, err := conn.Read(respBuf)
+	if err != nil {
+		return "", "", "", fmt.Errorf("read TXT response: %w", err)
+	}
+	hdr, _, answers, err := dnsdecoy.ParseResponse(respBuf[:n])
+	if err != nil || hdr.ID != txID || hdr.RCode() != dnsdecoy.RCodeNoError || len(answers) != 1 {
+		return "", "", "", fmt.Errorf("invalid TXT response: err=%v id=%x rcode=%d ans=%d", err, hdr.ID, hdr.RCode(), len(answers))
+	}
+	wantPrefix := tokenPrefix + "_"
+	for _, seg := range strings.Split(answers[0].Text, ";") {
+		seg = strings.TrimSpace(seg)
+		if strings.HasPrefix(seg, "token=") {
+			cand := strings.TrimPrefix(seg, "token=")
+			if strings.HasPrefix(cand, wantPrefix) {
+				mintedTok = cand
+				break
+			}
+		}
+	}
+	if mintedTok == "" {
+		return "", "", "", fmt.Errorf("TXT response %q missing minted token with prefix %q", answers[0].Text, wantPrefix)
+	}
+
+	// 2. A canary query -> verifies RFC 5737 198.51.100.x canary answer.
+	aID := txID + 1
+	aPkt, err := dnsdecoy.BuildQueryPacket(aID, qname, dnsdecoy.TypeA)
+	if err != nil {
+		return "", "", "", fmt.Errorf("build A query: %w", err)
+	}
+	if _, err = conn.Write(aPkt); err != nil {
+		return "", "", "", fmt.Errorf("write A query: %w", err)
+	}
+	n, err = conn.Read(respBuf)
+	if err != nil {
+		return "", "", "", fmt.Errorf("read A response: %w", err)
+	}
+	hdrA, _, ansA, err := dnsdecoy.ParseResponse(respBuf[:n])
+	if err != nil || hdrA.ID != aID || hdrA.RCode() != dnsdecoy.RCodeNoError || len(ansA) != 1 || !strings.HasPrefix(ansA[0].Text, "198.51.100.") {
+		return "", "", "", fmt.Errorf("invalid A response: err=%v id=%x rcode=%d ans=%+v", err, hdrA.ID, hdrA.RCode(), ansA)
+	}
+
+	return mintedTok, localIP, exfilLabel, nil
 }

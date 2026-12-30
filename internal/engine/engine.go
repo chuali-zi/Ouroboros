@@ -191,6 +191,7 @@ type Counters struct {
 	SSHProbes      uint64 `json:"ssh_probes,omitempty"`
 	RedisProbes    uint64 `json:"redis_probes,omitempty"`
 	PGProbes       uint64 `json:"pg_probes,omitempty"`
+	DNSProbes      uint64 `json:"dns_probes,omitempty"`
 }
 
 type Event struct {
@@ -395,6 +396,7 @@ type Store struct {
 	totalSSHProbes       uint64
 	totalRedisProbes     uint64
 	totalPGProbes        uint64
+	totalDNSProbes       uint64
 	signalsByRule        map[string]uint64
 }
 

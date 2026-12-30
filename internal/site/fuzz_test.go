@@ -34,3 +34,36 @@ func FuzzGraphQLParser(f *testing.F) {
 		}
 	})
 }
+
+func FuzzS3ContinuationCursor(f *testing.F) {
+	f.Add("")
+	f.Add(encodeS3ContinuationCursor(31337, "helios-ops-vault-prod-01", 1))
+	f.Add(encodeS3ContinuationCursor(31337, "helios-ops-vault-prod-01", 42))
+	f.Add(encodeS3ContinuationCursor(99123, "kestrel-vault-01", maxS3CursorPage))
+	f.Add("cDE6MDEyMzQ1Njc4OWFi")
+	f.Add("cDA6MDEyMzQ1Njc4OWFi")
+	f.Add("cC0xOjAxMjM0NTY3ODlhYg")
+	f.Add("cDk5OTk5OTk5OjAxMjM0NTY3ODlhYg")
+	f.Add("../../../etc/passwd")
+	f.Add("<script>alert(1)</script>")
+	f.Add(strings.Repeat("A", maxS3CursorBytes+32))
+	f.Add("not+valid/base64==")
+	f.Add("\x00\xff\xfe")
+
+	f.Fuzz(func(t *testing.T, raw string) {
+		page, tag, ok := parseS3ContinuationCursor(raw)
+		if !ok {
+			return
+		}
+		if page < 1 || page > maxS3CursorPage {
+			t.Fatalf("parseS3ContinuationCursor(%q) returned out-of-range page=%d", raw, page)
+		}
+		if len(tag) != 12 || !isLowerHex(tag) {
+			t.Fatalf("parseS3ContinuationCursor(%q) returned invalid tag=%q", raw, tag)
+		}
+		if len(raw) > maxS3CursorBytes {
+			t.Fatalf("parseS3ContinuationCursor accepted oversized cursor len=%d", len(raw))
+		}
+	})
+}
+

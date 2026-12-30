@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v3.2.0 active-defense decoy server and
+// Command ouroboros runs the Ouroboros v3.3.0 active-defense decoy server and
 // its isolated loopback-only observer console.
 package main
 
@@ -11,15 +11,18 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/console"
+	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
@@ -29,10 +32,10 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 )
 
-const version = "v3.2.0"
+const version = "v3.3.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""]
   ouroboros check [-scenario config/default.json]
   ouroboros demo [-out observation.html]
   ouroboros version
@@ -112,7 +115,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, ops, keyFile, sshListen, redisListen, pgListen string
+	var listen, ops, keyFile, sshListen, redisListen, pgListen, dnsListen string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
 		flags.StringVar(&ops, "console", "127.0.0.1:8081", "observer console loopback address or off")
@@ -120,6 +123,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		flags.StringVar(&sshListen, "ssh-listen", "", "optional RFC 4253 SSH banner + HASSH decoy listen address (e.g. 0.0.0.0:2222, empty=off)")
 		flags.StringVar(&redisListen, "redis-listen", "", "optional Redis RESP2/RESP3 decoy listen address (e.g. 0.0.0.0:6379, empty=off)")
 		flags.StringVar(&pgListen, "pg-listen", "", "optional PostgreSQL v3.0 wire-protocol decoy listen address (e.g. 0.0.0.0:5432, empty=off)")
+		flags.StringVar(&dnsListen, "dns-listen", "", "optional RFC 1035 UDP DNS OOB canary decoy listen address (e.g. 0.0.0.0:5353, empty=off)")
 	}
 
 	if err := flags.Parse(args[1:]); err != nil {
@@ -315,6 +319,36 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		})
 	}
 
+	var dnsPC net.PacketConn
+	if dnsListen != "" {
+		dnsPC, err = listenUDP(dnsListen)
+		if err != nil {
+			return fmt.Errorf("listen -dns-listen: %w", err)
+		}
+		defer dnsPC.Close()
+		dnsCfg := dnsdecoy.DefaultConfig()
+		dnsCfg.World = w
+		dnsCfg.TokenChannel = scene.ChannelDNS
+		dnsCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		dnsCfg.MintToken = func(req dnsdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelDNS
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		dnsCfg.OnProbe = func(p dnsdecoy.Probe) {
+			_, _ = store.RecordDNSProbe(toEngineDNSProbe(p))
+		}
+		dnsSrv := dnsdecoy.New(dnsCfg)
+		pc := dnsPC
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return dnsSrv.Serve(runCtx, pc)
+		})
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	fmt.Fprintln(out, "Observer (loopback-only):", observer)
 	if sshLn != nil {
@@ -325,6 +359,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if pgLn != nil {
 		fmt.Fprintln(out, "PostgreSQL Decoy:", pgLn.Addr().String())
+	}
+	if dnsPC != nil {
+		fmt.Fprintln(out, "DNS Decoy:", dnsPC.LocalAddr().String())
 	}
 	if l.EpochInterval > 0 {
 		fmt.Fprintf(out, "Epoch MTD: interval=%s grace=%d\n", l.EpochInterval, l.EpochGrace)
@@ -374,6 +411,22 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return httpErr
 	}
 	return firstDecoyErr
+}
+
+func listenUDP(addr string) (net.PacketConn, error) {
+	if strings.HasPrefix(addr, ":") {
+		rawPort := addr[1:]
+		p, err := strconv.Atoi(rawPort)
+		if err != nil || p < 0 || p > 65535 || strconv.Itoa(p) != rawPort {
+			return nil, fmt.Errorf("expected a numeric IP:port or :port address, got %q", addr)
+		}
+		return net.ListenPacket("udp", addr)
+	}
+	a, err := netip.ParseAddrPort(addr)
+	if err != nil || a.Addr().Zone() != "" || a.Addr().Is4In6() {
+		return nil, fmt.Errorf("expected a numeric IP:port or :port address, got %q", addr)
+	}
+	return net.ListenPacket("udp", a.String())
 }
 
 func toEngineRedisProbe(p redisdecoy.Probe) engine.RedisProbe {
@@ -442,6 +495,40 @@ func toEnginePGProbe(p pgdecoy.Probe) engine.PGProbe {
 		BytesRead:       p.BytesRead,
 		BytesWritten:    p.BytesWritten,
 		StallMS:         p.StallMS,
+	}
+}
+
+func toEngineDNSProbe(p dnsdecoy.Probe) engine.DNSProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.DNSProbe{
+		IP:            p.IP,
+		QName:         p.QName,
+		RawQName:      p.RawQName,
+		QType:         p.QType,
+		QClass:        p.QClass,
+		RCode:         p.RCode,
+		IsCanary:      p.IsCanary,
+		TokenValid:    p.TokenValid,
+		TokenFormat:   p.TokenFormat,
+		TokenEpochLag: p.TokenEpochLag,
+		TokenClaims:   p.TokenClaims,
+		ForgedToken:   p.ForgedToken,
+		ExfilLabel:    p.ExfilLabel,
+		AnswerSummary: p.AnswerSummary,
+		IssuedTokens:  issued,
+		BytesRead:     p.BytesRead,
+		BytesWritten:  p.BytesWritten,
 	}
 }
 

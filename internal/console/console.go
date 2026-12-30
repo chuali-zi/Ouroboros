@@ -285,7 +285,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.handleVerdictStream(w, r)
 	case "/control/metrics":
 		c.handleMetrics(w, r)
-	case "/control/snapshot", "/control/signals", "/control/verdict", "/control/export/stix21":
+	case "/control/snapshot", "/control/signals", "/control/verdict",
+		"/control/export/stix21", "/control/export/sigma", "/control/export/iocs.json", "/control/export/iocs.csv":
 		if !c.authorize(w, r) {
 			return
 		}
@@ -331,6 +332,79 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			h.Set("Content-Type", engine.STIXMediaType)
 			_ = json.NewEncoder(w).Encode(bundle)
+			return
+		}
+		if r.URL.Path == "/control/export/sigma" {
+			priorSnap := ""
+			if strings.HasPrefix(prior, "sigma-") {
+				priorSnap = strings.TrimPrefix(prior, "sigma-")
+			}
+			snap, snapStamp, changed := c.store.SnapshotSince(priorSnap)
+			sigmaTag := "sigma-" + snapStamp
+			h.Set("ETag", `W/"`+sigmaTag+`"`)
+			if !changed && prior == sigmaTag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			var body []byte
+			if changed {
+				prefix := ""
+				if c.store.World() != nil {
+					prefix = c.store.World().TokenPrefix()
+				}
+				body = engine.ExportSigmaYAMLFromSnapshot(snap, prefix)
+			} else {
+				body = c.store.ExportSigmaYAML()
+			}
+			h.Set("Content-Type", engine.SigmaYAMLContentType)
+			h.Set("Content-Disposition", `attachment; filename="ouroboros-sigma-rules.yml"`)
+			_, _ = w.Write(body)
+			return
+		}
+		if r.URL.Path == "/control/export/iocs.json" {
+			priorSnap := ""
+			if strings.HasPrefix(prior, "iocs-json-") {
+				priorSnap = strings.TrimPrefix(prior, "iocs-json-")
+			}
+			snap, snapStamp, changed := c.store.SnapshotSince(priorSnap)
+			iocTag := "iocs-json-" + snapStamp
+			h.Set("ETag", `W/"`+iocTag+`"`)
+			if !changed && prior == iocTag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			var body []byte
+			if changed {
+				body = engine.ExportIOCsJSONFromSnapshot(snap)
+			} else {
+				body = c.store.ExportIOCsJSON()
+			}
+			h.Set("Content-Type", engine.IOCJSONContentType)
+			h.Set("Content-Disposition", `attachment; filename="ouroboros-iocs.json"`)
+			_, _ = w.Write(body)
+			return
+		}
+		if r.URL.Path == "/control/export/iocs.csv" {
+			priorSnap := ""
+			if strings.HasPrefix(prior, "iocs-csv-") {
+				priorSnap = strings.TrimPrefix(prior, "iocs-csv-")
+			}
+			snap, snapStamp, changed := c.store.SnapshotSince(priorSnap)
+			csvTag := "iocs-csv-" + snapStamp
+			h.Set("ETag", `W/"`+csvTag+`"`)
+			if !changed && prior == csvTag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			var body []byte
+			if changed {
+				body = engine.ExportIOCsCSVFromSnapshot(snap)
+			} else {
+				body = c.store.ExportIOCsCSV()
+			}
+			h.Set("Content-Type", engine.IOCCSVContentType)
+			h.Set("Content-Disposition", `attachment; filename="ouroboros-iocs.csv"`)
+			_, _ = w.Write(body)
 			return
 		}
 		if r.URL.Path == "/control/signals" {

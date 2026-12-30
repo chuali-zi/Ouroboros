@@ -32,6 +32,9 @@ by("version").textContent = init.build;
 by("modes").hidden = offline;
 by("launch").hidden = offline;
 by("exportStix").hidden = offline;
+by("exportSigma").hidden = offline;
+by("exportIOCJson").hidden = offline;
+by("exportIOCCsv").hidden = offline;
 by("openMetrics").hidden = offline;
 if (!offline) {
  by("launch").href = init.target;
@@ -68,7 +71,8 @@ function summary() {
  const sshProbes = t.ssh_probes || 0;
  const redisProbes = t.redis_probes || 0;
  const pgProbes = t.pg_probes || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes);
+ const dnsProbes = t.dns_probes || 0;
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -76,10 +80,11 @@ function summary() {
  }
  const avgADCR = active > 0 ? (adcrSum / active) : 0;
  const protoCards = [
-  ["HTTP / MCP / GraphQL", num(httpProbes), "REST · Cloud IMDS · K8s API", ""],
+  ["HTTP / Labyrinth", num(httpProbes), "REST · MCP · GraphQL · Git/S3 迷宫", ""],
   ["SSH / HASSH 诱饵", num(sshProbes), "RFC 4253 Banner 与算法指纹", ""],
   ["Redis RESP2/RESP3", num(redisProbes), "AUTH 验签与敏感键诱捕", ""],
   ["PostgreSQL v3.0", num(pgProbes), "线缆握手与敏感表诱捕", ""],
+  ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["活跃战役平均 ADCR", avgADCR.toFixed(2) + "x", active > 0 ? ("活跃 " + num(active) + " 场战役成本不对称比") : "暂无活跃战役", " adcr"]
  ];
  by("protoStrip").innerHTML = protoCards.map(([label, val, hint, cls]) =>
@@ -163,18 +168,18 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/Diag/Redis/PostgreSQL）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/Diag/Git/S3/Redis/PostgreSQL/DNS）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure",
+  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "dns_decoy"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -260,7 +265,9 @@ function rules() {
   ["Webhook 告警 Sink", whLabel],
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (44 族 / 50 序列)"],
+  ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
+  ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (45 族 / 51 序列)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =
@@ -292,6 +299,9 @@ function paint() {
  by("rules").hidden = !data || tab !== "rules";
  by("export").disabled = observing() ? !feed : !data;
  by("exportStix").disabled = !liveReady;
+ by("exportSigma").disabled = !liveReady;
+ by("exportIOCJson").disabled = !liveReady;
+ by("exportIOCCsv").disabled = !liveReady;
  by("openMetrics").disabled = !liveReady;
  by("verdictStreamPanel").hidden = !liveReady || tab !== "overview";
  by("subtitle").textContent = mode === "demo"
@@ -623,27 +633,27 @@ async function loadMetrics() {
  }
 }
 
-async function exportStixBundle() {
+async function exportSOCArtifact(endpoint, mimeType, filePrefix, ext, errText) {
  if (offline || mode !== "live" || !key) return;
  notice("");
  try {
-  const response = await fetch("/control/export/stix21", {
+  const response = await fetch(endpoint, {
    headers: {Authorization: "Bearer " + key},
    cache: "no-store",
    credentials: "omit",
    redirect: "error"
   });
   if (response.status === 401) { unauthorized(); return; }
-  if (!response.ok) throw new Error("stix export unavailable");
+  if (!response.ok) throw new Error("soc export unavailable");
   const text = await response.text();
-  const url = URL.createObjectURL(new Blob([text], {type: "application/stix+json;version=2.1"}));
+  const url = URL.createObjectURL(new Blob([text], {type: mimeType}));
   const a = document.createElement("a");
   a.href = url;
-  a.download = "ouroboros-stix21-" + new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14) + ".json";
+  a.download = filePrefix + "-" + new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14) + ext;
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
  } catch {
-  notice("无法导出 STIX 2.1 威胁情报包，请稍后重试。");
+  notice(errText);
  }
 }
 
@@ -721,7 +731,10 @@ by("export").onclick = async () => {
  a.click();
  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
-by("exportStix").onclick = () => exportStixBundle();
+by("exportStix").onclick = () => exportSOCArtifact("/control/export/stix21", "application/stix+json;version=2.1", "ouroboros-stix21", ".json", "无法导出 STIX 2.1 威胁情报包，请稍后重试。");
+by("exportSigma").onclick = () => exportSOCArtifact("/control/export/sigma", "application/yaml; charset=utf-8", "ouroboros-sigma-rules", ".yml", "无法导出 Sigma v2 YAML 规则包，请稍后重试。");
+by("exportIOCJson").onclick = () => exportSOCArtifact("/control/export/iocs.json", "application/json; charset=utf-8", "ouroboros-iocs", ".json", "无法导出结构化 IOC JSON，请稍后重试。");
+by("exportIOCCsv").onclick = () => exportSOCArtifact("/control/export/iocs.csv", "text/csv; charset=utf-8", "ouroboros-iocs", ".csv", "无法导出结构化 IOC CSV，请稍后重试。");
 by("openMetrics").onclick = () => {
  if (offline || mode !== "live" || !key) return;
  by("metricsDrawer").hidden = false;
