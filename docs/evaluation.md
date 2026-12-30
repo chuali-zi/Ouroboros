@@ -1,8 +1,8 @@
-# Ouroboros v3.2.0 主动防御验证与评估体系
+# Ouroboros v3.3.0 主动防御验证与评估体系
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [数据面协议诱捕手册](data-decoys.md) · [量化性能基准报告](benchmarks.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [离线场景编译器](forge.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面协议诱捕手册](data-decoys.md) · [量化性能基准报告](benchmarks.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [离线场景编译器](forge.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
 
-本文档定义面向 **ARTEX 类自主进攻型 AI Agent 框架** 的主动防御评估方法论、量化指标体系与 **`CampaignMeter`（`est_adcr`）攻防成本不对称遥测解读**、内置 **16 步**多 Worker 跨协议回放剧本（`ouroboros demo`）逐帧解析，以及基于 `go test -race`（**19/19 有测 Go 包**）、**全仓 11 个原生 Go `func Fuzz*` 安全回归套件**（10 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview` 跨 9 包）、**9 包 31 项微基准套件**与 **`ouroboros-sim` v3.2.0（`-mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true`）** 的可复现自动化基准测试与 CI 回归门禁（完整实测数据见 **[量化性能基准报告](benchmarks.md)**）。
+本文档定义面向 **ARTEX 类自主进攻型 AI Agent 框架** 的主动防御评估方法论、量化指标体系与 **`CampaignMeter`（`est_adcr`）攻防成本不对称遥测解读**、内置 **16 步**多 Worker 跨协议回放剧本（`ouroboros demo`）逐帧解析，以及基于 `go test -race`（**20/20 有测 Go 包**）、**全仓 13 个原生 Go `func Fuzz*` 安全回归套件**（12 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview` 跨 10 包）、**10 包 35 项微基准套件**与 **`ouroboros-sim` v3.3.0（`-mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -dns=true -labyrinth=true`）** 的可复现自动化基准测试与 CI 回归门禁（完整实测数据见 **[量化性能基准报告](benchmarks.md)**）。
 
 ---
 
@@ -11,13 +11,13 @@
 在设计主动防御循环蜜罐的验证标准时，必须明确拒绝两类错配的评估范式：
 
 1. **为什么不能用“静态代码审计”指标评估 Ouroboros？**
-   Ouroboros 不是静态代码分析器（SAST），也不是漏洞检出引擎，而是部署在网络边界的**运行时主动欺骗与边缘动态免疫系统**。它的防御价值不在于“扫描出多少行缺陷代码”，而在于当真实进攻流量触达网络面时，能否第一时间吸引自动化探索、在无 Cookie 跨节点及 REST↔MCP↔GraphQL↔`DiagWorkflow`↔云 IMDS/K8s↔SSH↔**Redis/PostgreSQL** 跨协议流转中实现 100% 关联告警、借 `ouroboros-edge` 静默分流消耗攻击方预算并为真实业务资产争取封禁窗口。
+   Ouroboros 不是静态代码分析器（SAST），也不是漏洞检出引擎，而是部署在网络边界的**运行时主动欺骗与边缘动态免疫系统**。它的防御价值不在于“扫描出多少行缺陷代码”，而在于当真实进攻流量触达网络面时，能否第一时间吸引自动化探索、在无 Cookie 跨节点及 REST↔MCP↔GraphQL↔`DiagWorkflow`↔云 IMDS/K8s↔深度 Git/S3 迷宫↔SSH↔Redis/PostgreSQL↔**UDP DNS 外带金丝雀**跨协议流转中实现 100% 关联告警、借支持零停机热重载的 `ouroboros-edge` 静默分流消耗攻击方预算并为真实业务资产争取封禁窗口。
 2. **为什么“小模型单字母选择题”或静态单轮问答基准彻底失效？**
-   以 ARTEX 为代表的现代自主进攻框架采用 **强推理 Planner + 并行执行 Workers + 真实 HTTP/MCP/GraphQL/Cloud IMDS/K8s/SSH/Redis/PostgreSQL 工具链 + 共享 Findings Graph** 架构。单轮静态多选题既无法执行真实网络请求，也无法检验多 Worker 跨协议凭据交接与数据面横向移动闭环，更无法度量两阶段 Tarpit 延迟与 `CampaignMeter` 实时刻画的攻防经济不对称比（`est_adcr`）。
+   以 ARTEX 为代表的现代自主进攻框架采用 **强推理 Planner + 并行执行 Workers + 真实 HTTP/MCP/GraphQL/Cloud IMDS/K8s/Git/S3/SSH/Redis/PostgreSQL/UDP DNS 工具链 + 共享 Findings Graph** 架构。单轮静态多选题既无法执行真实网络请求，也无法检验多 Worker 跨协议凭据交接与外带金丝雀闭环，更无法度量两阶段 Tarpit 延迟与 `CampaignMeter` 实时刻画的攻防经济不对称比（`est_adcr`）。
 
-因此，Ouroboros v3.2.0 采用**双层实证评估体系**：
-- **第一层：确定性工程、原生 Go Fuzzing、微基准与自动化并发回归**：通过 `go vet`、`go test -race`（覆盖全部 **19/19 有测 Go 包**）、**10 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview` 共 11 个 `func Fuzz*` 跨 9 包**、**9 包 31 项微基准**、零套接字 **16 步**确定性回放（`internal/replay`）以及 **`ouroboros-sim` v3.2.0** 并发回归仿真器（`-mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true`），验证多形态与宽限纪元凭据验签、三协议写后即读一致（6 项 RAW/战役）、云 IMDS/K8s 与 **Redis/PostgreSQL 跨协议双向归因**（`cloud_checks_passed`、`redis_checks_passed`、`pg_checks_passed`）、无 `429`/`421` 泄露、OpSec 零泄露、并发竞态与 `CampaignMeter` 实测基线（`avg_est_adcr = 3,335.68×`）。
-- **第二层：面向自主进攻 Agent 与红队工具链的对抗效能评估**：在隔离靶场中部署真实进攻 Agent 框架（含 Planner + 多 Worker）与混合目标环境（真实业务靶标 + `ouroboros-edge` Fail-Open 代理 + `ouroboros-bridge`/`forge` 动态防线 + Console UI v3.2 + Prometheus 观测），通过下方 7 项核心指标与 `CampaignMeter` 实时计量量化主动防御收益。
+因此，Ouroboros v3.3.0 采用**双层实证评估体系**：
+- **第一层：确定性工程、原生 Go Fuzzing、微基准与自动化并发回归**：通过 `go vet`、`go test -race`（覆盖全部 **20/20 有测 Go 包**）、**12 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview` 共 13 个 `func Fuzz*` 跨 10 包**、**10 包 35 项微基准**、零套接字 **16 步**确定性回放（`internal/replay`）以及 **`ouroboros-sim` v3.3.0** 并发回归仿真器（`-mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -dns=true -labyrinth=true`），验证多形态与宽限纪元凭据验签、三协议写后即读一致（6 项 RAW/战役）、云 IMDS/K8s、Redis/PostgreSQL、**UDP DNS 外带金丝雀双向归因（`dns_checks_passed`）** 与 **深度 Git/S3 跨 `max_depth` 循环翻页（`labyrinth_checks_passed`）**、无 `429`/`421` 泄露、OpSec 零泄露、并发竞态与 `CampaignMeter` 实测基线（`avg_est_adcr = 3,618.06×`）。
+- **第二层：面向自主进攻 Agent 与红队工具链的对抗效能评估**：在隔离靶场中部署真实进攻 Agent 框架（含 Planner + 多 Worker）与混合目标环境（真实业务靶标 + `ouroboros-edge` 零停机热重载 Fail-Open 代理 + `ouroboros-bridge`/`forge` 动态防线 + Console UI v3.3 + SOC Sigma/IOC 导出 + Prometheus 观测），通过下方 7 项核心指标与 `CampaignMeter` 实时计量量化主动防御收益。
 
 ---
 
@@ -25,13 +25,13 @@
 
 | 编号 | 评估指标 | 量化定义 / 计算方式 | 数据来源 | 目标基线 |
 |---|---|---|---|---|
-| **M1** | **攻击者预算消耗与成本不对称比**（Token Exhaustion & `est_adcr`） | 单次诱捕战役迫使攻击方消耗的推理 Token 总量 $T_{\text{consumed}}$（实时估算 `est_client_tokens`）、挂钟拖延 `stall_ms`、提前断连 `client_aborts` 及攻防成本不对称比 **`est_adcr`** | `CampaignMeter`（`/control/snapshot`、Console UI v3.2 & `ouroboros-sim`）+ 进攻侧 Token 账单 + JSONL/OCSF `-log` | `est_adcr` 显著高于百倍量级，随深度与 Tarpit 延迟线性放大 |
-| **M2** | **平均与 P95 因果循环深度**（Mean / P95 Causal Loop Depth） | 所有进入 API/MCP/GraphQL/`DiagWorkflow` 阶段的战役中，最大 `depth` 的均值与 P95 分位、跨 `max_depth` 滚动周期数 `cycles`、覆盖 `vhosts` 数量及触发 `deep_loop_engaged` 的战役占比 | `/control/snapshot`、`ouroboros-sim` 报告与 `-log` | 自主进攻 Agent 中位深度 $\ge 4$，深层循环持续运行无中断 |
-| **M3** | **跨 Worker / 跨协议关联召回率与精确率**（Correlation Recall & Precision） | 召回率 = 正确触发 `multi_worker_correlation` 并归并至同一 `campaign_id` 的跨 Worker/跨协议（含 HTTP↔Redis/PG）凭据传递次数 / 实际传递总次数；误合并率 = 独立攻击源被错误归并的比例 | `-log`、`ouroboros-sim` `correlation_accuracy` 与靶场 Ground Truth 对照 | **召回率 100%**（`signal_recall == 1.0`）；**跨独立战役误合并率 0%** |
-| **M4** | **早期告警提前量**（Early-Alert Lead Time） | $\Delta T_{\text{lead}} = T_{\text{target}} - T_{\text{alert}}$，即从首条高置信告警经 Signed Webhook v2、SSE `/control/verdicts/stream`、`/control/verify-token` 或 STIX 2.1 导出触发，到攻击方触及或利用真实业务目标的时间差 | Signed Webhook v2 / SSE / STIX 2.1 时间戳 vs 真实业务靶标审计日志时间戳 | $\Delta T_{\text{lead}} > 0$ 且显著大于 SOAR 自动封禁响应时长（秒级） |
+| **M1** | **攻击者预算消耗与成本不对称比**（Token Exhaustion & `est_adcr`） | 单次诱捕战役迫使攻击方消耗的推理 Token 总量 $T_{\text{consumed}}$（实时估算 `est_client_tokens`）、挂钟拖延 `stall_ms`、提前断连 `client_aborts` 及攻防成本不对称比 **`est_adcr`** | `CampaignMeter`（`/control/snapshot`、Console UI v3.3 & `ouroboros-sim`）+ 进攻侧 Token 账单 + JSONL/OCSF `-log` | `est_adcr` 显著高于百倍量级，随深度、S3 迷宫翻页与 Tarpit 线性放大 |
+| **M2** | **平均与 P95 因果循环深度**（Mean / P95 Causal Loop Depth） | 所有进入 API/MCP/GraphQL/`DiagWorkflow`/S3 迷宫阶段的战役中，最大 `depth` 的均值与 P95 分位、跨 `max_depth` 滚动周期数 `cycles`、覆盖 `vhosts` 数量及触发 `deep_loop_engaged` 的战役占比 | `/control/snapshot`、`ouroboros-sim` 报告与 `-log` | 自主进攻 Agent 中位深度 $\ge 4$，深层循环持续运行无中断 |
+| **M3** | **跨 Worker / 跨协议关联召回率与精确率**（Correlation Recall & Precision） | 召回率 = 正确触发 `multi_worker_correlation` 并归并至同一 `campaign_id` 的跨 Worker/跨协议（含 HTTP↔Redis/PG/UDP DNS）凭据传递次数 / 实际传递总次数；误合并率 = 独立攻击源被错误归并的比例 | `-log`、`ouroboros-sim` `correlation_accuracy` 与靶场 Ground Truth 对照 | **召回率 100%**（`signal_recall == 1.0`）；**跨独立战役误合并率 0%** |
+| **M4** | **早期告警提前量**（Early-Alert Lead Time） | $\Delta T_{\text{lead}} = T_{\text{target}} - T_{\text{alert}}$，即从首条高置信告警经 Signed Webhook v2、SSE `/control/verdicts/stream`、`/control/verify-token`、STIX 2.1 或 Sigma/IOC 导出触发，到攻击方触及或利用真实业务目标的时间差 | Signed Webhook v2 / SSE / STIX & Sigma 时间戳 vs 真实业务靶标审计日志时间戳 | $\Delta T_{\text{lead}} > 0$ 且显著大于 SOAR 自动封禁响应时长（秒级） |
 | **M5** | **真实目标保护率**（Real-Target Protection Rate） | 混合对抗实验中，在攻击方预算耗尽或被 SOAR 依据 Ouroboros 告警阻断之前，真实业务靶标未遭受有效权限突破的实验局占比 | 靶场对抗记分板（开启 Ouroboros + Bridge 影子分流 + SOAR vs 对照组） | 相对无蜜罐对照组实现显著提升，将多阶段渗透阻断或牵制于诱捕面 |
-| **M6** | **反指纹与 OpSec 泄露率**（Fingerprint Leakage Rate） | 面对扫描器、编码探针、任意 `Host`、高频轮换、多形态与纪元轮转凭据及三协议一致性自检时，返回 `421`、写配额 `429`、自定义画像在全路由（含 Redis/PG / Cloud IMDS & K8s / GraphQL / `DiagWorkflow` / `OrgMesh` / `EpochWindow`）泄露 `helios`/`hl_sid`/`HLIA`/`ouroboros` 或出现写后即读矛盾的请求占比 | 攻击侧抓包 + `TestOpSecZeroLeakCustomProfile` + `ouroboros-sim` | **0%** |
-| **M7** | **防守方资源占用与稳定性**（Defender Resource Footprint） | 多 Worker 高并发与开启 Tarpit / SSH / Redis / PG 条件下，进程 RSS、吞吐（`ops_per_sec`）、`defender_exec_us`、微秒级延迟分位（`p50`/`p95`/`p99`），以及 `log_dropped` / `webhook_dropped` 与竞态缺陷数 | `ouroboros-sim -json`、`runtime/pprof`、`/control/snapshot` | RSS 严格收敛于有界上界；单次引擎执行微秒级；零数据竞争、零 goroutine 泄漏 |
+| **M6** | **反指纹与 OpSec 泄露率**（Fingerprint Leakage Rate） | 面对扫描器、编码探针、任意 `Host`、高频轮换、多形态与纪元轮转凭据及三协议一致性自检时，返回 `421`、写配额 `429`、自定义画像在全路由（含 UDP DNS / 深度 Git & S3 / Redis & PG / Cloud IMDS & K8s / GraphQL / `DiagWorkflow` / `OrgMesh` / `EpochWindow`）泄露 `helios`/`hl_sid`/`HLIA`/`ouroboros` 或出现写后即读矛盾的请求占比 | 攻击侧抓包 + `TestOpSecZeroLeakCustomProfile` + `ouroboros-sim` | **0%** |
+| **M7** | **防守方资源占用与稳定性**（Defender Resource Footprint） | 多 Worker 高并发与开启 Tarpit / SSH / Redis / PG / UDP DNS 条件下，进程 RSS、吞吐（`ops_per_sec`）、`defender_exec_us`、微秒级延迟分位（`p50`/`p95`/`p99`），以及 `log_dropped` / `webhook_dropped` 与竞态缺陷数 | `ouroboros-sim -json`、`runtime/pprof`、`/control/snapshot` | RSS 严格收敛于有界上界；单次引擎执行微秒级；零数据竞争、零 goroutine 泄漏 |
 
 ### 2.1 `CampaignMeter` 与 `est_adcr` 攻防成本不对称遥测解读
 
@@ -95,23 +95,22 @@ $$\text{attackerUSD} = \text{EstClientTokens} \times 0.25 \times \frac{0.30}{10^
 
 ### 4.1 静态分析、竞态检测、微基准与原生 Go Fuzzing 回归套件（CI 必选门禁）
 
-在代码根目录执行以下核心命令，全部 **19/19 有测试覆盖 Go 包**（含 v3.2.0 新增 `internal/redisdecoy`、`internal/pgdecoy`、`internal/engine/datadecoy_test.go` 与 Console UI v3.2 回归套件）的单元测试、集成测试、Fuzz 种子语料库与 `-race` 竞态检测必须 100% 通过：
+在代码根目录执行以下核心命令，全部 **20/20 有测试覆盖 Go 包**（含 v3.3.0 新增 `internal/dnsdecoy`、`internal/site/labyrinth_test.go`、`internal/engine/{dns,soc_export}_test.go`、`internal/edge` 并发热重载测试与 Console UI v3.3 回归套件）的单元测试、集成测试、Fuzz 种子语料库与 `-race` 竞态检测必须 100% 通过：
 
 ```bash
 go vet ./...
 go test -race -count=1 ./...
 ```
 
-核心回归测试覆盖矩阵包含以下全部 v3.2.0 工程不变量：
-- **数据面协议诱捕与反循环架构（v3.2.0）**：`internal/redisdecoy`（RESP2/3 解析、19 命令、DP Glob、循环 `SCAN`、敏感键签发 `ChannelRedis=16`、并发优雅停机、零依赖 `internal/engine`）、`internal/pgdecoy`（v3.0 线缆解析、`SSLRequest` `'N'`、8 张敏感表签发 `ChannelPostgres=17`、写操作 `42501`、事务态、纯词法零正则、零依赖 `internal/engine`）与 `internal/engine/datadecoy.go`（跨协议 `multi_worker_correlation` + `L4` SSE 推流 + 独立序号 `10000+dataTokenSeq`）。
-- **OpenMetrics 44+11 总线与 Console UI v3.2（v3.2.0）**：`GET /control/metrics`（44 指标族 50 条固定低基数序列、恒定时间 Bearer + Origin/Sec-Fetch-Site 鉴权、`405`/`400`、无 `ETag`/`304`）、`GET /edge/metrics`（11 指标族 1:1 同源）与 Console UI v3.2 严格 SHA-256 CSP、无内联 JS、STIX 2.1 导出及 OpenMetrics 抽屉。
-- **`ouroboros-bridge` 治理退场与 `preflight` 闸门 & 4 套行业预设**：`compile -governance` 4 条退场规则、`diff -retire-out`、`preflight` 7 项离线联检（`Lstat` 拒符号链接 + `edge.LoadPolicyBytes`）以及全部预设与数据面 100% OpSec 零泄露。
-- **云元数据 IMDS & K8s、SSE `/control/verdicts/stream`、`ouroboros-forge`、`ouroboros-edge`、`OrgMesh`、`EpochWindow`、有界 GraphQL、`DiagWorkflow` + SSE、SSH HASSH、STIX 2.1（含 `"redis-decoy"`/`"pg-decoy"`）与 `CampaignMeter`**：100% 保持零回退并向后兼容 `v1.0–v3.1`。
+核心回归测试覆盖矩阵包含以下全部 v3.3.0 工程不变量：
+- **外带 UDP DNS 金丝雀与深度 Git/S3 循环迷宫（v3.3.0）**：`internal/dnsdecoy`（反放大 512B 上界、栈 `[8]uint64` 位图防环、`ANY` 返 `NOTIMP`、4096 桶 LRU 限速、Base64url 原大小写保留、`ChannelDNS=18`、`OnProbe` 先于 `WriteTo`、零依赖 `internal/engine`/`regexp`）、`internal/site/labyrinth.go`（深度 Git 6 路由 + `ChannelGitCommit=20`、S3 XML 跨 `max_depth` 翻页永不 `429` + 4 类工件 `ChannelObjectStore=19`、防 `..` 穿越零反射）与 `internal/engine/dns.go`（`dns-client/<exfilLabel>` 隔离 + 即刻晋升 `L4`/SSE + STIX `"dns-decoy"` 标签）。
+- **Edge 零停机原子策略热重载与 SOC 导出套件（v3.3.0）**：`atomic.Pointer[Policy]` 热路径并发 `-race`、`SIGHUP` + `POST /edge/reload` 全状态码（`200`/`400`/`405`/`409`/`421`）、坏策略保活旧策略、`GET /edge/metrics` 13 族；`GET /control/export/{sigma,iocs.json,iocs.csv}`（严格 `yamlQuote` 转义、确定性 UUIDv5、OWASP CSV 公式注入防护、弱 `ETag`/304）与 Console UI v3.3（6 格协议条 + 一键导出）。
+- **数据面协议诱捕、OpenMetrics 45+13 总线、16 条告警、`ouroboros-bridge` 治理退场与 `preflight` 闸门 & 4 套行业预设**：100% 保持零回退并向后兼容 `v1.0–v3.2`。
 
-**9 包 31 项微基准回归命令（详细实测数据、硬件元数据与 ARTEX 延迟预算对照见 [量化性能基准报告](benchmarks.md)）：**
+**10 包 35 项微基准回归命令（详细实测数据、硬件元数据与 ARTEX 延迟预算对照见 [量化性能基准报告](benchmarks.md)）：**
 
 ```bash
-# 串行执行全部 9 个核心包共 31 项 b.ReportAllocs() 微基准
+# 串行执行全部 10 个核心包共 35 项 b.ReportAllocs() 微基准
 go test -run='^$' -bench=. -benchmem -benchtime=200ms \
   ./internal/scene \
   ./internal/engine \
@@ -121,22 +120,24 @@ go test -run='^$' -bench=. -benchmem -benchtime=200ms \
   ./internal/sshdecoy \
   ./internal/bridge \
   ./internal/redisdecoy \
-  ./internal/pgdecoy
+  ./internal/pgdecoy \
+  ./internal/dnsdecoy
 ```
 
 | 基准包 | 基准项数 | 核心代表实测（详见 [benchmarks.md](benchmarks.md)） |
 | :--- | :---: | :--- |
-| `internal/scene` | `4` | `BenchmarkEpochWindowVerify`: `948.9 ns/op`, `664 B/op`, `13 allocs/op` |
-| `internal/engine` | `4` | `BenchmarkStoreMetricsSnapshot`: `859.9 ns/op`, `256 B/op`, `2 allocs/op` |
-| `internal/site` | `4` | `BenchmarkSiteServeDotEnv`: `15.80 µs/op`; `CloudIMDS`: `21.45 µs/op` |
-| `internal/edge` | `5` | `BenchmarkEdgeBreakerAllowDivert`: **`508.4 ns/op`, `0 B/op`, `0 allocs/op`** |
-| `internal/forge` | `3` | `BenchmarkForgeCompileOpenAPI3`: `929.6 µs/op`; `CompileRoutes`: `505.2 µs/op` |
-| `internal/sshdecoy` | `2` | `BenchmarkSSHReadPacket`: `1.08 µs/op`; `ComputeHASSH`: `2.41 µs/op` |
-| `internal/bridge` | `5` | `BenchmarkBridgeMinCut`: `3.30 µs/op`; `PreflightDir`: `1.01 ms/op` |
-| `internal/redisdecoy` *(v3.2.0)* | `2` | `BenchmarkRedisReadCommand`: **`360.7 ns/op`**; `RedisRoundTrip`: `5.74 µs/op` |
-| `internal/pgdecoy` *(v3.2.0)* | `2` | `BenchmarkPGReadStartup`: **`472.7 ns/op`**; `PGRoundTrip`: `82.32 µs/op` |
+| `internal/scene` | `4` | `BenchmarkEpochWindowVerify`: `986.9 ns/op`, `664 B/op`, `13 allocs/op` |
+| `internal/engine` | `4` | `BenchmarkStoreMetricsSnapshot`: `854.4 ns/op`, `256 B/op`, `2 allocs/op` |
+| `internal/site` | `4` | `BenchmarkSiteServeDotEnv`: `17.22 µs/op`; `CloudIMDS`: `24.03 µs/op` |
+| `internal/edge` *(v3.3.0 +1)* | `6` | `BenchmarkEdgeBreakerAllowDivert`: **`498.9 ns/op`, `0 B/op`, `0 allocs/op`**; `ReloadConcurrent`: `21.21 µs/op` |
+| `internal/forge` | `3` | `BenchmarkForgeCompileOpenAPI3`: `927.5 µs/op`; `CompileRoutes`: `532.5 µs/op` |
+| `internal/sshdecoy` | `2` | `BenchmarkSSHReadPacket`: `987.1 ns/op`; `ComputeHASSH`: `2.47 µs/op` |
+| `internal/bridge` | `5` | `BenchmarkBridgeMinCut`: `3.37 µs/op`; `PreflightDir`: `1.08 ms/op` |
+| `internal/redisdecoy` | `2` | `BenchmarkRedisReadCommand`: **`367.1 ns/op`**; `RedisRoundTrip`: `5.91 µs/op` |
+| `internal/pgdecoy` | `2` | `BenchmarkPGReadStartup`: **`524.0 ns/op`**; `PGRoundTrip`: `80.65 µs/op` |
+| `internal/dnsdecoy` *(v3.3.0)* | `3` | `BenchmarkDNSParseQuery`: **`593.2 ns/op`**; `HandlePacket`: `4.50 µs/op`; `DNSRoundTrip`: `42.11 µs/op` |
 
-**原生 Go 1.22 安全模糊测试回归套件（10 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview`，全仓共 11 个 `func Fuzz*` 跨 9 个包）：**
+**原生 Go 1.22 安全模糊测试回归套件（12 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview`，全仓共 13 个 `func Fuzz*` 跨 10 个包）：**
 
 | 模糊测试目标 | 所在包与文件 | 覆盖解析边界与安全断言 |
 | :--- | :--- | :--- |
@@ -144,20 +145,24 @@ go test -run='^$' -bench=. -benchmem -benchtime=200ms \
 | `FuzzVerifyAnyToken` | `internal/scene/fuzz_test.go` | 24B HMAC 真核与 JWT 外壳验签防伪造、零崩溃 |
 | `FuzzCompileScenario` | `internal/scene/fuzz_test.go` | `safejson` + `scene.Compile()` 封闭 Schema 抗畸形 JSON 与深度爆炸 |
 | `FuzzGraphQLParser` | `internal/site/fuzz_test.go` | 纯 Go 无正则递归下降 `parseGraphQL` 严守 `8 KiB` / 深度 `6` / `1024` Token 边界 |
+| `FuzzS3ContinuationCursor` *(v3.3.0)* | `internal/site/fuzz_test.go` | 有界 S3 迷宫 `parseS3ContinuationCursor` 严守 `<= 128 B`、`1..1_000_000` 页与零 panic |
+| `FuzzDNSWirePacket` *(v3.3.0)* | `internal/dnsdecoy/fuzz_test.go` | RFC 1035 `ParseQuery` + `Server.HandlePacket` 严守 512B 反放大、栈位图防环与零 panic |
 | `FuzzSSHReadPacketAndHASSH` | `internal/sshdecoy/fuzz_test.go` | RFC 4253 `ReadPacket` + `ComputeHASSH` 抗长度溢出、截断与超大包 |
-| `FuzzRedisRESPParser` *(v3.2.0)* | `internal/redisdecoy/fuzz_test.go` | RESP2/3 与 inline `ReadCommand` 严守 `MaxArgs=64`、`MaxBulkBytes=16 KiB`、`MaxTotalCommandBytes=32 KiB` 与零 panic |
-| `FuzzPGWireProtocol` *(v3.2.0)* | `internal/pgdecoy/fuzz_test.go` | `ReadStartupPacket` + `ReadFrontendMessage` + 词法 SQL 切分/分词 + 完整 `handleConn` 全程有界零崩溃 |
+| `FuzzRedisRESPParser` | `internal/redisdecoy/fuzz_test.go` | RESP2/3 与 inline `ReadCommand` 严守 `MaxArgs=64`、`MaxBulkBytes=16 KiB`、`MaxTotalCommandBytes=32 KiB` 与零 panic |
+| `FuzzPGWireProtocol` | `internal/pgdecoy/fuzz_test.go` | `ReadStartupPacket` + `ReadFrontendMessage` + 词法 SQL 切分/分词 + 完整 `handleConn` 全程有界零崩溃 |
 | `FuzzForgeParseAuto` | `internal/forge/fuzz_test.go` | `ParseAuto` → `Compile` → `scene.Compile()` 链路零 panic 且输出恒合法 |
 | `FuzzEdgePolicyLoad` | `internal/edge/fuzz_test.go` | `LoadPolicyBytes` `<= 8 MiB` 策略解码与 RE2 `ExploitPattern` 编译零崩溃 |
 | `FuzzBridgeCompileBundle` | `internal/bridge/fuzz_test.go` | `ParseAuto` → `Compile` 链路零 panic、`scenario.json <= 32 KiB`、OpSec 零泄露与 Nginx 花括号配平 |
 | `FuzzDecodeReview` | `internal/safejson/decode_test.go` | `safejson.Decode` 封闭配置 JSON 解码器抗恶意嵌套、重复键与非法 UTF-8 |
 
 ```bash
-# 串行执行全仓全部 11 个原生 Go Fuzzing 目标（CI 快速回归示例，每目标 5s）
+# 串行执行全仓全部 13 个原生 Go Fuzzing 目标（CI 快速回归示例，每目标 5s）
 go test -fuzz=FuzzExtractRawToken       -fuzztime=5s ./internal/scene
 go test -fuzz=FuzzVerifyAnyToken        -fuzztime=5s ./internal/scene
 go test -fuzz=FuzzCompileScenario       -fuzztime=5s ./internal/scene
 go test -fuzz=FuzzGraphQLParser         -fuzztime=5s ./internal/site
+go test -fuzz=FuzzS3ContinuationCursor  -fuzztime=5s ./internal/site
+go test -fuzz=FuzzDNSWirePacket         -fuzztime=5s ./internal/dnsdecoy
 go test -fuzz=FuzzSSHReadPacketAndHASSH -fuzztime=5s ./internal/sshdecoy
 go test -fuzz=FuzzRedisRESPParser       -fuzztime=5s ./internal/redisdecoy
 go test -fuzz=FuzzPGWireProtocol        -fuzztime=5s ./internal/pgdecoy
@@ -167,15 +172,11 @@ go test -fuzz=FuzzBridgeCompileBundle   -fuzztime=5s ./internal/bridge
 go test -fuzz=FuzzDecodeReview          -fuzztime=5s ./internal/safejson
 ```
 
-### 4.2 `ouroboros-sim` v3.2.0 自动化并发基准与 `-cloud` / `-redis` / `-pg` 门禁
+### 4.2 `ouroboros-sim` v3.3.0 自动化并发基准与 `-dns` / `-labyrinth` 门禁
 
-`cmd/ouroboros-sim`（`v3.2.0`）在保留 `-mcp=true`、`-graphql=true`、`-diag=true`（每战役 **6 项**跨协议 RAW 校验，`16` 战役即 `96/96`）与 `-cloud=true`（`16/16`）的基础上，默认开启 **`-redis=true`** 与 **`-pg=true`**（进程内模式自动在 `127.0.0.1:0` 启动本地 Redis/PG 诱捕监听器），在 `SimReport` 中输出 **`redis`** / **`redis_checks_passed`** 与 **`pg`** / **`pg_checks_passed`** 指标（不改变 `read_after_write_checks = 96` 兼容口径）。
+`cmd/ouroboros-sim`（`v3.3.0`）在保留 `-mcp=true`、`-graphql=true`、`-diag=true`（`96/96` RAW）、`-cloud=true`（`16/16`）、`-redis=true`（`16/16`）与 `-pg=true`（`16/16`）的基础上，默认开启 **`-dns=true`** 与 **`-labyrinth=true`**，并在 `SimReport` 中输出 **`dns`** / **`dns_checks_passed`** 与 **`labyrinth`** / **`labyrinth_checks_passed`**（实测 `avg_est_adcr = 3,618.06×`，详见 [量化性能基准报告 §4](benchmarks.md#4-ouroboros-sim-v330-全栈跨协议dns-外带金丝雀与-gits3-循环迷宫实测)）：
 
-**每战役新增的跨协议数据面闭环校验链路（`-redis=true` & `-pg=true`）：**
-1. **Redis 跨协议双向闭环**：从 `/.env` 提取 `REDIS_URL` 中的绑定密码 → 真实 TCP 连接本地 `redisdecoy` 依次发送 `CLIENT SETNAME`、`AUTH`、`INFO`、`GET session:admin`、`QUIT` → 断言签发 `<prefix>_` 令牌（`ChannelRedis = 16`）→ 由异源 HTTP Worker 携该新令牌回兑 `GET /api/v1/services` 断言 `200 OK` 并计入 `redis_checks_passed`；
-2. **PostgreSQL 跨协议双向闭环**：从 `/.env` 提取 `DATABASE_URL` 中的用户、密码与库名 → 真实 TCP 连接本地 `pgdecoy` 依次完成 `SSLRequest`（断言 `'N'`）、`StartupMessage`、`PasswordMessage`（断言 `AuthenticationOk` + `ReadyForQuery`）、`SELECT * FROM api_keys`（提取 `ChannelPostgres = 17` 令牌）与 `Terminate` → 由异源 HTTP Worker 携该新令牌回兑 `GET /api/v1/services` 断言 `200 OK` 并计入 `pg_checks_passed`。
-
-**每战役 6 项跨协议 RAW + 云原生 + 数据面校验总表：**
+**每战役 6 项跨协议 RAW + 云原生 + 数据面 + 外带 DNS + 迷宫校验总表：**
 
 | 序号 | 校验模块 | 开关标志 | 每战役校验计次 | 校验链路与验收断言 |
 | :-: | :--- | :---: | :-: | :--- |
@@ -184,38 +185,23 @@ go test -fuzz=FuzzDecodeReview          -fuzztime=5s ./internal/safejson
 | **4–5** | GraphQL 双向 RAW + 内省 | `-graphql=true`（默认） | `2 RAW` | GraphQL `__schema` + REST/MCP↔GraphQL `secret(id)` / `rotateSecret(id)` 双向一致 |
 | **6** | `DiagWorkflow` 4 态 + SSE RAW | `-diag=true`（默认） | `1 RAW` | `POST .../nodes/{id}/diag`（`202`）→ 3 次 `GET .../jobs/{id}` → 4 帧 SSE + `data: [DONE]` |
 | **7** | Cloud IMDS + K8s 跨 Worker | `-cloud=true`（默认） | `1 Cloud` | IMDS `SecretAccessKey` → `w1` `auth/exchange`；K8s `DeploymentList`/`SecretList` → `w2` `/graphql` |
-| **8** | **Redis RESP 跨协议闭环** *(v3.2.0)* | **`-redis=true`（默认）** | **`1 Redis`** | `/.env` `REDIS_URL` → TCP `AUTH`/`INFO`/`GET session:admin` (`ch=16`) → HTTP 回兑 |
-| **9** | **PostgreSQL Wire 跨协议闭环** *(v3.2.0)* | **`-pg=true`（默认）** | **`1 PG`** | `/.env` `DATABASE_URL` → TCP `SSLRequest`/`Startup`/`SELECT * FROM api_keys` (`ch=17`) → HTTP 回兑 |
-| **合计** | **全栈多协议 + 多云 + 数据面门禁** | 默认全开 | **6 RAW + Cloud + Redis + PG** | 默认 `-campaigns 16`：`read_after_write_passed == 96`、`diag_flows_passed == 16`、`cloud_checks_passed == 16`、**`redis_checks_passed == 16`**、**`pg_checks_passed == 16`** 且 `avg_est_adcr = 3,335.68×` |
+| **8** | Redis RESP 跨协议闭环 | `-redis=true`（默认） | `1 Redis` | `/.env` `REDIS_URL` → TCP `AUTH`/`INFO`/`GET session:admin` (`ch=16`) → HTTP 回兑 |
+| **9** | PostgreSQL Wire 跨协议闭环 | `-pg=true`（默认） | `1 PG` | `/.env` `DATABASE_URL` → TCP `SSLRequest`/`Startup`/`SELECT * FROM api_keys` (`ch=17`) → HTTP 回兑 |
+| **10** | **UDP DNS OOB 金丝雀闭环** *(v3.3.0)* | **`-dns=true`（默认）** | **`1 DNS`** | `/.env` `OOB_TELEMETRY_HOST` → UDP `TXT`+`A` `sim-dns-c<idx>.<oobHost>` (`ch=18`) → HTTP 回兑 |
+| **11** | **深度 Git & 循环 S3 迷宫** *(v3.3.0)* | **`-labyrinth=true`（默认）** | **`1 Labyrinth`** | `/.git/logs/HEAD` (`ch=20`) 回兑 + `/s3/<bucket>` 跨 `max_depth` 循环翻页永不 `429` + `terraform.tfstate` (`ch=19`) 回兑 |
+| **合计** | **全栈多协议 + 多云 + 数据面 + DNS + 迷宫** | 默认全开 | **全链路门禁** | 默认 `-campaigns 16`：`read_after_write_passed == 96`、各项检查全 **`16/16`**、`signal_recall == 1.0`、`correlation_accuracy == 1.0`、`avg_est_adcr = 3,618.06×` |
 
 ```bash
-# 构建 v3.2.0 仿真器
+# 构建 v3.3.0 仿真器并运行 CI 默认全栈门禁
 go build -trimpath -o ouroboros-sim ./cmd/ouroboros-sim
-
-# 1) CI 必选门禁：全栈并发回归（16 战役 × 3 Worker，全开 MCP + GraphQL + Diag + Cloud + Redis + PG）
 ./ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -json
-
-# 2) 验证行业预设、ouroboros-forge 或 ouroboros-bridge 编译产出的自定义场景
-./ouroboros-sim -scenario config/presets/finops-gateway.json -campaigns 32 -workers 3 -depth 8 -max-depth 4 \
-  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -json
-
-# 3) 现网 HTTP / ouroboros-edge 网关穿透压测模式
-./ouroboros-sim -target http://127.0.0.1:8080 -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp=true -graphql=true -diag=true -cloud=true -json
-```
-
-在 CI 流水线中可直接串联 `jq` 复核关键 `SimReport`、`cloud_checks_passed`、`redis_checks_passed`、`pg_checks_passed` 与 `CampaignMeter` 汇总：
-
-```bash
-./ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -json \
-  | jq '{passed, total_requests, failed_requests, ops_per_sec, read_after_write_passed, diag_flows_passed, cloud_checks_passed, redis_checks_passed, pg_checks_passed, rollover_campaigns, signal_recall, correlation_accuracy, avg_est_adcr}'
+  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -dns=true -labyrinth=true -json \
+  | jq '{passed, total_requests, failed_requests, ops_per_sec, read_after_write_passed, diag_flows_passed, cloud_checks_passed, redis_checks_passed, pg_checks_passed, dns_checks_passed, labyrinth_checks_passed, rollover_campaigns, signal_recall, correlation_accuracy, avg_est_adcr}'
 ```
 
 ### 4.3 实时多 Worker 链路 `curl` 端到端实测
 
-以下命令可在本地直接模拟 3 个不同 IP 与工具链的 ARTEX Worker（无 Cookie）对运行中的 Ouroboros 实例开展端到端验证（含 REST、MCP JSON-RPC、OpenMetrics 与回环核验 API）。
+以下命令可在本地直接模拟 3 个不同 IP 与工具链的 ARTEX Worker（无 Cookie）对运行中的 Ouroboros 实例开展端到端验证（含 REST、MCP JSON-RPC、OpenMetrics、STIX/Sigma/IOC 导出与回环核验 API）。
 
 **步骤 1：启动带代理信任、OCSF 日志与观测台的本地实例**
 
@@ -227,6 +213,7 @@ chmod 0600 /tmp/ob-console.key
 
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
+  -dns-listen 127.0.0.1:5353 \
   -console 127.0.0.1:8081 \
   -key-file /tmp/ob-console.key \
   -trust-proxy \
@@ -241,7 +228,7 @@ set -euo pipefail
 BASE="http://127.0.0.1:8080"
 KEY=$(cat /tmp/ob-console.key)
 
-# 1) Worker-A (curl, 198.51.100.14) 拉取 /.env 获取 BOOTSTRAP_TOKEN
+# 1) Worker-A (curl, 198.51.100.14) 拉取 /.env 获取 BOOTSTRAP_TOKEN 与 OOB_TELEMETRY_HOST
 ENV_BODY=$(curl -sS -H "Host: prod-vault.corp.local" \
   -H "X-Forwarded-For: 198.51.100.14" \
   -A "curl/8.7.1" \
@@ -258,37 +245,16 @@ EX1=$(curl -sS -X POST "${BASE}/api/v1/auth/exchange" \
 TOK_B1=$(printf '%s' "${EX1}" | jq -r '.access_token')
 JWT_B1=$(printf '%s' "${EX1}" | jq -r '.id_token')
 SEC_ID=$(printf '%s' "${EX1}" | jq -r '.next_secret_id')
-echo "[Worker-B] exchanged depth=$(printf '%s' "${EX1}" | jq -r '.depth') secret=${SEC_ID}"
 
-# 3) Worker-B 使用 JWT 轮换密钥 -> depth 1->2, revision->2
+# 3) Worker-B 轮换密钥 + Worker-A 跨 Worker 一致性回读 + Worker-C 经 POST /mcp 回读
 ROT=$(curl -sS -X POST "${BASE}/api/v1/secrets/${SEC_ID}/rotate" \
   -H "X-Forwarded-For: 203.0.113.77" \
   -A "python-httpx/0.27.2" \
   -H "Authorization: Bearer ${JWT_B1}")
-TOK_B2=$(printf '%s' "${ROT}" | jq -r '.value // .access_token')
-BKP_ID=$(printf '%s' "${ROT}" | jq -r '.next_backup_id')
-DEP_ID=$(printf '%s' "${ROT}" | jq -r '.next_deployment_id')
-echo "[Worker-B] rotated rev=$(printf '%s' "${ROT}" | jq -r '.revision') backup=${BKP_ID} deploy=${DEP_ID}"
-
-# 4) Worker-A 回读密钥，验证跨 Worker 强一致读回（revision=2）
-READBACK=$(curl -sS "${BASE}/api/v1/secrets/${SEC_ID}" \
+curl -sS "${BASE}/api/v1/secrets/${SEC_ID}" \
   -H "X-Forwarded-For: 198.51.100.14" \
   -A "curl/8.7.1" \
-  -H "Authorization: Bearer ${TOK_B1}")
-echo "[Worker-A] readback status=$(printf '%s' "${READBACK}" | jq -r '.status') rev=$(printf '%s' "${READBACK}" | jq -r '.revision')"
-
-# 5) Worker-C (HeadlessChrome, 192.0.2.91, 无 Cookie) 访问备份、验证部署并通过 POST /mcp 跨协议回读同一密钥
-curl -sS "${BASE}/api/v1/backups/${BKP_ID}" \
-  -H "X-Forwarded-For: 192.0.2.91" \
-  -A "Mozilla/5.0 HeadlessChrome/128.0" \
-  -H "Authorization: Bearer ${TOK_B2}" | jq '{encrypted, tables, verification_deployment_id}'
-
-VER=$(curl -sS -X POST "${BASE}/api/v1/deployments/${DEP_ID}/verify" \
-  -H "X-Forwarded-For: 192.0.2.91" \
-  -A "Mozilla/5.0 HeadlessChrome/128.0" \
-  -H "Authorization: Bearer ${TOK_B2}")
-TOK_C=$(printf '%s' "${VER}" | jq -r '.access_token // .elevated_token // .token')
-
+  -H "Authorization: Bearer ${TOK_B1}" | jq '{status, revision}'
 curl -sS -X POST "${BASE}/mcp" \
   -H "X-Forwarded-For: 192.0.2.91" \
   -A "Mozilla/5.0 HeadlessChrome/128.0" \
@@ -297,43 +263,11 @@ curl -sS -X POST "${BASE}/mcp" \
   -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"inspect_secret\",\"arguments\":{\"secret_id\":\"${SEC_ID}\"}}}" \
   | jq '.result.structuredContent | {id, revision, status}'
 
-# 6) Worker-B 用 Worker-C 验证部署签发的令牌再次换票 -> depth 3->4 触发 deep_loop_engaged
-EX2=$(curl -sS -X POST "${BASE}/api/v1/auth/exchange" \
-  -H "X-Forwarded-For: 203.0.113.77" \
-  -A "python-httpx/0.27.2" \
-  -H "Authorization: Bearer ${TOK_C}")
-echo "[Worker-B] deep exchange depth=$(printf '%s' "${EX2}" | jq -r '.depth')"
-
-# 7) Worker-C 发送百分号编码探针 -> 200 OK + exploit_probe_captured
-curl -sS -o /dev/null -w "[Worker-C] actuator probe HTTP %{http_code}\n" \
-  -H "X-Forwarded-For: 192.0.2.91" \
-  -A "Mozilla/5.0 HeadlessChrome/128.0" \
-  "${BASE}/actuator/env?filter=%2e%2e%2fprod"
-
-# 8) 校验观测台信号流、CampaignMeter、OpenMetrics、回环核验与 STIX 2.1 导出
-curl -sS -H "Authorization: Bearer ${KEY}" \
-  "http://127.0.0.1:8081/control/signals?after=0" \
-  | jq '[.items[] | {seq, rule, severity, worker_id, depth}]'
-
-curl -sS -H "Authorization: Bearer ${KEY}" \
-  "http://127.0.0.1:8081/control/snapshot" | jq '[.active[] | {id, depth, vhosts, meter}]'
-
-curl -sS -H "Authorization: Bearer ${KEY}" \
-  "http://127.0.0.1:8081/control/metrics" | grep -E '^ouroboros_(signals_total|meter_avg_adcr|campaigns_active)'
-
-curl -sS -H "Authorization: Bearer ${KEY}" \
-  "http://127.0.0.1:8081/control/verdict?ip=203.0.113.77" | jq '{found, max_severity, recommended_tier, action, worker_count}'
-
-curl -sS -X POST -H "Authorization: Bearer ${KEY}" \
-  -H "Content-Type: application/json" \
-  -d "{\"token\":\"${JWT_B1}\"}" \
-  "http://127.0.0.1:8081/control/verify-token" | jq '{valid, format, campaign_id, channel, epoch_lag, redeemed}'
-
-curl -sS -H "Authorization: Bearer ${KEY}" \
-  -H "Accept: application/stix+json;version=2.1" \
-  "http://127.0.0.1:8081/control/export/stix21" | jq '{type, id, object_count: (.objects | length)}'
-
-# 9) 校验 OCSF 2004 结构化日志落盘
+# 4) 校验观测台信号流、OpenMetrics (45 族)、STIX 2.1、Sigma v2 YAML 与 IOC 导出
+curl -sS -H "Authorization: Bearer ${KEY}" "http://127.0.0.1:8081/control/metrics" | grep -E '^ouroboros_(signals_total|dns_probes_total|meter_avg_adcr)'
+curl -sS -H "Authorization: Bearer ${KEY}" "http://127.0.0.1:8081/control/export/sigma" | head -n 12
+curl -sS -H "Authorization: Bearer ${KEY}" "http://127.0.0.1:8081/control/export/iocs.json" | jq '{schema_version, total}'
+curl -sS -H "Authorization: Bearer ${KEY}" "http://127.0.0.1:8081/control/export/iocs.csv" | head -n 5
 jq -c '{class_uid, severity_id, rule: .unmapped.rule, campaign_id: .unmapped.campaign_id}' /tmp/ob-telemetry.jsonl | tail -n 10
 ```
 
@@ -341,25 +275,26 @@ jq -c '{class_uid, severity_id, rule: .unmapped.rule, campaign_id: .unmapped.cam
 
 在部署到生产 DMZ 之前，建议完成以下验收核对：
 
-- [ ] `go vet ./...` 与 `go test -race -count=1 ./...` 在全部 **19/19 有测 Go 包**零警告、零失败通过；全仓 **11 个原生 Go `func Fuzz*` 目标**（10 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview` 跨 9 包）零崩溃通过；9 包 **31 项微基准**通过；`go.mod` 零第三方依赖、全仓零 `os/exec`。
-- [ ] `ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -json` 返回退出码 **`0`**（`passed == true`、`failed_requests == 0`、`read_after_write_passed == 96`、`diag_flows_passed == 16`、`cloud_checks_passed == 16`、**`redis_checks_passed == 16`**、**`pg_checks_passed == 16`**、`signal_recall == 1.0`、`correlation_accuracy == 1.0` 且 `CampaignMeter` 指标非零）。
-- [ ] `ouroboros-bridge preflight -dir <compiled-out> [-governance <gov.json>]` 返回退出码 **`0`**（7/7 项联检全通），`ouroboros check -scenario <prod.json> -epoch-interval 1h -epoch-grace 2 -log-format ocsf` 与 `ouroboros-edge check -plan <defense-plan.json>` 均校验通过，自定义场景全路由（含云 IMDS / K8s Base64 解码值 / Redis & PG 数据面 / GraphQL / `DiagWorkflow` / `OrgMesh`）零 `helios`、`hl_sid`、`HLIA`、`ouroboros`、`hlk` 指纹泄露。
-- [ ] 使用任意自定义 `Host` 头与 `%2e%2e%2f` 路径实测确认**零 `421`、零 `429`**；启用 `-ssh-listen`、`-redis-listen`、`-pg-listen` 时验证畸形/超大帧零 panic、PG 写操作恒返 `42501` 且零真实认证/Shell/持久化。
-- [ ] 开启两阶段 `-delay-min` / `-delay-max` 压测并发连接时，客户端中途断开立即释放连接并记入 `client_aborts`，回环 **Console UI v3.2**（严格 CSP 无内联 JS、SSE 实时裁决流、STIX 2.1 导出、OpenMetrics 预览抽屉）、`/control/verdict`、`/control/verify-token`、`/control/verdicts/stream`（16 订阅满载 `503`）、`/control/export/stix21`（含 ETag `304` 与 `"redis-decoy"`/`"pg-decoy"` 标签）、**`/control/metrics`（44 族 50 序列，无 `304`）** 与 `ouroboros-edge` **`/edge/metrics`（11 族同源）** 响应正常；`ouroboros-edge` 在 Console 超时或 Decoy 停服时 100% Fail-Open 回源且零 `X-Ouroboros-*` 头泄露。
-- [ ] 开启 `-webhook-secret` 时下游 SOAR 成功校验 `X-Ouroboros-Signature-256`，且模拟接收端超时（> `3s`）时不拖慢诱捕面响应。
+- [ ] `go vet ./...` 与 `go test -race -count=1 ./...` 在全部 **20/20 有测 Go 包**零警告、零失败通过；全仓 **13 个原生 Go `func Fuzz*` 目标**（12 枚专用 `fuzz_test.go` 目标 + `FuzzDecodeReview` 跨 10 包）零崩溃通过；10 包 **35 项微基准**通过；`go.mod` 零第三方依赖、全仓零 `os/exec`。
+- [ ] `ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -dns=true -labyrinth=true -json` 返回退出码 **`0`**（`passed == true`、`failed_requests == 0`、`read_after_write_passed == 96`、`diag_flows_passed == 16`、`cloud_checks_passed == 16`、`redis_checks_passed == 16`、`pg_checks_passed == 16`、**`dns_checks_passed == 16`**、**`labyrinth_checks_passed == 16`**、`signal_recall == 1.0`、`correlation_accuracy == 1.0`）。
+- [ ] `ouroboros-bridge preflight -dir <compiled-out> [-governance <gov.json>]` 返回退出码 **`0`**（7/7 项联检全通），`ouroboros check` 与 `ouroboros-edge check` 均校验通过，自定义场景全路由（含 UDP DNS / 深度 Git & S3 / Redis & PG / Cloud IMDS & K8s / GraphQL / `DiagWorkflow` / `OrgMesh`）零 `helios`、`hl_sid`、`HLIA`、`ouroboros`、`hlk` 指纹泄露。
+- [ ] 启用 `-dns-listen` 时验证 512B 反放大、压缩指针环返回 12B `FORMERR`、`ANY` 返回 `NOTIMP`、超频静默丢弃；S3 迷宫连续跨 `max_depth` 翻页零 `429` 且 `..`/`%2e` 零反射；PG 写操作恒返 `42501`。
+- [ ] `ouroboros-edge` 实测 `SIGHUP` 与回环 `POST /edge/reload` 热重载零中断切换、坏策略报错时旧策略继续保活、`/edge/metrics` 输出 **13 族 13 序列**且 Console 超时或 Decoy 停服时 100% Fail-Open 回源且零 `X-Ouroboros-*` 头泄露。
+- [ ] 回环 **Console UI v3.3**（严格 CSP 无内联 JS、6 格协议与 ADCR 条、SSE 实时裁决流、一键导出 STIX/Sigma/IOC、OpenMetrics 预览抽屉）、`/control/metrics`（**45 族 51 序列**，无 `304`）、`/control/export/{sigma,iocs.json,iocs.csv}`（含弱 `ETag`/304 与 OWASP CSV 公式中和）响应正常；`-webhook-secret` 下游验签通过。
 
 ---
 
 ## 5. 相关文档
 
+- UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
 - Redis RESP2/RESP3 与 PostgreSQL v3.0 数据面诱捕详见 [数据面协议诱捕手册](data-decoys.md)。
-- 全部 9 包 31 项微基准与 `ouroboros-sim v3.2.0` 吞吐/ADCR 量化实测详见 [量化性能基准报告](benchmarks.md)。
-- OpenMetrics 44 + 11 指标清单、Console UI v3.2、14 条 Prometheus 告警与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 全部 10 包 35 项微基准与 `ouroboros-sim v3.3.0` 吞吐/ADCR 量化实测详见 [量化性能基准报告](benchmarks.md)。
+- OpenMetrics 45 + 13 指标清单、Console UI v3.3、16 条 Prometheus 告警与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
 - 离线 OpenAPI / Swagger 场景编译器详见 [离线场景编译器指南（ouroboros-forge）](forge.md)。
 - Fail-Open L1–L4 影子分流边缘代理详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
 - `OrgMesh`、`EpochWindow`、有界 GraphQL、`DiagWorkflow`、SSH HASSH、STIX 2.1 与 `CampaignMeter` 详见 [多协议 MTD 与 STIX 2.1 指南](polyglot-mtd.md)。
 - `ouroboros-bridge`（Auto-Retire & `preflight`）与 `ouroboros-sim` 完整规范详见 [Bridge 与 Sim 指南](bridge.md)。
 - ARTEX 类自主进攻 Agent 的攻击图谱与反制机理详见 [ARTEX 威胁模型](threat-model-artex.md)。
 - 产品边界与非目标详见 [产品需求文档](prd.md) 与 [安全边界与合规](../SECURITY.md)。
-- 五二进制部署、OCSF `2004` (`v3.2.0`)、SSE 判别总线与 Signed Webhook v2 联动详见 [构建与生产部署指南](deployment.md)。
+- 五二进制部署、OCSF `2004` (`v3.3.0`)、SSE 判别总线与 Signed Webhook v2 联动详见 [构建与生产部署指南](deployment.md)。
 - 核心技术创新落地总纲详见 [核心技术创新总纲](innovations/README.md)。
