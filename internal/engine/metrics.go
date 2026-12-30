@@ -31,29 +31,33 @@ func newSignalsByRuleMap() map[string]uint64 {
 // MetricsSnapshot is a point-in-time, lock-separated telemetry snapshot produced
 // by Store.MetricsSnapshot for OpenMetrics/Prometheus exposition.
 type MetricsSnapshot struct {
-	Started              time.Time
-	Profile              string
-	ScenarioVersion      string
-	Total                Counters
-	EventsTotal          uint64
-	EventsRetained       uint64
-	EventsOverwritten    uint64
-	ActiveCampaigns      int
-	ActiveWorkers        int
-	TotalSSHProbes       uint64
-	TotalRedisProbes     uint64
-	TotalPGProbes        uint64
-	TotalDNSProbes       uint64
-	SignalsByRule        map[string]uint64
-	SignalsRetained      uint64
-	TotalEstClientTokens uint64
-	AvgEstADCR           float64
-	VerdictSubscribers   int
-	VerdictCapacity      int
-	VerdictDropped       uint64
-	EpochEnabled         bool
-	EpochCurrentIndex    int64
-	EpochGraceSlots      int
+	Started                     time.Time
+	Profile                     string
+	ScenarioVersion             string
+	Total                       Counters
+	EventsTotal                 uint64
+	EventsRetained              uint64
+	EventsOverwritten           uint64
+	ActiveCampaigns             int
+	ActiveWorkers               int
+	TotalSSHProbes              uint64
+	TotalRedisProbes            uint64
+	TotalPGProbes               uint64
+	TotalDNSProbes              uint64
+	TotalAIGatewayProbes        uint64
+	TotalFrictionTokensInflated uint64
+	TotalFedVerdictsIngested    uint64
+	ActiveFedVerdicts           int
+	SignalsByRule               map[string]uint64
+	SignalsRetained             uint64
+	TotalEstClientTokens        uint64
+	AvgEstADCR                  float64
+	VerdictSubscribers          int
+	VerdictCapacity             int
+	VerdictDropped              uint64
+	EpochEnabled                bool
+	EpochCurrentIndex           int64
+	EpochGraceSlots             int
 }
 
 func (s *Store) recordSignalLocked(sig Signal) Signal {
@@ -86,12 +90,14 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	s.mu.Lock()
 	s.sweepLocked(s.now())
 
+	activeFedVerdicts := len(s.fedVerdicts)
 	tot := s.total
 	tot.LogWritten = lw
 	tot.LogDropped = ld
 	tot.WebhookSent = ws
 	tot.WebhookErrors = we
 	tot.WebhookDropped = wd
+	tot.FedVerdictsActive = uint64(activeFedVerdicts)
 
 	eventsTotal := s.seq
 	eventsRetained := min(s.seq, uint64(len(s.events)))
@@ -126,6 +132,9 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalRedis := s.totalRedisProbes
 	totalPG := s.totalPGProbes
 	totalDNS := s.totalDNSProbes
+	totalAIGateway := s.totalAIGatewayProbes
+	totalFrictionInflated := s.totalFrictionTokensInflated
+	totalFedIngested := s.totalFedVerdictsIngested
 	started := s.started
 	s.mu.Unlock()
 
@@ -139,28 +148,32 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	}
 
 	return MetricsSnapshot{
-		Started:              started,
-		Profile:              s.w.ID(),
-		ScenarioVersion:      s.w.Version(),
-		Total:                tot,
-		EventsTotal:          eventsTotal,
-		EventsRetained:       eventsRetained,
-		EventsOverwritten:    eventsOverwritten,
-		ActiveCampaigns:      activeCampaigns,
-		ActiveWorkers:        activeWorkers,
-		TotalSSHProbes:       totalSSH,
-		TotalRedisProbes:     totalRedis,
-		TotalPGProbes:        totalPG,
-		TotalDNSProbes:       totalDNS,
-		SignalsByRule:        sigCopy,
-		SignalsRetained:      signalsRetained,
-		TotalEstClientTokens: totalEstTokens,
-		AvgEstADCR:           avgADCR,
-		VerdictSubscribers:   verdictSubs,
-		VerdictCapacity:      MaxVerdictSubscribers,
-		VerdictDropped:       verdictDropped,
-		EpochEnabled:         epochEnabled,
-		EpochCurrentIndex:    epochCurrentIndex,
-		EpochGraceSlots:      epochGraceSlots,
+		Started:                     started,
+		Profile:                     s.w.ID(),
+		ScenarioVersion:             s.w.Version(),
+		Total:                       tot,
+		EventsTotal:                 eventsTotal,
+		EventsRetained:              eventsRetained,
+		EventsOverwritten:           eventsOverwritten,
+		ActiveCampaigns:             activeCampaigns,
+		ActiveWorkers:               activeWorkers,
+		TotalSSHProbes:              totalSSH,
+		TotalRedisProbes:            totalRedis,
+		TotalPGProbes:               totalPG,
+		TotalDNSProbes:              totalDNS,
+		TotalAIGatewayProbes:        totalAIGateway,
+		TotalFrictionTokensInflated: totalFrictionInflated,
+		TotalFedVerdictsIngested:    totalFedIngested,
+		ActiveFedVerdicts:           activeFedVerdicts,
+		SignalsByRule:               sigCopy,
+		SignalsRetained:             signalsRetained,
+		TotalEstClientTokens:        totalEstTokens,
+		AvgEstADCR:                  avgADCR,
+		VerdictSubscribers:          verdictSubs,
+		VerdictCapacity:             MaxVerdictSubscribers,
+		VerdictDropped:              verdictDropped,
+		EpochEnabled:                epochEnabled,
+		EpochCurrentIndex:           epochCurrentIndex,
+		EpochGraceSlots:             epochGraceSlots,
 	}
 }

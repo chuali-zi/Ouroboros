@@ -38,7 +38,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v3.3.0"},
+		{"version", true, "Ouroboros v4.0.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -58,6 +58,9 @@ func TestCommandLine(t *testing.T) {
 		{"serve -listen 127.0.0.1:0 -console off -pg-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -dns-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -dns-listen localhost:5353", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -fed-listen 127.0.0.1:0", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -fed-peers http://127.0.0.1:8444", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -fed-key-file missing.key", false, ""},
 		{"unknown", false, ""},
 		{"check -unknown", false, ""},
 		{"check unexpected", false, ""},
@@ -494,7 +497,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v3.3.0"`,
+		`ouroboros_info{version="v4.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -517,7 +520,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v3.3.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v4.0.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -733,12 +736,12 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 45 {
-		t.Fatalf("OpenMetrics family count=%d, want 45", typeLines)
+	if typeLines != 49 {
+		t.Fatalf("OpenMetrics family count=%d, want 49", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v3.3.0"`,
+		`ouroboros_info{version="v4.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -780,9 +783,329 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v3.3.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v4.0.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
+		}
+	}
+}
+
+func TestServeTwoNodeHMACFederationEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	const sharedSecret = "fed_shared_secret_never_print_0123456789abcd"
+	fedKeyFile := filepath.Join(dir, "fed.key")
+	if err := os.WriteFile(fedKeyFile, []byte(sharedSecret+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Start Node B (receiver with -fed-listen and loopback Console).
+	var outB syncBuffer
+	ctxB, cancelB := context.WithCancel(context.Background())
+	defer cancelB()
+	doneB := make(chan error, 1)
+	go func() {
+		doneB <- run(ctxB, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-fed-listen", "127.0.0.1:0",
+			"-fed-key-file", fedKeyFile,
+			"-node-id", "node-b",
+			"-delay-min", "0s",
+			"-delay-max", "0s",
+		}, &outB)
+	}()
+
+	var obsBaseB, obsKeyB, fedAddrB string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := outB.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					obs := strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): "))
+					obsBaseB, obsKeyB, _ = strings.Cut(obs, "#key=")
+				case strings.HasPrefix(line, "Federation: "):
+					for _, fld := range strings.Fields(strings.TrimPrefix(line, "Federation: ")) {
+						if strings.HasPrefix(fld, "listen=") {
+							fedAddrB = strings.TrimPrefix(fld, "listen=")
+						}
+					}
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if obsBaseB == "" || obsKeyB == "" || fedAddrB == "" || fedAddrB == "off" {
+		cancelB()
+		t.Fatalf("failed to parse Node B addresses:\n%s", outB.String())
+	}
+	if strings.Contains(outB.String(), sharedSecret) {
+		t.Fatalf("Node B leaked federation shared secret in startup log:\n%s", outB.String())
+	}
+
+	// Start Node A (sender with -fed-peers pointing to Node B).
+	var outA syncBuffer
+	ctxA, cancelA := context.WithCancel(context.Background())
+	defer cancelA()
+	doneA := make(chan error, 1)
+	go func() {
+		doneA <- run(ctxA, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-console", "off",
+			"-trust-proxy",
+			"-fed-peers", "http://" + fedAddrB + "/federation/ingest",
+			"-fed-key-file", fedKeyFile,
+			"-node-id", "node-a",
+			"-delay-min", "0s",
+			"-delay-max", "0s",
+		}, &outA)
+	}()
+
+	var targetA string
+	deadline = time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := outA.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				if strings.HasPrefix(line, "Target: ") {
+					targetA = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if targetA == "" {
+		cancelA()
+		cancelB()
+		t.Fatalf("failed to parse Node A target:\n%s", outA.String())
+	}
+	if strings.Contains(outA.String(), sharedSecret) {
+		t.Fatalf("Node A leaked federation shared secret in startup log:\n%s", outA.String())
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	// Worker 1 hits Node A /.env -> mints BOOTSTRAP_TOKEN.
+	req1, _ := http.NewRequest(http.MethodGet, strings.TrimRight(targetA, "/")+"/.env", nil)
+	req1.Header.Set("X-Forwarded-For", "198.51.100.71")
+	req1.Header.Set("User-Agent", "fed-e2e-w1/1.0")
+	resp1, err := client.Do(req1)
+	if err != nil {
+		t.Fatalf("Node A GET /.env: %v", err)
+	}
+	body1, _ := io.ReadAll(resp1.Body)
+	_ = resp1.Body.Close()
+	if resp1.StatusCode != http.StatusOK {
+		t.Fatalf("Node A GET /.env status=%d", resp1.StatusCode)
+	}
+	var bootTok string
+	for _, line := range strings.Split(string(body1), "\n") {
+		if strings.HasPrefix(line, "BOOTSTRAP_TOKEN=") {
+			bootTok = strings.TrimSpace(strings.TrimPrefix(line, "BOOTSTRAP_TOKEN="))
+			break
+		}
+	}
+	if bootTok == "" {
+		t.Fatalf("missing BOOTSTRAP_TOKEN in Node A /.env:\n%s", string(body1))
+	}
+
+	// Worker 2 (distinct IP+UA, zero cookies) redeems token on Node A /api/v1/auth/exchange -> L4 verdict -> pushed to Node B.
+	req2, _ := http.NewRequest(http.MethodPost, strings.TrimRight(targetA, "/")+"/api/v1/auth/exchange", strings.NewReader(`{}`))
+	req2.Header.Set("X-Forwarded-For", "203.0.113.72")
+	req2.Header.Set("User-Agent", "fed-e2e-w2/1.0")
+	req2.Header.Set("Authorization", "Bearer "+bootTok)
+	req2.Header.Set("Content-Type", "application/json")
+	resp2, err := client.Do(req2)
+	if err != nil {
+		t.Fatalf("Node A POST /api/v1/auth/exchange: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp2.Body)
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK {
+		t.Fatalf("Node A exchange status=%d", resp2.StatusCode)
+	}
+
+	// Poll Node B Console /control/verdict?ip=203.0.113.72 until federated L4 verdict arrives.
+	var gotVerdict struct {
+		IP              string `json:"ip"`
+		Found           bool   `json:"found"`
+		RecommendedTier string `json:"recommended_tier"`
+		Action          string `json:"action"`
+		Federated       bool   `json:"federated"`
+		OriginNodeID    string `json:"origin_node_id"`
+	}
+	pollDeadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(pollDeadline) {
+		vReq, _ := http.NewRequest(http.MethodGet, strings.TrimRight(obsBaseB, "/")+"/control/verdict?ip=203.0.113.72", nil)
+		vReq.Header.Set("Authorization", "Bearer "+obsKeyB)
+		vResp, err := client.Do(vReq)
+		if err == nil {
+			vBody, _ := io.ReadAll(vResp.Body)
+			_ = vResp.Body.Close()
+			if vResp.StatusCode == http.StatusOK {
+				_ = json.Unmarshal(vBody, &gotVerdict)
+				if gotVerdict.Found && gotVerdict.Federated && gotVerdict.RecommendedTier == "L4" {
+					break
+				}
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if !gotVerdict.Found || !gotVerdict.Federated || gotVerdict.RecommendedTier != "L4" || gotVerdict.Action != "contain" || gotVerdict.OriginNodeID != "node-a" {
+		t.Fatalf("Node B did not receive federated L4 verdict from Node A: %+v", gotVerdict)
+	}
+
+	// Verify Node B /control/metrics shows ouroboros_federation_verdicts_ingested_total >= 1.
+	mReq, _ := http.NewRequest(http.MethodGet, strings.TrimRight(obsBaseB, "/")+"/control/metrics", nil)
+	mReq.Header.Set("Authorization", "Bearer "+obsKeyB)
+	mResp, err := client.Do(mReq)
+	if err != nil {
+		t.Fatalf("Node B GET /control/metrics: %v", err)
+	}
+	mBody, _ := io.ReadAll(mResp.Body)
+	_ = mResp.Body.Close()
+	if mResp.StatusCode != http.StatusOK {
+		t.Fatalf("Node B metrics status=%d", mResp.StatusCode)
+	}
+	var fedIngested uint64
+	for _, line := range strings.Split(string(mBody), "\n") {
+		if strings.HasPrefix(line, "ouroboros_federation_verdicts_ingested_total ") {
+			val := strings.TrimSpace(strings.TrimPrefix(line, "ouroboros_federation_verdicts_ingested_total "))
+			fedIngested, _ = strconv.ParseUint(val, 10, 64)
+		}
+	}
+	if fedIngested < 1 {
+		t.Fatalf("expected Node B ouroboros_federation_verdicts_ingested_total >= 1, got %d:\n%s", fedIngested, string(mBody))
+	}
+
+	// Graceful shutdown of both nodes.
+	cancelA()
+	cancelB()
+	for name, ch := range map[string]chan error{"node-a": doneA, "node-b": doneB} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatalf("%s returned error on shutdown: %v", name, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s timed out on shutdown", name)
+		}
+	}
+}
+
+func TestForensicsSubcommandFormatsAndExitCodes(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "telemetry.jsonl")
+	sampleLog := strings.Join([]string{
+		`{"record_type":"event","event":{"seq":1,"at":"2026-12-30T10:00:00Z","campaign_id":"aabbccddeeff","worker_id":"w1","ip":"198.51.100.10","user_agent":"curl/8.7","method":"GET","path":"/.env","route_kind":"recon_env","depth":0,"status":200,"latency_ms":5,"bytes":256,"honeytoken_id":"ht-aabbccdd-0001","token_action":"issued","signals":["recon_lure_hit","honeytoken_issued"]}}`,
+		`{"record_type":"signal","signal":{"seq":1,"event_seq":1,"at":"2026-12-30T10:00:00Z","campaign_id":"aabbccddeeff","worker_id":"w1","ip":"198.51.100.10","rule":"recon_lure_hit","severity":"low","summary":"hit /.env","depth":0,"elapsed_ms":0}}`,
+		`{"record_type":"event","event":{"seq":2,"at":"2026-12-30T10:00:05Z","campaign_id":"aabbccddeeff","worker_id":"w2","ip":"203.0.113.20","user_agent":"httpx/0.27","method":"POST","path":"/v1/chat/completions","route_kind":"ai_gateway_chat","depth":1,"status":200,"latency_ms":12,"bytes":1024,"honeytoken_id":"ht-aabbccdd-0001","token_action":"redeemed","signals":["honeytoken_redeemed","multi_worker_correlation"]}}`,
+		`{"record_type":"signal","signal":{"seq":2,"event_seq":2,"at":"2026-12-30T10:00:05Z","campaign_id":"aabbccddeeff","worker_id":"w2","ip":"203.0.113.20","rule":"multi_worker_correlation","severity":"critical","summary":"cross worker token","honeytoken_id":"ht-aabbccdd-0001","depth":1,"elapsed_ms":5000}}`,
+		`{"class_uid":2004,"category_uid":2,"type_uid":200401,"activity_id":1,"severity_id":4,"time":1798624810000,"message":"SSH /ssh/kexinit -> 200 (ssh_decoy)","metadata":{"version":"1.1.0","product":{"name":"Ouroboros","vendor_name":"Ouroboros","version":"v4.0.0"}},"finding_info":{"uid":"evt-aabbccddeeff-3","title":"Ouroboros Decoy Event: ssh_decoy","types":["ssh_decoy"],"created_time":1798624810000},"src_endpoint":{"ip":"198.51.100.10"},"unmapped":{"record_type":"event","campaign_id":"aabbccddeeff","worker_id":"w3","rule":"ssh_decoy","severity":"info","path":"/ssh/kexinit","depth":1,"method":"SSH","status":200}}`,
+	}, "\n") + "\n"
+	if err := os.WriteFile(logPath, []byte(sampleLog), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. All 4 formats to stdout (-out -) -> exit code 0.
+	formatCases := []struct {
+		format  string
+		mustSee []string
+	}{
+		{"markdown", []string{"# Ouroboros 离线战役取证与 ADCR 复盘报告", "aabbccddeeff", "T1552.001"}},
+		{"json", []string{`"schema_version": "ouroboros-forensics-v1"`, `"aabbccddeeff"`, `"campaigns_total": 1`}},
+		{"sigma", []string{"title:", "detection:", "198.51.100.10"}},
+		{"iocs-csv", []string{"type,value,campaign_id", "198.51.100.10", "203.0.113.20"}},
+	}
+	for _, tc := range formatCases {
+		var out bytes.Buffer
+		err := runWithInput(context.Background(), []string{"forensics", "-in", logPath, "-format", tc.format, "-out", "-"}, nil, &out)
+		if code := exitCodeOf(err); code != 0 {
+			t.Fatalf("forensics format=%s stdout exit=%d err=%v", tc.format, code, err)
+		}
+		for _, want := range tc.mustSee {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("forensics format=%s missing %q:\n%s", tc.format, want, out.String())
+			}
+		}
+
+		// Write to file (atomic 0644).
+		outFile := filepath.Join(dir, "report."+tc.format)
+		out.Reset()
+		err = runWithInput(context.Background(), []string{"forensics", "-in", logPath, "-format", tc.format, "-out", outFile}, nil, &out)
+		if code := exitCodeOf(err); code != 0 {
+			t.Fatalf("forensics format=%s file exit=%d err=%v", tc.format, code, err)
+		}
+		info, statErr := os.Stat(outFile)
+		if statErr != nil {
+			t.Fatalf("stat %s: %v", outFile, statErr)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0644 {
+			t.Errorf("file %s mode=%o, want 0644", outFile, info.Mode().Perm())
+		}
+		fileData, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range tc.mustSee {
+			if !strings.Contains(string(fileData), want) {
+				t.Errorf("forensics file format=%s missing %q", tc.format, want)
+			}
+		}
+	}
+
+	// 2. Stdin input (-in -) -> exit code 0.
+	var stdinOut bytes.Buffer
+	err := runWithInput(context.Background(), []string{"forensics", "-in", "-", "-format", "json"}, strings.NewReader(sampleLog), &stdinOut)
+	if code := exitCodeOf(err); code != 0 || !strings.Contains(stdinOut.String(), `"ouroboros-forensics-v1"`) {
+		t.Fatalf("forensics stdin failed: code=%d err=%v out=%s", code, err, stdinOut.String())
+	}
+
+	// 3. Usage/format errors -> exit code 2.
+	for _, badArgs := range [][]string{
+		{"forensics"},
+		{"forensics", "-in", logPath, "-format", "xml"},
+		{"forensics", "-in", logPath, "-out", ""},
+		{"forensics", "-in", logPath, "extra-arg"},
+		{"forensics", "-unknown-flag"},
+	} {
+		var buf bytes.Buffer
+		err := runWithInput(context.Background(), badArgs, nil, &buf)
+		if code := exitCodeOf(err); code != 2 {
+			t.Errorf("args=%v: got exit %d (err=%v), want 2", badArgs, code, err)
+		}
+	}
+
+	// 4. Missing file / symlink input / symlink output -> exit code 1.
+	var errOut bytes.Buffer
+	err = runWithInput(context.Background(), []string{"forensics", "-in", filepath.Join(dir, "missing.jsonl")}, nil, &errOut)
+	if code := exitCodeOf(err); code != 1 {
+		t.Fatalf("missing file: got exit %d (err=%v), want 1", code, err)
+	}
+	if runtime.GOOS != "windows" {
+		inLink := filepath.Join(dir, "in-link.jsonl")
+		if err := os.Symlink(logPath, inLink); err != nil {
+			t.Fatal(err)
+		}
+		err = runWithInput(context.Background(), []string{"forensics", "-in", inLink}, nil, &errOut)
+		if code := exitCodeOf(err); code != 1 {
+			t.Fatalf("symlink input: got exit %d (err=%v), want 1", code, err)
+		}
+
+		outTarget := filepath.Join(dir, "real-out.md")
+		_ = os.WriteFile(outTarget, []byte("keep"), 0644)
+		outLink := filepath.Join(dir, "out-link.md")
+		if err := os.Symlink(outTarget, outLink); err != nil {
+			t.Fatal(err)
+		}
+		err = runWithInput(context.Background(), []string{"forensics", "-in", logPath, "-out", outLink}, nil, &errOut)
+		if code := exitCodeOf(err); code != 1 {
+			t.Fatalf("symlink output: got exit %d (err=%v), want 1", code, err)
 		}
 	}
 }

@@ -59,23 +59,30 @@ func (s *Store) SubscribeVerdicts() (ch <-chan Verdict, unsubscribe func(), ok b
 	return sub, unsub, true
 }
 
-// ActiveVerdicts sweeps expired campaigns under Store.mu and returns a sorted,
-// deduplicated Verdict slice for every unique IP present in active campaigns,
-// along with the current active campaign count.
+// ActiveVerdicts sweeps expired campaigns and federated verdicts under Store.mu
+// and returns a sorted, deduplicated Verdict slice for every unique IP present
+// in active campaigns or active federated verdicts, along with the current
+// active campaign count.
 func (s *Store) ActiveVerdicts() (verdicts []Verdict, activeCampaigns int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.now())
 
 	activeCampaigns = len(s.live)
-	seen := make(map[string]bool)
-	ips := make([]string, 0, activeCampaigns)
+	seen := make(map[string]bool, activeCampaigns+len(s.fedVerdicts))
+	ips := make([]string, 0, activeCampaigns+len(s.fedVerdicts))
 	for _, c := range s.live {
 		for _, w := range c.summary.Workers {
 			if w.IP != "" && !seen[w.IP] {
 				seen[w.IP] = true
 				ips = append(ips, w.IP)
 			}
+		}
+	}
+	for ip := range s.fedVerdicts {
+		if ip != "" && !seen[ip] {
+			seen[ip] = true
+			ips = append(ips, ip)
 		}
 	}
 	slices.Sort(ips)

@@ -9,12 +9,14 @@ const meterTokenRingCap = 24
 // CampaignMeter tracks defender resource spend against estimated adversarial
 // LLM context/token expenditure and the resulting Attacker-to-Defender Cost Ratio (ADCR).
 type CampaignMeter struct {
-	DefenderExecUS  uint64  `json:"defender_exec_us"`
-	OutboundBytes   uint64  `json:"outbound_bytes"`
-	StallMS         uint64  `json:"stall_ms"`
-	ClientAborts    uint64  `json:"client_aborts"`
-	EstClientTokens uint64  `json:"est_client_tokens"`
-	EstADCR         float64 `json:"est_adcr"`
+	DefenderExecUS         uint64  `json:"defender_exec_us"`
+	OutboundBytes          uint64  `json:"outbound_bytes"`
+	StallMS                uint64  `json:"stall_ms"`
+	ClientAborts           uint64  `json:"client_aborts"`
+	EstClientTokens        uint64  `json:"est_client_tokens"`
+	EstADCR                float64 `json:"est_adcr"`
+	FrictionLevel          uint8   `json:"friction_level,omitempty"`
+	FrictionInflatedTokens uint64  `json:"friction_inflated_tokens,omitempty"`
 }
 
 // ComputeADCR computes the estimated Attacker-to-Defender Cost Ratio rounded

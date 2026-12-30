@@ -72,7 +72,7 @@ func appendIntMetric(buf []byte, name, help, typ string, val int64) []byte {
 	return buf
 }
 
-// renderMetrics renders the frozen 45 metric families (51 fixed time series)
+// renderMetrics renders the frozen 49 metric families (55 fixed time series)
 // in Prometheus 0.0.4 text exposition format with strictly low-cardinality labels.
 func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 	buf := make([]byte, 0, 8192)
@@ -236,6 +236,18 @@ func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 
 	// 45. ouroboros_dns_probes_total
 	buf = appendUintMetric(buf, "ouroboros_dns_probes_total", "Total RFC 1035 UDP DNS out-of-band canary decoy probes recorded.", "counter", m.TotalDNSProbes)
+
+	// 46. ouroboros_ai_gateway_probes_total
+	buf = appendUintMetric(buf, "ouroboros_ai_gateway_probes_total", "Total synthetic AI gateway and RAG decoy probes recorded.", "counter", m.TotalAIGatewayProbes)
+
+	// 47. ouroboros_friction_tokens_inflated_total
+	buf = appendUintMetric(buf, "ouroboros_friction_tokens_inflated_total", "Cumulative synthetic context tokens inflated by adaptive cognitive friction.", "counter", m.TotalFrictionTokensInflated)
+
+	// 48. ouroboros_federation_verdicts_ingested_total
+	buf = appendUintMetric(buf, "ouroboros_federation_verdicts_ingested_total", "Total peer federation verdicts ingested across cluster nodes.", "counter", m.TotalFedVerdictsIngested)
+
+	// 49. ouroboros_federation_verdicts_active
+	buf = appendIntMetric(buf, "ouroboros_federation_verdicts_active", "Current number of active non-expired federated peer verdicts.", "gauge", int64(m.ActiveFedVerdicts))
 
 	return buf
 }

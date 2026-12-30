@@ -1,5 +1,6 @@
-// Command ouroboros runs the Ouroboros v3.3.0 active-defense decoy server and
-// its isolated loopback-only observer console.
+// Command ouroboros runs the Ouroboros v4.0.0 active-defense decoy server,
+// its isolated loopback-only observer console, optional HMAC verdict federation,
+// and offline campaign forensics analyzer.
 package main
 
 import (
@@ -14,9 +15,11 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,6 +27,8 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/federation"
+	"github.com/chuali-zi/Ouroboros/internal/forensics"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -32,26 +37,50 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 )
 
-const version = "v3.3.0"
+const version = "v4.0.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""]
   ouroboros check [-scenario config/default.json]
+  ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
   ouroboros demo [-out observation.html]
   ouroboros version
 Use a subcommand with -h for flags. The observer console is always loopback-only.
 `
 
+type exitError struct {
+	code int
+	err  error
+}
+
+func (e *exitError) Error() string { return e.err.Error() }
+func (e *exitError) Unwrap() error { return e.err }
+
+func exitCodeOf(err error) int {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+	var ee *exitError
+	if errors.As(err, &ee) && ee.code != 0 {
+		return ee.code
+	}
+	return 1
+}
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:], os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
+	if err := runWithInput(ctx, os.Args[1:], os.Stdin, os.Stdout); err != nil && !errors.Is(err, flag.ErrHelp) {
 		fmt.Fprintln(os.Stderr, "ouroboros:", err)
-		os.Exit(1)
+		os.Exit(exitCodeOf(err))
 	}
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
+	return runWithInput(ctx, args, strings.NewReader(""), out)
+}
+
+func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "help" || args[0] == "--help" {
 		fmt.Fprint(out, usage)
 		return nil
@@ -93,6 +122,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		fmt.Fprintln(out, "Replay:", *dest)
 		return nil
+	case "forensics":
+		return runForensics(flags, args[1:], in, out)
 	case "serve", "check":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
@@ -116,6 +147,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
 	var listen, ops, keyFile, sshListen, redisListen, pgListen, dnsListen string
+	var fedListen, fedPeersRaw, fedKeyFile, nodeID string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
 		flags.StringVar(&ops, "console", "127.0.0.1:8081", "observer console loopback address or off")
@@ -124,6 +156,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		flags.StringVar(&redisListen, "redis-listen", "", "optional Redis RESP2/RESP3 decoy listen address (e.g. 0.0.0.0:6379, empty=off)")
 		flags.StringVar(&pgListen, "pg-listen", "", "optional PostgreSQL v3.0 wire-protocol decoy listen address (e.g. 0.0.0.0:5432, empty=off)")
 		flags.StringVar(&dnsListen, "dns-listen", "", "optional RFC 1035 UDP DNS OOB canary decoy listen address (e.g. 0.0.0.0:5353, empty=off)")
+		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
+		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
+		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
+		flags.StringVar(&nodeID, "node-id", "", "optional federation node ID (default: <slug>-<host>-<worldID[:6]>)")
 	}
 
 	if err := flags.Parse(args[1:]); err != nil {
@@ -161,10 +197,62 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return nil
 	}
 
+	var fedPeers []string
+	if strings.TrimSpace(fedPeersRaw) != "" {
+		for _, part := range strings.Split(fedPeersRaw, ",") {
+			if p := strings.TrimSpace(part); p != "" {
+				fedPeers = append(fedPeers, p)
+			}
+		}
+		if len(fedPeers) == 0 {
+			return errors.New("-fed-peers must contain at least one peer URL")
+		}
+	}
+	fedEnabled := fedListen != "" || len(fedPeers) > 0
+	if !fedEnabled && fedKeyFile != "" {
+		return errors.New("-fed-key-file requires -fed-listen or -fed-peers")
+	}
+
+	var (
+		storeRef atomic.Pointer[engine.Store]
+		fedHub   *federation.Hub
+	)
 	var opts engine.Options
 	opts.LogFormat = *logFormat
 	opts.WebhookURL = *webhookURL
 	opts.WebhookSecret = *webhookSecret
+
+	if fedEnabled {
+		if fedKeyFile == "" {
+			return errors.New("-fed-key-file is required when -fed-listen or -fed-peers is enabled")
+		}
+		fedKey, err := federation.LoadKeyFile(fedKeyFile)
+		if err != nil {
+			return fmt.Errorf("load -fed-key-file: %w", err)
+		}
+		resolvedNodeID := strings.TrimSpace(nodeID)
+		if resolvedNodeID == "" {
+			resolvedNodeID = defaultNodeID(w)
+		}
+		fedHub, err = federation.NewHub(federation.Config{
+			NodeID:    resolvedNodeID,
+			SharedKey: fedKey,
+			Peers:     fedPeers,
+			OnPeerVerdict: func(pv federation.PeerVerdict) {
+				if st := storeRef.Load(); st != nil {
+					st.IngestFederatedVerdict(toEngineFederatedVerdict(pv))
+				}
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("init federation hub: %w", err)
+		}
+		hub := fedHub
+		opts.OnLocalVerdict = func(v engine.Verdict) {
+			hub.Enqueue(toFederationPeerVerdict(v, hub.NodeID()))
+		}
+	}
+
 	if *logPath != "" {
 		lw, lc, err := engine.OpenLogWriter(*logPath, out)
 		if err != nil {
@@ -181,6 +269,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		return err
 	}
+	storeRef.Store(store)
 	defer func() { _ = store.Close() }()
 	stopStreams := context.AfterFunc(ctx, store.CloseVerdictStreams)
 	defer stopStreams()
@@ -237,6 +326,27 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	var decoys []func(context.Context) error
+
+	var fedLn net.Listener
+	if fedHub != nil {
+		if fedListen != "" {
+			fedLn, err = server.Listen(fedListen)
+			if err != nil {
+				return fmt.Errorf("listen -fed-listen: %w", err)
+			}
+			defer fedLn.Close()
+			endpoints = append(endpoints, server.Endpoint{
+				Listener:        fedLn,
+				Handler:         fedHub.Handler(),
+				Connections:     32,
+				StrictAuthority: false,
+			})
+		}
+		hub := fedHub
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return hub.StartPusher(runCtx)
+		})
+	}
 
 	var sshLn net.Listener
 	if sshListen != "" {
@@ -362,6 +472,13 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	if dnsPC != nil {
 		fmt.Fprintln(out, "DNS Decoy:", dnsPC.LocalAddr().String())
+	}
+	if fedHub != nil {
+		fedListenLabel := "off"
+		if fedLn != nil {
+			fedListenLabel = fedLn.Addr().String()
+		}
+		fmt.Fprintf(out, "Federation: node=%s listen=%s peers=%d\n", fedHub.NodeID(), fedListenLabel, len(fedPeers))
 	}
 	if l.EpochInterval > 0 {
 		fmt.Fprintf(out, "Epoch MTD: interval=%s grace=%d\n", l.EpochInterval, l.EpochGrace)
@@ -596,4 +713,173 @@ func accessKey(path string) (string, error) {
 		return "", errors.New("expected 32..128 URL-safe key characters")
 	}
 	return k, nil
+}
+
+func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Writer) error {
+	inPath := flags.String("in", "", "input telemetry JSONL/OCSF file path or - for stdin (required)")
+	format := flags.String("format", "markdown", "output format: markdown, json, sigma, or iocs-csv")
+	outPath := flags.String("out", "-", "output file path or - for stdout")
+
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return &exitError{code: 2, err: err}
+	}
+	if flags.NArg() != 0 {
+		return &exitError{code: 2, err: errors.New("unexpected positional arguments")}
+	}
+	if strings.TrimSpace(*inPath) == "" {
+		return &exitError{code: 2, err: errors.New("-in is required (path to JSONL/OCSF file or - for stdin)")}
+	}
+
+	fmtName := strings.ToLower(strings.TrimSpace(*format))
+	switch fmtName {
+	case "markdown", "json", "sigma", "iocs-csv":
+	default:
+		return &exitError{code: 2, err: fmt.Errorf("invalid -format %q: must be markdown, json, sigma, or iocs-csv", *format)}
+	}
+
+	if strings.TrimSpace(*outPath) == "" {
+		return &exitError{code: 2, err: errors.New("-out must not be empty")}
+	}
+
+	var (
+		rep *forensics.Report
+		err error
+	)
+	if *inPath == "-" {
+		if in == nil {
+			in = strings.NewReader("")
+		}
+		rep, err = forensics.Analyze(in)
+	} else {
+		rep, err = forensics.AnalyzeFile(*inPath)
+	}
+	if err != nil {
+		return &exitError{code: 1, err: fmt.Errorf("forensics analyze: %w", err)}
+	}
+
+	var rendered []byte
+	switch fmtName {
+	case "markdown":
+		rendered = forensics.RenderMarkdown(rep)
+	case "json":
+		rendered = forensics.RenderJSON(rep)
+	case "sigma":
+		rendered = forensics.RenderSigmaYAML(rep)
+	case "iocs-csv":
+		rendered = forensics.RenderIOCsCSV(rep)
+	}
+
+	if *outPath == "-" {
+		if _, err := out.Write(rendered); err != nil {
+			return &exitError{code: 1, err: fmt.Errorf("write stdout: %w", err)}
+		}
+		return nil
+	}
+	if err := atomicWriteFile(*outPath, rendered, 0644); err != nil {
+		return &exitError{code: 1, err: fmt.Errorf("write -out: %w", err)}
+	}
+	fmt.Fprintf(out, "Forensics (%s): %s (%d bytes, %d campaigns, %d MITRE techniques)\n",
+		fmtName, *outPath, len(rendered), rep.Summary.CampaignsTotal, rep.Summary.MITRECount)
+	return nil
+}
+
+func atomicWriteFile(path string, data []byte, perm os.FileMode) error {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return errors.New("refusing to overwrite symlink output path")
+		}
+		if info.IsDir() {
+			return errors.New("output path is a directory")
+		}
+	}
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".ouroboros-forensics-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err := tmp.Chmod(perm); err != nil {
+			_ = tmp.Close()
+			return err
+		}
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+func defaultNodeID(w *scene.World) string {
+	slug := w.BrandSlug()
+	if slug == "" {
+		slug = "node"
+	}
+	host, _ := os.Hostname()
+	var hb strings.Builder
+	for i := 0; i < len(host) && hb.Len() < 32; i++ {
+		c := host[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' {
+			hb.WriteByte(c)
+		}
+	}
+	cleanHost := strings.Trim(hb.String(), "-_.")
+	if cleanHost == "" {
+		cleanHost = "local"
+	}
+	wid := w.ID()
+	if len(wid) > 6 {
+		wid = wid[:6]
+	}
+	if wid == "" {
+		wid = "000000"
+	}
+	return fmt.Sprintf("%s-%s-%s", slug, cleanHost, wid)
+}
+
+func toEngineFederatedVerdict(pv federation.PeerVerdict) engine.FederatedVerdict {
+	return engine.FederatedVerdict{
+		IP:              pv.IP,
+		CampaignID:      pv.CampaignID,
+		OriginNodeID:    pv.OriginNodeID,
+		RecommendedTier: pv.RecommendedTier,
+		Action:          pv.Action,
+		MaxSeverity:     pv.MaxSeverity,
+		Depth:           pv.Depth,
+		WorkerCount:     pv.WorkerCount,
+		Correlations:    pv.Correlations,
+		ObservedAt:      pv.ObservedAt,
+		ExpiresAt:       pv.ExpiresAt,
+	}
+}
+
+func toFederationPeerVerdict(v engine.Verdict, nodeID string) federation.PeerVerdict {
+	return federation.PeerVerdict{
+		IP:              v.IP,
+		CampaignID:      v.CampaignID,
+		OriginNodeID:    nodeID,
+		RecommendedTier: v.RecommendedTier,
+		Action:          v.Action,
+		MaxSeverity:     v.MaxSeverity,
+		Depth:           v.Depth,
+		WorkerCount:     v.WorkerCount,
+		Correlations:    v.Correlations,
+	}
 }

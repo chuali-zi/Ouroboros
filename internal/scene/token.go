@@ -35,6 +35,7 @@ const (
 	ChannelDNS         uint8 = 18
 	ChannelObjectStore uint8 = 19
 	ChannelGitCommit   uint8 = 20
+	ChannelAIGateway   uint8 = 21
 
 	TokenFormatBearer = "bearer"
 	TokenFormatJWT    = "jwt"
@@ -68,6 +69,7 @@ var channelNames = map[uint8]string{
 	ChannelDNS:         "dns",
 	ChannelObjectStore: "object_store",
 	ChannelGitCommit:   "git_commit",
+	ChannelAIGateway:   "ai_gateway",
 }
 
 // ChannelName returns the canonical channel label for a HoneyToken channel ID.
@@ -111,7 +113,7 @@ func FormatTokenID(campaignID string, seq uint32) string {
 
 // EncodeToken mints a signed HoneyToken following the 24-byte binary layout:
 //   - byte[0]:     Version (0x01)
-//   - byte[1]:     Channel (1..20)
+//   - byte[1]:     Channel (1..21)
 //   - byte[2:4]:   uint16 BigEndian Depth (0..65535)
 //   - byte[4:10]:  Raw 6-byte CampaignID (12 lowercase hex chars)
 //   - byte[10:14]: uint32 BigEndian per-campaign TokenSeq

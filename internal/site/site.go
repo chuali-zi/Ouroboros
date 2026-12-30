@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	maxBodyParseBytes = 16 << 10
+	maxBodyParseBytes = 32 << 10
 )
 
 type Site struct {
@@ -38,6 +38,7 @@ func New(store *engine.Store) *Site {
 
 type parsedBody struct {
 	raw       string
+	tooLarge  bool
 	jsonMap   map[string]any
 	formVals  url.Values
 	bodyToken string
@@ -49,11 +50,18 @@ func readAndParseBody(r *http.Request) parsedBody {
 	if r.Body == nil || r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return parsedBody{}
 	}
-	b, _ := io.ReadAll(io.LimitReader(r.Body, maxBodyParseBytes))
+	b, _ := io.ReadAll(io.LimitReader(r.Body, maxBodyParseBytes+1))
 	if len(b) == 0 {
 		return parsedBody{}
 	}
-	pb := parsedBody{raw: string(b)}
+	tooLarge := len(b) > maxBodyParseBytes
+	if tooLarge {
+		b = b[:maxBodyParseBytes]
+	}
+	pb := parsedBody{raw: string(b), tooLarge: tooLarge}
+	if tooLarge {
+		return pb
+	}
 	ct := strings.ToLower(r.Header.Get("Content-Type"))
 	trimmed := strings.TrimSpace(pb.raw)
 
@@ -385,6 +393,11 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 
 	// C3. Deep Git Recon & Cyclic S3 XML Object Store Labyrinth
 	if res, handled := s.handleLabyrinth(tx, r, normPath); handled {
+		return res
+	}
+
+	// C4. Synthetic Internal AI Gateway & Enterprise RAG Decoy Surface
+	if res, handled := s.handleAIGateway(tx, r, normPath, apiRel, apiMatched, pb); handled {
 		return res
 	}
 

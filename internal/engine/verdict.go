@@ -2,9 +2,31 @@ package engine
 
 import (
 	"slices"
+	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
+
+const (
+	MaxFederatedVerdicts = 8192
+	DefaultFederatedTTL  = 10 * time.Minute
+)
+
+// FederatedVerdict is a pure DTO representing an active-defense risk verdict
+// synchronized from a peer Ouroboros node without importing internal/federation.
+type FederatedVerdict struct {
+	IP              string    `json:"ip"`
+	CampaignID      string    `json:"campaign_id,omitempty"`
+	OriginNodeID    string    `json:"origin_node_id"`
+	RecommendedTier string    `json:"recommended_tier"`
+	Action          string    `json:"action,omitempty"`
+	MaxSeverity     string    `json:"max_severity,omitempty"`
+	Depth           int       `json:"depth,omitempty"`
+	WorkerCount     int       `json:"worker_count,omitempty"`
+	Correlations    int       `json:"correlations,omitempty"`
+	ObservedAt      time.Time `json:"observed_at,omitempty"`
+	ExpiresAt       time.Time `json:"expires_at,omitempty"`
+}
 
 // Verdict summarizes an edge-enforceable active-defense risk assessment for an IP.
 type Verdict struct {
@@ -19,6 +41,8 @@ type Verdict struct {
 	CorrelatedIPs   []string `json:"correlated_ips,omitempty"`
 	RecommendedTier string   `json:"recommended_tier"`
 	Action          string   `json:"action"`
+	Federated       bool     `json:"federated,omitempty"`
+	OriginNodeID    string   `json:"origin_node_id,omitempty"`
 }
 
 // TokenVerification reports cryptographic validity and campaign redemption state
@@ -49,6 +73,21 @@ func severityRank(sev string) int {
 		return 4
 	default:
 		return 0
+	}
+}
+
+func defaultSeverityForTier(tier string) string {
+	switch tier {
+	case "L4":
+		return SeverityCritical
+	case "L3":
+		return SeverityHigh
+	case "L2":
+		return SeverityMedium
+	case "L1":
+		return SeverityLow
+	default:
+		return "none"
 	}
 }
 
@@ -102,7 +141,189 @@ func campaignHasIP(sum CampaignSummary, ip string) bool {
 	return false
 }
 
-// VerdictForIP evaluates the active or recent campaign verdict associated with an IP.
+func (s *Store) sweepFederatedLocked(at time.Time) {
+	if len(s.fedVerdicts) == 0 {
+		return
+	}
+	removed := false
+	keep := s.fedOrder[:0]
+	for _, ip := range s.fedOrder {
+		fv, ok := s.fedVerdicts[ip]
+		if !ok {
+			continue
+		}
+		if !at.Before(fv.ExpiresAt) {
+			delete(s.fedVerdicts, ip)
+			removed = true
+			continue
+		}
+		keep = append(keep, ip)
+	}
+	s.fedOrder = keep
+	if removed {
+		s.fedSeq++
+	}
+}
+
+func (s *Store) touchFedOrderLocked(ip string) {
+	idx := slices.Index(s.fedOrder, ip)
+	if idx < 0 || idx == len(s.fedOrder)-1 {
+		return
+	}
+	copy(s.fedOrder[idx:], s.fedOrder[idx+1:])
+	s.fedOrder[len(s.fedOrder)-1] = ip
+}
+
+// IngestFederatedVerdict merges a peer-replicated verdict into the bounded
+// federated verdict table (capacity MaxFederatedVerdicts, default TTL
+// DefaultFederatedTTL), refreshes SnapshotSince ETag, and when promoted pushes
+// the merged Verdict to live SSE subscribers outside all locks.
+// To prevent broadcast storms, IngestFederatedVerdict NEVER invokes OnLocalVerdict.
+func (s *Store) IngestFederatedVerdict(fv FederatedVerdict) (promoted bool) {
+	ip := Sanitize(fv.IP, 64)
+	if ip == "" || tierRank(fv.RecommendedTier) == 0 {
+		return false
+	}
+	fv.IP = ip
+	fv.CampaignID = Sanitize(fv.CampaignID, 64)
+	fv.OriginNodeID = Sanitize(fv.OriginNodeID, 64)
+	if fv.Action == "" {
+		fv.Action = actionForTier(fv.RecommendedTier)
+	} else {
+		fv.Action = Sanitize(fv.Action, 32)
+	}
+	if severityRank(fv.MaxSeverity) == 0 {
+		fv.MaxSeverity = defaultSeverityForTier(fv.RecommendedTier)
+	}
+	if fv.Depth < 0 {
+		fv.Depth = 0
+	}
+	if fv.WorkerCount < 0 {
+		fv.WorkerCount = 0
+	}
+	if fv.Correlations < 0 {
+		fv.Correlations = 0
+	}
+
+	var publish []Verdict
+
+	s.mu.Lock()
+	now := s.now()
+	s.sweepFederatedLocked(now)
+	if fv.ObservedAt.IsZero() {
+		fv.ObservedAt = now
+	}
+	if fv.ExpiresAt.IsZero() {
+		fv.ExpiresAt = now.Add(DefaultFederatedTTL)
+	}
+	if !now.Before(fv.ExpiresAt) {
+		s.mu.Unlock()
+		return false
+	}
+
+	prev := s.verdictForIPLocked(ip)
+
+	s.totalFedVerdictsIngested++
+	s.total.FedVerdictsIngested++
+	s.fedSeq++
+
+	tablePromoted := false
+	existing, exists := s.fedVerdicts[ip]
+	if !exists {
+		if len(s.fedOrder) >= MaxFederatedVerdicts {
+			evict := s.fedOrder[0]
+			copy(s.fedOrder, s.fedOrder[1:])
+			s.fedOrder = s.fedOrder[:len(s.fedOrder)-1]
+			delete(s.fedVerdicts, evict)
+		}
+		if s.fedVerdicts == nil {
+			s.fedVerdicts = make(map[string]FederatedVerdict)
+		}
+		s.fedVerdicts[ip] = fv
+		s.fedOrder = append(s.fedOrder, ip)
+		tablePromoted = true
+	} else {
+		newRank := tierRank(fv.RecommendedTier)
+		oldRank := tierRank(existing.RecommendedTier)
+		switch {
+		case newRank > oldRank:
+			if existing.ExpiresAt.After(fv.ExpiresAt) {
+				fv.ExpiresAt = existing.ExpiresAt
+			}
+			if existing.Depth > fv.Depth {
+				fv.Depth = existing.Depth
+			}
+			if existing.WorkerCount > fv.WorkerCount {
+				fv.WorkerCount = existing.WorkerCount
+			}
+			if existing.Correlations > fv.Correlations {
+				fv.Correlations = existing.Correlations
+			}
+			if severityRank(existing.MaxSeverity) > severityRank(fv.MaxSeverity) {
+				fv.MaxSeverity = existing.MaxSeverity
+			}
+			s.fedVerdicts[ip] = fv
+			s.touchFedOrderLocked(ip)
+			tablePromoted = true
+		case newRank == oldRank:
+			if fv.ExpiresAt.After(existing.ExpiresAt) {
+				existing.ExpiresAt = fv.ExpiresAt
+			}
+			if fv.ObservedAt.After(existing.ObservedAt) {
+				existing.ObservedAt = fv.ObservedAt
+			}
+			if fv.Depth > existing.Depth {
+				existing.Depth = fv.Depth
+			}
+			if fv.WorkerCount > existing.WorkerCount {
+				existing.WorkerCount = fv.WorkerCount
+			}
+			if fv.Correlations > existing.Correlations {
+				existing.Correlations = fv.Correlations
+			}
+			if severityRank(fv.MaxSeverity) > severityRank(existing.MaxSeverity) {
+				existing.MaxSeverity = fv.MaxSeverity
+			}
+			if existing.CampaignID == "" && fv.CampaignID != "" {
+				existing.CampaignID = fv.CampaignID
+			}
+			if existing.OriginNodeID == "" && fv.OriginNodeID != "" {
+				existing.OriginNodeID = fv.OriginNodeID
+			}
+			s.fedVerdicts[ip] = existing
+			s.touchFedOrderLocked(ip)
+		}
+	}
+
+	merged := s.verdictForIPLocked(ip)
+	if tablePromoted && (!prev.Found || tierRank(merged.RecommendedTier) > tierRank(prev.RecommendedTier)) {
+		promoted = true
+		publish = []Verdict{cloneVerdict(merged)}
+	}
+	s.mu.Unlock()
+
+	if len(publish) > 0 {
+		// Push directly to local SSE verdict subscribers; NEVER call OnLocalVerdict.
+		s.publishVerdicts(publish)
+	}
+	return promoted
+}
+
+// notifyLocalVerdicts forwards local L2..L4 verdicts to Options.OnLocalVerdict
+// strictly outside all Store and Campaign locks.
+func (s *Store) notifyLocalVerdicts(verdicts []Verdict) {
+	if s.onLocalVerdict == nil || len(verdicts) == 0 {
+		return
+	}
+	for _, v := range verdicts {
+		if !v.Found || v.Federated || tierRank(v.RecommendedTier) < 2 {
+			continue
+		}
+		s.onLocalVerdict(cloneVerdict(v))
+	}
+}
+
+// VerdictForIP evaluates the merged local and active federated verdict for an IP.
 func (s *Store) VerdictForIP(ip string) Verdict {
 	ip = Sanitize(ip, 64)
 	s.mu.Lock()
@@ -112,6 +333,69 @@ func (s *Store) VerdictForIP(ip string) Verdict {
 }
 
 func (s *Store) verdictForIPLocked(ip string) Verdict {
+	local := s.localVerdictForIPLocked(ip)
+	fv, hasFed := s.fedVerdicts[ip]
+	if !hasFed || !s.now().Before(fv.ExpiresAt) {
+		return local
+	}
+
+	fedSev := fv.MaxSeverity
+	if severityRank(fedSev) == 0 {
+		fedSev = defaultSeverityForTier(fv.RecommendedTier)
+	}
+	fedAction := fv.Action
+	if fedAction == "" {
+		fedAction = actionForTier(fv.RecommendedTier)
+	}
+	fedVerdict := Verdict{
+		IP:              ip,
+		Found:           true,
+		CampaignID:      fv.CampaignID,
+		CampaignState:   "federated",
+		MaxSeverity:     fedSev,
+		Depth:           fv.Depth,
+		WorkerCount:     fv.WorkerCount,
+		Correlations:    fv.Correlations,
+		CorrelatedIPs:   []string{ip},
+		RecommendedTier: fv.RecommendedTier,
+		Action:          fedAction,
+		Federated:       true,
+		OriginNodeID:    fv.OriginNodeID,
+	}
+
+	if !local.Found {
+		return fedVerdict
+	}
+	if tierRank(fedVerdict.RecommendedTier) > tierRank(local.RecommendedTier) {
+		if severityRank(local.MaxSeverity) > severityRank(fedVerdict.MaxSeverity) {
+			fedVerdict.MaxSeverity = local.MaxSeverity
+		}
+		if local.Depth > fedVerdict.Depth {
+			fedVerdict.Depth = local.Depth
+		}
+		if local.WorkerCount > fedVerdict.WorkerCount {
+			fedVerdict.WorkerCount = local.WorkerCount
+		}
+		if local.Correlations > fedVerdict.Correlations {
+			fedVerdict.Correlations = local.Correlations
+		}
+		if fedVerdict.CampaignID == "" {
+			fedVerdict.CampaignID = local.CampaignID
+		}
+		if len(local.CorrelatedIPs) > 0 {
+			mergedIPs := slices.Clone(local.CorrelatedIPs)
+			if !slices.Contains(mergedIPs, ip) {
+				mergedIPs = append(mergedIPs, ip)
+				slices.Sort(mergedIPs)
+			}
+			fedVerdict.CorrelatedIPs = mergedIPs
+		}
+		return fedVerdict
+	}
+	return local
+}
+
+func (s *Store) localVerdictForIPLocked(ip string) Verdict {
 	var matched CampaignSummary
 	found := false
 

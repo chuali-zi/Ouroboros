@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v3.3.0.
-# Every metric name and label strictly matches the frozen v3.3.0 OpenMetrics contract.
+# Prometheus alerting rules for Ouroboros v4.0.0.
+# Every metric name and label strictly matches the frozen v4.0.0 OpenMetrics contract.
 
 groups:
   - name: ouroboros_active_defense
@@ -63,6 +63,26 @@ groups:
         annotations:
           summary: "Ouroboros UDP DNS OOB canary decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} UDP DNS decoy query/canary probe(s) in the last 5m; inspect /control/snapshot, Sigma rules, or IOC exports for out-of-band exfiltration."
+
+      - alert: OuroborosAIGatewayDecoyProbed
+        expr: increase(ouroboros_ai_gateway_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros synthetic AI Gateway or RAG decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} synthetic AI Gateway / RAG probe(s) in the last 5m; inspect /control/snapshot, STIX ai-gateway-decoy labels, and cognitive-friction inflation metrics."
+
+      - alert: OuroborosFederationVerdictsActive
+        expr: ouroboros_federation_verdicts_active > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Cross-node federated threat verdicts active"
+          description: "Ouroboros currently holds {{ $value | printf \"%.0f\" }} active peer-synchronized federated verdict(s) enforced across cluster nodes and SSE edge proxies."
 
   - name: ouroboros_telemetry_health
     rules:

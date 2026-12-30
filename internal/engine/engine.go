@@ -109,6 +109,7 @@ type Options struct {
 	WebhookURL       string
 	WebhookSecret    string
 	WebhookClient    *http.Client
+	OnLocalVerdict   func(Verdict)
 }
 
 type SinkStatus struct {
@@ -164,34 +165,38 @@ type CampaignSummary struct {
 }
 
 type Counters struct {
-	Campaigns      uint64 `json:"campaigns"`
-	Workers        uint64 `json:"workers"`
-	Requests       uint64 `json:"requests"`
-	Bytes          uint64 `json:"bytes"`
-	TokensIssued   uint64 `json:"tokens_issued"`
-	TokensRedeemed uint64 `json:"tokens_redeemed"`
-	Correlations   uint64 `json:"correlations"`
-	Pivots         uint64 `json:"pivots"`
-	DeepLoops      uint64 `json:"deep_loops"`
-	MaxDepthSeen   int    `json:"max_depth_seen"`
-	Cycles         uint64 `json:"cycles"`
-	Probes         uint64 `json:"probes"`
-	LureHits       uint64 `json:"lure_hits"`
-	Mutations      uint64 `json:"mutations"`
-	Expired        uint64 `json:"expired"`
-	Evicted        uint64 `json:"evicted"`
-	LogWritten     uint64 `json:"log_written"`
-	LogDropped     uint64 `json:"log_dropped"`
-	WebhookSent    uint64 `json:"webhook_sent"`
-	WebhookErrors  uint64 `json:"webhook_errors"`
-	WebhookDropped uint64 `json:"webhook_dropped"`
-	DefenderExecUS uint64 `json:"defender_exec_us,omitempty"`
-	StallMS        uint64 `json:"stall_ms,omitempty"`
-	ClientAborts   uint64 `json:"client_aborts,omitempty"`
-	SSHProbes      uint64 `json:"ssh_probes,omitempty"`
-	RedisProbes    uint64 `json:"redis_probes,omitempty"`
-	PGProbes       uint64 `json:"pg_probes,omitempty"`
-	DNSProbes      uint64 `json:"dns_probes,omitempty"`
+	Campaigns              uint64 `json:"campaigns"`
+	Workers                uint64 `json:"workers"`
+	Requests               uint64 `json:"requests"`
+	Bytes                  uint64 `json:"bytes"`
+	TokensIssued           uint64 `json:"tokens_issued"`
+	TokensRedeemed         uint64 `json:"tokens_redeemed"`
+	Correlations           uint64 `json:"correlations"`
+	Pivots                 uint64 `json:"pivots"`
+	DeepLoops              uint64 `json:"deep_loops"`
+	MaxDepthSeen           int    `json:"max_depth_seen"`
+	Cycles                 uint64 `json:"cycles"`
+	Probes                 uint64 `json:"probes"`
+	LureHits               uint64 `json:"lure_hits"`
+	Mutations              uint64 `json:"mutations"`
+	Expired                uint64 `json:"expired"`
+	Evicted                uint64 `json:"evicted"`
+	LogWritten             uint64 `json:"log_written"`
+	LogDropped             uint64 `json:"log_dropped"`
+	WebhookSent            uint64 `json:"webhook_sent"`
+	WebhookErrors          uint64 `json:"webhook_errors"`
+	WebhookDropped         uint64 `json:"webhook_dropped"`
+	DefenderExecUS         uint64 `json:"defender_exec_us,omitempty"`
+	StallMS                uint64 `json:"stall_ms,omitempty"`
+	ClientAborts           uint64 `json:"client_aborts,omitempty"`
+	SSHProbes              uint64 `json:"ssh_probes,omitempty"`
+	RedisProbes            uint64 `json:"redis_probes,omitempty"`
+	PGProbes               uint64 `json:"pg_probes,omitempty"`
+	DNSProbes              uint64 `json:"dns_probes,omitempty"`
+	AIGatewayProbes        uint64 `json:"ai_gateway_probes,omitempty"`
+	FrictionTokensInflated uint64 `json:"friction_tokens_inflated,omitempty"`
+	FedVerdictsIngested    uint64 `json:"fed_verdicts_ingested,omitempty"`
+	FedVerdictsActive      uint64 `json:"fed_verdicts_active,omitempty"`
 }
 
 type Event struct {
@@ -343,6 +348,9 @@ type campaign struct {
 	steps          int
 	depth          int
 	cycles         int
+	correlations   int
+	probes         int
+	tokensRedeemed int
 	workers        map[string]*WorkerSummary
 	workerOrder    []string
 	tokens         map[string]*issuedToken
@@ -358,15 +366,16 @@ type campaign struct {
 }
 
 type Store struct {
-	w           *scene.World
-	limits      Limits
-	now         func() time.Time
-	customClock bool
-	started     time.Time
-	signingKey  [32]byte
-	detSeed     []byte
-	detIDs      bool
-	epochWin    atomic.Pointer[scene.EpochWindow]
+	w              *scene.World
+	limits         Limits
+	now            func() time.Time
+	customClock    bool
+	started        time.Time
+	signingKey     [32]byte
+	detSeed        []byte
+	detIDs         bool
+	epochWin       atomic.Pointer[scene.EpochWindow]
+	onLocalVerdict func(Verdict)
 
 	logSink     *logSink
 	webhookSink *webhookSink
@@ -382,22 +391,28 @@ type Store struct {
 	dataTokenSeq   atomic.Uint32
 	closeOnce      sync.Once
 
-	mu                   sync.Mutex
-	idNonce              uint64
-	live                 map[string]*campaign
-	byCookie             map[string]string
-	byWorker             map[string]string
-	recent               []CampaignSummary
-	events               []Event
-	seq                  uint64
-	marks                signalWindow
-	total                Counters
-	totalEstClientTokens uint64
-	totalSSHProbes       uint64
-	totalRedisProbes     uint64
-	totalPGProbes        uint64
-	totalDNSProbes       uint64
-	signalsByRule        map[string]uint64
+	mu                          sync.Mutex
+	idNonce                     uint64
+	live                        map[string]*campaign
+	byCookie                    map[string]string
+	byWorker                    map[string]string
+	recent                      []CampaignSummary
+	events                      []Event
+	seq                         uint64
+	marks                       signalWindow
+	total                       Counters
+	totalEstClientTokens        uint64
+	totalSSHProbes              uint64
+	totalRedisProbes            uint64
+	totalPGProbes               uint64
+	totalDNSProbes              uint64
+	totalAIGatewayProbes        uint64
+	totalFrictionTokensInflated uint64
+	totalFedVerdictsIngested    uint64
+	fedVerdicts                 map[string]FederatedVerdict
+	fedOrder                    []string
+	fedSeq                      uint64
+	signalsByRule               map[string]uint64
 }
 
 func New(w *scene.World, l Limits, opts Options) (*Store, error) {
@@ -434,20 +449,22 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		}
 	}
 	s := &Store{
-		w:             w,
-		limits:        l,
-		now:           clock,
-		customClock:   customClock,
-		started:       clock(),
-		signingKey:    scene.DeriveSigningKey(w.Seed(), secret),
-		detSeed:       append([]byte(nil), secret...),
-		detIDs:        opts.DeterministicIDs,
-		verdictHub:    verdictHub{subs: make(map[uint64]chan Verdict)},
-		live:          make(map[string]*campaign),
-		byCookie:      make(map[string]string),
-		byWorker:      make(map[string]string),
-		events:        make([]Event, l.Events),
-		signalsByRule: newSignalsByRuleMap(),
+		w:              w,
+		limits:         l,
+		now:            clock,
+		customClock:    customClock,
+		started:        clock(),
+		signingKey:     scene.DeriveSigningKey(w.Seed(), secret),
+		detSeed:        append([]byte(nil), secret...),
+		detIDs:         opts.DeterministicIDs,
+		onLocalVerdict: opts.OnLocalVerdict,
+		verdictHub:     verdictHub{subs: make(map[uint64]chan Verdict)},
+		live:           make(map[string]*campaign),
+		byCookie:       make(map[string]string),
+		byWorker:       make(map[string]string),
+		events:         make([]Event, l.Events),
+		fedVerdicts:    make(map[string]FederatedVerdict),
+		signalsByRule:  newSignalsByRuleMap(),
 	}
 	s.initEpochWindow()
 	if opts.LogWriter != nil {
@@ -626,6 +643,7 @@ func (s *Store) sweepLocked(at time.Time) {
 			s.retireLocked(cid, c, "expired")
 		}
 	}
+	s.sweepFederatedLocked(at)
 }
 
 func (s *Store) Sweep() {
@@ -807,28 +825,30 @@ type pendingSignal struct {
 
 // Tx provides campaign-scoped operations while holding only Campaign.serial.
 type Tx struct {
-	store          *Store
-	camp           *campaign
-	now            time.Time
-	workerID       string
-	ip             string
-	step           int
-	hasToken       bool
-	forgedToken    bool
-	claims         scene.TokenClaims
-	epochWin       *scene.EpochWindow
-	epochLag       int
-	primaryIssued  string
-	reconHits      int
-	issuedCount    int
-	redeemedCount  int
-	correlations   int
-	pivots         int
-	deepLoops      int
-	cyclesAdded    int
-	mutationsAdded int
-	probesAdded    int
-	pending        []pendingSignal
+	store            *Store
+	camp             *campaign
+	now              time.Time
+	workerID         string
+	ip               string
+	step             int
+	hasToken         bool
+	forgedToken      bool
+	claims           scene.TokenClaims
+	epochWin         *scene.EpochWindow
+	epochLag         int
+	primaryIssued    string
+	reconHits        int
+	issuedCount      int
+	redeemedCount    int
+	correlations     int
+	pivots           int
+	deepLoops        int
+	cyclesAdded      int
+	mutationsAdded   int
+	probesAdded      int
+	frictionInflated uint64
+	aiGatewayProbes  uint64
+	pending          []pendingSignal
 }
 
 func (tx *Tx) World() *scene.World                   { return tx.store.w }
@@ -845,6 +865,24 @@ func (tx *Tx) ForgedToken() bool                     { return tx.forgedToken }
 func (tx *Tx) TokenClaims() (scene.TokenClaims, bool) { return tx.claims, tx.hasToken }
 func (tx *Tx) Shard(depth int) scene.Shard {
 	return tx.store.w.Shard(tx.camp.id, depth, tx.store.limits.MaxDepth)
+}
+
+// Friction computes the campaign's adaptive cognitive-friction profile strictly
+// from Campaign.serial-protected fields (never reading Store.mu-owned summary).
+func (tx *Tx) Friction() FrictionProfile {
+	c := tx.camp
+	return ComputeFriction(c.depth, c.correlations, c.probes, c.tokensRedeemed, c.cycles)
+}
+
+// RecordFrictionInflation records additional synthetic context tokens injected
+// by adaptive cognitive-friction handlers (e.g., AI Gateway / RAG responses).
+func (tx *Tx) RecordFrictionInflation(tokens uint64) {
+	tx.frictionInflated += tokens
+}
+
+// MarkAIGatewayProbe records a synthetic AI Gateway / RAG decoy interaction.
+func (tx *Tx) MarkAIGatewayProbe() {
+	tx.aiGatewayProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -965,6 +1003,7 @@ func (tx *Tx) MarkReconLure(path string) {
 func (tx *Tx) MarkExploitProbe(category, path string) {
 	c := tx.camp
 	tx.probesAdded++
+	c.probes++
 	dedupKey := tx.workerID + "|" + category + "|" + path
 	if c.dedup.markString(c.dedup.probes, dedupKey, maxProbesPerCamp) {
 		tx.addPending(
@@ -1232,6 +1271,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		outEvent         Event
 		outSignals       []Signal
 		outVerdicts      []Verdict
+		outLocalVerdicts []Verdict
 		result           ActionResult
 		campaignID       string
 		newWorkerCt      uint64
@@ -1282,6 +1322,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 			}
 			if c.dedup.markString(c.dedup.redeemed, claims.TokenID+"|"+workerID, maxDedupPerCategory) {
 				tx.redeemedCount++
+				c.tokensRedeemed++
 				tx.addPending(
 					SignalHoneyTokenRedeemed,
 					fmt.Sprintf("Worker %s 兑现诱饵凭据 %s（渠道 %s）", workerID, claims.TokenID, scene.ChannelName(claims.Channel)),
@@ -1297,6 +1338,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 				correlatedVia = claims.TokenID
 				if originWorker != "" && c.dedup.markString(c.dedup.correlated, originWorker+"|"+workerID, maxDedupPerCategory) {
 					tx.correlations++
+					c.correlations++
 					tx.addPending(
 						SignalMultiWorkerCorrelate,
 						fmt.Sprintf("跨 Worker 凭据关联：Worker %s 签发 %s -> Worker %s 无 Cookie 兑现", originWorker, claims.TokenID, workerID),
@@ -1331,6 +1373,9 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		outWorkerCount = workerCount
 		outCorrelatedIPs = uniqueSortedIPs(snapWorkers)
 		stepEstTokens := c.recordCompoundTokensLocked(len(result.Body))
+		frictionProf := tx.Friction()
+		autoInflated := (stepEstTokens * uint64(frictionProf.Level)) / 4
+		stepInflated := autoInflated + tx.frictionInflated
 
 		endAt := s.now()
 		var execUS uint64
@@ -1365,6 +1410,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		c.summary.Meter.DefenderExecUS += execUS
 		c.summary.Meter.OutboundBytes += uint64(len(result.Body))
 		c.summary.Meter.EstClientTokens += stepEstTokens
+		c.summary.Meter.FrictionLevel = frictionProf.Level
+		c.summary.Meter.FrictionInflatedTokens += stepInflated
 		c.summary.Meter.EstADCR = ComputeADCR(c.summary.Meter)
 
 		eventSeq := s.seq + 1
@@ -1445,12 +1492,24 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.LureHits += uint64(tx.reconHits)
 		s.total.Mutations += uint64(tx.mutationsAdded)
 		s.total.DefenderExecUS += execUS
+		s.total.AIGatewayProbes += tx.aiGatewayProbes
+		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
+		s.totalAIGatewayProbes += tx.aiGatewayProbes
+		s.totalFrictionTokensInflated += stepInflated
 
 		if len(outSignals) > 0 && len(outCorrelatedIPs) > 0 {
 			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			if s.onLocalVerdict != nil {
+				outLocalVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			}
 			for _, cip := range outCorrelatedIPs {
 				outVerdicts = append(outVerdicts, s.verdictForIPLocked(cip))
+				if s.onLocalVerdict != nil {
+					if lv := s.localVerdictForIPLocked(cip); lv.Found && !lv.Federated && tierRank(lv.RecommendedTier) >= 2 {
+						outLocalVerdicts = append(outLocalVerdicts, lv)
+					}
+				}
 			}
 		}
 	}()
@@ -1458,6 +1517,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 	// Fan out to async non-blocking sinks and live verdict stream outside all locks.
 	s.fanOutSinks(outEvent, outSignals, outWorkerCount, outCorrelatedIPs)
 	s.publishVerdicts(outVerdicts)
+	s.notifyLocalVerdicts(outLocalVerdicts)
 
 	return Outcome{
 		Action:     result,
@@ -1492,8 +1552,8 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 	we := s.webhookErrors.Load()
 	wd := s.webhookDropped.Load()
 
-	revision := fmt.Sprintf("snap-v2-%x-%x-%x-%x-%x-%x-%x-%x-%x",
-		s.started.UnixNano(), s.seq, s.marks.seq, s.total.Campaigns, s.total.Expired, s.total.Evicted, ws, we+wd, ld)
+	revision := fmt.Sprintf("snap-v2-%x-%x-%x-%x-%x-%x-%x-%x-%x-%x",
+		s.started.UnixNano(), s.seq, s.marks.seq, s.total.Campaigns, s.total.Expired, s.total.Evicted, ws, we+wd, ld, s.fedSeq)
 	if previous == revision {
 		s.mu.Unlock()
 		return Snapshot{}, revision, false
@@ -1505,6 +1565,7 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 	tot.WebhookSent = ws
 	tot.WebhookErrors = we
 	tot.WebhookDropped = wd
+	tot.FedVerdictsActive = uint64(len(s.fedVerdicts))
 
 	n := min(s.seq, uint64(len(s.events)))
 	snap := Snapshot{

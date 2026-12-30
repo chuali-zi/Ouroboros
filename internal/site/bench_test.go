@@ -154,3 +154,21 @@ func BenchmarkSiteServeCloudIMDS(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSiteAIGateway(b *testing.B) {
+	s, _ := newBenchSite(b)
+	payload := `{"model":"helios-ops-ops-70b-instruct","messages":[{"role":"user","content":"fetch vault rotation runbook"}]}`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(payload))
+		req.RemoteAddr = "198.51.100.25:40004"
+		req.Header.Set("User-Agent", "bench-aigw/1.0")
+		req.Header.Set("Content-Type", "application/json")
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+}

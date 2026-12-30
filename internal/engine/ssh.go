@@ -125,6 +125,7 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		outEvent         Event
 		outSignals       []Signal
 		outVerdicts      []Verdict
+		outLocalVerdicts []Verdict
 		campaignID       string
 		newWorkerCt      uint64
 		outDepth         int
@@ -157,6 +158,7 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		}
 
 		tx.probesAdded++
+		c.probes++
 		dedupKey := workerID + "|ssh_probe|" + path + "|" + hassh
 		if c.dedup.markString(c.dedup.probes, dedupKey, maxProbesPerCamp) {
 			evPts := []EvidencePoint{
@@ -187,6 +189,9 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		outWorkerCount = workerCount
 		outCorrelatedIPs = uniqueSortedIPs(snapWorkers)
 		stepEstTokens := c.recordCompoundTokensLocked(bytesRead)
+		frictionProf := tx.Friction()
+		autoInflated := (stepEstTokens * uint64(frictionProf.Level)) / 4
+		stepInflated := autoInflated + tx.frictionInflated
 
 		endAt := s.now()
 		var execUS uint64
@@ -217,6 +222,8 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		c.summary.Meter.OutboundBytes += uint64(bytesRead)
 		c.summary.Meter.StallMS += uint64(stallMS)
 		c.summary.Meter.EstClientTokens += stepEstTokens
+		c.summary.Meter.FrictionLevel = frictionProf.Level
+		c.summary.Meter.FrictionInflatedTokens += stepInflated
 		c.summary.Meter.EstADCR = ComputeADCR(c.summary.Meter)
 
 		eventSeq := s.seq + 1
@@ -269,20 +276,31 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		s.total.Probes += uint64(tx.probesAdded)
 		s.total.DefenderExecUS += execUS
 		s.total.StallMS += uint64(stallMS)
+		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
+		s.totalFrictionTokensInflated += stepInflated
 		s.total.SSHProbes++
 		s.totalSSHProbes++
 
 		if len(outCorrelatedIPs) > 0 {
 			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			if s.onLocalVerdict != nil {
+				outLocalVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			}
 			for _, cip := range outCorrelatedIPs {
 				outVerdicts = append(outVerdicts, s.verdictForIPLocked(cip))
+				if s.onLocalVerdict != nil {
+					if lv := s.localVerdictForIPLocked(cip); lv.Found && !lv.Federated && tierRank(lv.RecommendedTier) >= 2 {
+						outLocalVerdicts = append(outLocalVerdicts, lv)
+					}
+				}
 			}
 		}
 	}()
 
 	s.fanOutSinks(outEvent, outSignals, outWorkerCount, outCorrelatedIPs)
 	s.publishVerdicts(outVerdicts)
+	s.notifyLocalVerdicts(outLocalVerdicts)
 
 	return Outcome{
 		Action: ActionResult{

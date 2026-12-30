@@ -563,6 +563,7 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		outEvent         Event
 		outSignals       []Signal
 		outVerdicts      []Verdict
+		outLocalVerdicts []Verdict
 		campaignID       string
 		newWorkerCt      uint64
 		outDepth         int
@@ -623,6 +624,7 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 
 			if c.dedup.markString(c.dedup.redeemed, claims.TokenID+"|"+workerID, maxDedupPerCategory) {
 				tx.redeemedCount++
+				c.tokensRedeemed++
 				tx.addPending(
 					SignalHoneyTokenRedeemed,
 					fmt.Sprintf("跨协议 Worker %s (%s) 兑现诱饵凭据 %s（渠道 %s）", workerID, in.protoLabel, claims.TokenID, scene.ChannelName(claims.Channel)),
@@ -639,6 +641,7 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 				correlatedVia = claims.TokenID
 				if originWorker != "" && c.dedup.markString(c.dedup.correlated, originWorker+"|"+workerID, maxDedupPerCategory) {
 					tx.correlations++
+					c.correlations++
 					tx.addPending(
 						SignalMultiWorkerCorrelate,
 						fmt.Sprintf("跨协议横向移动关联：Worker %s 签发 %s -> %s Worker %s 兑现", originWorker, claims.TokenID, in.protoLabel, workerID),
@@ -694,6 +697,7 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 
 		// 4. Emit exploit_probe_captured for the data decoy interaction.
 		tx.probesAdded++
+		c.probes++
 		dedupKey := workerID + "|" + in.probeCategory + "|" + in.path + "|" + in.dedupDetail
 		if c.dedup.markString(c.dedup.probes, dedupKey, maxProbesPerCamp) {
 			evPts := []EvidencePoint{
@@ -722,6 +726,9 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		outWorkerCount = workerCount
 		outCorrelatedIPs = uniqueSortedIPs(snapWorkers)
 		stepEstTokens := c.recordCompoundTokensLocked(in.eventBytes)
+		frictionProf := tx.Friction()
+		autoInflated := (stepEstTokens * uint64(frictionProf.Level)) / 4
+		stepInflated := autoInflated + tx.frictionInflated
 
 		endAt := s.now()
 		var execUS uint64
@@ -756,6 +763,8 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		c.summary.Meter.OutboundBytes += uint64(in.eventBytes)
 		c.summary.Meter.StallMS += uint64(in.stallMS)
 		c.summary.Meter.EstClientTokens += stepEstTokens
+		c.summary.Meter.FrictionLevel = frictionProf.Level
+		c.summary.Meter.FrictionInflatedTokens += stepInflated
 		c.summary.Meter.EstADCR = ComputeADCR(c.summary.Meter)
 
 		eventSeq := s.seq + 1
@@ -827,7 +836,9 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		s.total.Probes += uint64(tx.probesAdded)
 		s.total.DefenderExecUS += execUS
 		s.total.StallMS += uint64(in.stallMS)
+		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
+		s.totalFrictionTokensInflated += stepInflated
 		switch in.protoKind {
 		case protoRedis:
 			s.total.RedisProbes++
@@ -842,8 +853,16 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 
 		if len(outCorrelatedIPs) > 0 {
 			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			if s.onLocalVerdict != nil {
+				outLocalVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			}
 			for _, cip := range outCorrelatedIPs {
 				outVerdicts = append(outVerdicts, s.verdictForIPLocked(cip))
+				if s.onLocalVerdict != nil {
+					if lv := s.localVerdictForIPLocked(cip); lv.Found && !lv.Federated && tierRank(lv.RecommendedTier) >= 2 {
+						outLocalVerdicts = append(outLocalVerdicts, lv)
+					}
+				}
 			}
 		}
 	}()
@@ -851,6 +870,7 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 	// Fan out sinks and live verdict SSE pushes strictly outside all locks.
 	s.fanOutSinks(outEvent, outSignals, outWorkerCount, outCorrelatedIPs)
 	s.publishVerdicts(outVerdicts)
+	s.notifyLocalVerdicts(outLocalVerdicts)
 
 	return Outcome{
 		Action: ActionResult{

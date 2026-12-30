@@ -1,4 +1,4 @@
-// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v3.3
+// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v4.0
 // dynamic defense artifacts (scenario.json, nginx-defense.conf, envoy-routes.json,
 // defense-plan.json), diffs defense plans with auto-retire governance emission,
 // validates compiled artifacts offline via preflight, and feeds live Ouroboros
@@ -20,9 +20,9 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 )
 
-const version = "v3.3.0"
+const version = "v4.0.0"
 
-const usage = `ouroboros-bridge — Ouroboros v3.3.0 Pre-Pentest-to-Dynamic-Defense Compiler
+const usage = `ouroboros-bridge — Ouroboros v4.0.0 Pre-Pentest-to-Dynamic-Defense Compiler
   ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-out <dir>] [-strict]
   ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-retire-out <file>] [-json]
   ouroboros-bridge preflight -dir <compiled-out> [-governance <file>] [-json]

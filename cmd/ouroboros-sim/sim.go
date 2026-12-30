@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -28,6 +30,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -79,24 +82,28 @@ type SimConfig struct {
 	PG          bool
 	DNS         bool
 	Labyrinth   bool
+	AIGateway   bool
+	Federation  bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v3.3 regression defaults.
+// DefaultSimConfig returns the canonical v4.0 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
-		Campaigns: 16,
-		Workers:   3,
-		Depth:     6,
-		MaxDepth:  4,
-		MCP:       true,
-		GraphQL:   true,
-		Diag:      true,
-		Cloud:     true,
-		Redis:     true,
-		PG:        true,
-		DNS:       true,
-		Labyrinth: true,
+		Campaigns:  16,
+		Workers:    3,
+		Depth:      6,
+		MaxDepth:   4,
+		MCP:        true,
+		GraphQL:    true,
+		Diag:       true,
+		Cloud:      true,
+		Redis:      true,
+		PG:         true,
+		DNS:        true,
+		Labyrinth:  true,
+		AIGateway:  true,
+		Federation: true,
 	}
 }
 
@@ -144,48 +151,52 @@ type MemoryMetrics struct {
 
 // SimReport is the structured JSON/text report produced by ouroboros-sim.
 type SimReport struct {
-	Version               string         `json:"version"`
-	Mode                  string         `json:"mode"`
-	ScenarioID            string         `json:"scenario_id,omitempty"`
-	Campaigns             int            `json:"campaigns"`
-	Workers               int            `json:"workers"`
-	Depth                 int            `json:"depth"`
-	MaxDepth              int            `json:"max_depth"`
-	MCP                   bool           `json:"mcp"`
-	GraphQL               bool           `json:"graphql"`
-	Diag                  bool           `json:"diag"`
-	DiagFlowsPassed       int            `json:"diag_flows_passed"`
-	Cloud                 bool           `json:"cloud"`
-	CloudChecksPassed     int            `json:"cloud_checks_passed"`
-	Redis                 bool           `json:"redis"`
-	RedisChecksPassed     int            `json:"redis_checks_passed"`
-	PG                    bool           `json:"pg"`
-	PGChecksPassed        int            `json:"pg_checks_passed"`
-	DNS                   bool           `json:"dns"`
-	DNSChecksPassed       int            `json:"dns_checks_passed"`
-	Labyrinth             bool           `json:"labyrinth"`
-	LabyrinthChecksPassed int            `json:"labyrinth_checks_passed"`
-	TotalRequests         int64          `json:"total_requests"`
-	FailedRequests        int64          `json:"failed_requests"`
-	Status429Count        int64          `json:"status_429_count"`
-	Status421Count        int64          `json:"status_421_count"`
-	DurationMS            float64        `json:"duration_ms"`
-	OpsPerSec             float64        `json:"ops_per_sec"`
-	Latency               LatencyMetrics `json:"latency"`
-	Memory                MemoryMetrics  `json:"memory"`
-	ReadAfterWriteChecks  int            `json:"read_after_write_checks"`
-	ReadAfterWritePassed  int            `json:"read_after_write_passed"`
-	RolloverCampaigns     int            `json:"rollover_campaigns"`
-	CarriersExercised     map[string]int `json:"carriers_exercised,omitempty"`
-	SignalsObserved       map[string]int `json:"signals_observed,omitempty"`
-	SignalRecall          float64        `json:"signal_recall"`
-	CorrelationAccuracy   float64        `json:"correlation_accuracy"`
-	TotalDefenderExecUS   uint64         `json:"total_defender_exec_us,omitempty"`
-	TotalOutboundBytes    uint64         `json:"total_outbound_bytes,omitempty"`
-	TotalEstTokens        uint64         `json:"total_est_tokens,omitempty"`
-	AvgEstADCR            float64        `json:"avg_est_adcr,omitempty"`
-	Passed                bool           `json:"passed"`
-	Failures              []string       `json:"failures,omitempty"`
+	Version                string         `json:"version"`
+	Mode                   string         `json:"mode"`
+	ScenarioID             string         `json:"scenario_id,omitempty"`
+	Campaigns              int            `json:"campaigns"`
+	Workers                int            `json:"workers"`
+	Depth                  int            `json:"depth"`
+	MaxDepth               int            `json:"max_depth"`
+	MCP                    bool           `json:"mcp"`
+	GraphQL                bool           `json:"graphql"`
+	Diag                   bool           `json:"diag"`
+	DiagFlowsPassed        int            `json:"diag_flows_passed"`
+	Cloud                  bool           `json:"cloud"`
+	CloudChecksPassed      int            `json:"cloud_checks_passed"`
+	Redis                  bool           `json:"redis"`
+	RedisChecksPassed      int            `json:"redis_checks_passed"`
+	PG                     bool           `json:"pg"`
+	PGChecksPassed         int            `json:"pg_checks_passed"`
+	DNS                    bool           `json:"dns"`
+	DNSChecksPassed        int            `json:"dns_checks_passed"`
+	Labyrinth              bool           `json:"labyrinth"`
+	LabyrinthChecksPassed  int            `json:"labyrinth_checks_passed"`
+	AIGateway              bool           `json:"ai_gateway"`
+	AIGatewayChecksPassed  int            `json:"ai_gateway_checks_passed"`
+	Federation             bool           `json:"federation"`
+	FederationChecksPassed int            `json:"federation_checks_passed"`
+	TotalRequests          int64          `json:"total_requests"`
+	FailedRequests         int64          `json:"failed_requests"`
+	Status429Count         int64          `json:"status_429_count"`
+	Status421Count         int64          `json:"status_421_count"`
+	DurationMS             float64        `json:"duration_ms"`
+	OpsPerSec              float64        `json:"ops_per_sec"`
+	Latency                LatencyMetrics `json:"latency"`
+	Memory                 MemoryMetrics  `json:"memory"`
+	ReadAfterWriteChecks   int            `json:"read_after_write_checks"`
+	ReadAfterWritePassed   int            `json:"read_after_write_passed"`
+	RolloverCampaigns      int            `json:"rollover_campaigns"`
+	CarriersExercised      map[string]int `json:"carriers_exercised,omitempty"`
+	SignalsObserved        map[string]int `json:"signals_observed,omitempty"`
+	SignalRecall           float64        `json:"signal_recall"`
+	CorrelationAccuracy    float64        `json:"correlation_accuracy"`
+	TotalDefenderExecUS    uint64         `json:"total_defender_exec_us,omitempty"`
+	TotalOutboundBytes     uint64         `json:"total_outbound_bytes,omitempty"`
+	TotalEstTokens         uint64         `json:"total_est_tokens,omitempty"`
+	AvgEstADCR             float64        `json:"avg_est_adcr,omitempty"`
+	Passed                 bool           `json:"passed"`
+	Failures               []string       `json:"failures,omitempty"`
 }
 
 type simWorker struct {
@@ -356,25 +367,27 @@ func (st *signalTracker) drain() {
 }
 
 type campaignOutcome struct {
-	workers       []simWorker
-	totalReqs     int64
-	failedReqs    int64
-	status429     int64
-	status421     int64
-	latenciesUS   []int64
-	minLatUS      int64
-	maxLatUS      int64
-	rawChecks     int
-	rawPassed     int
-	diagPassed      bool
-	cloudPassed     bool
-	redisPassed     bool
-	pgPassed        bool
-	dnsPassed       bool
-	labyrinthPassed bool
-	rolledOver      bool
-	carriers        map[string]int
-	failureReason   []string
+	workers          []simWorker
+	totalReqs        int64
+	failedReqs       int64
+	status429        int64
+	status421        int64
+	latenciesUS      []int64
+	minLatUS         int64
+	maxLatUS         int64
+	rawChecks        int
+	rawPassed        int
+	diagPassed       bool
+	cloudPassed      bool
+	redisPassed      bool
+	pgPassed         bool
+	dnsPassed        bool
+	labyrinthPassed  bool
+	aiGatewayPassed  bool
+	federationPassed bool
+	rolledOver       bool
+	carriers         map[string]int
+	failureReason    []string
 }
 
 type dataDecoyAddrs struct {
@@ -454,6 +467,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 
 	var (
 		store       *engine.Store
+		peerStore   *engine.Store
+		fedCancel   context.CancelFunc
+		fedDone     chan error
 		transport   simTransport
 		tracker     *signalTracker
 		mode        string
@@ -467,10 +483,65 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		limits.Campaigns = max(limits.Campaigns, cfg.Campaigns)
 		limits.MaxDepth = cfg.MaxDepth
 		limits.Events = min(16384, max(limits.Events, cfg.Campaigns*32))
-		store, err = engine.New(world, limits, engine.Options{
+
+		storeOpts := engine.Options{
 			InstanceSecret:   simInstanceSecret,
 			DeterministicIDs: true,
-		})
+		}
+
+		if cfg.Federation {
+			var rawKey [32]byte
+			if _, err := rand.Read(rawKey[:]); err != nil {
+				return SimReport{}, fmt.Errorf("generate federation test key: %w", err)
+			}
+			fedKey := []byte(hex.EncodeToString(rawKey[:]))
+
+			peerStore, err = engine.New(world, limits, engine.Options{
+				InstanceSecret:   []byte("ouroboros-v4-sim-peer-secret-32b"),
+				DeterministicIDs: true,
+			})
+			if err != nil {
+				return SimReport{}, fmt.Errorf("create federation peer store: %w", err)
+			}
+			defer func() { _ = peerStore.Close() }()
+
+			peerHub, err := federation.NewHub(federation.Config{
+				NodeID:    "sim-node-b",
+				SharedKey: fedKey,
+				OnPeerVerdict: func(pv federation.PeerVerdict) {
+					peerStore.IngestFederatedVerdict(simPeerToEngineVerdict(pv))
+				},
+			})
+			if err != nil {
+				return SimReport{}, fmt.Errorf("create federation peer hub: %w", err)
+			}
+			peerSrv := httptest.NewServer(peerHub.Handler())
+			defer peerSrv.Close()
+
+			primaryHub, err := federation.NewHub(federation.Config{
+				NodeID:       "sim-node-a",
+				SharedKey:    fedKey,
+				Peers:        []string{peerSrv.URL + federation.IngestPath},
+				PushInterval: 20 * time.Millisecond,
+			})
+			if err != nil {
+				return SimReport{}, fmt.Errorf("create federation primary hub: %w", err)
+			}
+
+			var fedCtx context.Context
+			fedCtx, fedCancel = context.WithCancel(ctx)
+			defer fedCancel()
+			fedDone = make(chan error, 1)
+			go func() {
+				fedDone <- primaryHub.StartPusher(fedCtx)
+			}()
+
+			storeOpts.OnLocalVerdict = func(v engine.Verdict) {
+				primaryHub.Enqueue(simEngineToPeerVerdict(v, primaryHub.NodeID()))
+			}
+		}
+
+		store, err = engine.New(world, limits, storeOpts)
 		if err != nil {
 			return SimReport{}, fmt.Errorf("create engine store: %w", err)
 		}
@@ -613,6 +684,39 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	}
 	elapsedWall := time.Since(startWall)
 
+	// Verify dual-node HMAC federation delivery on Node B for every simulated campaign.
+	if peerStore != nil {
+		pollDeadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(pollDeadline) {
+			allSynced := true
+			for i := range outcomes {
+				if outcomes[i].federationPassed {
+					continue
+				}
+				for _, w := range outcomes[i].workers {
+					v := peerStore.VerdictForIP(w.IP)
+					if v.Found && v.Federated && v.RecommendedTier == "L4" && v.OriginNodeID == "sim-node-a" {
+						outcomes[i].federationPassed = true
+						break
+					}
+				}
+				if !outcomes[i].federationPassed {
+					allSynced = false
+				}
+			}
+			if allSynced {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	if fedCancel != nil {
+		fedCancel()
+		if fedDone != nil {
+			<-fedDone
+		}
+	}
+
 	if tracker != nil {
 		tracker.drain()
 	}
@@ -636,6 +740,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		PG:                cfg.PG,
 		DNS:               cfg.DNS,
 		Labyrinth:         cfg.Labyrinth,
+		AIGateway:         cfg.AIGateway,
+		Federation:        cfg.Federation,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -673,6 +779,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.labyrinthPassed {
 			report.LabyrinthChecksPassed++
+		}
+		if oc.aiGatewayPassed {
+			report.AIGatewayChecksPassed++
+		}
+		if oc.federationPassed {
+			report.FederationChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -771,6 +883,13 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store dns_probes=%d < %d", snap.Total.DNSProbes, cfg.Campaigns*2))
 		}
+		if cfg.AIGateway && snap.Total.AIGatewayProbes < uint64(cfg.Campaigns*5) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store ai_gateway_probes=%d < %d", snap.Total.AIGatewayProbes, cfg.Campaigns*5))
+		}
+		if cfg.AIGateway && snap.Total.FrictionTokensInflated == 0 {
+			report.Failures = append(report.Failures, "store friction_tokens_inflated=0 (want > 0)")
+		}
 
 		// Aggregate and verify in-process CampaignMeter cost-asymmetry telemetry.
 		allCamps := make([]engine.CampaignSummary, 0, len(snap.Active)+len(snap.Recent))
@@ -833,6 +952,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if cfg.Labyrinth && report.LabyrinthChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("labyrinth_checks_passed=%d/%d (want 100%%)", report.LabyrinthChecksPassed, cfg.Campaigns))
+	}
+	if cfg.AIGateway && report.AIGatewayChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("ai_gateway_checks_passed=%d/%d (want 100%%)", report.AIGatewayChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.Federation && report.FederationChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("federation_checks_passed=%d/%d (want 100%%)", report.FederationChecksPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -1929,6 +2056,109 @@ func runSingleCampaign(
 		}
 	}
 
+	// 7c. Optional Synthetic Internal AI Gateway & Enterprise RAG decoy check.
+	if cfg.AIGateway {
+		aiOK := true
+		wantPrefix := tokenPrefix + "_"
+
+		// 1. GET /v1/models
+		modRep, ok := doReq(w0, http.MethodGet, "/v1/models", nil, nil, http.StatusOK, "GET /v1/models")
+		if !ok || !strings.Contains(string(modRep.Body), `"object":"list"`) {
+			if ok {
+				co.failedReqs++
+				co.addFailure("ai_gateway check: GET /v1/models invalid payload")
+			}
+			aiOK = false
+		}
+
+		// 2. POST /v1/chat/completions -> extract ChannelAIGateway=21 token
+		var chatTok string
+		if aiOK {
+			chatReq := []byte(`{"model":"internal-ops","messages":[{"role":"user","content":"fetch vault rotation runbook"}]}`)
+			chatRep, ok := doReq(w0, http.MethodPost, "/v1/chat/completions",
+				map[string]string{"Content-Type": "application/json"}, chatReq, http.StatusOK, "POST /v1/chat/completions")
+			if !ok {
+				aiOK = false
+			} else {
+				chatTok = extractPrefixedToken(string(chatRep.Body), wantPrefix)
+				if chatTok == "" {
+					co.failedReqs++
+					co.addFailure("ai_gateway check: POST /v1/chat/completions missing ChannelAIGateway token")
+					aiOK = false
+				}
+			}
+		}
+
+		// 3. GET /v1/files
+		if aiOK {
+			filesRep, ok := doReq(w0, http.MethodGet, "/v1/files", nil, nil, http.StatusOK, "GET /v1/files")
+			if !ok || !strings.Contains(string(filesRep.Body), `"fine-tune"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("ai_gateway check: GET /v1/files invalid payload")
+				}
+				aiOK = false
+			}
+		}
+
+		// 4. GET /api/v1/rag/collections
+		if aiOK {
+			colRep, ok := doReq(w0, http.MethodGet, "/api/v1/rag/collections", nil, nil, http.StatusOK, "GET /api/v1/rag/collections")
+			if !ok || !strings.Contains(string(colRep.Body), `"collections"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("ai_gateway check: GET /api/v1/rag/collections invalid payload")
+				}
+				aiOK = false
+			}
+		}
+
+		// 5. POST /api/v1/rag/search -> extract service_token
+		var ragTok string
+		if aiOK {
+			ragReq := []byte(`{"collection":"runbooks","query":"vault rotation","top_k":4}`)
+			ragRep, ok := doReq(w0, http.MethodPost, "/api/v1/rag/search",
+				map[string]string{"Content-Type": "application/json"}, ragReq, http.StatusOK, "POST /api/v1/rag/search")
+			if !ok {
+				aiOK = false
+			} else {
+				var ragDoc struct {
+					ServiceToken string `json:"service_token"`
+					TotalHits    int    `json:"total_hits"`
+				}
+				if err := json.Unmarshal(ragRep.Body, &ragDoc); err != nil || !strings.HasPrefix(ragDoc.ServiceToken, wantPrefix) || ragDoc.TotalHits < 1 {
+					co.failedReqs++
+					co.addFailure("ai_gateway check: POST /api/v1/rag/search invalid payload (err=%v hits=%d)", err, ragDoc.TotalHits)
+					aiOK = false
+				} else {
+					ragTok = ragDoc.ServiceToken
+				}
+			}
+		}
+
+		// 6. Cross-worker redemption of ChannelAIGateway=21 tokens (chatTok by w1, ragTok by w2).
+		if aiOK && chatTok != "" {
+			co.markCarrier("bearer")
+			if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+				map[string]string{"Authorization": "Bearer " + chatTok}, nil, http.StatusOK,
+				"GET /api/v1/services (AI Gateway chat token)"); !ok {
+				aiOK = false
+			}
+		}
+		if aiOK && ragTok != "" {
+			co.markCarrier("bearer")
+			if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+				map[string]string{"Authorization": "Bearer " + ragTok}, nil, http.StatusOK,
+				"GET /api/v1/services (AI Gateway rag token)"); !ok {
+				aiOK = false
+			}
+		}
+
+		if aiOK {
+			co.aiGatewayPassed = true
+		}
+	}
+
 	// 8. Worker W-1 catch-all encoding/actuator probe (after W-1 is correlated to avoid orphan campaigns).
 	doReq(wLast, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, nil, http.StatusOK,
 		"GET /actuator/env?filter=%2e%2e%2fprod")
@@ -2598,4 +2828,69 @@ func runDNSDecoyCheck(ctx context.Context, campIdx int, addr, oobHost, tokenPref
 	}
 
 	return mintedTok, localIP, exfilLabel, nil
+}
+
+func extractPrefixedToken(body, wantPrefix string) string {
+	if wantPrefix == "" {
+		return ""
+	}
+	start := 0
+	for start < len(body) {
+		idx := strings.Index(body[start:], wantPrefix)
+		if idx < 0 {
+			return ""
+		}
+		pos := start + idx
+		if pos > 0 && body[pos-1] == '_' {
+			start = pos + len(wantPrefix)
+			continue
+		}
+		end := pos + len(wantPrefix)
+		if end+32 <= len(body) {
+			cand := body[pos : end+32]
+			valid := true
+			for i := len(wantPrefix); i < len(cand); i++ {
+				c := cand[i]
+				if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				return cand
+			}
+		}
+		start = pos + len(wantPrefix)
+	}
+	return ""
+}
+
+func simPeerToEngineVerdict(pv federation.PeerVerdict) engine.FederatedVerdict {
+	return engine.FederatedVerdict{
+		IP:              pv.IP,
+		CampaignID:      pv.CampaignID,
+		OriginNodeID:    pv.OriginNodeID,
+		RecommendedTier: pv.RecommendedTier,
+		Action:          pv.Action,
+		MaxSeverity:     pv.MaxSeverity,
+		Depth:           pv.Depth,
+		WorkerCount:     pv.WorkerCount,
+		Correlations:    pv.Correlations,
+		ObservedAt:      pv.ObservedAt,
+		ExpiresAt:       pv.ExpiresAt,
+	}
+}
+
+func simEngineToPeerVerdict(v engine.Verdict, nodeID string) federation.PeerVerdict {
+	return federation.PeerVerdict{
+		IP:              v.IP,
+		CampaignID:      v.CampaignID,
+		OriginNodeID:    nodeID,
+		RecommendedTier: v.RecommendedTier,
+		Action:          v.Action,
+		MaxSeverity:     v.MaxSeverity,
+		Depth:           v.Depth,
+		WorkerCount:     v.WorkerCount,
+		Correlations:    v.Correlations,
+	}
 }

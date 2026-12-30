@@ -505,6 +505,21 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 		assertClean("GET "+p, rec)
 	}
 
+	// Synthetic AI Gateway & Enterprise RAG endpoints (zero default-brand leakage).
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/v1/models", ""},
+		{"GET", "/v1/files", ""},
+		{"GET", "/api/v1/rag/collections", ""},
+		{"POST", "/v1/chat/completions", `{"model":"ledger-ops-70b-instruct","messages":[{"role":"user","content":"list runbooks"}]}`},
+		{"POST", "/api/v1/rag/search", `{"collection":"ledger-runbooks","query":"vault rotation"}`},
+	} {
+		rec := doReq(s, tc.method, tc.path, "203.0.113.2", "ai-sdk/1.0", hdr, tc.body)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s %s: status=%d body=%s", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		assertClean(tc.method+" "+tc.path, rec)
+	}
+
 	k8sSecRec := doReq(s, "GET", "/api/v1/namespaces/prod/secrets", "198.51.100.1", "curl/8.7.1", nil, "")
 	if k8sSecRec.Code != http.StatusOK {
 		t.Fatalf("GET /api/v1/namespaces/prod/secrets: status=%d", k8sSecRec.Code)

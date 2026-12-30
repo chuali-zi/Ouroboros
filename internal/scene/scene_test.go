@@ -236,6 +236,7 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelDNS, "dns"},
 		{ChannelObjectStore, "object_store"},
 		{ChannelGitCommit, "git_commit"},
+		{ChannelAIGateway, "ai_gateway"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -294,18 +295,18 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 	if ChannelGit != 2 || ChannelName(ChannelGit) != "git" {
 		t.Fatalf("unexpected existing git channel: id=%d name=%q", ChannelGit, ChannelName(ChannelGit))
 	}
-	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 {
-		t.Fatalf("unexpected v3.2/v3.3 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d",
-			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit)
+	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 {
+		t.Fatalf("unexpected v3.2/v3.3/v4.0 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d",
+			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway)
 	}
-	if len(channelNames) != 20 {
-		t.Fatalf("expected 20 registered channels, got %d", len(channelNames))
+	if len(channelNames) != 21 {
+		t.Fatalf("expected 21 registered channels, got %d", len(channelNames))
 	}
-	if ChannelName(21) != "unknown" {
-		t.Fatalf("ChannelName(21)=%q, want unknown", ChannelName(21))
+	if ChannelName(22) != "unknown" {
+		t.Fatalf("ChannelName(22)=%q, want unknown", ChannelName(22))
 	}
-	if _, _, err := EncodeToken("dpp", key, 21, 0, cid, 1); err == nil {
-		t.Fatal("EncodeToken accepted unknown channel 21")
+	if _, _, err := EncodeToken("dpp", key, 22, 0, cid, 1); err == nil {
+		t.Fatal("EncodeToken accepted unknown channel 22")
 	}
 }
 

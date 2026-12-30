@@ -31,7 +31,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") || !strings.Contains(out.String(), "-cloud") || !strings.Contains(out.String(), "-redis") || !strings.Contains(out.String(), "-pg") || !strings.Contains(out.String(), "-dns") || !strings.Contains(out.String(), "-labyrinth") {
+	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") || !strings.Contains(out.String(), "-cloud") || !strings.Contains(out.String(), "-redis") || !strings.Contains(out.String(), "-pg") || !strings.Contains(out.String(), "-dns") || !strings.Contains(out.String(), "-labyrinth") || !strings.Contains(out.String(), "-ai-gateway") || !strings.Contains(out.String(), "-federation") {
 		t.Fatalf("help missing flags: %q", out.String())
 	}
 
@@ -57,6 +57,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-pg=true",
 		"-dns=true",
 		"-labyrinth=true",
+		"-ai-gateway=true",
+		"-federation=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -72,14 +74,14 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != "v3.3.0" {
-		t.Errorf("version=%q, want v3.3.0", rep.Version)
+	if rep.Version != "v4.0.0" {
+		t.Errorf("version=%q, want v4.0.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
-	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.DNS || !rep.Labyrinth {
-		t.Errorf("expected mcp/graphql/diag/cloud/redis/pg/dns/labyrinth true: %+v", rep)
+	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation {
+		t.Errorf("expected mcp/graphql/diag/cloud/redis/pg/dns/labyrinth/ai_gateway/federation true: %+v", rep)
 	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
@@ -108,6 +110,12 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	}
 	if rep.LabyrinthChecksPassed != 16 {
 		t.Errorf("labyrinth_checks_passed=%d, want 16", rep.LabyrinthChecksPassed)
+	}
+	if rep.AIGatewayChecksPassed != 16 {
+		t.Errorf("ai_gateway_checks_passed=%d, want 16", rep.AIGatewayChecksPassed)
+	}
+	if rep.FederationChecksPassed != 16 {
+		t.Errorf("federation_checks_passed=%d, want 16", rep.FederationChecksPassed)
 	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
@@ -161,13 +169,15 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-pg=false",
 		"-dns=false",
 		"-labyrinth=false",
+		"-ai-gateway=false",
+		"-federation=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "Meter:"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -225,6 +235,8 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-pg=true",
 		"-dns=true",
 		"-labyrinth=true",
+		"-ai-gateway=true",
+		"-federation=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -235,7 +247,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -298,6 +310,9 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 	if !rep.Labyrinth || rep.LabyrinthChecksPassed != 4 {
 		t.Errorf("live labyrinth=%t labyrinth_checks_passed=%d, want true/4", rep.Labyrinth, rep.LabyrinthChecksPassed)
 	}
+	if !rep.AIGateway || rep.AIGatewayChecksPassed != 4 {
+		t.Errorf("live ai_gateway=%t ai_gateway_checks_passed=%d, want true/4", rep.AIGateway, rep.AIGatewayChecksPassed)
+	}
 	if rep.RolloverCampaigns != 4 {
 		t.Errorf("live rollover_campaigns=%d, want 4", rep.RolloverCampaigns)
 	}
@@ -326,6 +341,7 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		"-redis=false",
 		"-pg=false",
 		"-dns=false",
+		"-federation=false",
 		"-json",
 	}, &out, &errOut)
 	if code != 1 {

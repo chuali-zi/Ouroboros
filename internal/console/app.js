@@ -72,7 +72,11 @@ function summary() {
  const redisProbes = t.redis_probes || 0;
  const pgProbes = t.pg_probes || 0;
  const dnsProbes = t.dns_probes || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes);
+ const aiGatewayProbes = t.ai_gateway_probes || 0;
+ const frictionInflated = t.friction_tokens_inflated || 0;
+ const fedIngested = t.fed_verdicts_ingested || 0;
+ const fedActive = t.fed_verdicts_active || 0;
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes - aiGatewayProbes);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -81,10 +85,12 @@ function summary() {
  const avgADCR = active > 0 ? (adcrSum / active) : 0;
  const protoCards = [
   ["HTTP / Labyrinth", num(httpProbes), "REST · MCP · GraphQL · Git/S3 迷宫", ""],
+  ["AI Gateway / RAG", num(aiGatewayProbes), "认知摩擦膨胀 " + num(frictionInflated) + " tok", ""],
   ["SSH / HASSH 诱饵", num(sshProbes), "RFC 4253 Banner 与算法指纹", ""],
   ["Redis RESP2/RESP3", num(redisProbes), "AUTH 验签与敏感键诱捕", ""],
   ["PostgreSQL v3.0", num(pgProbes), "线缆握手与敏感表诱捕", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
+  ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
   ["活跃战役平均 ADCR", avgADCR.toFixed(2) + "x", active > 0 ? ("活跃 " + num(active) + " 场战役成本不对称比") : "暂无活跃战役", " adcr"]
  ];
  by("protoStrip").innerHTML = protoCards.map(([label, val, hint, cls]) =>
@@ -119,6 +125,8 @@ function campaigns() {
  return matches.find(c => c.id === selected) || null;
 }
 
+const frictionLabels = ["L0 基线", "L1 面包屑", "L2 语境扩展", "L3 认知陷阱"];
+
 function campaignDetail(c) {
  if (!c) {
   by("campTitle").textContent = "战役解剖";
@@ -133,6 +141,8 @@ function campaignDetail(c) {
  }
  const maxD = data.limits.max_depth || 64;
  const pct = Math.min(100, Math.round(100 * (c.depth % maxD || (c.depth > 0 ? maxD : 0)) / maxD));
+ const fLvl = Number(c.meter?.friction_level || 0);
+ const fTok = Number(c.meter?.friction_inflated_tokens || 0);
  by("campTitle").textContent = "战役 " + c.id;
  by("campSub").textContent = "步骤 " + num(c.steps) + " · 响应体 " + bytes(c.bytes) + " · 状态写回 " + num(c.mutations) + " · 最近路径 " + (c.last_path || "—");
  by("campBadge").textContent = c.correlations > 0 ? "多 Worker 协同 (" + c.worker_count + ")" : (c.depth >= 4 ? "深层循环" : (stateNames[c.state] || c.state));
@@ -142,8 +152,8 @@ function campaignDetail(c) {
   '<div class="row"><span>因果循环深度</span><b class="mono">Depth ' + num(c.depth) + ' / ' + num(maxD) + '　·　循环滚动 ' + num(c.cycles) + ' 轮</b></div>' +
   '<div class="meter"><span class="' + (c.depth >= 4 ? "deep" : "") + '" style="width:' + pct + '%"></span></div>' +
   '<div class="row muted"><span>已签发 ' + num(c.tokens_issued) + ' 枚凭据 · 已兑现 ' + num(c.tokens_redeemed) + ' 次</span><span>异常探测 ' + num(c.probes) + ' 次</span></div>' +
-  (c.meter && c.meter.est_client_tokens > 0
-   ? '<div class="row muted"><span>成本不对称 ADCR ' + esc(String(c.meter.est_adcr || 0)) + 'x · 估算对手 Token ' + num(c.meter.est_client_tokens) + '</span><span>防守耗时 ' + num(c.meter.defender_exec_us) + ' µs · 滞留 ' + num(c.meter.stall_ms) + ' ms</span></div>'
+  (c.meter && (c.meter.est_client_tokens > 0 || fTok > 0)
+   ? '<div class="row muted"><span>成本不对称 ADCR ' + esc(String(c.meter.est_adcr || 0)) + 'x · 估算对手 Token ' + num(c.meter.est_client_tokens) + ' · 认知摩擦 ' + esc(frictionLabels[fLvl] || ("L" + fLvl)) + ' (膨胀 ' + num(fTok) + ' tok)</span><span>防守耗时 ' + num(c.meter.defender_exec_us) + ' µs · 滞留 ' + num(c.meter.stall_ms) + ' ms</span></div>'
    : '') +
   ((c.vhosts && c.vhosts.length > 0)
    ? '<div class="row muted"><span>命中虚拟主机 (' + num(c.vhosts.length) + ')</span><span class="mono">' + esc(c.vhosts.slice(0, 3).join(", ")) + (c.vhosts.length > 3 ? " …" : "") + '</span></div>'
@@ -168,14 +178,14 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/Diag/Git/S3/Redis/PostgreSQL/DNS）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/DNS）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure",
+  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
@@ -255,7 +265,9 @@ function rules() {
   ["Tarpit 抖动区间", l.delay_min_ms + "ms .. " + l.delay_max_ms + "ms"],
   ["动态目标 Epoch MTD", epochLabel],
   ["信任反代头 (-trust-proxy)", l.trust_proxy ? "已开启" : "已关闭"],
-  ["防守执行 / 滞留 / 中断", num(t.defender_exec_us || 0) + " µs / " + num(t.stall_ms || 0) + " ms / " + num(t.client_aborts || 0)]
+  ["防守执行 / 滞留 / 中断", num(t.defender_exec_us || 0) + " µs / " + num(t.stall_ms || 0) + " ms / " + num(t.client_aborts || 0)],
+  ["AI 网关诱捕 / 摩擦膨胀", num(t.ai_gateway_probes || 0) + " 次 / " + num(t.friction_tokens_inflated || 0) + " tok"],
+  ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
  const logLabel = s.log_enabled ? s.log_target + " (" + (s.log_format || "jsonl").toUpperCase() + ")" : "未启用";
  const whLabel = s.webhook_enabled ? s.webhook_target + (s.webhook_signed ? " [HMAC-SHA256]" : "") : "未启用";
@@ -267,7 +279,7 @@ function rules() {
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (45 族 / 51 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (49 族 / 55 序列)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =
@@ -500,10 +512,13 @@ function renderVerdicts() {
   const campBtn = v.campaign_id
    ? '<button class="eventlink" data-vpick="' + esc(v.campaign_id) + '">' + esc(v.campaign_id) + '</button>'
    : '<span class="muted">—</span>';
+  const fedBadge = v.federated
+   ? '<span class="pill fed">联邦 · ' + esc(v.origin_node_id || "peer") + '</span>'
+   : '';
   return '<article class="verdictCard' + cls + '">' +
-   '<div class="row"><b class="mono">' + esc(v.ip) + '</b><span class="pill ' + (tierPill[tier] || "low") + '">' + esc(tier) + ' · ' + esc(actionNames[v.action] || v.action || "observe") + '</span></div>' +
+   '<div class="row"><b class="mono">' + esc(v.ip) + '</b><div>' + fedBadge + '<span class="pill ' + (tierPill[tier] || "low") + '">' + esc(tier) + ' · ' + esc(actionNames[v.action] || v.action || "observe") + '</span></div></div>' +
    '<div class="row"><span>战役 ' + campBtn + '</span><span class="muted">' + esc(sevLabels[v.max_severity] || v.max_severity || "低") + ' · d' + num(v.depth) + '</span></div>' +
-   '<div class="meta">Workers ' + num(v.worker_count) + ' · 关联 ' + num(v.correlations) + ' · ' + stamp(v._seen) + ' UTC</div>' +
+   '<div class="meta">Workers ' + num(v.worker_count) + ' · 关联 ' + num(v.correlations) + (v.federated ? ' · 来源 ' + esc(v.origin_node_id || "peer") : '') + ' · ' + stamp(v._seen) + ' UTC</div>' +
    '</article>';
  }).join("") || blank("等待实时裁决推送", "触发 L1–L4 裁决更新时将通过 /control/verdicts/stream 毫秒级呈现。");
 }

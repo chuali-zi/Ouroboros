@@ -180,6 +180,7 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 	campHasRedis := make(map[string]bool)
 	campHasPG := make(map[string]bool)
 	campHasDNS := make(map[string]bool)
+	campHasAIGateway := make(map[string]bool)
 
 	for _, sig := range snap.Signals.Items {
 		if sig.CampaignID == "" {
@@ -205,15 +206,17 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		if ev.IP != "" {
 			campExtraIPs[ev.CampaignID] = append(campExtraIPs[ev.CampaignID], ev.IP)
 		}
-		switch ev.RouteKind {
-		case "ssh_decoy":
+		switch {
+		case ev.RouteKind == "ssh_decoy":
 			campHasSSH[ev.CampaignID] = true
-		case "redis_decoy":
+		case ev.RouteKind == "redis_decoy":
 			campHasRedis[ev.CampaignID] = true
-		case "pg_decoy":
+		case ev.RouteKind == "pg_decoy":
 			campHasPG[ev.CampaignID] = true
-		case "dns_decoy":
+		case ev.RouteKind == "dns_decoy":
 			campHasDNS[ev.CampaignID] = true
+		case strings.HasPrefix(ev.RouteKind, "ai_gateway"):
+			campHasAIGateway[ev.CampaignID] = true
 		}
 	}
 
@@ -293,7 +296,16 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		maxSev := campMaxSev[camp.ID]
 		confidence := stixConfidence(camp, maxSev)
 		indTypes := stixIndicatorTypes(camp, maxSev)
-		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID])
+		hasAIGateway := campHasAIGateway[camp.ID]
+		if !hasAIGateway {
+			for _, tok := range camp.Tokens {
+				if tok.Channel == "ai_gateway" {
+					hasAIGateway = true
+					break
+				}
+			}
+		}
+		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], hasAIGateway)
 
 		numObserved := camp.Steps
 		if numObserved < 1 {
@@ -446,8 +458,8 @@ func stixIndicatorTypes(camp CampaignSummary, maxSev string) []string {
 	return []string{"anomalous-activity"}
 }
 
-func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS bool) []string {
-	labels := make([]string, 0, 6+len(rules))
+func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasAIGateway bool) []string {
+	labels := make([]string, 0, 7+len(rules))
 	labels = append(labels, "campaign:"+camp.ID)
 	if camp.State != "" {
 		labels = append(labels, "state:"+camp.State)
@@ -463,6 +475,9 @@ func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, has
 	}
 	if hasDNS {
 		labels = append(labels, "dns-decoy")
+	}
+	if hasAIGateway {
+		labels = append(labels, "ai-gateway-decoy")
 	}
 	if len(rules) > 0 {
 		sortedRules := make([]string, 0, len(rules))

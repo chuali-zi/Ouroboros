@@ -202,7 +202,8 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 		if strings.HasPrefix(ev.RouteKind, "recon_") ||
 			strings.HasPrefix(ev.RouteKind, "labyrinth_") ||
 			strings.HasPrefix(ev.RouteKind, "cloud_meta_") ||
-			strings.HasPrefix(ev.RouteKind, "k8s_") {
+			strings.HasPrefix(ev.RouteKind, "k8s_") ||
+			strings.HasPrefix(ev.RouteKind, "ai_gateway") {
 			if p := Sanitize(ev.Path, 128); p != "" && strings.HasPrefix(p, "/") {
 				reconPathsMap[p] = true
 			}
@@ -733,6 +734,9 @@ func isHexLower(s string) bool {
 }
 
 func protocolFromRouteKind(routeKind, method string) string {
+	if strings.HasPrefix(routeKind, "ai_gateway") {
+		return "ai_gateway"
+	}
 	switch routeKind {
 	case "ssh_decoy":
 		return "ssh"
@@ -779,6 +783,8 @@ func protocolFromUA(ua string) string {
 
 func protocolFromChannel(ch string) string {
 	switch ch {
+	case "ai_gateway":
+		return "ai_gateway"
 	case "redis":
 		return "redis"
 	case "postgres":
