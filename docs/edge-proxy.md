@@ -1,19 +1,19 @@
-# Ouroboros v3.1.0 Fail-Open 影子分流边缘代理指南（`ouroboros-edge`）
+# Ouroboros v3.2.0 Fail-Open 影子分流边缘代理指南（`ouroboros-edge`）
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [离线场景编译器](forge.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [数据面协议诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [离线场景编译器](forge.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档为 **Ouroboros v3.1.0** 纯 Go **Fail-Open L1–L4 影子分流反向代理** **`ouroboros-edge`**（`internal/edge` + `cmd/ouroboros-edge`，`edge.Version = "v3.1.0"`）提供完整的架构规范、四阶段请求管线、零分配熔断与 SSE 实时缓存预热机制、回环运维统计与 **原生 OpenMetrics `GET /edge/metrics`（11 指标族）** 以及三二进制联防编排实战。
+本文档为 **Ouroboros v3.2.0** 纯 Go **Fail-Open L1–L4 影子分流反向代理** **`ouroboros-edge`**（`internal/edge` + `cmd/ouroboros-edge`，`edge.Version = "v3.2.0"`）提供完整的架构规范、四阶段请求管线、零分配熔断与 SSE 实时缓存预热机制（联动 HTTP 与 Redis/PostgreSQL 跨协议 `L4` 裁决）、回环运维统计与 **原生 OpenMetrics `GET /edge/metrics`（11 指标族）** 以及三二进制联防编排实战。
 
 ---
 
 ## 1. 架构定位与 Fail-Open L1–L4 影子分流拓扑
 
-传统 WAF 面对自主进攻型 AI Agent 框架时往往陷入两难：直接返回 `403` 会立刻惊动对手触发策略切换或绕过，而依赖外部同步风控网关一旦故障又会引发生产业务中断。**`ouroboros-edge`（`v3.1.0`）** 基于 **Go 1.22 纯标准库**（`net/http/httputil.ReverseProxy`，零第三方依赖、零 CGO、零 `os/exec`）构建双上游（真实业务 `origin` + 诱捕面 `decoy`）边缘决策代理，核心工程承诺如下：
+传统 WAF 面对自主进攻型 AI Agent 框架时往往陷入两难：直接返回 `403` 会立刻惊动对手触发策略切换或绕过，而依赖外部同步风控网关一旦故障又会引发生产业务中断。**`ouroboros-edge`（`v3.2.0`）** 基于 **Go 1.22 纯标准库**（`net/http/httputil.ReverseProxy`，零第三方依赖、零 CGO、零 `os/exec`）构建双上游（真实业务 `origin` + 诱捕面 `decoy`）边缘决策代理，核心工程承诺如下：
 
 - **四阶段确定性决策**：白名单直通 → 虚拟补丁拦截（`enforce` / `alert-only`）→ 高置信静默影子分流（L3/L4 实时判别 / HoneyToken 跨界核验 / `defense-plan.json` 规则）→ 透明回源 `origin`。
 - **静默反指纹分流**：切换至 `decoy` 时完整保留原始 `r.Host`、写入干净的 `X-Forwarded-For` 与 `X-Real-IP`，**严禁注入任何 `X-Ouroboros-*` 响应或转发头**。
-- **多层 Fail-Open 业务韧性**：Console 核验超时（默认 `50ms`）、Console 离线、300 秒滑动窗口零分配熔断器触发（默认 `50` 唯一 IP，实测 `386 ns/op, 0 B/op, 0 allocs/op`）或 Decoy 上游宕机时，**100% 自动无损降级回源至真实 `origin`**，绝不阻断正常生产流量。
-- **亚毫秒热路径 + SSE 实时预热 + 原生 OpenMetrics**：内置 `VerdictCache`（默认 `60s` / `4096` 槽）并后台常驻订阅 Ouroboros 回环控制面 **`GET /control/verdicts/stream`**；回环 `-admin` 同步暴露 JSON `GET /edge/stats` 与 Prometheus 文本 **`GET /edge/metrics`**（11 个指标族，与 `/edge/stats` 1:1 字段同源）。
+- **多层 Fail-Open 业务韧性**：Console 核验超时（默认 `50ms`）、Console 离线、300 秒滑动窗口零分配熔断器触发（默认 `50` 唯一 IP，实测 `508.4 ns/op, 0 B/op, 0 allocs/op`）或 Decoy 上游宕机时，**100% 自动无损降级回源至真实 `origin`**，绝不阻断正常生产流量。
+- **亚毫秒热路径 + SSE 实时预热 + 原生 OpenMetrics**：内置 `VerdictCache`（默认 `60s` / `4096` 槽）并后台常驻订阅 Ouroboros 回环控制面 **`GET /control/verdicts/stream`**（当攻击方在 Redis/PostgreSQL 数据面触发跨协议 `multi_worker_correlation` 晋升 `L4` 时，边缘缓存毫秒级同步生效）；回环 `-admin` 同步暴露 JSON `GET /edge/stats` 与 Prometheus 文本 **`GET /edge/metrics`**（11 个指标族，与 `/edge/stats` 1:1 字段同源）。
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ flowchart LR
         USR["业务用户 / 自主进攻 Agent"]
     end
 
-    subgraph Edge["ouroboros-edge v3.1.0 四阶段 Fail-Open 管线 (internal/edge)"]
+    subgraph Edge["ouroboros-edge v3.2.0 四阶段 Fail-Open 管线 (internal/edge)"]
         S1["Stage 1: Allowlist CIDR/IP 白名单检查"]
         S2["Stage 2: Virtual-Patch 规则匹配 (enforce: 403/400 | alert-only: 放行)"]
         S3["Stage 3: Shadow-Diversion (L3/L4 Verdict | HoneyToken | Policy 规则)"]
@@ -48,7 +48,7 @@ flowchart LR
     BRK -->|"静默转发 (<= 64 KiB Body 缓冲)"| DEC
     DEC -.->|"ErrorHandler Fail-Open 降级"| ORG
     S4 --> ORG
-    CON -->|"SSE event: verdict 实时预热"| CACHE
+    CON -->|"SSE event: verdict 实时预热 (含 Redis/PG 跨协议 L4)"| CACHE
     CACHE -->|"50ms 超时 RPC"| CON
 ```
 
@@ -76,7 +76,7 @@ flowchart LR
 在 `alert-only` 模式下直接跳过本阶段；在 `enforce` 模式下，满足以下 **三条触发条件之一** 即判定需要影子分流：
 
 1. **条件 (a) · 实时风险裁决（L3 / L4）**：调用 `Console.QueryVerdict(ctx, clientIP)`（先查本地 `VerdictCache`，未命中再发起 `<= 50ms` 的 `GET /control/verdict?ip=...` RPC）。若返回 `Found == true` 且 `RecommendedTier` 为 **`"L3"`** 或 **`"L4"`**，则选中分流。若 RPC 发生超时、连接失败或非 `200` 状态码，递增 `fail_open_fallbacks` 并按 Fail-Open 语义继续评估后续条件/回源。
-2. **条件 (b) · 跨界 HoneyToken 零误报核验**：扫描请求 `Authorization`、`X-API-Key`、`X-Auth-Token`、`Cookie` 与 URL 查询参数，依据配置的 `TokenPrefix` 调用 `scene.ExtractRawToken`（若未配置前缀，自动回退匹配 `[a-z0-9]{2,8}_[A-Za-z0-9_-]{32}` 形态或解包 JWT `jti`）提取候选令牌，并通过 `Console.VerifyToken(ctx, rawToken)`（`POST /control/verify-token`，`<= 50ms` 超时 Fail-Open）校验。一旦返回 **`Valid == true`**，立即选中分流。
+2. **条件 (b) · 跨界 HoneyToken 零误报核验**：扫描请求 `Authorization`、`X-API-Key`、`X-Auth-Token`、`Cookie` 与 URL 查询参数，依据配置的 `TokenPrefix` 调用 `scene.ExtractRawToken`（若未配置前缀，自动回退匹配 `[a-z0-9]{2,8}_[A-Za-z0-9_-]{32}` 形态或解包 JWT `jti`）提取候选令牌，并通过 `Console.VerifyToken(ctx, rawToken)`（`POST /control/verify-token`，`<= 50ms` 超时 Fail-Open）校验（全面覆盖含 `ChannelRedis=16`、`ChannelPostgres=17` 在内的 17 通道令牌）。一旦返回 **`Valid == true`**，立即选中分流。
 3. **条件 (c) · 编译期策略规则匹配（`Policy.ShadowDiverts`）**：命中 `defense-plan.json` 导出的精确蜜罐路径（`ExactHoneypot`）或漏洞探测正则（`ExploitRegex`），选中分流。
 
 **熔断门禁与零指纹转发执行：**
@@ -132,10 +132,10 @@ flowchart LR
 
 ## 4. 回环运维统计与原生 OpenMetrics 端点（`GET /edge/stats` & `GET /edge/metrics`）
 
-当启动 `ouroboros-edge serve` 并配置 `-admin <loopback-addr>`（如 `-admin 127.0.0.1:8001`）时，`NewAdminHandler(p *Proxy)` 经 `internal/server.Local` 强制仅绑定本机回环地址并开启 `StrictAuthority: true`（`Host` 与监听地址不匹配返回 `421`），同时暴露只读 JSON 端点 **`GET /edge/stats`** 与原生 Prometheus / OpenMetrics 文本端点 **`GET /edge/metrics`**（v3.1.0）：
+当启动 `ouroboros-edge serve` 并配置 `-admin <loopback-addr>`（如 `-admin 127.0.0.1:8001`）时，`NewAdminHandler(p *Proxy)` 经 `internal/server.Local` 强制仅绑定本机回环地址并开启 `StrictAuthority: true`（`Host` 与监听地址不匹配返回 `421`），同时暴露只读 JSON 端点 **`GET /edge/stats`** 与原生 Prometheus / OpenMetrics 文本端点 **`GET /edge/metrics`**：
 
 - **统一 HTTP 安全边界**：仅允许 `GET`（其他方法返回 `405 Method Not Allowed` + `Allow: GET`）、严禁任何查询参数或请求体（返回 `400 Bad Request`）、未知路径返回 `404`；响应头固定附加 `Cache-Control: private, no-store`、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY` 与 `Referrer-Policy: no-referrer`。
-- **单次快照 1:1 字段同源**：`/edge/stats` 与 `/edge/metrics` 均基于同一次 `st := p.Stats()` 原子快照渲染，零第三方指标库依赖。`/edge/metrics` 返回 `Content-Type: text/plain; version=0.0.4; charset=utf-8`，按冻结顺序输出全部 **11 个低基数指标族**（仅 `ouroboros_edge_info` 携带 `version="v3.1.0"` 与 `mode` 标签，严禁 IP/路径等高基数标签）。
+- **单次快照 1:1 字段同源**：`/edge/stats` 与 `/edge/metrics` 均基于同一次 `st := p.Stats()` 原子快照渲染，零第三方指标库依赖。`/edge/metrics` 返回 `Content-Type: text/plain; version=0.0.4; charset=utf-8`，按冻结顺序输出全部 **11 个低基数指标族**（仅 `ouroboros_edge_info` 携带 `version="v3.2.0"` 与 `mode` 标签，严禁 IP/路径等高基数标签）。
 
 ### 4.1 `GET /edge/stats` 响应示例与 `/edge/metrics` 1:1 指标对照
 
@@ -157,7 +157,7 @@ flowchart LR
 
 | `/edge/stats` JSON 字段 | `/edge/metrics` 指标名（11 族冻结顺序） | 类型 | 运维监控含义 |
 | :--- | :--- | :---: | :--- |
-| `mode` (+ `edge.Version`) | `ouroboros_edge_info{version="v3.1.0",mode="..."}` | `gauge` | 边缘代理版本与当前模式（`"enforce"` \| `"alert-only"`，恒为 `1`） |
+| `mode` (+ `edge.Version`) | `ouroboros_edge_info{version="v3.2.0",mode="..."}` | `gauge` | 边缘代理版本与当前模式（`"enforce"` \| `"alert-only"`，恒为 `1`） |
 | `total_requests` | `ouroboros_edge_requests_total` | `counter` | 代理累计处理的入站 HTTP 请求总数 |
 | `origin_forwarded` | `ouroboros_edge_origin_forwarded_total` | `counter` | 转发至真实业务源站 `origin` 的总请求数（含白名单、默认放行与 Fail-Open 降级） |
 | `shadow_diverted` | `ouroboros_edge_shadow_diverted_total` | `counter` | 成功路由至诱捕面 `decoy` 的静默影子分流请求数 |
@@ -171,7 +171,7 @@ flowchart LR
 
 ### 4.2 Prometheus 回环抓取配置（兼容 `StrictAuthority`）
 
-由于 `-admin 127.0.0.1:8001` 强制 `StrictAuthority: true`，Prometheus 必须与 `ouroboros-edge` 处于同一回环网络命名空间（例如本机部署、Docker Compose `network_mode: "service:ouroboros"` 或 Kubernetes Pod Sidecar）并使用 `127.0.0.1:8001` 作为抓取目标（完整配置与 5 条 Edge 告警规则详见 `deploy/prometheus/{prometheus,alerts}.yml` 与 [可观测性与生产部署手册](observability-and-deploy.md)）：
+由于 `-admin 127.0.0.1:8001` 强制 `StrictAuthority: true`，Prometheus 必须与 `ouroboros-edge` 处于同一回环网络命名空间（例如本机部署、Docker Compose `network_mode: "service:ouroboros"` 或 Kubernetes Pod Sidecar）并使用 `127.0.0.1:8001` 作为抓取目标（完整配置与 14 条告警规则详见 `deploy/prometheus/{prometheus,alerts}.yml` 与 [可观测性与生产部署手册](observability-and-deploy.md)）：
 
 ```yaml
 scrape_configs:
@@ -186,11 +186,11 @@ scrape_configs:
 
 ## 5. `ouroboros-edge` 完整 CLI 参考与退出码契约
 
-`cmd/ouroboros-edge`（`v3.1.0`）复用了 `internal/server.{Listen,Local,Run}` 网络边界与优雅停机框架，提供 3 个标准库子命令：
+`cmd/ouroboros-edge`（`v3.2.0`）复用了 `internal/server.{Listen,Local,Run}` 网络边界与优雅停机框架，提供 3 个标准库子命令：
 
 | 子命令 | 用途 | 完整语法 |
 | :--- | :--- | :--- |
-| `version` | 输出版本（`v3.1.0`）、Go 版本与目标平台 | `ouroboros-edge version` |
+| `version` | 输出版本（`v3.2.0`）、Go 版本与目标平台 | `ouroboros-edge version` |
 | `check` | 静态校验 `defense-plan.json`（含 RE2 正则预编译）与白名单 CIDR 合法性 | `ouroboros-edge check -plan <defense-plan.json\|dir> [-allowlist <cidrs>]` |
 | `serve` | 启动 Fail-Open 边缘代理（及可选回环 `-admin` 统计/OpenMetrics 面与后台 SSE 预热） | `ouroboros-edge serve -listen ... -origin ... -decoy ... [options]` |
 
@@ -307,10 +307,11 @@ go test -fuzz=FuzzEdgePolicyLoad -fuzztime=5s ./internal/edge
 
 ## 7. 相关文档
 
-- Prometheus 采集配置、12 条内置告警规则与 `deploy/` 编排套件详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- Redis RESP2/RESP3 与 PostgreSQL v3.0 跨协议数据面诱捕（触发 `L4` 实时推送至 Edge SSE 缓存）详见 [数据面协议诱捕手册](data-decoys.md)。
+- Prometheus 采集配置、14 条内置告警规则、Console UI v3.2 与 `deploy/` 编排套件详见 [可观测性与生产部署手册](observability-and-deploy.md)。
 - 全部 5 项 Edge 微基准（含零分配熔断器实测）与 Fail-Open `<50ms` 延迟预算对照详见 [量化性能基准报告](benchmarks.md)。
 - 离线 OpenAPI / Swagger 场景编译器详见 [离线场景编译器指南（ouroboros-forge）](forge.md)。
 - 预渗透策略编译器、治理退场与 `preflight` 闸门详见 [Bridge 与 Sim 指南](bridge.md)。
-- 回环控制面 `GET /control/verdicts/stream`、`GET /control/metrics` 与 17 个 Go 包边界详见 [系统架构与包契约](architecture.md)。
+- 回环控制面 `GET /control/verdicts/stream`、`GET /control/metrics`（44 指标族）与 19/19 有测 Go 包边界详见 [系统架构与包契约](architecture.md)。
 - Fail-Open 安全不变量、`-key-file` `0600` 强检与 `8 MiB` 策略上限详见 [安全边界与合规](../SECURITY.md)。
 - 生产全栈部署与 `systemd` 配置详见 [构建与生产部署指南](deployment.md)。

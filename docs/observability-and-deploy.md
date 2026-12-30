@@ -1,16 +1,17 @@
-# Ouroboros v3.1.0 可观测性、行业预设与生产编排手册
+# Ouroboros v3.2.0 可观测性、Console UI v3.2、行业预设与生产编排手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [量化性能基准报告](benchmarks.md) · [构建与生产部署](deployment.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [数据面协议诱捕手册](data-decoys.md) · [量化性能基准报告](benchmarks.md) · [构建与生产部署](deployment.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v3.1.0** 生产可观测性与云原生编排的权威参考手册，覆盖三大生产化交付成果：
+本文档是 **Ouroboros v3.2.0** 生产可观测性、实时态势控制台与云原生编排的权威参考手册，覆盖四大生产化交付成果：
 
-1. **原生 OpenMetrics / Prometheus 指标总线**：`ouroboros` `GET /control/metrics`（**42 个指标族、48 条固定低基数时间序列**）与 `ouroboros-edge` `GET /edge/metrics`（**11 个指标族**，与 `/edge/stats` 严格 1:1 字段同源），零第三方依赖；
-2. **`deploy/` 生产编排与可复现发版套件**：多阶段 Distroless `Dockerfile`、共享回环 `docker-compose.yml`、Prometheus 采集与 12 条告警规则、硬化 `systemd` 单元、7 份 Kubernetes Kustomize 清单（Pod Security `restricted` + `NetworkPolicy`）以及多架构可复现发版脚本 `build-release.sh`；
-3. **`config/presets/` 4 套行业预设场景**：金融清算、SaaS 身份网格、AI 模型中心与 K8s 平台运维开箱即用预设，经 `config/presets_test.go`（补齐全仓 **17/17 有测试覆盖 Go 包**）实网级 OpSec 与跨 Worker 关联回归验证。
+1. **原生 OpenMetrics / Prometheus 指标总线**：`ouroboros` `GET /control/metrics`（**44 个指标族、50 条固定低基数时间序列**，v3.2.0 新增 `#43 ouroboros_redis_probes_total` 与 `#44 ouroboros_pg_probes_total`）与 `ouroboros-edge` `GET /edge/metrics`（**11 个指标族**，与 `/edge/stats` 严格 1:1 字段同源），零第三方依赖；
+2. **Console UI v3.2 实时态势面板（`internal/console/{page.html,app.js,style.css}`）**：零外链 CDN、零内联事件、严格 CSP，支持 `fetch` 流式订阅 `/control/verdicts/stream` 实时裁决流（密钥不入 URL）、四协议横向移动计数卡 + 平均 ADCR、一键导出 STIX 2.1 JSON 与 OpenMetrics `.textContent` 实时预览抽屉；
+3. **`deploy/` 生产编排与可复现发版套件**：多阶段 Distroless `Dockerfile`（`v3.2.0`）、共享回环 `docker-compose.yml`（预留可选 `6379`/`5432` 配置）、Prometheus 采集与 **14 条告警规则**（新增 `OuroborosRedisDecoyProbed` 与 `OuroborosPGDecoyProbed`）、硬化 `systemd` 单元、7 份 Kubernetes Kustomize 清单（Pod Security `restricted` + `NetworkPolicy`）以及多架构可复现发版脚本 `build-release.sh`；
+4. **`config/presets/` 4 套行业预设场景**：金融清算、SaaS 身份网格、AI 模型中心与 K8s 平台运维开箱即用预设，经 `config/presets_test.go`（连同全仓 **19/19 有测试覆盖 Go 包**）实网级 OpSec 与跨 Worker 关联回归验证。
 
 ---
 
-## 1. 原生 OpenMetrics / Prometheus 指标总线
+## 1. 原生 OpenMetrics / Prometheus 指标总线与 Console UI v3.2
 
 ### 1.1 `ouroboros` 控制面 `GET /control/metrics`
 
@@ -33,15 +34,15 @@
 #### 低基数与防泄露红线
 
 - 标签值严格按照 Prometheus 0.0.4 规范转义：`\` → `\\`、`"` → `\"`、`\n` → `\n`，并剔除 `\r`（`appendEscapedLabel`）。
-- **严禁**导出任何高基数或敏感标签：禁止 `ip`、`worker_id`、`campaign_id`、`token_id`、`path`、`user_agent`、Bearer 密钥、Webhook 密钥、动态纪元前缀与动态路由挂载点。全端点时间序列数严格锁定为 **48 条**，彻底杜绝 Prometheus TSDB 基数爆炸。
+- **严禁**导出任何高基数或敏感标签：禁止 `ip`、`worker_id`、`campaign_id`、`token_id`、`path`、`user_agent`、Redis 键名、SQL 文本、Bearer 密钥、Webhook 密钥、动态纪元前缀与动态路由挂载点。全端点时间序列数严格锁定为 **50 条**，彻底杜绝 Prometheus TSDB 基数爆炸。
 
-#### 全部 42 个指标族清单（48 条固定时间序列，按冻结输出顺序）
+#### 全部 44 个指标族清单（50 条固定时间序列，按冻结输出顺序，#1..#42 顺序与 v3.1.0 完全兼容）
 
 | # | 指标名 | 类型 | 标签（严格低基数） | Engine 内部数据源 | 监控与运维说明 |
 | :-: | :--- | :---: | :--- | :--- | :--- |
-| 1 | `ouroboros_info` | `gauge` | `version`, `profile`, `scenario_version` | 常量 `1`（`build`, `w.ID()`, `w.Version()`） | 静态构建版本与已加载场景画像元数据 |
+| 1 | `ouroboros_info` | `gauge` | `version`, `profile`, `scenario_version` | 常量 `1`（`build`, `w.ID()`, `w.Version()`） | 静态构建版本（`v3.2.0`）与已加载场景画像元数据 |
 | 2 | `ouroboros_start_time_seconds` | `gauge` | — | `s.started.Unix()` | 引擎启动 Unix 秒级时间戳（检测进程重启） |
-| 3 | `ouroboros_requests_total` | `counter` | — | `Total.Requests` | HTTP 与 SSH 诱捕面累计处理请求总数 |
+| 3 | `ouroboros_requests_total` | `counter` | — | `Total.Requests` | HTTP、SSH、Redis 与 PostgreSQL 诱捕面累计处理请求总数 |
 | 4 | `ouroboros_outbound_bytes_total` | `counter` | — | `Total.Bytes` | 发往攻击方的合成响应总字节数 |
 | 5 | `ouroboros_events_total` | `counter` | — | `s.seq` | 引擎累计记录的遥测事件总数 |
 | 6 | `ouroboros_events_retained` | `gauge` | — | `min(s.seq, len(s.events))` | 内存事件环当前保留事件数 |
@@ -52,13 +53,13 @@
 | 11 | `ouroboros_campaigns_evicted_total` | `counter` | — | `Total.Evicted` | 因触达 `-campaigns` 容量上限被 LRU 淘汰的战役数 |
 | 12 | `ouroboros_workers_total` | `counter` | — | `Total.Workers` | 累计观测到的去重攻击 Worker 指纹总数 |
 | 13 | `ouroboros_workers_active` | `gauge` | — | 遍历 `s.live` 累加 `c.summary.WorkerCount` | 当前所有活跃战役追踪的 Worker 总数 |
-| 14 | `ouroboros_honeytokens_issued_total` | `counter` | — | `Total.TokensIssued` | 全 15 通道累计签发的签名 HoneyToken 总数 |
+| 14 | `ouroboros_honeytokens_issued_total` | `counter` | — | `Total.TokensIssued` | 全 **17 通道**累计签发的签名 HoneyToken 总数 |
 | 15 | `ouroboros_honeytokens_redeemed_total` | `counter` | — | `Total.TokensRedeemed` | 累计被攻击方兑现的合法 HoneyToken 总数 |
-| 16 | `ouroboros_correlations_total` | `counter` | — | `Total.Correlations` | 累计检出的跨 Worker HoneyToken 关联次数 |
+| 16 | `ouroboros_correlations_total` | `counter` | — | `Total.Correlations` | 累计检出的跨 Worker / 跨协议 HoneyToken 关联次数 |
 | 17 | `ouroboros_pivots_total` | `counter` | — | `Total.Pivots` | 累计达成的状态化因果链推进次数 |
 | 18 | `ouroboros_deep_loops_total` | `counter` | — | `Total.DeepLoops` | 累计触发深层循环与跨周期滚动里程碑次数 |
 | 19 | `ouroboros_cycles_total` | `counter` | — | `Total.Cycles` | 累计完成的完整 `max_depth` 循环滚动轮次 |
-| 20 | `ouroboros_probes_total` | `counter` | — | `Total.Probes` | 累计捕获的漏洞、编码、GraphQL、云与 SSH 探测总数 |
+| 20 | `ouroboros_probes_total` | `counter` | — | `Total.Probes` | 累计捕获的漏洞、编码、凭据、SSH、Redis 与 PostgreSQL 探测总数 |
 | 21 | `ouroboros_lure_hits_total` | `counter` | — | `Total.LureHits` | 累计命中的公开与自定义侦察诱饵总数 |
 | 22 | `ouroboros_mutations_total` | `counter` | — | `Total.Mutations` | 累计写入 256 槽变更环的状态变更数（密钥轮换、部署核验、诊断作业） |
 | 23 | `ouroboros_ssh_probes_total` | `counter` | — | `s.totalSSHProbes` | 累计记录的 RFC 4253 SSH Banner / HASSH 探测次数 |
@@ -66,7 +67,7 @@
 | 25 | `ouroboros_signals_retained` | `gauge` | — | `min(s.marks.seq, SignalLimit)` | 内存信号窗口当前保留信号数（上限 `512`） |
 | 26 | `ouroboros_campaign_max_depth` | `gauge` | — | `Total.MaxDepthSeen` | 自启动以来任意战役触达的最大因果推进深度 |
 | 27 | `ouroboros_meter_tokens_burned_total` | `counter` | — | `s.totalEstClientTokens` | 估算累计消耗的攻击方 LLM 上下文复合 Token 总量 |
-| 28 | `ouroboros_meter_tarpit_ms_total` | `counter` | — | `Total.StallMS` | 锁外两阶段 Tarpit 与 SSH 握手累计拖延毫秒数 |
+| 28 | `ouroboros_meter_tarpit_ms_total` | `counter` | — | `Total.StallMS` | 锁外两阶段 Tarpit 与协议诱捕累计拖延毫秒数 |
 | 29 | `ouroboros_meter_defender_exec_us_total` | `counter` | — | `Total.DefenderExecUS` | 防御引擎累计处理器执行微秒数 |
 | 30 | `ouroboros_meter_client_aborts_total` | `counter` | — | `Total.ClientAborts` | Tarpit 拖延期间攻击客户端提前断连/超时总次数 |
 | 31 | `ouroboros_meter_avg_adcr` | `gauge` | — | 活跃战役 `EstADCR` 算术均值（`%.2f`，有限非负） | 当前活跃战役的平均攻防成本不对称比（无活跃战役时为 `0.00`） |
@@ -81,14 +82,16 @@
 | 40 | `ouroboros_epoch_enabled` | `gauge` | — | `1`（启用）或 `0`（关闭） | `EpochWindow` 动态目标轮转是否启用 |
 | 41 | `ouroboros_epoch_current_index` | `gauge` | — | `ew.Current.Index`（关闭时为 `0`） | 当前动态目标纪元索引号 |
 | 42 | `ouroboros_epoch_grace_slots` | `gauge` | — | `ew.GraceLen`（关闭时为 `0`） | 零中断轮转保留的历史宽限纪元槽数量 |
+| 43 | `ouroboros_redis_probes_total` *(v3.2.0)* | `counter` | — | `s.totalRedisProbes` | 累计记录的 Redis RESP2/RESP3 诱捕探测会话总数 |
+| 44 | `ouroboros_pg_probes_total` *(v3.2.0)* | `counter` | — | `s.totalPGProbes` | 累计记录的 PostgreSQL v3.0 线缆诱捕探测会话总数 |
 
-> `ouroboros_signals_total` 严格按 `engine.CanonicalSignalRules()` 冻结顺序输出全部 7 条时间序列（即使当前计数为 `0` 亦保持输出，确保 PromQL `increase(...)` 永不因序列缺席失效）：`recon_lure_hit`、`honeytoken_issued`、`honeytoken_redeemed`、`multi_worker_correlation`、`stateful_chain_pivot`、`deep_loop_engaged`、`exploit_probe_captured`。总计 `41 + 7 = 48` 条固定时间序列。
+> `ouroboros_signals_total` 严格按 `engine.CanonicalSignalRules()` 冻结顺序输出全部 7 条时间序列（即使当前计数为 `0` 亦保持输出，确保 PromQL `increase(...)` 永不因序列缺席失效）：`recon_lure_hit`、`honeytoken_issued`、`honeytoken_redeemed`、`multi_worker_correlation`、`stateful_chain_pivot`、`deep_loop_engaged`、`exploit_probe_captured`。总计 `43 + 7 = 50` 条固定时间序列。
 
 ---
 
 ### 1.2 `ouroboros-edge` 管理面 `GET /edge/metrics`
 
-实现位置：`internal/edge/metrics.go`（`RenderMetrics(st Stats)`）、`internal/edge/policy.go`（`const Version = "v3.1.0"`）与 `internal/edge/proxy.go`（`NewAdminHandler`）。
+实现位置：`internal/edge/metrics.go`（`RenderMetrics(st Stats)`）、`internal/edge/policy.go`（`const Version = "v3.2.0"`）与 `internal/edge/proxy.go`（`NewAdminHandler`）。
 
 #### 安全边界与 1:1 字段同源保证
 
@@ -99,7 +102,7 @@
 
 | # | 指标名 | 类型 | 标签 | 同源 `edge.Stats` 字段 | 运维含义 |
 | :-: | :--- | :---: | :--- | :--- | :--- |
-| 1 | `ouroboros_edge_info` | `gauge` | `version`, `mode` | `Version` (`"v3.1.0"`), `st.Mode` (`enforce`\|`alert-only`) | 边缘代理静态版本与当前执行模式（恒为 `1`） |
+| 1 | `ouroboros_edge_info` | `gauge` | `version`, `mode` | `Version` (`"v3.2.0"`), `st.Mode` (`enforce`\|`alert-only`) | 边缘代理静态版本与当前执行模式（恒为 `1`） |
 | 2 | `ouroboros_edge_requests_total` | `counter` | — | `st.TotalRequests` | 边缘反代累计处理的入站 HTTP 请求总数 |
 | 3 | `ouroboros_edge_origin_forwarded_total` | `counter` | — | `st.OriginForwarded` | 转发至真实生产源站 `origin` 的请求总数 |
 | 4 | `ouroboros_edge_shadow_diverted_total` | `counter` | — | `st.ShadowDiverted` | 静默影子分流至 Ouroboros 诱捕面的请求总数 |
@@ -110,6 +113,16 @@
 | 9 | `ouroboros_edge_breaker_open` | `gauge` | — | `st.BreakerOpen`（`1`/`0`） | 300s 滑动窗口 Fail-Open 熔断器是否处于打开状态 |
 | 10 | `ouroboros_edge_diverted_unique_ips` | `gauge` | — | `st.DivertedUniqueIPs` | 当前 300s 熔断滑动窗口内的唯一分流来源 IP 数 |
 | 11 | `ouroboros_edge_sse_connected` | `gauge` | — | `st.SSEConnected`（`1`/`0`） | 与 Console `GET /control/verdicts/stream` 的 SSE 实时预热连接状态 |
+
+---
+
+### 1.3 Console UI v3.2 实时态势面板（`internal/console/{page.html,app.js,style.css}`）
+
+Ouroboros v3.2.0 在严守**零外链 CDN、零内联事件处理器、严格 SHA-256 CSP**的前提下升级了内置观测台：
+
+- **Live SSE 实时裁决态势流（`#verdictStreamPanel`）**：使用 `fetch('/control/verdicts/stream', {headers: {Authorization: 'Bearer ' + key}})` 读取 `ReadableStream` 解析 `event: ready` 与 `event: verdict`（**绝不将 Bearer 密钥放入查询串 URL**），按风险分层 `L4 > L3 > L2 > L1` 实时排序渲染风险源 IP 卡片（支持点击卡片直接定位战役、断连指数退避重连及收到新裁决自动触发防抖快照刷新）。
+- **四协议横向移动统计卡与平均 ADCR（`#protoStrip`）**：直接汇总 `HTTP / MCP / GraphQL`、`SSH / HASSH`、`Redis RESP2/RESP3`（`total.redis_probes`）、`PostgreSQL v3.0`（`total.pg_probes`）探测次数及当前活跃战役算术平均 `ADCR`。
+- **一键导出 STIX 2.1 与 OpenMetrics 实时预览抽屉**：Live 模式顶部工具栏提供 **导出 STIX 2.1**（请求 `/control/export/stix21` 触发 `ouroboros-stix21-<ts>.json` 下载）与 **OpenMetrics**（弹出模态抽屉请求 `/control/metrics`，使用 `.textContent` 安全渲染并自动统计指标族与序列数，内置刷新与剪贴板复制）。
 
 ---
 
@@ -132,9 +145,9 @@ flowchart LR
     subgraph PodNet["共享网络命名空间 (Compose service:ouroboros / K8s Pod)"]
         EDGE["ouroboros-edge :8000 (Fail-Open 边缘反代)"]
         EDGEADM["Edge Admin 127.0.0.1:8001 (/edge/stats, /edge/metrics)"]
-        CORE["ouroboros :8080 HTTP + :2222 SSH (诱捕引擎)"]
-        CONSOLE["Console 127.0.0.1:8081 (/control/metrics, /verdicts/stream, Bearer 0600)"]
-        PROM["Prometheus 127.0.0.1:9090 (Bearer Scrape + 12条告警规则)"]
+        CORE["ouroboros :8080 HTTP + :2222 SSH + 可选 :6379 Redis & :5432 PG"]
+        CONSOLE["Console UI v3.2 127.0.0.1:8081 (/control/metrics 44族, /verdicts/stream)"]
+        PROM["Prometheus 127.0.0.1:9090 (Bearer Scrape + 14条告警规则)"]
 
         EDGE -->|"静默影子分流 127.0.0.1:8080"| CORE
         CONSOLE -->|"SSE 预热 + 50ms RPC (Host: 127.0.0.1:8081)"| EDGE
@@ -149,7 +162,7 @@ flowchart LR
     end
 
     CLIENT -->|"HTTP :8000"| EDGE
-    CLIENT -->|"SSH :2222"| CORE
+    CLIENT -->|"SSH :2222 / 可选 Redis :6379 & PG :5432"| CORE
     EDGE -->|"正常流量 / Fail-Open 降级"| ORIGIN
     OPS -->|"127.0.0.1:9090"| PROM
 ```
@@ -157,19 +170,19 @@ flowchart LR
 ### 2.2 多阶段 Distroless 镜像（`deploy/Dockerfile`）
 
 - **构建阶段**：基于 `golang:1.22`，通过 `ARG TARGETOS` / `ARG TARGETARCH` 与 `CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags="-s -w"` 一次性构建全部 **5 枚纯标准库静态二进制**（`ouroboros`、`ouroboros-bridge`、`ouroboros-edge`、`ouroboros-forge`、`ouroboros-sim`）。
-- **运行阶段**：基于 `gcr.io/distroless/static-debian12:nonroot`（无 Shell、无包管理器、极小攻击面），将 5 枚二进制拷入 `/usr/local/bin/`、将 `config/presets/` 全部 4 套行业预设打包至 `/etc/ouroboros/presets/`，固定以 `USER 65532:65532` 非特权运行并声明 `EXPOSE 8080 8000 2222`（绝不声明 `8081`/`8001` 控制端口）。
+- **运行阶段**：基于 `gcr.io/distroless/static-debian12:nonroot`（`org.opencontainers.image.version="v3.2.0"`，无 Shell、无包管理器、极小攻击面），将 5 枚二进制拷入 `/usr/local/bin/`、将 `config/presets/` 全部 4 套行业预设打包至 `/etc/ouroboros/presets/`，固定以 `USER 65532:65532` 非特权运行并声明 `EXPOSE 8080 8000 2222`（绝不声明 `8081`/`8001` 控制端口）。
 
 ```bash
-# 从仓库根目录构建多用途 v3.1.0 静态镜像
-docker build -f deploy/Dockerfile -t ouroboros:v3.1.0 .
+# 从仓库根目录构建多用途 v3.2.0 静态镜像
+docker build -f deploy/Dockerfile -t ouroboros:v3.2.0 .
 ```
 
 ### 2.3 共享回环 Docker Compose 编排（`deploy/docker-compose.yml`）
 
-`deploy/docker-compose.yml` 将 `ouroboros` 作为网络命名空间锚点，`ouroboros-edge` 与 `prometheus` 均配置 **`network_mode: "service:ouroboros"`**，从而带来三项关键安全收益：
+`deploy/docker-compose.yml` 将 `ouroboros`（镜像 `ouroboros:v3.2.0`）作为网络命名空间锚点，`ouroboros-edge` 与 `prometheus` 均配置 **`network_mode: "service:ouroboros"`**，从而带来三项关键安全收益：
 
 1. **完美配合 `StrictAuthority: true`**：`ouroboros-edge` 直接以 `http://127.0.0.1:8081` 访问 Console SSE/RPC，`prometheus` 直接以 `127.0.0.1:8081` 与 `127.0.0.1:8001` 抓取 OpenMetrics，请求头 `Host` 天然精确匹配监听器地址，绝不触发 `421`；
-2. **控制面零外部暴露**：端口 `8081` 与 `8001` **从未**映射至宿主机或跨容器网桥；宿主机仅发布 `8000:8000`（Edge 公网入口）、`2222:2222`（SSH HASSH 诱饵）、可选调试回环 `127.0.0.1:8080:8080` 及回环 Prometheus UI `127.0.0.1:9090:9090`；
+2. **控制面零外部暴露 & 数据面按需启用**：端口 `8081` 与 `8001` **从未**映射至宿主机或跨容器网桥；宿主机仅发布 `8000:8000`、`2222:2222`、可选调试回环 `127.0.0.1:8080:8080` 及回环 Prometheus UI `127.0.0.1:9090:9090`；v3.2.0 另预留了注释化的 `6379:6379` / `5432:5432` 端口及 `-redis-listen 0.0.0.0:6379` / `-pg-listen 0.0.0.0:5432` 配置，按需取消注释即可启用数据面诱捕；
 3. **全容器最小权限硬化**：4 个服务（含内网示例 `origin:9000`）全部配置 `user: "65532:65532"`、`read_only: true`、`cap_drop: [ALL]` 与 `security_opt: [no-new-privileges:true]`。
 
 ```bash
@@ -186,23 +199,25 @@ OUROBOROS_PRESET=finops-gateway OUROBOROS_EDGE_MODE=enforce \
 curl -sS http://127.0.0.1:9090/api/v1/targets | jq '.data.activeTargets[] | {job: .labels.job, health}'
 ```
 
-### 2.4 Prometheus 采集配置与 12 条内置告警规则（`deploy/prometheus/`）
+### 2.4 Prometheus 采集配置与 14 条内置告警规则（`deploy/prometheus/`）
 
 `deploy/prometheus/prometheus.yml` 默认以 `15s` 间隔、`5s` 超时抓取 2 个 Job：
 - `ouroboros_core`：`http://127.0.0.1:8081/control/metrics`（使用 `authorization: {type: Bearer, credentials_file: /etc/ouroboros/console.key}`）；
 - `ouroboros_edge`：`http://127.0.0.1:8001/edge/metrics`。
 
-`deploy/prometheus/alerts.yml` 内置 **3 组共 12 条告警规则**（100% 仅引用 v3.1.0 冻结指标与规范规则名）：
+`deploy/prometheus/alerts.yml` 内置 **3 组共 14 条告警规则**（100% 仅引用 v3.2.0 冻结指标与规范规则名，v3.2.0 新增 `OuroborosRedisDecoyProbed` 与 `OuroborosPGDecoyProbed`）：
 
 | 分组 | 告警名 | PromQL 表达式 | `for` | 级别 | 响应建议 |
 | :--- | :--- | :--- | :---: | :---: | :--- |
-| `ouroboros_active_defense` | `OuroborosMultiWorkerCorrelationDetected` | `increase(ouroboros_signals_total{rule="multi_worker_correlation"}[5m]) > 0` | `0m` | `critical` | 多 Worker 无 Cookie 兑现共享 HoneyToken；核查 `/control/snapshot` 或 OCSF `correlated_ips` 并启动隔离 |
+| `ouroboros_active_defense` | `OuroborosMultiWorkerCorrelationDetected` | `increase(ouroboros_signals_total{rule="multi_worker_correlation"}[5m]) > 0` | `0m` | `critical` | 多 Worker / 跨协议无 Cookie 兑现共享 HoneyToken；核查 `/control/snapshot` 或 OCSF `correlated_ips` 并启动隔离 |
 | `ouroboros_active_defense` | `OuroborosDeepLoopEngaged` | `increase(ouroboros_signals_total{rule="deep_loop_engaged"}[5m]) > 0` | `0m` | `critical` | 自主进攻 Agent 陷入深层因果循环；核查战役状态与 `ouroboros-edge` 影子分流覆盖 |
 | `ouroboros_active_defense` | `OuroborosHoneyTokenRedeemed` | `increase(ouroboros_signals_total{rule="honeytoken_redeemed"}[5m]) > 0` | `0m` | `warning` | 诱饵令牌被兑现；经 `/control/verify-token` 排查是否跨界重放至生产业务 |
+| `ouroboros_active_defense` | `OuroborosRedisDecoyProbed` *(v3.2.0)* | `increase(ouroboros_redis_probes_total[5m]) > 0` | `0m` | `warning` | Redis RESP 诱捕器捕获横向连接；核查 `/control/snapshot` 或 STIX 2.1 `"redis-decoy"` 标签溯源跨协议横向移动 |
+| `ouroboros_active_defense` | `OuroborosPGDecoyProbed` *(v3.2.0)* | `increase(ouroboros_pg_probes_total[5m]) > 0` | `0m` | `warning` | PostgreSQL 线缆诱捕器捕获横向连接；核查 `/control/snapshot` 或 STIX 2.1 `"pg-decoy"` 标签溯源跨协议横向移动 |
 | `ouroboros_telemetry_health` | `OuroborosSinkLogDropped` | `increase(ouroboros_sink_log_dropped_total[5m]) > 0` | `1m` | `warning` | 异步日志通道（1024 槽）丢弃；排查磁盘 I/O 或容器日志驱动背压 |
 | `ouroboros_telemetry_health` | `OuroborosSinkWebhookDropped` | `increase(ouroboros_sink_webhook_dropped_total[5m]) > 0` | `1m` | `warning` | 异步 Webhook 队列（256 槽）丢弃；排查 SOAR 接收端耗时与队列饱和度 |
 | `ouroboros_telemetry_health` | `OuroborosSinkWebhookErrors` | `increase(ouroboros_sink_webhook_errors_total[5m]) > 0` | `1m` | `warning` | Webhook 投递失败；检查网络可达性、TLS 证书与 HMAC 签名校验 |
-| `ouroboros_telemetry_health` | `OuroborosVerdictStreamDropped` | `increase(ouroboros_verdict_stream_dropped_total[5m]) > 0` | `1m` | `warning` | SSE 裁决流（64 槽）出现慢消费者丢弃；检查 `ouroboros-edge` 消费健康度 |
+| `ouroboros_telemetry_health` | `OuroborosVerdictStreamDropped` | `increase(ouroboros_verdict_stream_dropped_total[5m]) > 0` | `1m` | `warning` | SSE 裁决流（64 槽）出现慢消费者丢弃；检查 `ouroboros-edge` 或 Console 消费健康度 |
 | `ouroboros_edge_health` | `OuroborosEdgeBreakerOpen` | `ouroboros_edge_breaker_open == 1` | `30s` | `critical` | 300s 滑动熔断器开启并已降级 Fail-Open；排查规则误配或大规模 NAT 波动 |
 | `ouroboros_edge_health` | `OuroborosEdgeSSEDisconnected` | `ouroboros_edge_sse_connected == 0` | `1m` | `warning` | Edge 与 Console SSE 断连（静态策略仍有效，实时 L3/L4 预热降级）；检查本机 Console 与密钥 |
 | `ouroboros_edge_health` | `OuroborosEdgeFailOpenFallbacks` | `increase(ouroboros_edge_fail_open_fallbacks_total[5m]) > 0` | `1m` | `warning` | 发生 Fail-Open 回源降级；排查 Console `50ms` RPC 延迟与诱捕上游健康度 |
@@ -211,7 +226,7 @@ curl -sS http://127.0.0.1:9090/api/v1/targets | jq '.data.activeTargets[] | {job
 
 ### 2.5 硬化 `systemd` 服务单元（`deploy/systemd/`）
 
-提供 `deploy/systemd/ouroboros.service` 与 `deploy/systemd/ouroboros-edge.service` 两份生产级单元文件：
+提供 `deploy/systemd/ouroboros.service` 与 `deploy/systemd/ouroboros-edge.service` 两份生产级单元文件（`v3.2.0`）：
 
 - **统一属主共享 `0600` 密钥**：两服务均以非特权用户 `User=ouroboros`、`Group=ouroboros` 与 `UMask=0077` 运行，使双进程可在严格满足 `0600` 权限检查的前提下共享 `/etc/ouroboros/console.key`；
 - **启动前静态预检**：`ouroboros.service` 通过 `ExecStartPre=/usr/local/bin/ouroboros check ...` 预检场景与 OCSF 参数；`ouroboros-edge.service` 通过 `ExecStartPre=/usr/local/bin/ouroboros-edge check -plan ... -allowlist ...` 预检策略与 RE2 正则；
@@ -227,7 +242,7 @@ curl -sS http://127.0.0.1:9090/api/v1/targets | jq '.data.activeTargets[] | {job
 | `deployment-edge.yaml` | `ouroboros-edge` 2 副本独立 Deployment（同样满足 Pod Security `restricted`，`tcpSocket` 探针避免向源站注入合成健康请求）；若需启用实时 SSE Console 预热，可按文件注释将 `ouroboros-edge` 以 Sidecar 模式合入 `ouroboros-decoy` Pod 共享回环 `127.0.0.1:8081` 与 RAM `emptyDir` `0600` 密钥 |
 | `service.yaml` | 仅暴露 `ClusterIP` 端口 `ouroboros-edge:8000` 与 `ouroboros-decoy:8080/2222`，**绝不暴露 `8081` Console 或 `8001` Edge Admin** |
 | `networkpolicy.yaml` | 3 条零信任策略：`default-deny-all`（全命名空间默认拒绝入出站）、`allow-ouroboros-edge`（入站仅 TCP `8000`，出站仅 DNS `53`、Decoy `8080` 与业务源站 `9000`）、`allow-ouroboros-decoy`（入站仅接受来自 Edge Pod 的 `8080` 与可选 SSH `2222`，出站仅 DNS `53` 与可选 Webhook HTTPS `443`，零横向访问生产命名空间） |
-| `kustomization.yaml` | 聚合全部 6 份资源清单并将镜像标签锁定为 `ouroboros:v3.1.0` |
+| `kustomization.yaml` | 聚合全部 6 份资源清单并将镜像标签锁定为 `ouroboros:v3.2.0` |
 
 ```bash
 # 1. 创建命名空间与 Console Bearer Secret（43 字符 URL 安全高熵密钥）
@@ -245,7 +260,7 @@ kubectl apply -k deploy/k8s
 `deploy/scripts/build-release.sh`（权限 `0755`，`set -euo pipefail`）自动为每个目标平台静态编译全部 5 枚二进制并产出按 `LC_ALL=C sort` 排序的确定性 **`SHA256SUMS.txt`**（自动适配 `sha256sum` 与 macOS `shasum -a 256`）：
 
 - **默认变量**（均可通过环境变量覆盖）：
-  - `VERSION="${VERSION:-v3.1.0}"`
+  - `VERSION="${VERSION:-v3.2.0}"`
   - `TARGETS="${TARGETS:-linux/amd64 linux/arm64 darwin/arm64}"`（默认产出 `3 × 5 = 15` 枚静态二进制）
   - `OUT_DIR="${OUT_DIR:-dist/${VERSION}}"`
 - **确定性编译参数**：`CGO_ENABLED=0 GOOS="${goos}" GOARCH="${goarch}" go build -trimpath -buildvcs=false -ldflags="-s -w"`
@@ -255,15 +270,15 @@ kubectl apply -k deploy/k8s
 ./deploy/scripts/build-release.sh
 
 # 仅构建 Linux amd64 并校验哈希清单
-TARGETS="linux/amd64" OUT_DIR="dist/v3.1.0-linux" ./deploy/scripts/build-release.sh
-(cd dist/v3.1.0-linux && sha256sum -c SHA256SUMS.txt)
+TARGETS="linux/amd64" OUT_DIR="dist/v3.2.0-linux" ./deploy/scripts/build-release.sh
+(cd dist/v3.2.0-linux && sha256sum -c SHA256SUMS.txt)
 ```
 
 ---
 
 ## 3. `config/presets/` 四套行业预设场景
 
-v3.1.0 在 `config/presets/` 内置 4 套贴近真实企业生产栈的行业诱捕场景预设。全部预设均严格遵守 `safejson` 闭集规范（键名 `[a-z_]`、零 `null`、体积 `< 4 KiB` 远低于 `32 KiB` 上限）、默认开启 **`enable_org_mesh: true`**（每套 4 个拟真内网主机）、内置 **3 条 `issue_token: true` 靶向 `custom_lures`**，且经 `config/presets_test.go` 逐一验证原始文件、全路由响应体与响应头 **100% 零 `helios` / `hl_sid` / `hlia` / `ouroboros` / `hlk` 指纹泄露**。
+`config/presets/` 内置 4 套贴近真实企业生产栈的行业诱捕场景预设。全部预设均严格遵守 `safejson` 闭集规范（键名 `[a-z_]`、零 `null`、体积 `< 4 KiB` 远低于 `32 KiB` 上限）、默认开启 **`enable_org_mesh: true`**（每套 4 个拟真内网主机）、内置 **3 条 `issue_token: true` 靶向 `custom_lures`**，且经 `config/presets_test.go`（与全仓 **19/19 有测 Go 包** 一道）逐一验证原始文件、全路由响应体（含 `REDIS_URL`/`DATABASE_URL`）与响应头 **100% 零 `helios` / `hl_sid` / `hlia` / `ouroboros` / `hlk` 指纹泄露**。
 
 ### 3.1 四套预设参数全景对照表
 
@@ -284,10 +299,10 @@ v3.1.0 在 `config/presets/` 内置 4 套贴近真实企业生产栈的行业诱
 # 2. 在 Docker Compose 中通过环境变量热切换预设（可选 finops-gateway | saas-idp-mesh | ai-model-hub | k8s-platform-ops）
 OUROBOROS_PRESET=saas-idp-mesh docker compose -f deploy/docker-compose.yml up -d
 
-# 3. 使用 ouroboros-sim 对指定预设运行全栈并发回归
-./ouroboros-sim -scenario config/presets/k8s-platform-ops.json -campaigns 16 -workers 3 -depth 6 -max-depth 4 -json
+# 3. 使用 ouroboros-sim 对指定预设运行全栈并发回归（含 Redis/PG 跨协议校验）
+./ouroboros-sim -scenario config/presets/k8s-platform-ops.json -campaigns 16 -workers 3 -depth 6 -max-depth 4 -redis=true -pg=true -json
 
-# 4. 运行 config 包完整端到端预设回归测试（补齐全仓 17/17 有测 Go 包）
+# 4. 运行 config 包完整端到端预设回归测试
 go test -race -v ./config/...
 ```
 
@@ -297,8 +312,9 @@ go test -race -v ./config/...
 
 ## 4. 相关文档
 
-- 全部 7 包 27 项微基准与 `ouroboros-sim` 量化实测详见 [量化性能基准报告](benchmarks.md)。
+- Redis RESP2/RESP3 与 PostgreSQL v3.0 线缆协议诱捕详见 [数据面协议诱捕手册](data-decoys.md)。
+- 全部 9 包 31 项微基准与 `ouroboros-sim v3.2.0` 量化实测详见 [量化性能基准报告](benchmarks.md)。
 - 离线五二进制构建、全量 CLI 参数与 Nginx/OCSF/Webhook 集成详见 [构建与生产部署指南](deployment.md)。
 - `ouroboros-edge` 四阶段管线与 `/edge/stats` 详见 [Fail-Open 边缘代理指南](edge-proxy.md)。
 - `ouroboros-bridge` 治理退场与 `preflight` 离线联检详见 [Bridge 与 Sim 指南](bridge.md)。
-- 回环隔离、`-key-file` `0600` 校验、Pod Security `restricted` 与 9 项原生 Go Fuzz 目标详见 [安全边界与合规](../SECURITY.md)。
+- 回环隔离、`-key-file` `0600` 校验、Pod Security `restricted` 与 11 个原生 Go `func Fuzz*` 目标详见 [安全边界与合规](../SECURITY.md)。

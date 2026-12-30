@@ -1,0 +1,309 @@
+# Ouroboros v3.2.0 数据面协议诱捕手册（Redis RESP2/RESP3 & PostgreSQL v3.0 Wire Protocol）
+
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+
+本文档是 **Ouroboros v3.2.0** 数据面横向移动诱捕内核（`internal/redisdecoy`、`internal/pgdecoy` 与 `internal/engine/datadecoy.go`）的权威工程手册。当自主进攻型 AI Agent（如 ARTEX 类多 Worker 框架）在 Web / 云原生侦察阶段从 `/.env` 或 Kubernetes `SecretList` 窃取数据库连接串（`REDIS_URL` / `DATABASE_URL`）并尝试横向穿透内网缓存与数据库时，两枚纯 Go 1.22 标准库零依赖数据面诱捕监听器将在纯内存中承接完整 TCP 线缆协议交互、验签与签发跨协议 HoneyToken，并将全部线索毫秒级并入核心因果引擎、实时 SSE 裁决总线、OpenMetrics 与 STIX 2.1 威胁情报图谱。
+
+---
+
+## 1. 架构设计与反循环依赖原则
+
+### 1.1 严格无环 Import DAG 与回调解耦
+
+为保持整个代码库（19/19 有测试覆盖 Go 包）的清晰分层与独立可测试性，v3.2.0 对两个新建协议诱捕包确立了硬性反循环依赖红线：
+
+- **`internal/redisdecoy` 与 `internal/pgdecoy` 严禁导入 `internal/engine`**，仅允许依赖 **Go 1.22 标准库** 与 **`internal/scene`**（严格零第三方依赖、零 CGO、零 `regexp`、零 `os/exec`）。
+- 两个诱捕器在结构上不直接持有 `*engine.Store`，而是通过 `Config` 暴露 **三项解耦回调函数**：
+  - `VerifyToken func(raw string) (scene.TokenClaims, string, int, bool)`：认证阶段校验客户端提交的密码/令牌；
+  - `MintToken func(req MintRequest) (rawToken, tokenID string, ok bool)`：客户端读取敏感键或查询敏感表时按需签发新鲜跨协议 HoneyToken；
+  - `OnProbe func(Probe)`：会话结束时在 `conn.Close()` 之前（利用 `defer` LIFO 顺序）同步上报完整净化后的会话遥测，确保调用方观测到 EOF 时状态已完成落库无竞态。
+- **组合根接线（`cmd/ouroboros` 与 `cmd/ouroboros-sim`）**：在二进制组合根统一向两个监听器注入核心引擎能力：
+  - `VerifyToken` → `scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)`，天然支持全部 **4 形态令牌（`bearer`/`jwt`/`api_key`/`cookie`）** 与 **无锁 `EpochWindow` 跨宽限纪元验签**；
+  - `MintToken` → `store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)`（`ChannelRedis = 16` / `ChannelPostgres = 17`）；
+  - `OnProbe` → `store.RecordRedisProbe(...)` / `store.RecordPGProbe(...)`。
+- **独立回退机制**：当库调用方未注入回调（例如单包隔离测试）时，`redisdecoy` 与 `pgdecoy` 支持基于 `Config.SigningKey` 的静态 `scene.VerifyAnyToken` / `scene.EncodeToken` 回退；若 `SigningKey` 亦为空，则输出确定性、OpSec 洁净的世界品牌化占位凭据，绝不 panic。
+
+### 1.2 并发安全范式与引擎三级锁序保证
+
+`internal/redisdecoy/server.go` 与 `internal/pgdecoy/server.go` 统一落实以下 TCP 并发与资源安全不变量：
+
+1. **信号量并发连接硬上限**：`Serve(ctx, ln)` 使用容量为 `cfg.MaxConns`（默认 `64`，强制钳制 `1..512`）的缓冲通道控制活跃 TCP 协程数；通过 `defer wg.Wait()` 确保上下文取消后全部在途连接完整排空再返回。
+2. **上下文撤除 Deadline 与原子取消防护**：先臂设连接截止时间 `armDeadline()`（同时受 `IdleTimeout` 与 `ConnMaxDuration` 双重约束），再注册 `context.AfterFunc(ctx, ...)` 立即将 `conn.SetDeadline(time.Now())` 打断阻塞读写，彻底杜绝优雅停机时协程悬挂。
+3. **独立令牌序列空间与无锁签发（`internal/engine/datadecoy.go`）**：
+   - `Store.MintDataDecoyToken` 使用独立原子计数器 `dataTokenSeqBase (10000) + s.dataTokenSeq.Add(1)`，与 HTTP 会话内 `tokenSeq` 彻底隔离永不冲突；
+   - 当 `campaignID != ""` 时，函数仅读取无锁 `s.EpochWindow().Current` 并执行 `scene.EncodeToken`，**全程完全无锁**；当 `campaignID == ""` 时仅短暂获取 `Store.mu` 查找同源 IP 最深活跃战役（或确定性派生 12 位十六进制回退 ID），**绝不获取 `Campaign.serial` 或 `verdictHub.mu`**。
+4. **锁外扇出与零嵌套违序**：`RecordRedisProbe` 与 `RecordPGProbe` 严格遵守 `Campaign.serial` → `Store.mu` 锁序，在完全释放全部引擎锁之后再调用 `s.fanOutSinks(...)` 与 `s.publishVerdicts(...)`，绝不阻塞热路径或引发死锁。
+
+---
+
+## 2. 跨协议横向移动归因全链路
+
+当攻击方先经 HTTP 侦察面获取凭据、再横向登录 Redis 或 PostgreSQL 窃取内部密钥、最后将新窃取凭据回兑至 HTTP API 时，Ouroboros v3.2.0 在零 Cookie 条件下完成全链路闭环归因并实时联动边缘代理晋升遏制等级：
+
+```mermaid
+sequenceDiagram
+    participant AttackerHTTP as "Worker A (HTTP 侦察客户端)"
+    participant HTTPDecoy as "HTTP 诱捕面 (internal/site)"
+    participant AttackerData as "Worker B (Redis / PG 横向客户端)"
+    participant DataDecoy as "数据面诱捕器 (redisdecoy / pgdecoy)"
+    participant Engine as "因果引擎 (internal/engine Store)"
+    participant Edge as "边缘代理 (ouroboros-edge) & Console UI"
+
+    AttackerHTTP->>HTTPDecoy: "GET /.env 或 GET /api/v1/namespaces/prod/secrets"
+    HTTPDecoy->>Engine: "签发 ChannelEnv(1) 或 ChannelK8sAPI(15) HoneyToken"
+    HTTPDecoy-->>AttackerHTTP: "返回含绑定令牌的 REDIS_URL 与 DATABASE_URL"
+
+    AttackerHTTP-->>AttackerData: "通过共享 Findings Graph 传递连接串凭据"
+
+    AttackerData->>DataDecoy: "Redis: CLIENT SETNAME + AUTH / PG: SSLRequest('N') + Startup + PasswordMessage"
+    DataDecoy->>Engine: "VerifyToken 回调 -> VerifyAnyTokenWindow(EpochWindow, pass)"
+    Engine-->>DataDecoy: "验签通过: 还原 CampaignID、Depth 与 TokenID"
+    DataDecoy-->>AttackerData: "Redis: +OK / PG: AuthenticationOk + 9项 ParameterStatus + ReadyForQuery"
+
+    AttackerData->>DataDecoy: "Redis: GET session:admin / PG: SELECT * FROM api_keys"
+    DataDecoy->>Engine: "MintToken 回调 -> MintDataDecoyToken(ch=16 Redis 或 ch=17 Postgres)"
+    Engine-->>DataDecoy: "无锁签发新鲜令牌 (seq = 10000 + dataTokenSeq)"
+    DataDecoy-->>AttackerData: "返回世界品牌化伪造密钥行 (内嵌新鲜 HoneyToken)"
+
+    AttackerData->>DataDecoy: "Redis: QUIT / PG: Terminate ('X')"
+    DataDecoy->>Engine: "OnProbe (先于 conn.Close) -> RecordRedisProbe / RecordPGProbe"
+    Note over Engine: "跨协议 WorkerUA (redis-client/* 或 pg-client/*) 触发 honeytoken_redeemed + multi_worker_correlation -> 立即晋升 L4 / contain"
+    Engine-->>Edge: "锁外 SSE /control/verdicts/stream 推送 L4 裁决 (event: verdict)"
+
+    AttackerData->>HTTPDecoy: "携新窃取的 ChannelRedis(16) / ChannelPostgres(17) 令牌请求 GET /api/v1/services"
+    HTTPDecoy->>Engine: "VerifyAnyTokenWindow 验签通过 -> 再次归并同一战役并记账"
+    HTTPDecoy-->>AttackerData: "200 OK (持续诱捕消耗预算，同时 Edge/Console 实时态势锁定)"
+```
+
+---
+
+## 3. Redis RESP2/RESP3 协议诱捕器（`internal/redisdecoy`）
+
+实现文件：`internal/redisdecoy/resp.go`（有界帧解析、编码器与 DP Glob 匹配）与 `internal/redisdecoy/server.go`（TCP 监听器、品牌化键空间与命令状态机）。
+
+### 3.1 严格分配前有界解析常量与错误哨兵
+
+`ReadCommand(br *bufio.Reader)` 同时支持 **RESP2/RESP3 多块数组帧**（`*<argc>\r\n$<len>\r\n<payload>\r\n...`）与 **inline 文本命令**（支持单双引号与反斜杠转义、跳过至多 `8` 个连续空行、严格拒绝 `NUL` 字节、非制表符控制字符及非合法 UTF-8 二进制垃圾）。所有长度与参数数均在**任何堆内存分配之前**完成强校验，彻底免疫恶意大长度头引发的 OOM：
+
+| 常量 / 错误哨兵 | 源码精确值 | 安全边界与语义 |
+| :--- | :---: | :--- |
+| `DefaultMaxConns` / `MaxConnsUpperBound` | `64` / `512` | 并发 TCP 连接信号量上限（`New` 自动钳制至 `1..512`） |
+| `DefaultIdleTimeout` | `15 * time.Second` | 单条命令读写空闲超时 |
+| `DefaultConnMaxDuration` | `60 * time.Second` | 单条 TCP 连接最长存活硬上限 |
+| `DefaultMaxCommands` / `MaxCommandsUpperBound` | `128` / `1024` | 单连接最大处理命令条数（`New` 钳制 `1..1024`），防止无限 `SCAN` 耗尽周期 |
+| `MaxArgs` | `64` | 单条命令最大参数个数（超限返回 `ErrTooManyArgs`） |
+| `MaxLineBytes` | `4096`（`4 << 10`） | 单行帧头或 inline 命令行上限（`readLineBounded` 逐字节有界读） |
+| `MaxBulkBytes` | `16384`（`16 << 10`） | 单个 Bulk String 参数最大长度（超限返回 `ErrCommandTooLarge`） |
+| `MaxTotalCommandBytes` | `32768`（`32 << 10`） | 单条完整命令累计线缆字节上限（含所有头部与 CRLF） |
+| `maxEmptyLines` / `maxGlobLen` | `8` / `256` | inline 连续空行上限；纯 Go 非回溯 DP Glob 匹配模式/键长上限（严格 $O(|P| \cdot |S|)$） |
+| `DefaultTokenChannel` | `uint8(16)` | 对应 `scene.ChannelRedis`（通道名 `"redis"`） |
+| `DefaultRedisVersion` | `"7.2.5"` | 默认伪装 Redis 服务端版本号（单行净化） |
+| `Probe` 遥测数组上限 | 命令 `32` / 敏感键 `16` / 签发令牌 `16` | `Commands`、`SensitiveKeys`、`IssuedTokens` 及连接内幂等缓存 `maxCachedMintKeys = 32` 均有界 |
+| `ErrProtocol` / `ErrCommandTooLarge` / `ErrTooManyArgs` | 导出哨兵 `error` | 触发时回复单行净化后的 `-ERR Protocol error: ...` 并关闭连接 |
+
+**RESP2 / RESP3 双版本线缆编码器**：`EncodeSimpleString`、`EncodeError`（自动剥离 `\r`/`\n`/`\x00` 防止 CRLF 帧注入）、`EncodeInteger`、`EncodeBulkString`、`EncodeNull(proto)`（RESP2 输出 `$-1\r\n`，RESP3 输出 `_\r\n`）、`EncodeArray`、`EncodeBulkArray`、`EncodeMap(proto, fields)` 与 `EncodeKVMap(proto, pairs)`（RESP2 输出扁平数组 `*2N\r\n`，RESP3 输出原生 Map `%N\r\n`）。
+
+### 3.2 Redis 命令诱捕矩阵（19 类命令 + 敏感键签发）
+
+监听器依据绑定的 `scene.World`（产品 slug、域名、区域、层级、服务与诱饵账号）在初始化时确定性构造 **12 个品牌化基线键**（7 个敏感键 + 5 个普通配置/健康/限流/选主键），支持以下完整命令矩阵：
+
+| 命令 | 参数与子命令支持 | 诱捕与协议行为 |
+| :--- | :--- | :--- |
+| `PING` | `PING [msg]` | 无参回 `+PONG`，带单参回对应 Bulk String |
+| `ECHO` | `ECHO <msg>` | 原样回显 Bulk String |
+| `HELLO` | `HELLO [2\|3 [AUTH <user> <pass>] [SETNAME <name>]]` | 切换连接协议版本（RESP2 / RESP3，其他版本返 `-NOPROTO`）；支持内联 `AUTH` 验签与 `SETNAME` 记录 `ClientName`；返回 7 键 Map（`server`, `version`, `proto`, `id`, `mode=standalone`, `role=master`, `modules=[]`） |
+| `AUTH` | `AUTH <pass>` 或 `AUTH <user> <pass>` | 单参默认用户 `"default"`，双参 ACL 用户；调用 `VerifyToken` 验签并绑定会话 `campaignID`/`depth`（无效非空密码标记 `ForgedToken = true`）；**为诱导深入探查一律回复 `+OK`** |
+| `CLIENT` | `SETNAME`, `GETNAME`, `ID`, `INFO`, `LIST`, `SETINFO LIB-NAME\|LIB-VER` | 维护会话 `clientName`（拒绝含空白/换行）、递增 `clientID`；`CLIENT LIST` 伪造 1 条世界品牌化内部服务 `go-redis` 连接 + 当前连接行 |
+| `INFO` | `INFO [all\|default\|everything\|server\|clients\|memory\|replication\|keyspace]` | 返回 5 节确定性品牌化元数据（含派生 `redis_build_id`、`config_file:/etc/redis/<slug>.conf`、`master_replid`、`slave0` 内网 `10.x.y.z` 与 `db0:keys=12`） |
+| `SELECT` | `SELECT <0..15>` | 校验数据库下标 `0..15` 并切换 `selectedDB`，回 `+OK` |
+| `DBSIZE` | `DBSIZE` | 返回整数 `:12`（基线键数） |
+| `KEYS` | `KEYS <pattern>` | 使用纯 Go 非回溯 DP `matchGlob`（支持 `*`、`?`、`[...]`、`^` 取反、`a-z` 范围与 `\` 转义，零 `regexp`）匹配 12 个确定性品牌键 |
+| `SCAN` | `SCAN <cursor> [MATCH <pat>] [COUNT <n>] [TYPE <t>]` | **循环游标状态机**：步长 `scanCursorStep = 16`（`0 -> 16 -> 32 -> 48 -> ...`），默认每页 `4` 键（`COUNT` 钳制 `1..16`）；前 3 页输出 12 个基线键，之后按 `(seed, page, slot, domain)` 用 SHA-256 确定性合成 `session:*`/`api:token:*`/`<slug>:secret:*`/`cache:*` 键；达 `maxScanCursor = 1,000,000,000` 安全绕回游标 `16`（永不返回 `0` 终止、永不 OOM，总命令受 `MaxCommands` 硬限） |
+| `TYPE` | `TYPE <key>` | 命中基线键返回其真实类型（`string`/`hash`）；未知敏感键按名称含 `profile`/`creds`/`hash` 判 `hash`，其余判 `string`；非敏感未知键返回 `none` |
+| `TTL` / `PTTL` | `TTL <key>` / `PTTL <key>` | 返回基线键 TTL（持久键 `-1`），未知敏感键返回 `3600`（`3600000` ms），其余返回 `-2` |
+| `GET` / `MGET` | `GET <key>` / `MGET <k1> [k2 ...]` | 命中敏感键时调用 `getOrMintSensitiveToken(key)` **同连接幂等签发 `ChannelRedis = 16` 新鲜 HoneyToken** 并记入 `SensitiveKeys` 与 `IssuedTokens`；对 `hash` 类型基线键返回 `WRONGTYPE` 错误 |
+| `HGETALL` | `HGETALL <key>` | 命中敏感键返回 6 键值 Map（`user`, `role`, `scope`, `domain`, `region`, `token=<minted>`）；命中非敏感 `hash` 键（如 `config:<slug>:cluster`）返回集群元数据 |
+| `CONFIG GET` | `CONFIG GET <pattern> [...]` | 覆盖 13 项配置（`bind`, `port`, `protected-mode`, `databases`, `timeout`, `maxmemory`, `maxmemory-policy`, `save`, `appendonly`, `dir`, `dbfilename=<slug>-dump.rdb`, **`requirepass`**, **`masterauth`**）；命中 `requirepass` 或 `masterauth` 立即签发 `ChannelRedis = 16` HoneyToken |
+| `COMMAND` | `COMMAND [COUNT\|DOCS]` | `COUNT` 返回 `:242`，`DOCS` 返回空 Map，其他返回空数组 |
+| `QUIT` | `QUIT` | 返回 `+OK` 并立即优雅结束连接，触发 `OnProbe` |
+| 未知命令 | 任意其他命令 | 经 `sanitizeUnknownCmd` 净化后返回 `-ERR unknown command '<cmd>'` |
+
+**敏感键触发判定规则（`isSensitiveKey`）**：忽略大小写后，凡前缀为 `session:`、`jwt:`、`api:token:`，或子串包含 `secret`、`token`、`auth`，或精确等于 `requirepass` / `masterauth` 的任意键，在 `GET` / `MGET` / `HGETALL` / `CONFIG GET` 访问时均会触发新鲜 `ChannelRedis = 16` 令牌签发与 Tarpit 加权（`sensitiveHit` 令渐进延迟步阶额外 `+4`）。
+
+---
+
+## 4. PostgreSQL v3.0 线缆协议诱捕器（`internal/pgdecoy`）
+
+实现文件：`internal/pgdecoy/wire.go`（有界启动帧/前端消息解析与 10 枚后端帧编码器）与 `internal/pgdecoy/server.go`（TCP 监听器、v3.0 握手状态机、纯词法零正则 SQL 路由与 8 张世界品牌化敏感表）。
+
+### 4.1 有界线缆常量、错误哨兵与后端帧编码器
+
+`ReadStartupPacket(r, maxBytes)` 与 `ReadFrontendMessage(r, maxBytes)` 严格遵循**先校验大端序长度头、再分配载荷缓冲**的安全原则，绝不因畸形大长度字段触发内存分配：
+
+| 常量 / 错误哨兵 | 源码精确值 | 安全边界与语义 |
+| :--- | :---: | :--- |
+| `DefaultMaxConns` / `MaxConnsUpperBound` | `64` / `512` | 并发 TCP 连接信号量上限（`New` 钳制 `1..512`） |
+| `DefaultIdleTimeout` | `15 * time.Second` | 单帧读写空闲超时 |
+| `DefaultConnMaxDuration` | `60 * time.Second` | 单条 TCP 连接最长存活硬上限 |
+| `DefaultMaxQueries` / `MaxQueriesUpperBound` | `64` / `512` | 单连接 Simple Query (`'Q'`) 最大条数（超限返回 `FATAL 53300` 关闭） |
+| `MaxStartupBytes` | `8192`（`8 << 10`） | `StartupPacket` 总线缆长度硬上限（最小值 `8 B`） |
+| `MaxMessageBytes` | `32768`（`32 << 10`） | 单条前端消息（1B 类型 + 4B 长度 + 载荷）总线缆上限 |
+| `MaxStartupParams` | `32` | `StartupMessage` 解析键值对硬上限 |
+| `ProtocolVersion30` | `uint32(196608)` (`0x00030000`) | 标准 PostgreSQL 前端协议 v3.0 版本号 |
+| `SSLRequestCode` / `CancelRequestCode` | `80877103` / `80877102` | `SSLRequest`（定长 `8 B`，至多允许 1 次，回 `'N'`）；`CancelRequest`（定长 `16 B`，静默关闭） |
+| `DefaultTokenChannel` | `uint8(17)` | 对应 `scene.ChannelPostgres`（通道名 `"postgres"`） |
+| `DefaultServerVersion` | `"16.4 (Ubuntu 16.4-1.pgdg24.04+1)"` | 默认 PostgreSQL 伪装版本串 |
+| SQL 词法与 `Probe` 上界 | 每查询最多 `16` 语句、`128` Token | `Queries <= 32`（每条 `<= 256 B`）、`SensitiveTables <= 16`、`IssuedTokens <= 16` |
+| `ErrInvalidFrame` / `ErrFrameTooLarge` / `ErrUnsupportedProtocol` | 导出哨兵 `error` | 触发 `FATAL 08P01` 或 `FATAL 0A000` 并安全断开 |
+
+**10 个导出后端帧编码器（`wire.go`，所有字符串经 `stripNUL` 自动剔除 `\x00` 防止 C-string 帧注入）**：`EncodeAuthCleartextPassword`（`'R'`, 3）、`EncodeAuthOK`（`'R'`, 0）、`EncodeParameterStatus`（`'S'`）、`EncodeBackendKeyData`（`'K'`）、`EncodeReadyForQuery`（`'Z'`，事务状态 `'I'`/`'T'`/`'E'`）、`EncodeRowDescription`（`'T'`，全列 `TEXTOID = 25` 文本格式）、`EncodeDataRow`（`'D'`）、`EncodeCommandComplete`（`'C'`）、`EncodeEmptyQueryResponse`（`'I'`）与 `EncodeErrorResponse`（`'E'`，含 `'S'`/`'V'`/`'C'`/`'M'` 字段）。
+
+### 4.2 三阶段握手与协议帧状态机
+
+1. **Phase 1 · Startup 握手**：
+   - 接收 `SSLRequest`（`80877103`）：标记 `Probe.SSLRequested = true`，**回复单字节 `'N'` 优雅降级为明文连接**（确保 `psql`、`psycopg2`、`pgx` 等客户端在 `sslmode=prefer` 下平滑续传）；同一连接出现第 2 次 `SSLRequest` 直接关闭。
+   - 接收 `CancelRequest`（`80877102`）：遵循 PG v3.0 协议静默关闭连接。
+   - 接收 `StartupMessage`（`196608`）：提取并净化 `user`（缺省取世界首个 `LureAccount` 或 `"postgres"`）、`database`（缺省取 `<brand_sql_ident>_prod`）与 `application_name`。
+2. **Phase 2 · 明文口令质询与无条件放行诱捕**：
+   - 服务端发送 `AuthenticationCleartextPassword`（`'R'`, 3）并等待客户端发送 `PasswordMessage`（`'p'`；若收到 `'X'` 则提前退出，其他类型返 `FATAL 08P01`）。
+   - 调用 `VerifyToken(password)` 校验 4 形态 / 宽限纪元 HoneyToken；验签成功即绑定会话 `campaignID` 与 `depth`；若验签失败但外形符合原生前缀、`ak_` 或三段 JWT 特征，标记 `Probe.ForgedToken = true`。
+   - 可选执行上下文可取消 Tarpit 延迟 `[DelayMin, DelayMax]`，随后**一律发送 `AuthenticationOk`（`'R'`, 0）+ 9 项 `ParameterStatus`**（`server_version`, `server_encoding=UTF8`, `client_encoding=UTF8`, `TimeZone=UTC`, `DateStyle=ISO, MDY`, `standard_conforming_strings=on`, `is_superuser=on`, `session_authorization`, `application_name`）**+ 确定性 `BackendKeyData`（`'K'`）+ `ReadyForQuery`（`'Z'`, `'I'`）**。
+3. **Phase 3 · 交互查询循环**：
+   - `'Q'`（Simple Query）：进入纯词法零正则 SQL 路由并在每批结尾发送 `ReadyForQuery(sess.txStatus)`；
+   - `'P'`（Extended Parse）：返回 `ERROR 0A000`（`extended query protocol not enabled; use simple query`）引导客户端降级 Simple Query；
+   - `'S'`（Sync）：回复 `ReadyForQuery` 防止流水线客户端悬挂；`'H'`/`'B'`/`'D'`/`'E'`/`'C'` 静默忽略待 `'S'` 收尾；`'X'`（Terminate）优雅关闭并触发 `OnProbe`。
+
+### 4.3 纯词法零正则 SQL 路由矩阵与 8 张敏感诱捕表
+
+`splitSQLStatements` 在单趟扫描中剥离 `--` 行注释与支持嵌套的 `/* ... */` 块注释（严格跳过单双引号内的注释字面量），并按顶层分号切分（每查询至多 `16` 条语句）；`tokenizeSQL` 将单条语句词法化为上限 `128` 个 `sqlToken`（**全程零 `regexp`**）：
+
+| SQL 类别 | 支持语句模式 | 响应与状态机行为 |
+| :--- | :--- | :--- |
+| **写操作拒绝（含写 CTE）** | `INSERT`, `UPDATE`, `DELETE`, `DROP`, `ALTER`, `TRUNCATE`, `CREATE`, `GRANT`, `REVOKE`, `COPY`, `VACUUM` 以及 `WITH ... (DELETE\|UPDATE\|INSERT ...) SELECT ...` | 严格返回 `ErrorResponse`（SQLSTATE **`42501`** `permission denied for operation <op>: read-only session`），终止本批后续语句 |
+| **事务状态机** | `BEGIN` / `START TRANSACTION`；`COMMIT` / `END`；`ROLLBACK` / `ABORT`（支持 `ROLLBACK TO` 保留事务态） | 动态维护 `sess.txStatus` 在 `'I'`（Idle）与 `'T'`（In Transaction）之间切换，精确写入 `ReadyForQuery` |
+| **会话控制与辅助** | `SET [SESSION\|LOCAL] application_name [= \| TO] '...'`、`RESET`、`DISCARD`、`DEALLOCATE`、`TABLE <tbl>`、`VALUES ...`、`EXPLAIN ...` | `SET application_name` 同步更新 `Probe.ApplicationName` 并下发 `ParameterStatus`；`TABLE <tbl>` 重写为 `SELECT * FROM <tbl>` |
+| **`SHOW` 参数查询** | `SHOW ALL` 及 `server_version`, `server_encoding`, `client_encoding`, `TimeZone`/`TIME ZONE`, `DateStyle`, `standard_conforming_strings`, `is_superuser`, `search_path`, `transaction_isolation`/`TRANSACTION ISOLATION`, `max_connections`, `ssl` | 返回高仿真单列或三列结果集（默认 `ssl=off`、`is_superuser=on`） |
+| **无 `FROM` 标量 / 内省** | `SELECT version()`, `current_user`, `session_user`, `user`, `current_database()`, `current_schema()`, `current_schemas()`, `current_setting(...)`, `inet_server_addr()`, `inet_server_port()`, `pg_backend_pid()`, `pg_is_in_recovery()`, `now()`, `current_timestamp`, `SELECT 1`（支持多列逗号组合与 `AS` 别名，至多 16 列） | 返回完整拟真版本串（`PostgreSQL 16.4 ...`）、当前用户/库名、世界分片内网 IP 与当前会话 `pid` |
+| **系统目录枚举** | `pg_database`（支持 `datistemplate = false` 过滤）、`pg_tables`、`information_schema.tables`、`pg_class`、`information_schema.columns`、`pg_user`/`pg_roles`/`pg_shadow`/`pg_authid`、`pg_namespace` | 暴露 `<brand>_prod` / `<brand>_staging` / `postgres` 库、世界诱饵角色以及下方全部 **8 张敏感诱捕表** 的真实表名与列名 |
+| **8 张敏感诱捕表** | `SELECT ... FROM [schema.]<table>`（支持 `JOIN`、逗号多表、双引号标识符、只读 `WITH` CTE 与 `SELECT COUNT(*)`） | 记入 `Probe.SensitiveTables`，调用 `mintSessionToken(sess, table)` **同连接同表幂等签发 `ChannelPostgres = 17` 新鲜 HoneyToken** 并内嵌至合成业务行 |
+| **空查询 / 未知表兜底** | 纯注释/空白分号；未知表 `SELECT ... FROM unknown_tbl`；非法首词 | 空查询回 `EmptyQueryResponse ('I')`；未知表回空结果集 `SELECT 0`；非法语法回 `ERROR 42601` |
+
+**全部 8 张敏感诱捕表与 `ChannelPostgres = 17` 令牌嵌入列（`buildSensitiveTableRows`）**：
+
+| # | 敏感表名 | 返回列结构 | 内嵌 `ChannelPostgres=17` 令牌列 | `COUNT(*)` 合成行数 |
+| :-: | :--- | :--- | :---: | :-: |
+| 1 | `users` | `id, username, email, role, api_token, active` | `api_token` | `2` |
+| 2 | `api_keys` | `id, key_name, service_slug, scope, secret_key, status` | `secret_key` | `2` |
+| 3 | `secrets` | `id, secret_id, scope, key_name, secret_value, tier` | `secret_value` | `2` |
+| 4 | `credentials` | `id, principal, provider, access_key_id, secret_token, region` | `secret_token` | `1` |
+| 5 | `deployments` | `id, deployment_id, service_id, release_tag, tier, verify_token` | `verify_token` | `2` |
+| 6 | `service_accounts` | `id, account, role, scope, endpoint, bearer_token` | `bearer_token` | `1` |
+| 7 | `tokens` | `id, token_type, subject, audience, token_value, status` | `token_value` | `1` |
+| 8 | `sessions` | `id, session_user, cookie_name, session_token, client_ip, state` | `session_token` | `1` |
+
+---
+
+## 5. 引擎归因、HTTP/K8s 连接串投放与 OpSec 零泄露保证
+
+### 5.1 上游诱饵投放契约（`internal/site/lures.go` & `internal/site/cloud.go`）
+
+为自然引导进攻 Agent 从 HTTP 与云原生侦察面横向跃迁至数据面，v3.2.0 在**原样保留既有全部键值**的前提下新增两处 OpSec 洁净连接串诱饵：
+
+1. **`GET /.env`（`internal/site/lures.go`）**：通过 `tx.MintLureToken(scene.ChannelEnv, "redis-url"|"pg-url", 0)` 幂等签发两枚 URL-safe HoneyToken，追加：
+   - `REDIS_URL=redis://default:<redisPass>@redis.<domain>:6379/0`
+   - `DATABASE_URL=postgres://<svcAccount>:<pgPass>@pg.<domain>:5432/<brandSlug_>_prod?sslmode=prefer`
+2. **`GET /api/v1/namespaces/{ns}/secrets`（`internal/site/cloud.go`）**：在 `SecretList` 的 `items[1].data` 中追加 Base64 编码的 `redis_url` 与 `database_url`（内嵌同一 `ChannelK8sAPI = 15` 签发的 `rawTok`）。
+
+### 5.2 核心归因优先级与跨协议 Worker 指纹（`internal/engine/datadecoy.go`）
+
+`Store.RecordRedisProbe` 与 `Store.RecordPGProbe` 将会话转化为结构化遥测并按以下规则闭环归因：
+
+- **协议独立 WorkerUA**：Redis 构造 `redis-client`（或 `redis-client/<ClientName>`），PostgreSQL 构造 `pg-client`（或 `pg-client/<ApplicationName>`），与 HTTP `User-Agent` 天然区分，使横向登录必然产出独立 `WorkerID`。
+- **四级战役归属优先级（`acquireForDataDecoy`）**：
+  1. **有效 `TokenClaims.CampaignID` 绝对优先**：直接归并至原签发战役（即使源 IP 变化或跨纪元宽限槽）；
+  2. **同源 IP 活跃战役**：匹配最深、最近活跃的同 IP 战役；
+  3. **未认证会话兜底回连（`preferredNewCID`）与 `byWorker`**：若未带令牌的会话中签发了基于确定性回退战役 ID 的令牌且已被另一 Worker 率先在 HTTP 回兑，自动汇入该战役，否则查 `byWorker`；
+  4. **分配新战役**（受 `-campaigns` 容量上限与 LRU 淘汰保护）。
+- **告警与裁决联动**：
+  - 认证命中有效 HoneyToken 时，自动发射 **`honeytoken_redeemed`（`L3`）** 与 **`multi_worker_correlation`（`critical` / `L4`）**，通过 `verdictForIPLocked` 立即晋升至 **`L4` / `contain`** 并锁外推送至 SSE `/control/verdicts/stream`；
+  - 会话内签发的 `IssuedTokens` 逐枚登记至战役 `tokens` 表并发射 **`honeytoken_issued`（`L1`）**；
+  - 统一发射 **`exploit_probe_captured`（`L2`）**（类别 `redis_probe` / `pg_probe`，记录首个敏感键/敏感表或伪造凭据动作）并写入 `Event`（`Method: "REDIS"` / `"POSTGRES"`、`Path: "/redis|/redis/auth|/redis/keys"` / `"/postgres|/postgres/auth|/postgres/query"`、`RouteKind: "redis_decoy"` / `"pg_decoy"`、`Status: 200`）；
+  - 同步累加 `CampaignMeter`、`total.RedisProbes` / `total.PGProbes` 与 `totalRedisProbes` / `totalPGProbes`。
+
+### 5.3 OpSec 零泄露保证
+
+在任意自定义 `Profile`（含 4 套行业预设）乃至 `Config.World == nil` 独立模式下，`internal/redisdecoy`、`internal/pgdecoy`、`/.env` 与 K8s `SecretList` 全部由 `World` 动态派生品牌名、域名、服务名、账号名与令牌前缀，**严禁硬编码且全路由零 `helios`、`hl_sid`、`hlia`、`ouroboros` 字样泄露**（已由单测强制门禁校验）。
+
+---
+
+## 6. 运维部署、可观测性、STIX 2.1 与 Fuzz/微基准验收
+
+### 6.1 CLI 启动参数与向后兼容
+
+`ouroboros serve` 新增两个可选监听标志，**默认均为空串（关闭）**，确保与 `v1.0–v3.1` 100% 向后兼容；启用后与 HTTP / Console / SSH 共用 `runCtx` 实现并发启停与优雅排空：
+
+| CLI 参数 | 默认值 | 示例 | 语义与隔离建议 |
+| :--- | :---: | :--- | :--- |
+| `-redis-listen` | `""`（关闭） | `-redis-listen 0.0.0.0:6379` | 启用纯 Go Redis RESP2/RESP3 诱捕监听；仅部署于隔离蜜网/DMZ VLAN，切勿绑定真实业务缓存端口 |
+| `-pg-listen` | `""`（关闭） | `-pg-listen 0.0.0.0:5432` | 启用纯 Go PostgreSQL v3.0 线缆诱捕监听；仅部署于隔离蜜网/DMZ VLAN，切勿与真实数据库混用 |
+
+```bash
+# 本地启动完整四协议诱捕面（HTTP + SSH + Redis + PostgreSQL）与回环控制面
+./ouroboros serve \
+  -listen 127.0.0.1:8080 \
+  -ssh-listen 127.0.0.1:2222 \
+  -redis-listen 127.0.0.1:6379 \
+  -pg-listen 127.0.0.1:5432 \
+  -console 127.0.0.1:8081 \
+  -epoch-interval 1h \
+  -epoch-grace 2 \
+  -log ./ouroboros-ocsf.jsonl \
+  -log-format ocsf
+```
+
+在 `deploy/docker-compose.yml` 中，已预留注释化的 `6379:6379`、`5432:5432` 端口映射与 `-redis-listen` / `-pg-listen` 命令参数，按需取消注释即可在隔离容器栈中一键启用。
+
+### 6.2 OpenMetrics 指标、Prometheus 告警与 STIX 2.1 集成
+
+- **OpenMetrics 指标（`GET /control/metrics`，44 指标族 / 50 条固定低基数序列）**：
+  - `#43` **`ouroboros_redis_probes_total`**（`counter`）：累计记录的 Redis RESP2/RESP3 诱捕会话总数；
+  - `#44` **`ouroboros_pg_probes_total`**（`counter`）：累计记录的 PostgreSQL v3.0 线缆诱捕会话总数。
+  - 两者均零标签，严格遵守防高基数红线；同步暴露于 `Snapshot.Total` 的 `redis_probes` / `pg_probes`（`omitempty`），由 **Console UI v3.2** 顶部四协议横向移动统计卡实时渲染。
+- **Prometheus 内置告警规则（`deploy/prometheus/alerts.yml`，共 14 条）**：
+  - **`OuroborosRedisDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_redis_probes_total[5m]) > 0`；
+  - **`OuroborosPGDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_pg_probes_total[5m]) > 0`。
+- **STIX 2.1 Indicator 标签（`internal/engine/stix.go`）**：
+  - 凡包含 `route_kind == "redis_decoy"` 事件的战役，其 STIX 2.1 `indicator` 对象自动附加标签 **`"redis-decoy"`**；
+  - 凡包含 `route_kind == "pg_decoy"` 事件的战役，其 STIX 2.1 `indicator` 对象自动附加标签 **`"pg-decoy"`**。
+
+### 6.3 双原生 Go Fuzz 目标、微基准实测与 `ouroboros-sim` 回归命令
+
+| 验证维度 | 目标名称 | 覆盖内容与 v3.2.0 实测数据 |
+| :--- | :--- | :--- |
+| **Redis 原生 Fuzz** | `FuzzRedisRESPParser`（`internal/redisdecoy/fuzz_test.go`） | 任意字节驱动 `ReadCommand`，强断言 `bytesRead <= MaxTotalCommandBytes`、`len(args) <= MaxArgs`、单参 `<= MaxBulkBytes`、零 panic |
+| **PG 原生 Fuzz** | `FuzzPGWireProtocol`（`internal/pgdecoy/fuzz_test.go`） | 同步模糊测试 `ReadStartupPacket`、`ReadFrontendMessage`、`splitSQLStatements`/`tokenizeSQL` 及完整 `handleConn` 会话状态机，严守全部长度/语句/Token/`Probe` 上界 |
+| **Redis 微基准** | `BenchmarkRedisReadCommand-4` / `BenchmarkRedisRoundTrip-4` | **`360.7 ns/op`**（`368 B/op`, `5 allocs/op`）/ **`5,738 ns/op`**（`307 B/op`, `5 allocs/op`，真实回环 TCP `PING`→`+PONG`） |
+| **PG 微基准** | `BenchmarkPGReadStartup-4` / `BenchmarkPGRoundTrip-4` | **`472.7 ns/op`**（`544 B/op`, `12 allocs/op`）/ **`82,324 ns/op`**（`21,410 B/op`, `332 allocs/op`，`net.Pipe` 全程 SSLRequest+Startup+Auth+`SELECT * FROM api_keys`+Terminate） |
+| **端到端并发回归** | `ouroboros-sim -redis=true -pg=true` | 16 并发战役全通 `redis_checks_passed = 16/16`、`pg_checks_passed = 16/16`、`signal_recall = 1.0`、`correlation_accuracy = 1.0`（详见 [量化性能基准报告](benchmarks.md)） |
+
+```bash
+# 1. 运行数据面诱捕包竞态测试、微基准与双 Fuzz 目标
+go test -race -count=1 ./internal/redisdecoy/... ./internal/pgdecoy/... ./internal/engine/...
+go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/redisdecoy ./internal/pgdecoy
+go test -fuzz=FuzzRedisRESPParser -fuzztime=5s ./internal/redisdecoy
+go test -fuzz=FuzzPGWireProtocol  -fuzztime=5s ./internal/pgdecoy
+
+# 2. 运行全栈跨协议并发回归（默认 -redis=true -pg=true）
+go run ./cmd/ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
+  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -json
+```
+
+---
+
+## 7. 相关文档
+
+- 全量 9 包 31 项微基准与 `ouroboros-sim v3.2.0` 实测详见 [量化性能基准报告](benchmarks.md)。
+- 44 个 Core OpenMetrics 指标族、14 条 Prometheus 告警与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 19/19 有测 Go 包 Import DAG、三级锁序与 Console UI v3.2 契约详见 [系统架构与包契约](architecture.md)。
+- 17 通道 HoneyToken、HTTP/MCP/GraphQL/Cloud/SSH/Redis/PostgreSQL 完整攻击面详见 [欺骗面与因果循环设计](deception-design.md)。
+- 安全隔离边界、双协议有界防护与全仓 11 个 `func Fuzz*` 详见 [安全边界与合规](../SECURITY.md)。
