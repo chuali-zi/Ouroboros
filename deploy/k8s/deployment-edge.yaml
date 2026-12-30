@@ -1,0 +1,102 @@
+# Ouroboros Edge Fail-Open Reverse Proxy Deployment (Pod Security Standards: restricted)
+#
+# Deployment modes:
+#   - Standalone Deployment (default below): forwards legitimate traffic to production
+#     origin and diverts matched decoy traffic to ClusterIP `ouroboros-decoy:8080`.
+#     Mount `defense-plan.json` from a ConfigMap using `subPath: defense-plan.json`
+#     and pass `-plan /etc/ouroboros/defense-plan.json` to enforce static L1/L2 rules.
+#   - Real-time SSE Console mode (optional): because `ouroboros -console` enforces
+#     loopback-only `127.0.0.1:8081` with `StrictAuthority: true`, run `ouroboros-edge`
+#     as a sidecar container inside the `ouroboros-decoy` Pod sharing the RAM `emptyDir`
+#     `0600` `/run/ouroboros-key/console.key` and pass:
+#       -console http://127.0.0.1:8081 -key-file /run/ouroboros-key/console.key
+#   - `-admin 127.0.0.1:8001` is strictly loopback-only (`GET /edge/stats`, `GET /edge/metrics`)
+#     and is NEVER exposed by any Kubernetes Service.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ouroboros-edge
+  namespace: ouroboros
+  labels:
+    app.kubernetes.io/name: ouroboros-edge
+    app.kubernetes.io/component: edge
+    app.kubernetes.io/part-of: ouroboros
+    app.kubernetes.io/version: v3.1.0
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: ouroboros-edge
+      app.kubernetes.io/component: edge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ouroboros-edge
+        app.kubernetes.io/component: edge
+        app.kubernetes.io/part-of: ouroboros
+        app.kubernetes.io/version: v3.1.0
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ouroboros-edge
+          image: ouroboros:v3.1.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - "/usr/local/bin/ouroboros-edge"
+          args:
+            - "serve"
+            - "-listen"
+            - "0.0.0.0:8000"
+            - "-origin"
+            - "http://app-origin.default.svc.cluster.local:9000"
+            - "-decoy"
+            - "http://ouroboros-decoy.ouroboros.svc.cluster.local:8080"
+            - "-mode"
+            - "enforce"
+            - "-allowlist"
+            - "127.0.0.1/32"
+            - "-admin"
+            - "127.0.0.1:8001"
+          ports:
+            - name: http-edge
+              containerPort: 8000
+              protocol: TCP
+          # tcpSocket probe avoids forwarding synthetic health probes to production origin.
+          readinessProbe:
+            tcpSocket:
+              port: http-edge
+            initialDelaySeconds: 2
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            tcpSocket:
+              port: http-edge
+            initialDelaySeconds: 5
+            periodSeconds: 15
+            timeoutSeconds: 2
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

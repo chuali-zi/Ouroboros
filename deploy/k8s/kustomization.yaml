@@ -1,0 +1,16 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: ouroboros
+
+resources:
+  - namespace.yaml
+  - configmap-scenario.yaml
+  - deployment-ouroboros.yaml
+  - deployment-edge.yaml
+  - service.yaml
+  - networkpolicy.yaml
+
+images:
+  - name: ouroboros
+    newTag: v3.1.0

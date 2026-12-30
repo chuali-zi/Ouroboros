@@ -1,0 +1,117 @@
+# Zero-trust NetworkPolicies for the ouroboros namespace.
+# Default-deny all ingress and egress, then permit only minimal required ports.
+# Loopback control ports (8081 Console, 8001 Edge Admin) are strictly never allowed over the pod network.
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: ouroboros
+  labels:
+    app.kubernetes.io/part-of: ouroboros
+    app.kubernetes.io/version: v3.1.0
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ouroboros-edge
+  namespace: ouroboros
+  labels:
+    app.kubernetes.io/name: ouroboros-edge
+    app.kubernetes.io/component: edge
+    app.kubernetes.io/part-of: ouroboros
+    app.kubernetes.io/version: v3.1.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ouroboros-edge
+      app.kubernetes.io/component: edge
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Restrict further with namespaceSelector/podSelector matching your Ingress Controller.
+    - ports:
+        - protocol: TCP
+          port: 8000
+  egress:
+    # DNS resolution (kube-dns / CoreDNS)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Diverted traffic to Ouroboros decoy HTTP surface only (never 8081)
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ouroboros
+              app.kubernetes.io/component: decoy
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Legitimate production origin traffic (adjust namespaceSelector/port for your workload)
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: default
+      ports:
+        - protocol: TCP
+          port: 9000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ouroboros-decoy
+  namespace: ouroboros
+  labels:
+    app.kubernetes.io/name: ouroboros
+    app.kubernetes.io/component: decoy
+    app.kubernetes.io/part-of: ouroboros
+    app.kubernetes.io/version: v3.1.0
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: ouroboros
+      app.kubernetes.io/component: decoy
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Decoy HTTP accepts traffic strictly from ouroboros-edge pods (never 8081).
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: ouroboros-edge
+              app.kubernetes.io/component: edge
+      ports:
+        - protocol: TCP
+          port: 8080
+    # Optional RFC 4253 SSH HASSH decoy ingress
+    - ports:
+        - protocol: TCP
+          port: 2222
+  egress:
+    # DNS resolution for optional SOAR webhook targets
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Optional outbound HTTPS solely for signed SOAR alerts (zero lateral access to prod namespaces)
+    - ports:
+        - protocol: TCP
+          port: 443

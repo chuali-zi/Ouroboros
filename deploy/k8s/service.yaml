@@ -1,0 +1,49 @@
+# Kubernetes Services for Ouroboros v3.1.0.
+# Security invariant: loopback control/admin ports (8081 Console, 8001 Edge Admin)
+# are NEVER exposed through Kubernetes Services.
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: ouroboros-edge
+  namespace: ouroboros
+  labels:
+    app.kubernetes.io/name: ouroboros-edge
+    app.kubernetes.io/component: edge
+    app.kubernetes.io/part-of: ouroboros
+    app.kubernetes.io/version: v3.1.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ouroboros-edge
+    app.kubernetes.io/component: edge
+  ports:
+    - name: http-edge
+      port: 8000
+      targetPort: http-edge
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: ouroboros-decoy
+  namespace: ouroboros
+  labels:
+    app.kubernetes.io/name: ouroboros
+    app.kubernetes.io/component: decoy
+    app.kubernetes.io/part-of: ouroboros
+    app.kubernetes.io/version: v3.1.0
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: ouroboros
+    app.kubernetes.io/component: decoy
+  ports:
+    - name: http-decoy
+      port: 8080
+      targetPort: http-decoy
+      protocol: TCP
+    - name: ssh-decoy
+      port: 2222
+      targetPort: ssh-decoy
+      protocol: TCP

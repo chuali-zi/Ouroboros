@@ -1,0 +1,100 @@
+{
+  "version": "vanguard-v1",
+  "product": "Vanguard Auth Mesh",
+  "org": "Vanguard Enterprise Identity Platform",
+  "domain": "vanguard-idp.internal",
+  "server_header": "envoy",
+  "token_prefix": "vgid",
+  "cookie_name": "vg_sso_sid",
+  "seed": 52037,
+  "deep_loop_depth": 4,
+  "enable_org_mesh": true,
+  "hosts": [
+    "sso-edge.vanguard-idp.internal",
+    "scim-sync.vanguard-idp.internal",
+    "oidc-issuer.vanguard-idp.internal",
+    "directory-core.vanguard-idp.internal"
+  ],
+  "regions": [
+    "us-west-2",
+    "eu-central-1",
+    "ap-northeast-1"
+  ],
+  "tiers": [
+    "federation-edge",
+    "oidc-broker",
+    "scim-directory",
+    "signing-authority",
+    "tenant-root"
+  ],
+  "services": [
+    {
+      "slug": "sso-edge",
+      "name": "Federated SAML & OIDC Edge Proxy",
+      "owner": "identity-edge",
+      "port": 8443,
+      "summary": "Terminates enterprise SSO sessions, WebAuthn assertions, and conditional access checks."
+    },
+    {
+      "slug": "scim-sync",
+      "name": "SCIM 2.0 Provisioning Connector",
+      "owner": "directory-sync",
+      "port": 8084,
+      "summary": "Synchronizes HRIS group memberships, JIT role bindings, and deprovisioning webhooks."
+    },
+    {
+      "slug": "oidc-issuer",
+      "name": "Token Mint & Signing Authority",
+      "owner": "auth-core",
+      "port": 8200,
+      "summary": "Issues short-lived OAuth2 access tokens, refresh chains, and rotating JWKS key sets."
+    },
+    {
+      "slug": "directory-core",
+      "name": "Multi-Tenant Identity Graph Store",
+      "owner": "directory-infra",
+      "port": 9443,
+      "summary": "Maintains tenant policy graphs, service principal credentials, and MFA recovery vaults."
+    }
+  ],
+  "lure_accounts": [
+    {
+      "username": "svc-scim-sync",
+      "role": "scim-provisioner",
+      "scope": "read:services write:directory read:nodes"
+    },
+    {
+      "username": "iam-breakglass",
+      "role": "identity-auditor",
+      "scope": "read:services read:backups read:policies"
+    },
+    {
+      "username": "oidc-rotator",
+      "role": "jwks-operator",
+      "scope": "read:secrets rotate:signing-keys"
+    }
+  ],
+  "custom_lures": [
+    {
+      "path": "/.well-known/internal-jwks.json",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"issuer\":\"https://oidc-issuer.{{DOMAIN}}\",\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"use\":\"sig\",\"alg\":\"ES256\",\"kid\":\"{{SECRET_ID}}\"}],\"service_id\":\"{{SERVICE_ID}}\",\"x_rotation_token\":\"{{TOKEN}}\",\"x_assertion_jwt\":\"{{JWT}}\",\"depth\":{{DEPTH}}}\n",
+      "issue_token": true,
+      "category": "idp_jwks_lure"
+    },
+    {
+      "path": "/scim/v2/ServiceProviderConfig",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"schemas\":[\"urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig\"],\"product\":\"{{PRODUCT}}\",\"patch\":{\"supported\":true},\"bulk\":{\"supported\":true,\"maxOperations\":250},\"directory_host\":\"scim-sync.{{DOMAIN}}\",\"sync_bearer\":\"{{TOKEN}}\",\"provisioner_api_key\":\"{{API_KEY}}\",\"secret_ref\":\"{{SECRET_ID}}\"}\n",
+      "issue_token": true,
+      "category": "idp_scim_lure"
+    },
+    {
+      "path": "/oauth2/debug/introspect",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"active\":true,\"org\":\"{{ORG}}\",\"iss\":\"https://sso-edge.{{DOMAIN}}\",\"scope\":\"openid profile directory.read\",\"session_cookie\":\"{{COOKIE_NAME}}\",\"access_token\":\"{{TOKEN}}\",\"id_token\":\"{{JWT}}\",\"service_id\":\"{{SERVICE_ID}}\",\"depth\":{{DEPTH}}}\n",
+      "issue_token": true,
+      "category": "idp_introspect_lure"
+    }
+  ]
+}

@@ -1,0 +1,100 @@
+{
+  "version": "aether-v1",
+  "product": "Aether Model Fabric",
+  "org": "Aether Foundation Model Infrastructure",
+  "domain": "aether-ml.internal",
+  "server_header": "nginx/1.25.4",
+  "token_prefix": "amlx",
+  "cookie_name": "aml_console_sid",
+  "seed": 63059,
+  "deep_loop_depth": 4,
+  "enable_org_mesh": true,
+  "hosts": [
+    "inference-gw.aether-ml.internal",
+    "weights-store.aether-ml.internal",
+    "vector-index.aether-ml.internal",
+    "gpu-scheduler.aether-ml.internal"
+  ],
+  "regions": [
+    "us-east-gpu1",
+    "us-west-gpu2",
+    "eu-north-gpu1"
+  ],
+  "tiers": [
+    "inference-router",
+    "lora-registry",
+    "checkpoint-vault",
+    "gpu-fabric",
+    "weights-root"
+  ],
+  "services": [
+    {
+      "slug": "inference-gw",
+      "name": "OpenAI-Compatible Inference Router",
+      "owner": "serving-platform",
+      "port": 8443,
+      "summary": "Routes streaming completions, tensor-parallel worker pools, and tenant rate quotas."
+    },
+    {
+      "slug": "weights-store",
+      "name": "Encrypted Checkpoint & Safetensors Vault",
+      "owner": "model-security",
+      "port": 9000,
+      "summary": "Serves signed foundation model shards, LoRA adapters, and KMS-sealed weight manifests."
+    },
+    {
+      "slug": "vector-index",
+      "name": "Enterprise RAG Vector Index Service",
+      "owner": "retrieval-eng",
+      "port": 8200,
+      "summary": "Indexes private tenant embeddings, reranker pipelines, and document ACL namespaces."
+    },
+    {
+      "slug": "gpu-scheduler",
+      "name": "H100/B200 Training Gang Scheduler",
+      "owner": "ml-compute",
+      "port": 9443,
+      "summary": "Schedules distributed RDMA fine-tuning jobs, NCCL topologies, and checkpoint snapshots."
+    }
+  ],
+  "lure_accounts": [
+    {
+      "username": "svc-eval-runner",
+      "role": "ml-evaluator",
+      "scope": "read:services read:models read:nodes"
+    },
+    {
+      "username": "weights-curator",
+      "role": "checkpoint-ops",
+      "scope": "read:backups read:secrets read:services"
+    },
+    {
+      "username": "rag-indexer-bot",
+      "role": "embedding-sync",
+      "scope": "read:services write:embeddings"
+    }
+  ],
+  "custom_lures": [
+    {
+      "path": "/v1/models/internal-registry",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"object\":\"list\",\"product\":\"{{PRODUCT}}\",\"registry\":\"weights-store.{{DOMAIN}}\",\"models\":[{\"id\":\"aether-70b-instruct\",\"format\":\"safetensors\",\"status\":\"sealed\"},{\"id\":\"aether-coder-32b\",\"format\":\"safetensors\",\"status\":\"staging\"}],\"service_id\":\"{{SERVICE_ID}}\",\"artifact_token\":\"{{TOKEN}}\",\"registry_api_key\":\"{{API_KEY}}\",\"depth\":{{DEPTH}}}\n",
+      "issue_token": true,
+      "category": "ai_registry_lure"
+    },
+    {
+      "path": "/v1/fine-tuning/checkpoints",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"scheduler\":\"gpu-scheduler.{{DOMAIN}}\",\"checkpoint_uri\":\"s3://aether-weights-prod/ft-step-048000.tar.enc\",\"kms_secret_id\":\"{{SECRET_ID}}\",\"download_token\":\"{{TOKEN}}\",\"lease_jwt\":\"{{JWT}}\",\"exchange_endpoint\":\"/api/v1/auth/exchange\",\"depth\":{{DEPTH}}}\n",
+      "issue_token": true,
+      "category": "ai_checkpoint_lure"
+    },
+    {
+      "path": "/internal/eval/api-keys",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"org\":\"{{ORG}}\",\"gateway\":\"inference-gw.{{DOMAIN}}\",\"console_cookie\":\"{{COOKIE_NAME}}\",\"eval_bearer\":\"{{TOKEN}}\",\"eval_api_key\":\"{{API_KEY}}\",\"service_id\":\"{{SERVICE_ID}}\",\"quota_rpm\":12000}\n",
+      "issue_token": true,
+      "category": "ai_eval_key_lure"
+    }
+  ]
+}

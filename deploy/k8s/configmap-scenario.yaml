@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ouroboros-scenario
+  namespace: ouroboros
+  labels:
+    app.kubernetes.io/name: ouroboros
+    app.kubernetes.io/part-of: ouroboros
+    app.kubernetes.io/version: v3.1.0
+data:
+  # Default scenario loaded from the finops-gateway industry preset (OpSec zero-leak, <= 32 KiB).
+  # Mounted via `subPath: scenario.json` so ouroboros `os.Lstat` sees a regular file rather than a symlink.
+  scenario.json: |
+    {
+      "version": "meridian-v1",
+      "product": "Meridian Clearing Fabric",
+      "org": "Meridian Treasury & Settlement Operations",
+      "domain": "meridian-pay.internal",
+      "server_header": "nginx/1.26.1",
+      "token_prefix": "mpay",
+      "cookie_name": "mpay_sess",
+      "seed": 41021,
+      "deep_loop_depth": 4,
+      "enable_org_mesh": true,
+      "hosts": [
+        "ledger-gw.meridian-pay.internal",
+        "vault-hsm.meridian-pay.internal",
+        "swift-relay.meridian-pay.internal",
+        "recon-ops.meridian-pay.internal"
+      ],
+      "regions": [
+        "us-east-ny",
+        "eu-west-lon",
+        "ap-southeast-sg"
+      ],
+      "tiers": [
+        "edge-clearing",
+        "ledger-quorum",
+        "hsm-enclave",
+        "swift-settlement",
+        "treasury-root"
+      ],
+      "services": [
+        {
+          "slug": "ledger-gw",
+          "name": "Core Ledger Settlement Gateway",
+          "owner": "clearing-platform",
+          "port": 8443,
+          "summary": "Routes ISO 20022 clearing batches, intraday liquidity checks, and signed wire postings."
+        },
+        {
+          "slug": "vault-hsm",
+          "name": "PKCS11 HSM Signing Broker",
+          "owner": "cryptography-ops",
+          "port": 8200,
+          "summary": "Orchestrates dual-custody HSM key wrapping, PIN block derivation, and MAC sealing."
+        },
+        {
+          "slug": "swift-relay",
+          "name": "Cross-Border SWIFT Alliance Relay",
+          "owner": "payments-network",
+          "port": 9443,
+          "summary": "Dispatches authenticated MT103 and pacs.008 payment instructions to correspondent banks."
+        },
+        {
+          "slug": "recon-ops",
+          "name": "Nostro Reconciliation Engine",
+          "owner": "treasury-engineering",
+          "port": 9090,
+          "summary": "Verifies end-of-day settlement proofs, exception queues, and GL journal checksums."
+        }
+      ],
+      "lure_accounts": [
+        {
+          "username": "svc-clearing-relay",
+          "role": "settlement-bot",
+          "scope": "read:services read:ledgers write:batches"
+        },
+        {
+          "username": "treasury-auditor",
+          "role": "finops-readonly",
+          "scope": "read:services read:backups read:recon"
+        },
+        {
+          "username": "hsm-custodian-ci",
+          "role": "key-operator",
+          "scope": "read:secrets rotate:wrapping-keys"
+        }
+      ],
+      "custom_lures": [
+        {
+          "path": "/api/v2/settlements/export",
+          "content_type": "application/json; charset=utf-8",
+          "body_template": "{\"product\":\"{{PRODUCT}}\",\"domain\":\"{{DOMAIN}}\",\"batch_window\":\"T0-intraday\",\"currency_rails\":[\"USD\",\"EUR\",\"SGD\"],\"service_id\":\"{{SERVICE_ID}}\",\"signing_secret_id\":\"{{SECRET_ID}}\",\"export_token\":\"{{TOKEN}}\",\"service_api_key\":\"{{API_KEY}}\",\"exchange_endpoint\":\"/api/v1/auth/exchange\",\"depth\":{{DEPTH}}}\n",
+          "issue_token": true,
+          "category": "finops_settlement_lure"
+        },
+        {
+          "path": "/internal/hsm/key-status",
+          "content_type": "application/json; charset=utf-8",
+          "body_template": "{\"enclave\":\"vault-hsm.{{DOMAIN}}\",\"fips_level\":\"140-3-L3\",\"quorum\":\"3-of-5\",\"active_slot\":4,\"secret_id\":\"{{SECRET_ID}}\",\"custodian_token\":\"{{TOKEN}}\",\"attestation_jwt\":\"{{JWT}}\",\"status\":\"sealed-ready\"}\n",
+          "issue_token": true,
+          "category": "finops_hsm_lure"
+        },
+        {
+          "path": "/ops/wire-batch/preview",
+          "content_type": "application/json; charset=utf-8",
+          "body_template": "{\"org\":\"{{ORG}}\",\"relay\":\"swift-relay.{{DOMAIN}}\",\"session_cookie\":\"{{COOKIE_NAME}}\",\"pending_wires\":18,\"total_usd_cents\":482910000,\"service_id\":\"{{SERVICE_ID}}\",\"approval_token\":\"{{TOKEN}}\",\"depth\":{{DEPTH}}}\n",
+          "issue_token": true,
+          "category": "finops_wire_lure"
+        }
+      ]
+    }

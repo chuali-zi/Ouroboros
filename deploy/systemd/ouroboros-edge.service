@@ -1,0 +1,61 @@
+[Unit]
+Description=Ouroboros v3.1.0 Fail-Open L1-L4 Shadow-Diversion Edge Proxy
+Documentation=https://github.com/chuali-zi/Ouroboros
+After=network-online.target ouroboros.service
+Wants=network-online.target ouroboros.service
+
+[Service]
+Type=simple
+# Shares UID/GID with ouroboros so both processes can read the 0600 /etc/ouroboros/console.key.
+User=ouroboros
+Group=ouroboros
+
+Environment=OUROBOROS_ORIGIN_URL=http://127.0.0.1:9000
+Environment=OUROBOROS_EDGE_MODE=enforce
+Environment=OUROBOROS_EDGE_ALLOWLIST=127.0.0.1/32
+EnvironmentFile=-/etc/ouroboros/edge.env
+
+# Validate defense-plan.json and allowlist before opening ports.
+# Remove -plan from ExecStartPre/ExecStart if running solely on SSE dynamic diversion without a bridge defense plan.
+ExecStartPre=/usr/local/bin/ouroboros-edge check \
+  -plan /etc/ouroboros/defense-plan.json \
+  -allowlist ${OUROBOROS_EDGE_ALLOWLIST}
+
+ExecStart=/usr/local/bin/ouroboros-edge serve \
+  -listen 0.0.0.0:8000 \
+  -origin ${OUROBOROS_ORIGIN_URL} \
+  -decoy http://127.0.0.1:8080 \
+  -plan /etc/ouroboros/defense-plan.json \
+  -console http://127.0.0.1:8081 \
+  -key-file /etc/ouroboros/console.key \
+  -mode ${OUROBOROS_EDGE_MODE} \
+  -allowlist ${OUROBOROS_EDGE_ALLOWLIST} \
+  -admin 127.0.0.1:8001
+
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+LimitNOFILE=16384
+UMask=0077
+
+# Least-privilege systemd hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ReadOnlyPaths=/etc/ouroboros
+
+[Install]
+WantedBy=multi-user.target

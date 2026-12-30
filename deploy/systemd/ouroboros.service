@@ -1,0 +1,76 @@
+[Unit]
+Description=Ouroboros v3.1.0 Active-Defense Cyclic Honeypot & Observer Console
+Documentation=https://github.com/chuali-zi/Ouroboros
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ouroboros
+Group=ouroboros
+
+# Pre-flight:
+#   sudo install -d -m 0750 -o ouroboros -g ouroboros /etc/ouroboros /var/log/ouroboros
+#   sudo -u ouroboros sh -c 'umask 077 && openssl rand -base64 32 | tr "+/" "-_" | tr -d "=" > /etc/ouroboros/console.key'
+#   sudo cp /path/to/Ouroboros/config/presets/finops-gateway.json /etc/ouroboros/scenario.json
+# Optional secrets (e.g. OUROBOROS_WEBHOOK_URL / OUROBOROS_WEBHOOK_SECRET) in 0600 file:
+EnvironmentFile=-/etc/ouroboros/secrets.env
+
+ExecStartPre=/usr/local/bin/ouroboros check \
+  -scenario /etc/ouroboros/scenario.json \
+  -campaigns 512 \
+  -max-depth 64 \
+  -epoch-interval 1h \
+  -epoch-grace 2 \
+  -delay-min 150ms \
+  -delay-max 900ms \
+  -trust-proxy \
+  -log-format ocsf
+
+ExecStart=/usr/local/bin/ouroboros serve \
+  -listen 127.0.0.1:8080 \
+  -ssh-listen 0.0.0.0:2222 \
+  -console 127.0.0.1:8081 \
+  -key-file /etc/ouroboros/console.key \
+  -scenario /etc/ouroboros/scenario.json \
+  -campaigns 512 \
+  -max-depth 64 \
+  -events 4096 \
+  -idle 900 \
+  -lifetime 7200 \
+  -epoch-interval 1h \
+  -epoch-grace 2 \
+  -delay-min 150ms \
+  -delay-max 900ms \
+  -trust-proxy \
+  -log /var/log/ouroboros/telemetry.jsonl \
+  -log-format ocsf
+
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+LimitNOFILE=8192
+UMask=0077
+
+# Least-privilege systemd hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+MemoryDenyWriteExecute=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+ReadOnlyPaths=/etc/ouroboros
+ReadWritePaths=/var/log/ouroboros
+
+[Install]
+WantedBy=multi-user.target

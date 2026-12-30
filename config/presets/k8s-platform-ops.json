@@ -1,0 +1,100 @@
+{
+  "version": "stratos-v1",
+  "product": "Stratos Cluster Ops",
+  "org": "Stratos Multi-Cluster Platform Engineering",
+  "domain": "stratos-k8s.internal",
+  "server_header": "Caddy",
+  "token_prefix": "sk8s",
+  "cookie_name": "stratos_ops_sid",
+  "seed": 74071,
+  "deep_loop_depth": 4,
+  "enable_org_mesh": true,
+  "hosts": [
+    "gitops-ctrl.stratos-k8s.internal",
+    "registry-mirror.stratos-k8s.internal",
+    "helm-catalog.stratos-k8s.internal",
+    "cluster-fed.stratos-k8s.internal"
+  ],
+  "regions": [
+    "us-east-eks",
+    "eu-west-gke",
+    "ap-south-aks"
+  ],
+  "tiers": [
+    "ingress-mesh",
+    "gitops-sync",
+    "registry-signing",
+    "etcd-snapshot",
+    "fleet-root"
+  ],
+  "services": [
+    {
+      "slug": "gitops-ctrl",
+      "name": "Declarative GitOps Reconciliation Controller",
+      "owner": "platform-gitops",
+      "port": 8443,
+      "summary": "Continuously reconciles cluster manifests, drift alerts, and repository sync tokens."
+    },
+    {
+      "slug": "registry-mirror",
+      "name": "OCI Container Registry & Cosign Mirror",
+      "owner": "supply-chain-sec",
+      "port": 5000,
+      "summary": "Caches signed container images, SBOM attestations, and pull-through credentials."
+    },
+    {
+      "slug": "helm-catalog",
+      "name": "Internal Helm Chart & Policy Catalog",
+      "owner": "release-platform",
+      "port": 8084,
+      "summary": "Publishes hardened platform charts, OPA admission bundles, and chart provenance keys."
+    },
+    {
+      "slug": "cluster-fed",
+      "name": "Multi-Cluster Fleet Control Plane",
+      "owner": "sre-core",
+      "port": 6443,
+      "summary": "Brokers federated kubeconfig issuance, OIDC impersonation, and etcd backup encryption."
+    }
+  ],
+  "lure_accounts": [
+    {
+      "username": "svc-gitops-sync",
+      "role": "gitops-syncer",
+      "scope": "read:services write:manifests read:nodes"
+    },
+    {
+      "username": "fleet-sre-audit",
+      "role": "cluster-auditor",
+      "scope": "read:services read:backups read:nodes"
+    },
+    {
+      "username": "registry-bot",
+      "role": "oci-publisher",
+      "scope": "read:secrets push:artifacts"
+    }
+  ],
+  "custom_lures": [
+    {
+      "path": "/gitops/v1/applications/sync-tokens",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"product\":\"{{PRODUCT}}\",\"controller\":\"gitops-ctrl.{{DOMAIN}}\",\"applications\":[\"fleet-ingress\",\"vault-agent\",\"payments-mesh\"],\"service_id\":\"{{SERVICE_ID}}\",\"sync_token\":\"{{TOKEN}}\",\"webhook_api_key\":\"{{API_KEY}}\",\"depth\":{{DEPTH}}}\n",
+      "issue_token": true,
+      "category": "k8s_gitops_lure"
+    },
+    {
+      "path": "/registry/v2/_catalog",
+      "content_type": "application/json; charset=utf-8",
+      "body_template": "{\"repositories\":[\"platform/fleet-controller\",\"platform/policy-admission\",\"platform/etcd-backup\"],\"mirror\":\"registry-mirror.{{DOMAIN}}\",\"signing_secret_id\":\"{{SECRET_ID}}\",\"pull_token\":\"{{TOKEN}}\",\"cosign_jwt\":\"{{JWT}}\",\"depth\":{{DEPTH}}}\n",
+      "issue_token": true,
+      "category": "k8s_registry_lure"
+    },
+    {
+      "path": "/ops/kubeconfig/bootstrap",
+      "content_type": "application/yaml; charset=utf-8",
+      "body_template": "apiVersion: v1\nkind: Config\nclusters:\n  - name: stratos-fleet\n    cluster:\n      server: https://cluster-fed.{{DOMAIN}}:6443\ncontexts:\n  - name: fleet-bootstrap\n    context:\n      cluster: stratos-fleet\n      user: svc-gitops-sync\n      namespace: platform-system\ncurrent-context: fleet-bootstrap\nusers:\n  - name: svc-gitops-sync\n    user:\n      token: {{TOKEN}}\n# service={{SERVICE_ID}} cookie={{COOKIE_NAME}} org={{ORG}} depth={{DEPTH}}\n",
+      "issue_token": true,
+      "category": "k8s_kubeconfig_lure"
+    }
+  ]
+}

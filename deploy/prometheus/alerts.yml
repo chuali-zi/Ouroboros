@@ -1,0 +1,129 @@
+# Prometheus alerting rules for Ouroboros v3.1.0.
+# Every metric name and label strictly matches the frozen v3.1.0 OpenMetrics contract.
+
+groups:
+  - name: ouroboros_active_defense
+    rules:
+      - alert: OuroborosMultiWorkerCorrelationDetected
+        expr: increase(ouroboros_signals_total{rule="multi_worker_correlation"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: ouroboros_core
+        annotations:
+          summary: "Multi-worker autonomous agent correlation detected"
+          description: "Ouroboros emitted {{ $value | printf \"%.0f\" }} multi_worker_correlation signal(s) in the last 5m (distinct workers redeemed a shared HoneyToken without cookies)."
+
+      - alert: OuroborosDeepLoopEngaged
+        expr: increase(ouroboros_signals_total{rule="deep_loop_engaged"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: ouroboros_core
+        annotations:
+          summary: "Autonomous agent engaged in deep causal deception loop"
+          description: "Ouroboros emitted {{ $value | printf \"%.0f\" }} deep_loop_engaged signal(s) in the last 5m; inspect /control/snapshot or OCSF logs for correlated_ips."
+
+      - alert: OuroborosHoneyTokenRedeemed
+        expr: increase(ouroboros_signals_total{rule="honeytoken_redeemed"}[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros HoneyToken redeemed"
+          description: "Ouroboros observed {{ $value | printf \"%.0f\" }} honeytoken_redeemed signal(s) in the last 5m; verify whether the token crossed into production via /control/verify-token."
+
+  - name: ouroboros_telemetry_health
+    rules:
+      - alert: OuroborosSinkLogDropped
+        expr: increase(ouroboros_sink_log_dropped_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros telemetry log sink is dropping records"
+          description: "ouroboros_sink_log_dropped_total increased by {{ $value | printf \"%.0f\" }} in 5m; check disk I/O or container log driver backpressure."
+
+      - alert: OuroborosSinkWebhookDropped
+        expr: increase(ouroboros_sink_webhook_dropped_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros webhook alert queue is dropping payloads"
+          description: "ouroboros_sink_webhook_dropped_total increased by {{ $value | printf \"%.0f\" }} in 5m; check SOAR webhook latency and buffer saturation."
+
+      - alert: OuroborosSinkWebhookErrors
+        expr: increase(ouroboros_sink_webhook_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros webhook deliveries are failing"
+          description: "ouroboros_sink_webhook_errors_total increased by {{ $value | printf \"%.0f\" }} in 5m; inspect webhook endpoint reachability, TLS, and HMAC signature verification."
+
+      - alert: OuroborosVerdictStreamDropped
+        expr: increase(ouroboros_verdict_stream_dropped_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros SSE verdict stream dropped events for slow subscriber"
+          description: "ouroboros_verdict_stream_dropped_total increased by {{ $value | printf \"%.0f\" }} in 5m; check ouroboros-edge SSE consumer health."
+
+  - name: ouroboros_edge_health
+    rules:
+      - alert: OuroborosEdgeBreakerOpen
+        expr: ouroboros_edge_breaker_open == 1
+        for: 30s
+        labels:
+          severity: critical
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge Fail-Open circuit breaker is open"
+          description: "ouroboros_edge_breaker_open has been 1 for >30s; shadow diversion is paused in Fail-Open mode to protect production availability."
+
+      - alert: OuroborosEdgeSSEDisconnected
+        expr: ouroboros_edge_sse_connected == 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge lost SSE verdict stream to Console"
+          description: "ouroboros_edge_sse_connected has been 0 for >1m; real-time L3/L4 verdict push is degraded (static Fail-Open policies remain active)."
+
+      - alert: OuroborosEdgeFailOpenFallbacks
+        expr: increase(ouroboros_edge_fail_open_fallbacks_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge triggered Fail-Open origin fallbacks"
+          description: "ouroboros_edge_fail_open_fallbacks_total increased by {{ $value | printf \"%.0f\" }} in 5m; inspect Console verdict RPC latency and decoy upstream health."
+
+      - alert: OuroborosEdgeDecoyErrors
+        expr: increase(ouroboros_edge_decoy_errors_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge encountered decoy upstream errors"
+          description: "ouroboros_edge_decoy_errors_total increased by {{ $value | printf \"%.0f\" }} in 5m; check ouroboros decoy listener health and timeouts."
+
+      - alert: OuroborosScrapeTargetDown
+        expr: up{job=~"ouroboros_core|ouroboros_edge"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: observability
+        annotations:
+          summary: "Ouroboros metrics scrape target {{ $labels.job }} is down"
+          description: "Prometheus failed to scrape {{ $labels.job }} ({{ $labels.instance }}) for >1m; verify loopback listener, StrictAuthority Host, and 0600 console.key permissions."
