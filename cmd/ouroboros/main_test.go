@@ -24,7 +24,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v2.5.0"},
+		{"version", true, "Ouroboros v3.0.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},

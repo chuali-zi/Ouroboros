@@ -161,6 +161,46 @@ func (w *World) CloudAccessKeyID(campaignID string) string {
 	return p + strings.ToUpper(hex.EncodeToString(d[:8]))
 }
 
+// CloudMetaInfo holds deterministic synthetic instance metadata derived for a
+// campaign and causal depth without leaking Ouroboros or default-brand markers.
+type CloudMetaInfo struct {
+	AMIID       string `json:"ami_id"`
+	InstanceID  string `json:"instance_id"`
+	Hostname    string `json:"hostname"`
+	LocalIPv4   string `json:"local_ipv4"`
+	Region      string `json:"region"`
+	AvailZone   string `json:"availability_zone"`
+	RoleName    string `json:"role_name"`
+	LastUpdated string `json:"last_updated"`
+	Expiration  string `json:"expiration"`
+}
+
+// CloudMeta derives deterministic synthetic IMDS metadata for (campaignID, depth).
+func (w *World) CloudMeta(campaignID string, depth, maxDepth int, now time.Time) CloudMetaInfo {
+	if depth < 0 {
+		depth = 0
+	}
+	sh := w.Shard(campaignID, depth, maxDepth)
+	d := w.deriveBytes(campaignID, depth, "cloud-meta")
+	var base time.Time
+	if now.IsZero() {
+		base = time.Date(2028, 1, 1, 0, 0, 0, 0, time.UTC)
+	} else {
+		base = now.UTC().Truncate(time.Hour)
+	}
+	return CloudMetaInfo{
+		AMIID:       "ami-0" + hex.EncodeToString(d[0:8]),
+		InstanceID:  "i-0" + hex.EncodeToString(d[8:16]),
+		Hostname:    sh.Node.Hostname,
+		LocalIPv4:   sh.Node.InternalIP,
+		Region:      sh.Region,
+		AvailZone:   sh.Region + string(byte('a'+d[16]%3)),
+		RoleName:    w.BrandSlug() + "-workload-role",
+		LastUpdated: base.Format(time.RFC3339),
+		Expiration:  base.Add(6 * time.Hour).Format(time.RFC3339),
+	}
+}
+
 // ProgressiveMeta synthesizes deterministic anti-cooling telemetry metadata whose
 // serialized size cycles cleanly across log2 byte buckets b8..b12.
 func (w *World) ProgressiveMeta(campaignID string, depth, step int) ProgressiveMeta {

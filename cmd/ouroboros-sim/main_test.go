@@ -31,7 +31,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") {
+	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") || !strings.Contains(out.String(), "-cloud") {
 		t.Fatalf("help missing flags: %q", out.String())
 	}
 
@@ -52,6 +52,7 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-mcp=true",
 		"-graphql=true",
 		"-diag=true",
+		"-cloud=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -73,8 +74,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
-	if !rep.MCP || !rep.GraphQL || !rep.Diag {
-		t.Errorf("expected mcp/graphql/diag true: %+v", rep)
+	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud {
+		t.Errorf("expected mcp/graphql/diag/cloud true: %+v", rep)
 	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
@@ -88,6 +89,9 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	}
 	if rep.DiagFlowsPassed != 16 {
 		t.Errorf("diag_flows_passed=%d, want 16", rep.DiagFlowsPassed)
+	}
+	if rep.CloudChecksPassed != 16 {
+		t.Errorf("cloud_checks_passed=%d, want 16", rep.CloudChecksPassed)
 	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
@@ -136,13 +140,14 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-mcp=false",
 		"-graphql=false",
 		"-diag=false",
+		"-cloud=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "Meter:"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -206,7 +211,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -262,6 +267,9 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 	}
 	if rep.DiagFlowsPassed != 4 {
 		t.Errorf("live diag_flows_passed=%d, want 4", rep.DiagFlowsPassed)
+	}
+	if !rep.Cloud || rep.CloudChecksPassed != 4 {
+		t.Errorf("live cloud=%t cloud_checks_passed=%d, want true/4", rep.Cloud, rep.CloudChecksPassed)
 	}
 	if rep.RolloverCampaigns != 4 {
 		t.Errorf("live rollover_campaigns=%d, want 4", rep.RolloverCampaigns)

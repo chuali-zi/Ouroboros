@@ -124,6 +124,7 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 	var (
 		outEvent         Event
 		outSignals       []Signal
+		outVerdicts      []Verdict
 		campaignID       string
 		newWorkerCt      uint64
 		outDepth         int
@@ -268,9 +269,17 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		s.total.Probes += uint64(tx.probesAdded)
 		s.total.DefenderExecUS += execUS
 		s.total.StallMS += uint64(stallMS)
+
+		if len(outCorrelatedIPs) > 0 {
+			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			for _, cip := range outCorrelatedIPs {
+				outVerdicts = append(outVerdicts, s.verdictForIPLocked(cip))
+			}
+		}
 	}()
 
 	s.fanOutSinks(outEvent, outSignals, outWorkerCount, outCorrelatedIPs)
+	s.publishVerdicts(outVerdicts)
 
 	return Outcome{
 		Action: ActionResult{

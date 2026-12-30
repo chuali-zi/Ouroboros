@@ -108,7 +108,10 @@ func (s *Store) VerdictForIP(ip string) Verdict {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.now())
+	return s.verdictForIPLocked(ip)
+}
 
+func (s *Store) verdictForIPLocked(ip string) Verdict {
 	var matched CampaignSummary
 	found := false
 

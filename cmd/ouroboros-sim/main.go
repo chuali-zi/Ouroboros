@@ -20,10 +20,10 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v2.5.0"
+const version = "v3.0.0"
 
 const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark & Regression Harness
-  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-json] [-target <http://...>]
+  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-json] [-target <http://...>]
   ouroboros-sim version
 
 Defaults run in-process via httptest.NewRecorder() with zero sockets.
@@ -69,6 +69,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	mcp := fs.Bool("mcp", def.MCP, "exercise POST /mcp JSON-RPC 2.0 decoy and REST<->MCP read-after-write")
 	graphql := fs.Bool("graphql", def.GraphQL, "exercise POST /graphql bounded decoy and REST/MCP<->GraphQL read-after-write")
 	diag := fs.Bool("diag", def.Diag, "exercise 4-state DiagWorkflow (/nodes/{id}/diag, /jobs/{id}) and SSE /deployments/{id}/logs")
+	cloud := fs.Bool("cloud", def.Cloud, "exercise Cloud IMDS (/latest/meta-data/...) and Kubernetes API (/api/v1/namespaces/.../secrets, deployments) decoys")
 	asJSON := fs.Bool("json", false, "emit structured SimReport JSON to stdout")
 	target := fs.String("target", "", "optional live HTTP target base URL (e.g. http://127.0.0.1:8080)")
 
@@ -102,6 +103,7 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		MCP:         *mcp,
 		GraphQL:     *graphql,
 		Diag:        *diag,
+		Cloud:       *cloud,
 		TargetURL:   *target,
 	}
 
@@ -135,16 +137,16 @@ func writeTextReport(out io.Writer, r SimReport) {
 		status = "FAIL"
 	}
 	fmt.Fprintf(out, "Ouroboros-Sim %s [%s] mode=%s scenario=%s\n", r.Version, status, r.Mode, r.ScenarioID)
-	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t\n",
-		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag)
+	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t cloud=%t\n",
+		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag, r.Cloud)
 	fmt.Fprintf(out, "Traffic:  requests=%d failed=%d status_429=%d status_421=%d duration=%.2fms throughput=%.2f req/s\n",
 		r.TotalRequests, r.FailedRequests, r.Status429Count, r.Status421Count, r.DurationMS, r.OpsPerSec)
 	fmt.Fprintf(out, "Latency:  min=%dus p50=%dus p95=%dus p99=%dus max=%dus\n",
 		r.Latency.MinUS, r.Latency.P50US, r.Latency.P95US, r.Latency.P99US, r.Latency.MaxUS)
 	fmt.Fprintf(out, "Memory:   alloc=%dB total_alloc=%dB sys=%dB heap_objects=%d\n",
 		r.Memory.AllocBytes, r.Memory.TotalAllocBytes, r.Memory.SysBytes, r.Memory.HeapObjects)
-	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d\n",
-		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns)
+	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d cloud_checks=%d/%d\n",
+		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns, r.CloudChecksPassed, r.Campaigns)
 	if len(r.CarriersExercised) > 0 {
 		keys := make([]string, 0, len(r.CarriersExercised))
 		for k := range r.CarriersExercised {

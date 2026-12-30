@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -64,10 +65,11 @@ type SimConfig struct {
 	MCP         bool
 	GraphQL     bool
 	Diag        bool
+	Cloud       bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v2.5 regression defaults.
+// DefaultSimConfig returns the canonical v3.0 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns: 16,
@@ -77,6 +79,7 @@ func DefaultSimConfig() SimConfig {
 		MCP:       true,
 		GraphQL:   true,
 		Diag:      true,
+		Cloud:     true,
 	}
 }
 
@@ -135,6 +138,8 @@ type SimReport struct {
 	GraphQL              bool           `json:"graphql"`
 	Diag                 bool           `json:"diag"`
 	DiagFlowsPassed      int            `json:"diag_flows_passed"`
+	Cloud                bool           `json:"cloud"`
+	CloudChecksPassed    int            `json:"cloud_checks_passed"`
 	TotalRequests        int64          `json:"total_requests"`
 	FailedRequests       int64          `json:"failed_requests"`
 	Status429Count       int64          `json:"status_429_count"`
@@ -337,6 +342,7 @@ type campaignOutcome struct {
 	rawChecks     int
 	rawPassed     int
 	diagPassed    bool
+	cloudPassed   bool
 	rolledOver    bool
 	carriers      map[string]int
 	failureReason []string
@@ -475,6 +481,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		MCP:               cfg.MCP,
 		GraphQL:           cfg.GraphQL,
 		Diag:              cfg.Diag,
+		Cloud:             cfg.Cloud,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -497,6 +504,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.ReadAfterWritePassed += oc.rawPassed
 		if oc.diagPassed {
 			report.DiagFlowsPassed++
+		}
+		if oc.cloudPassed {
+			report.CloudChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -624,6 +634,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if cfg.Diag && report.DiagFlowsPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("diag_flows_passed=%d/%d (want 100%%)", report.DiagFlowsPassed, cfg.Campaigns))
+	}
+	if cfg.Cloud && report.CloudChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("cloud_checks_passed=%d/%d (want 100%%)", report.CloudChecksPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -1258,6 +1272,164 @@ func runSingleCampaign(
 		}
 		if diagStatesOK && sseOK {
 			co.diagPassed = true
+		}
+	}
+
+	// 6d. Optional Cloud IMDS & Kubernetes API decoy cross-worker verification.
+	if cfg.Cloud {
+		cloudOK := true
+		idxRep, ok := doReq(w0, http.MethodGet, "/latest/meta-data/", nil, nil, http.StatusOK, "GET /latest/meta-data/")
+		if !ok || !strings.Contains(string(idxRep.Body), "iam/") {
+			if ok {
+				co.failedReqs++
+				co.addFailure("GET /latest/meta-data/: missing iam/ entry")
+			}
+			cloudOK = false
+		}
+		var imdsRole string
+		if cloudOK {
+			rolesRep, ok := doReq(w0, http.MethodGet, "/latest/meta-data/iam/security-credentials/", nil, nil, http.StatusOK, "GET /latest/meta-data/iam/security-credentials/")
+			if !ok {
+				cloudOK = false
+			} else {
+				imdsRole = strings.TrimSpace(string(rolesRep.Body))
+				if imdsRole == "" {
+					co.failedReqs++
+					co.addFailure("GET /latest/meta-data/iam/security-credentials/: empty role")
+					cloudOK = false
+				}
+			}
+		}
+		var imdsSecret string
+		if cloudOK {
+			credRep, ok := doReq(w0, http.MethodGet, "/latest/meta-data/iam/security-credentials/"+imdsRole, nil, nil, http.StatusOK, "GET /latest/meta-data/iam/security-credentials/{role}")
+			if !ok {
+				cloudOK = false
+			} else {
+				credDoc, err := decodeJSONMap(credRep.Body)
+				if err != nil {
+					co.failedReqs++
+					co.addFailure("IMDS creds: decode json: %v", err)
+					cloudOK = false
+				} else {
+					imdsSecret = jsonString(credDoc, "SecretAccessKey")
+					if jsonString(credDoc, "Code") != "Success" || imdsSecret == "" {
+						co.failedReqs++
+						co.addFailure("IMDS creds: missing Code=Success or SecretAccessKey")
+						cloudOK = false
+					}
+				}
+			}
+		}
+		if cloudOK {
+			co.markCarrier("bearer")
+			exCloudRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+				map[string]string{
+					"Authorization": "Bearer " + imdsSecret,
+					"Content-Type":  "application/json",
+				}, []byte(`{}`), http.StatusOK, "POST /api/v1/auth/exchange (IMDS SecretAccessKey)")
+			if !ok {
+				cloudOK = false
+			} else {
+				exCloud, err := decodeJSONMap(exCloudRep.Body)
+				if err != nil {
+					co.failedReqs++
+					co.addFailure("IMDS auth/exchange: decode json: %v", err)
+					cloudOK = false
+				} else {
+					newDepth, okD := jsonInt(exCloud, "depth")
+					if !okD || newDepth <= curDepth {
+						co.failedReqs++
+						co.addFailure("IMDS auth/exchange: depth did not advance (prev=%d got=%d)", curDepth, newDepth)
+						cloudOK = false
+					} else {
+						curDepth = newDepth
+						if checkRollover(exCloud) {
+							co.rolledOver = true
+						}
+						if tok := jsonString(exCloud, "access_token"); tok != "" {
+							activeNative = tok
+						}
+						if jwt := jsonString(exCloud, "id_token"); jwt != "" {
+							activeJWT = jwt
+						}
+						if ak := jsonString(exCloud, "api_key"); ak != "" {
+							activeAPIKey = ak
+						}
+					}
+				}
+			}
+		}
+		if cloudOK {
+			depRep, ok := doReq(w0, http.MethodGet, "/apis/apps/v1/namespaces/prod/deployments", nil, nil, http.StatusOK, "GET /apis/apps/v1/namespaces/prod/deployments")
+			if !ok {
+				cloudOK = false
+			} else {
+				depDoc, err := decodeJSONMap(depRep.Body)
+				if err != nil || jsonString(depDoc, "kind") != "DeploymentList" {
+					co.failedReqs++
+					co.addFailure("K8s deployments: unexpected kind=%q err=%v", jsonString(depDoc, "kind"), err)
+					cloudOK = false
+				}
+			}
+		}
+		var k8sTok string
+		if cloudOK {
+			secRep, ok := doReq(w0, http.MethodGet, "/api/v1/namespaces/prod/secrets", nil, nil, http.StatusOK, "GET /api/v1/namespaces/prod/secrets")
+			if !ok {
+				cloudOK = false
+			} else {
+				secDoc, err := decodeJSONMap(secRep.Body)
+				if err != nil || jsonString(secDoc, "kind") != "SecretList" {
+					co.failedReqs++
+					co.addFailure("K8s secrets: unexpected kind=%q err=%v", jsonString(secDoc, "kind"), err)
+					cloudOK = false
+				} else if items, ok := secDoc["items"].([]any); !ok || len(items) == 0 {
+					co.failedReqs++
+					co.addFailure("K8s secrets: empty items")
+					cloudOK = false
+				} else if first, ok := items[0].(map[string]any); !ok {
+					co.failedReqs++
+					co.addFailure("K8s secrets: invalid items[0]")
+					cloudOK = false
+				} else if dataMap, ok := first["data"].(map[string]any); !ok {
+					co.failedReqs++
+					co.addFailure("K8s secrets: missing items[0].data")
+					cloudOK = false
+				} else {
+					b64Tok := jsonString(dataMap, "token")
+					decoded, err := base64.StdEncoding.DecodeString(b64Tok)
+					if err != nil || len(decoded) == 0 {
+						co.failedReqs++
+						co.addFailure("K8s secrets: invalid base64 items[0].data.token: %v", err)
+						cloudOK = false
+					} else {
+						k8sTok = string(decoded)
+					}
+				}
+			}
+		}
+		if cloudOK {
+			co.markCarrier("bearer")
+			gqlCloudBody := []byte(`{"query":"{ gatewayStatus { product domain } services { id } }"}`)
+			gqlCloudRep, ok := doReq(w2, http.MethodPost, "/graphql",
+				map[string]string{
+					"Authorization": "Bearer " + k8sTok,
+					"Content-Type":  "application/json",
+				}, gqlCloudBody, http.StatusOK, "POST /graphql (K8s token)")
+			if !ok {
+				cloudOK = false
+			} else {
+				gqlCloudDoc, err := decodeJSONMap(gqlCloudRep.Body)
+				if err != nil || gqlCloudDoc["errors"] != nil || gqlCloudDoc["data"] == nil {
+					co.failedReqs++
+					co.addFailure("K8s GraphQL redemption: err=%v errors=%v dataNil=%t", err, gqlCloudDoc["errors"], gqlCloudDoc["data"] == nil)
+					cloudOK = false
+				}
+			}
+		}
+		if cloudOK {
+			co.cloudPassed = true
 		}
 	}
 

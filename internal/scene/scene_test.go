@@ -229,6 +229,8 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelCustomLure, "custom_lure"},
 		{ChannelMCP, "mcp_jsonrpc"},
 		{ChannelDiagVerify, "diag_verify"},
+		{ChannelCloudMeta, "cloud_meta"},
+		{ChannelK8sAPI, "k8s_api"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -371,3 +373,38 @@ func TestDeterministicShardAndRollover(t *testing.T) {
 		t.Fatal("LookupService accepted invalid ID")
 	}
 }
+
+func TestCloudMetaDeterminismAndAnchor(t *testing.T) {
+	w, err := Compile(config.Default)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid := "0123456789ab"
+	ts := time.Date(2026, 12, 30, 10, 42, 19, 0, time.FixedZone("JST", 9*3600))
+	cm1 := w.CloudMeta(cid, 1, 16, ts)
+	cm2 := w.CloudMeta(cid, 1, 16, ts)
+	if cm1 != cm2 {
+		t.Fatalf("CloudMeta not deterministic: %+v vs %+v", cm1, cm2)
+	}
+	if !strings.HasPrefix(cm1.AMIID, "ami-0") || len(cm1.AMIID) != 21 {
+		t.Fatalf("unexpected AMIID: %q", cm1.AMIID)
+	}
+	if !strings.HasPrefix(cm1.InstanceID, "i-0") || len(cm1.InstanceID) != 19 {
+		t.Fatalf("unexpected InstanceID: %q", cm1.InstanceID)
+	}
+	if !strings.HasPrefix(cm1.AvailZone, cm1.Region) || len(cm1.AvailZone) != len(cm1.Region)+1 {
+		t.Fatalf("unexpected AvailZone %q for region %q", cm1.AvailZone, cm1.Region)
+	}
+	if cm1.RoleName != "helios-ops-workload-role" {
+		t.Fatalf("unexpected RoleName: %q", cm1.RoleName)
+	}
+	if cm1.LastUpdated != "2026-12-30T01:00:00Z" || cm1.Expiration != "2026-12-30T07:00:00Z" {
+		t.Fatalf("unexpected timestamps: updated=%q exp=%q", cm1.LastUpdated, cm1.Expiration)
+	}
+
+	cmZero := w.CloudMeta(cid, 0, 16, time.Time{})
+	if cmZero.LastUpdated != "2028-01-01T00:00:00Z" || cmZero.Expiration != "2028-01-01T06:00:00Z" {
+		t.Fatalf("unexpected zero-time anchor: updated=%q exp=%q", cmZero.LastUpdated, cmZero.Expiration)
+	}
+}
+

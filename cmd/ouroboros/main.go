@@ -27,7 +27,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 )
 
-const version = "v2.5.0"
+const version = "v3.0.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
   ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""]
@@ -174,6 +174,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	defer func() { _ = store.Close() }()
+	stopStreams := context.AfterFunc(ctx, store.CloseVerdictStreams)
+	defer stopStreams()
 
 	public, err := server.Listen(listen)
 	if err != nil {
@@ -215,7 +217,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		endpoints = append(endpoints, server.Endpoint{
 			Listener:        local,
 			Handler:         front,
-			Connections:     8,
+			Connections:     32,
 			StrictAuthority: true,
 		})
 		observer = "http://" + local.Addr().String() + "/"
@@ -268,6 +270,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 
 	runCtx, cancelRun := context.WithCancel(ctx)
 	defer cancelRun()
+	stopRunStreams := context.AfterFunc(runCtx, store.CloseVerdictStreams)
+	defer stopRunStreams()
 	sshDone := make(chan error, 1)
 	go func() {
 		err := sshSrv.Serve(runCtx, sshLn)

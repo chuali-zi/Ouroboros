@@ -6,8 +6,9 @@ import (
 )
 
 const (
-	LogFormatJSONL = "jsonl"
-	LogFormatOCSF  = "ocsf"
+	LogFormatJSONL     = "jsonl"
+	LogFormatOCSF      = "ocsf"
+	OCSFProductVersion = "v3.0.0"
 
 	ocsfClassDetectionFinding = 2004
 	ocsfCategoryFindings      = 2
@@ -83,7 +84,7 @@ func defaultOCSFMetadata() OCSFMetadata {
 		Product: OCSFProduct{
 			Name:       "Ouroboros",
 			VendorName: "Ouroboros",
-			Version:    "v2.5.0",
+			Version:    OCSFProductVersion,
 		},
 	}
 }

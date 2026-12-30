@@ -481,6 +481,57 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 	}
 	logsRec := doReq(s, "GET", "/api/v1/deployments/"+depID+"/logs", "203.0.113.2", "diag-client/1.0", hdr, "")
 	assertClean("GET /api/v1/deployments/{id}/logs", logsRec)
+
+	// Cloud IMDS & Kubernetes API decoy routes (including base64-decoded K8s Secret values).
+	for _, p := range []string{
+		"/latest/meta-data/",
+		"/latest/meta-data/ami-id",
+		"/latest/meta-data/hostname",
+		"/latest/meta-data/instance-id",
+		"/latest/meta-data/local-ipv4",
+		"/latest/meta-data/iam/",
+		"/latest/meta-data/placement/",
+		"/latest/meta-data/placement/availability-zone",
+		"/latest/meta-data/placement/region",
+		"/latest/meta-data/iam/security-credentials/",
+		"/latest/meta-data/iam/security-credentials/ledger-workload-role",
+		"/apis/apps/v1/namespaces/prod/deployments",
+	} {
+		rec := doReq(s, "GET", p, "198.51.100.1", "curl/8.7.1", nil, "")
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s: status=%d body=%s", p, rec.Code, rec.Body.String())
+		}
+		assertClean("GET "+p, rec)
+	}
+
+	k8sSecRec := doReq(s, "GET", "/api/v1/namespaces/prod/secrets", "198.51.100.1", "curl/8.7.1", nil, "")
+	if k8sSecRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/namespaces/prod/secrets: status=%d", k8sSecRec.Code)
+	}
+	assertClean("GET /api/v1/namespaces/prod/secrets", k8sSecRec)
+	var secretList struct {
+		Items []struct {
+			Data map[string]string `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(k8sSecRec.Body.Bytes(), &secretList); err != nil || len(secretList.Items) < 2 {
+		t.Fatalf("invalid K8s SecretList: err=%v items=%d", err, len(secretList.Items))
+	}
+	for idx, item := range secretList.Items {
+		for k, b64val := range item.Data {
+			rawVal, err := base64.StdEncoding.DecodeString(b64val)
+			if err != nil {
+				t.Errorf("K8s secret items[%d].data[%q] invalid base64: %v", idx, k, err)
+				continue
+			}
+			lower := strings.ToLower(string(rawVal))
+			for _, bad := range forbidden {
+				if strings.Contains(lower, bad) {
+					t.Errorf("K8s secret items[%d].data[%q] leaked %q after base64 decode: %s", idx, k, bad, string(rawVal))
+				}
+			}
+		}
+	}
 }
 
 func TestMCPDecoyAndRESTReadAfterWrite(t *testing.T) {

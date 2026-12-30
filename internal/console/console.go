@@ -18,12 +18,17 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/replay"
 )
 
-const maxVerifyTokenBodyBytes = 4096
+const (
+	maxVerifyTokenBodyBytes = 4096
+	defaultStreamKeepalive  = 15 * time.Second
+)
 
 //go:embed page.html
 var page []byte
@@ -58,10 +63,11 @@ func Document(target, build string) ([]byte, error) {
 }
 
 type Console struct {
-	store  *engine.Store
-	hash   [32]byte
-	html   []byte
-	policy string
+	store     *engine.Store
+	hash      [32]byte
+	html      []byte
+	policy    string
+	keepalive atomic.Int64
 }
 
 func New(s *engine.Store, target, key, build string) (*Console, error) {
@@ -74,12 +80,30 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	}
 	digest := sha256.Sum256(script)
 	csp := "default-src 'none'; connect-src 'self'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(digest[:]) + "'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
-	return &Console{
+	c := &Console{
 		store:  s,
 		hash:   sha256.Sum256([]byte("Bearer " + key)),
 		html:   b,
 		policy: csp,
-	}, nil
+	}
+	c.keepalive.Store(int64(defaultStreamKeepalive))
+	return c, nil
+}
+
+// SetStreamKeepalive configures the SSE keepalive comment interval for
+// /control/verdicts/stream. Non-positive values clamp to 15s.
+func (c *Console) SetStreamKeepalive(d time.Duration) {
+	if d <= 0 {
+		d = defaultStreamKeepalive
+	}
+	c.keepalive.Store(int64(d))
+}
+
+func (c *Console) streamKeepalive() time.Duration {
+	if ns := c.keepalive.Load(); ns > 0 {
+		return time.Duration(ns)
+	}
+	return defaultStreamKeepalive
 }
 
 // validator accepts a single ETag validator for the request being served.
@@ -109,6 +133,81 @@ func (c *Console) authorize(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+func (c *Console) handleVerdictStream(w http.ResponseWriter, r *http.Request) {
+	if !c.authorize(w, r) {
+		return
+	}
+	h := w.Header()
+	ch, unsub, ok := c.store.SubscribeVerdicts()
+	if !ok {
+		h.Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = io.WriteString(w, `{"error":"subscriber_limit_reached"}`+"\n")
+		return
+	}
+	defer unsub()
+
+	initial, activeCampaigns := c.store.ActiveVerdicts()
+
+	h.Set("Content-Type", "text/event-stream; charset=utf-8")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
+
+	w.WriteHeader(http.StatusOK)
+
+	readyPayload, _ := json.Marshal(struct {
+		Status          string `json:"status"`
+		ActiveCampaigns int    `json:"active_campaigns"`
+	}{
+		Status:          "streaming",
+		ActiveCampaigns: activeCampaigns,
+	})
+	if _, err := fmt.Fprintf(w, "event: ready\ndata: %s\n\n", readyPayload); err != nil {
+		return
+	}
+	for _, v := range initial {
+		b, err := json.Marshal(v)
+		if err != nil {
+			continue
+		}
+		if _, err := fmt.Fprintf(w, "event: verdict\ndata: %s\n\n", b); err != nil {
+			return
+		}
+	}
+	_ = rc.Flush()
+
+	ticker := time.NewTicker(c.streamKeepalive())
+	defer ticker.Stop()
+
+	ctx := r.Context()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case v, open := <-ch:
+			if !open {
+				return
+			}
+			b, err := json.Marshal(v)
+			if err != nil {
+				continue
+			}
+			if _, err := fmt.Fprintf(w, "event: verdict\ndata: %s\n\n", b); err != nil {
+				return
+			}
+			_ = rc.Flush()
+		case <-ticker.C:
+			if _, err := io.WriteString(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			_ = rc.Flush()
+		}
+	}
 }
 
 func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -180,6 +279,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(c.html)
+	case "/control/verdicts/stream":
+		c.handleVerdictStream(w, r)
 	case "/control/snapshot", "/control/signals", "/control/verdict", "/control/export/stix21":
 		if !c.authorize(w, r) {
 			return

@@ -378,6 +378,11 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 		}
 	}
 
+	// C2. Synthetic Cloud Metadata (IMDS) & Kubernetes API Decoy Surface
+	if res, handled := s.handleCloudOrK8s(tx, r, normPath); handled {
+		return res
+	}
+
 	// D. Scenario Custom Lures (e.g., bridge-compiled shadow diversion lures)
 	if lure, ok := tx.World().LookupCustomLure(normPath); ok {
 		return s.handleCustomLure(tx, lure)

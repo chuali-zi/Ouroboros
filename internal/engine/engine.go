@@ -367,6 +367,7 @@ type Store struct {
 	logSink     *logSink
 	webhookSink *webhookSink
 	sinksStatus SinkStatus
+	verdictHub  verdictHub
 
 	logWritten     atomic.Uint64
 	logDropped     atomic.Uint64
@@ -429,6 +430,7 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		signingKey:  scene.DeriveSigningKey(w.Seed(), secret),
 		detSeed:     append([]byte(nil), secret...),
 		detIDs:      opts.DeterministicIDs,
+		verdictHub:  verdictHub{subs: make(map[uint64]chan Verdict)},
 		live:        make(map[string]*campaign),
 		byCookie:    make(map[string]string),
 		byWorker:    make(map[string]string),
@@ -454,10 +456,11 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 	return s, nil
 }
 
-// Close flushes the JSONL log sink and drains the async webhook sink.
+// Close flushes the JSONL log sink, closes verdict streams, and drains the async webhook sink.
 func (s *Store) Close() error {
 	var err error
 	s.closeOnce.Do(func() {
+		s.CloseVerdictStreams()
 		if s.logSink != nil {
 			err = s.logSink.close()
 		}
@@ -1215,6 +1218,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 	var (
 		outEvent         Event
 		outSignals       []Signal
+		outVerdicts      []Verdict
 		result           ActionResult
 		campaignID       string
 		newWorkerCt      uint64
@@ -1428,10 +1432,18 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.LureHits += uint64(tx.reconHits)
 		s.total.Mutations += uint64(tx.mutationsAdded)
 		s.total.DefenderExecUS += execUS
+
+		if len(outSignals) > 0 && len(outCorrelatedIPs) > 0 {
+			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))
+			for _, cip := range outCorrelatedIPs {
+				outVerdicts = append(outVerdicts, s.verdictForIPLocked(cip))
+			}
+		}
 	}()
 
-	// Fan out to async non-blocking sinks outside all locks.
+	// Fan out to async non-blocking sinks and live verdict stream outside all locks.
 	s.fanOutSinks(outEvent, outSignals, outWorkerCount, outCorrelatedIPs)
+	s.publishVerdicts(outVerdicts)
 
 	return Outcome{
 		Action:     result,

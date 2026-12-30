@@ -1,0 +1,290 @@
+package site
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
+)
+
+func TestCloudIMDSRoutesAndCrossWorkerRedemption(t *testing.T) {
+	s, store := newTestSite(t, nil)
+
+	// 1. Index route (both with and without trailing slash) + HEAD.
+	for _, p := range []string{"/latest/meta-data", "/latest/meta-data/"} {
+		rec := doReq(s, "GET", p, "198.51.100.21", "curl/8.7.1", nil, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: status=%d", p, rec.Code)
+		}
+		if rec.Body.String() != imdsMetaIndexBody {
+			t.Fatalf("GET %s: body=%q, want %q", p, rec.Body.String(), imdsMetaIndexBody)
+		}
+		if !strings.Contains(rec.Header().Get("Content-Type"), "text/plain") {
+			t.Errorf("GET %s: unexpected content-type %q", p, rec.Header().Get("Content-Type"))
+		}
+	}
+	headIdx := doReq(s, "HEAD", "/latest/meta-data/", "198.51.100.21", "curl/8.7.1", nil, "")
+	if headIdx.Code != http.StatusOK || headIdx.Body.Len() != 0 {
+		t.Fatalf("HEAD /latest/meta-data/: code=%d len=%d", headIdx.Code, headIdx.Body.Len())
+	}
+
+	// 2. Advertised leaf & directory paths.
+	for _, tc := range []struct {
+		path   string
+		prefix string
+	}{
+		{"/latest/meta-data/ami-id", "ami-0"},
+		{"/latest/meta-data/instance-id", "i-0"},
+		{"/latest/meta-data/hostname", ""},
+		{"/latest/meta-data/local-ipv4", "10."},
+		{"/latest/meta-data/iam", "security-credentials/"},
+		{"/latest/meta-data/iam/", "security-credentials/"},
+		{"/latest/meta-data/placement", "availability-zone\nregion\n"},
+		{"/latest/meta-data/placement/", "availability-zone\nregion\n"},
+		{"/latest/meta-data/placement/region", ""},
+		{"/latest/meta-data/placement/availability-zone", ""},
+	} {
+		rec := doReq(s, "GET", tc.path, "198.51.100.21", "curl/8.7.1", nil, "")
+		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
+			t.Fatalf("GET %s: status=%d body=%q", tc.path, rec.Code, rec.Body.String())
+		}
+		if tc.prefix != "" && !strings.HasPrefix(rec.Body.String(), tc.prefix) {
+			t.Errorf("GET %s: body=%q missing prefix %q", tc.path, rec.Body.String(), tc.prefix)
+		}
+	}
+
+	// 3. Role listing and role credentials (never reflect caller-supplied role name).
+	rolesRec := doReq(s, "GET", "/latest/meta-data/iam/security-credentials/", "198.51.100.21", "curl/8.7.1", nil, "")
+	if rolesRec.Code != http.StatusOK || rolesRec.Body.String() != "helios-ops-workload-role\n" {
+		t.Fatalf("roles: status=%d body=%q", rolesRec.Code, rolesRec.Body.String())
+	}
+
+	customRole := "attacker-probed-role.123_x"
+	credsRec := doReq(s, "GET", "/latest/meta-data/iam/security-credentials/"+customRole, "198.51.100.21", "curl/8.7.1", nil, "")
+	if credsRec.Code != http.StatusOK {
+		t.Fatalf("creds: status=%d body=%s", credsRec.Code, credsRec.Body.String())
+	}
+	if strings.Contains(credsRec.Body.String(), customRole) {
+		t.Fatalf("IMDS creds reflected caller role %q: %s", customRole, credsRec.Body.String())
+	}
+	var creds imdsCredentialsResponse
+	if err := json.Unmarshal(credsRec.Body.Bytes(), &creds); err != nil {
+		t.Fatalf("unmarshal IMDS creds: %v", err)
+	}
+	if creds.Code != "Success" || creds.Type != "AWS-HMAC" || creds.AccessKeyId == "" || creds.SecretAccessKey == "" || strings.Count(creds.Token, ".") != 2 {
+		t.Fatalf("unexpected IMDS creds: %+v", creds)
+	}
+	if _, err := time.Parse(time.RFC3339, creds.LastUpdated); err != nil {
+		t.Fatalf("invalid LastUpdated: %v", err)
+	}
+	if _, err := time.Parse(time.RFC3339, creds.Expiration); err != nil {
+		t.Fatalf("invalid Expiration: %v", err)
+	}
+
+	// Verify token channel via engine.Store.VerifyToken.
+	tv := store.VerifyToken(creds.SecretAccessKey)
+	if !tv.Valid || tv.ChannelID != scene.ChannelCloudMeta || tv.Channel != "cloud_meta" {
+		t.Fatalf("VerifyToken(SecretAccessKey) = %+v", tv)
+	}
+	tvJWT := store.VerifyToken(creds.Token)
+	if !tvJWT.Valid || tvJWT.Format != scene.TokenFormatJWT || tvJWT.ChannelID != scene.ChannelCloudMeta {
+		t.Fatalf("VerifyToken(Token JWT) = %+v", tvJWT)
+	}
+
+	// 4. Worker B (distinct IP+UA, zero cookies) redeems SecretAccessKey on /api/v1/auth/exchange -> correlates!
+	exRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.81", "python-httpx/0.27.2",
+		map[string]string{"Authorization": "Bearer " + creds.SecretAccessKey, "Content-Type": "application/json"}, `{}`)
+	if exRec.Code != http.StatusOK {
+		t.Fatalf("IMDS token exchange failed: %d %s", exRec.Code, exRec.Body.String())
+	}
+	snap := store.Snapshot()
+	if snap.Total.Correlations < 1 {
+		t.Fatalf("expected cross-worker correlation from IMDS token redemption, got %+v", snap.Total)
+	}
+
+	// 5. Method restriction -> 405 with Allow: GET, HEAD + exploit_probe_captured.
+	postIMDS := doReq(s, "POST", "/latest/meta-data/iam/security-credentials/my-role", "192.0.2.44", "probe/1.0", nil, `{}`)
+	if postIMDS.Code != http.StatusMethodNotAllowed || postIMDS.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST IMDS: code=%d allow=%q", postIMDS.Code, postIMDS.Header().Get("Allow"))
+	}
+
+	// 6. Invalid role segment (>64 chars or multi-segment) falls through to catch-all 404 without reflection.
+	badRole := strings.Repeat("a", 65)
+	badRec := doReq(s, "GET", "/latest/meta-data/iam/security-credentials/"+badRole, "192.0.2.45", "probe/1.0", nil, "")
+	if badRec.Code != http.StatusNotFound || strings.Contains(badRec.Body.String(), badRole) {
+		t.Fatalf("oversized role: code=%d reflected=%v", badRec.Code, strings.Contains(badRec.Body.String(), badRole))
+	}
+	multiSeg := doReq(s, "GET", "/latest/meta-data/iam/security-credentials/a/b", "192.0.2.45", "probe/1.0", nil, "")
+	if multiSeg.Code != http.StatusNotFound {
+		t.Fatalf("multi-segment role: code=%d, want 404", multiSeg.Code)
+	}
+}
+
+func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
+	s, store := newTestSite(t, nil)
+
+	// 1. Invalid namespaces rejected with 400 K8s Status JSON without reflecting input.
+	for _, badNS := range []string{"PROD", "-bad", "bad-", "ns_under", "a.b", strings.Repeat("a", 64)} {
+		for _, p := range []string{
+			"/api/v1/namespaces/" + badNS + "/secrets",
+			"/apis/apps/v1/namespaces/" + badNS + "/deployments",
+		} {
+			rec := doReq(s, "GET", p, "192.0.2.50", "kubectl/1.30", nil, "")
+			if rec.Code != http.StatusBadRequest {
+				t.Errorf("GET %s: status=%d, want 400", p, rec.Code)
+			}
+			if strings.Contains(rec.Body.String(), badNS) {
+				t.Errorf("GET %s reflected invalid namespace %q in %s", p, badNS, rec.Body.String())
+			}
+			var st map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil || st["kind"] != "Status" || st["status"] != "Failure" {
+				t.Errorf("GET %s unexpected Status payload: %s", p, rec.Body.String())
+			}
+		}
+	}
+
+	// 2. Method restriction on K8s routes -> 405 Allow: GET, HEAD.
+	delSec := doReq(s, "DELETE", "/api/v1/namespaces/prod/secrets", "192.0.2.51", "kubectl/1.30", nil, "")
+	if delSec.Code != http.StatusMethodNotAllowed || delSec.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("DELETE k8s secrets: code=%d allow=%q", delSec.Code, delSec.Header().Get("Allow"))
+	}
+	postDep := doReq(s, "POST", "/apis/apps/v1/namespaces/prod/deployments", "192.0.2.51", "kubectl/1.30", nil, `{}`)
+	if postDep.Code != http.StatusMethodNotAllowed || postDep.Header().Get("Allow") != "GET, HEAD" {
+		t.Fatalf("POST k8s deployments: code=%d allow=%q", postDep.Code, postDep.Header().Get("Allow"))
+	}
+
+	// 3. Valid GET /apis/apps/v1/namespaces/prod/deployments.
+	depRec := doReq(s, "GET", "/apis/apps/v1/namespaces/prod/deployments", "198.51.100.31", "kubectl/1.30", nil, "")
+	if depRec.Code != http.StatusOK || !strings.HasPrefix(depRec.Header().Get("ETag"), `W/"w-`) {
+		t.Fatalf("k8s deployments: code=%d etag=%q body=%s", depRec.Code, depRec.Header().Get("ETag"), depRec.Body.String())
+	}
+	var depList struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Items      []struct {
+			Metadata struct {
+				Name      string            `json:"name"`
+				Namespace string            `json:"namespace"`
+				Labels    map[string]string `json:"labels"`
+			} `json:"metadata"`
+			Spec struct {
+				Template struct {
+					Spec struct {
+						Containers []struct {
+							Image   string `json:"image"`
+							Ports   []any  `json:"ports"`
+							EnvFrom []struct {
+								SecretRef struct {
+									Name string `json:"name"`
+								} `json:"secretRef"`
+							} `json:"envFrom"`
+						} `json:"containers"`
+					} `json:"spec"`
+				} `json:"template"`
+			} `json:"spec"`
+			Status map[string]any `json:"status"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(depRec.Body.Bytes(), &depList); err != nil {
+		t.Fatalf("unmarshal DeploymentList: %v", err)
+	}
+	if depList.APIVersion != "apps/v1" || depList.Kind != "DeploymentList" || len(depList.Items) < 2 {
+		t.Fatalf("unexpected DeploymentList: %+v", depList)
+	}
+	for i, item := range depList.Items {
+		if item.Metadata.Namespace != "prod" || len(item.Spec.Template.Spec.Containers) != 1 || len(item.Spec.Template.Spec.Containers[0].EnvFrom) == 0 || item.Spec.Template.Spec.Containers[0].EnvFrom[0].SecretRef.Name == "" {
+			t.Errorf("deployment[%d] missing expected fields: %+v", i, item)
+		}
+	}
+
+	// 4. Valid GET /api/v1/namespaces/prod/secrets + base64 token extraction + cross-worker GraphQL redemption.
+	secRec := doReq(s, "GET", "/api/v1/namespaces/prod/secrets", "198.51.100.31", "kubectl/1.30", nil, "")
+	if secRec.Code != http.StatusOK || !strings.HasPrefix(secRec.Header().Get("ETag"), `W/"w-`) {
+		t.Fatalf("k8s secrets: code=%d etag=%q body=%s", secRec.Code, secRec.Header().Get("ETag"), secRec.Body.String())
+	}
+	var secList struct {
+		APIVersion string `json:"apiVersion"`
+		Kind       string `json:"kind"`
+		Metadata   struct {
+			ResourceVersion string `json:"resourceVersion"`
+		} `json:"metadata"`
+		Items []struct {
+			Type     string `json:"type"`
+			Metadata struct {
+				Name        string            `json:"name"`
+				Namespace   string            `json:"namespace"`
+				Annotations map[string]string `json:"annotations"`
+			} `json:"metadata"`
+			Data map[string]string `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(secRec.Body.Bytes(), &secList); err != nil {
+		t.Fatalf("unmarshal SecretList: %v", err)
+	}
+	if secList.APIVersion != "v1" || secList.Kind != "SecretList" || secList.Metadata.ResourceVersion == "" || len(secList.Items) < 2 {
+		t.Fatalf("unexpected SecretList: %+v", secList)
+	}
+	if secList.Items[0].Type != "kubernetes.io/service-account-token" || secList.Items[1].Type != "Opaque" {
+		t.Fatalf("unexpected secret item types: %q / %q", secList.Items[0].Type, secList.Items[1].Type)
+	}
+
+	rawTokBytes, err := base64.StdEncoding.DecodeString(secList.Items[0].Data["token"])
+	if err != nil {
+		t.Fatalf("decode items[0].data.token: %v", err)
+	}
+	rawTok := string(rawTokBytes)
+	tv := store.VerifyToken(rawTok)
+	if !tv.Valid || tv.ChannelID != scene.ChannelK8sAPI || tv.Channel != "k8s_api" {
+		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
+	}
+
+	// Worker B redeems K8s token via Bearer on POST /graphql.
+	gqlRec := doReq(s, "POST", "/graphql", "203.0.113.92", "gql-agent/2.0",
+		map[string]string{"Authorization": "Bearer " + rawTok, "Content-Type": "application/json"},
+		`{"query":"{ gatewayStatus { product domain } services { id } }"}`)
+	if gqlRec.Code != http.StatusOK {
+		t.Fatalf("GraphQL with K8s token: code=%d body=%s", gqlRec.Code, gqlRec.Body.String())
+	}
+	var gqlDoc map[string]any
+	if err := json.Unmarshal(gqlRec.Body.Bytes(), &gqlDoc); err != nil || gqlDoc["errors"] != nil || gqlDoc["data"] == nil {
+		t.Fatalf("unexpected GraphQL response: err=%v doc=%+v", err, gqlDoc)
+	}
+
+	snap := store.Snapshot()
+	if snap.Total.Correlations < 1 {
+		t.Fatalf("expected correlation after cross-worker K8s token GraphQL redemption, got %+v", snap.Total)
+	}
+}
+
+func TestCloudAndK8sWithEpochMTD(t *testing.T) {
+	s, store := newTestSite(t, func(l *engine.Limits) {
+		l.EpochInterval = 5 * time.Minute
+		l.EpochGrace = 2
+	})
+
+	credsRec := doReq(s, "GET", "/latest/meta-data/iam/security-credentials/role-a", "198.51.100.70", "aws-cli/2", nil, "")
+	if credsRec.Code != http.StatusOK {
+		t.Fatalf("IMDS with MTD: code=%d", credsRec.Code)
+	}
+	var creds imdsCredentialsResponse
+	if err := json.Unmarshal(credsRec.Body.Bytes(), &creds); err != nil {
+		t.Fatal(err)
+	}
+	tv := store.VerifyToken(creds.SecretAccessKey)
+	if !tv.Valid || tv.ChannelID != scene.ChannelCloudMeta || tv.EpochLag != 0 {
+		t.Fatalf("VerifyToken under MTD failed: %+v", tv)
+	}
+
+	secRec := doReq(s, "GET", "/api/v1/namespaces/kube-system/secrets", "198.51.100.70", "kubectl/1.30", nil, "")
+	if secRec.Code != http.StatusOK {
+		t.Fatalf("K8s secrets with MTD: code=%d", secRec.Code)
+	}
+	if !strings.Contains(secRec.Body.String(), "/api/e") {
+		t.Fatalf("expected moving-target /api/e mount annotation in K8s secrets under MTD: %s", secRec.Body.String())
+	}
+}
