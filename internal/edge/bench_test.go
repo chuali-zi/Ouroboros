@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -162,6 +163,9 @@ func BenchmarkEdgeRenderMetrics(b *testing.B) {
 		PolicyReloads:      4,
 		PolicyReloadErrors: 1,
 		LastReloadUnix:     1767090000,
+		DecoyPoolSize:      4,
+		DecoyFailovers:     2,
+		TarpitTotalMS:      4500,
 	}
 
 	b.ReportAllocs()
@@ -231,4 +235,35 @@ func BenchmarkEdgeProxyReloadConcurrent(b *testing.B) {
 	b.StopTimer()
 	close(stopReload)
 	wg.Wait()
+}
+
+func BenchmarkEdgeSelectDecoy(b *testing.B) {
+	urls := make([]string, MaxDecoyPoolSize)
+	for i := range urls {
+		urls[i] = fmt.Sprintf("http://decoy-%02d.internal:8080", i)
+	}
+	proxy, err := NewProxy(ProxyConfig{
+		OriginURL: "http://origin.internal:9000",
+		DecoyURL:  strings.Join(urls, ","),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	ips := make([]string, 64)
+	for i := range ips {
+		if i%2 == 0 {
+			ips[i] = fmt.Sprintf("198.51.100.%d", i+1)
+		} else {
+			ips[i] = fmt.Sprintf("2001:db8:dead:beef::%x", i+1)
+		}
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink int
+	for i := 0; i < b.N; i++ {
+		sink += proxy.SelectDecoyIndex(ips[i&63])
+	}
+	_ = sink
 }

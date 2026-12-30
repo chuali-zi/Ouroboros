@@ -1,7 +1,7 @@
-// Package edge implements Ouroboros v4.0.0 ouroboros-edge: a pure-Go,
+// Package edge implements Ouroboros v4.1.0 ouroboros-edge: a pure-Go,
 // stdlib-only, Fail-Open L1-L4 shadow-diversion and surgical virtual-patching
-// reverse proxy backed by defense-plan.json and the Ouroboros Console verdict
-// bus (HTTP RPC + real-time SSE stream).
+// reverse proxy backed by defense-plan.json, multi-decoy consistent-hash pools,
+// adaptive L3/L4 tarpit, and the Ouroboros Console verdict bus (HTTP RPC + SSE).
 package edge
 
 import (
@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
@@ -26,13 +27,19 @@ import (
 
 const (
 	// Version is the semantic version of ouroboros-edge.
-	Version = "v4.0.0"
+	Version = "v4.1.0"
 
 	// MaxPolicyBytes caps a loaded defense-plan.json document at 8 MiB.
 	MaxPolicyBytes = 8 << 20
 
 	// MaxExploitPatternBytes caps any single compiled RE2 exploit pattern.
 	MaxExploitPatternBytes = 512
+
+	// MaxDecoyPoolSize caps the maximum number of decoy upstream nodes in an edge pool.
+	MaxDecoyPoolSize = 16
+
+	// MaxTarpitDuration caps the maximum adaptive shadow-diversion tarpit delay.
+	MaxTarpitDuration = 5 * time.Second
 
 	// ModeEnforce actively enforces virtual patches and shadow diversion.
 	ModeEnforce = "enforce"
@@ -329,6 +336,139 @@ func ParseAllowlist(entries []string) ([]netip.Prefix, error) {
 		}
 	}
 	return out, nil
+}
+
+// ParseDecoyURLs parses a comma-separated list of http/https decoy upstream URLs,
+// trims whitespace, validates scheme and non-empty host, deduplicates by canonical
+// URL while preserving order, and enforces MaxDecoyPoolSize (1..16 nodes).
+func ParseDecoyURLs(raw string) ([]*url.URL, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, errors.New("edge policy: decoy URL is required")
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]*url.URL, 0, min(len(parts), MaxDecoyPoolSize))
+	seen := make(map[string]struct{}, min(len(parts), MaxDecoyPoolSize))
+	for _, part := range parts {
+		s := strings.TrimSpace(part)
+		if s == "" {
+			continue
+		}
+		parsed, err := url.Parse(s)
+		if err != nil {
+			return nil, fmt.Errorf("edge policy: invalid decoy URL %q: %w", s, err)
+		}
+		norm, canon, err := canonicalizeDecoyURL(parsed)
+		if err != nil {
+			return nil, fmt.Errorf("edge policy: %w", err)
+		}
+		if _, dup := seen[canon]; dup {
+			continue
+		}
+		if len(out) >= MaxDecoyPoolSize {
+			return nil, fmt.Errorf("edge policy: decoy pool exceeds maximum of %d nodes", MaxDecoyPoolSize)
+		}
+		seen[canon] = struct{}{}
+		out = append(out, norm)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("edge policy: decoy URL is required")
+	}
+	return out, nil
+}
+
+func normalizeDecoyURLs(in []*url.URL) ([]*url.URL, error) {
+	if len(in) == 0 {
+		return nil, errors.New("edge proxy: decoy URL is required")
+	}
+	out := make([]*url.URL, 0, min(len(in), MaxDecoyPoolSize))
+	seen := make(map[string]struct{}, min(len(in), MaxDecoyPoolSize))
+	for i, u := range in {
+		if u == nil {
+			return nil, fmt.Errorf("edge proxy: decoy URL at index %d is nil", i)
+		}
+		norm, canon, err := canonicalizeDecoyURL(u)
+		if err != nil {
+			return nil, fmt.Errorf("edge proxy: %w", err)
+		}
+		if _, dup := seen[canon]; dup {
+			continue
+		}
+		if len(out) >= MaxDecoyPoolSize {
+			return nil, fmt.Errorf("edge proxy: decoy pool exceeds maximum of %d nodes", MaxDecoyPoolSize)
+		}
+		seen[canon] = struct{}{}
+		out = append(out, norm)
+	}
+	if len(out) == 0 {
+		return nil, errors.New("edge proxy: decoy URL is required")
+	}
+	return out, nil
+}
+
+func canonicalizeDecoyURL(in *url.URL) (*url.URL, string, error) {
+	if in == nil {
+		return nil, "", errors.New("nil decoy URL")
+	}
+	u := *in
+	u.Scheme = strings.ToLower(strings.TrimSpace(u.Scheme))
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return nil, "", fmt.Errorf("invalid decoy URL %q: scheme must be http or https", in.String())
+	}
+	if u.Opaque != "" {
+		return nil, "", fmt.Errorf("invalid decoy URL %q", in.String())
+	}
+	u.Host = strings.ToLower(strings.TrimSpace(u.Host))
+	if u.Host == "" || u.Hostname() == "" {
+		return nil, "", fmt.Errorf("invalid decoy URL %q: missing host", in.String())
+	}
+	if err := validateHostPort(u.Host); err != nil {
+		return nil, "", fmt.Errorf("invalid decoy URL %q: %w", in.String(), err)
+	}
+	if u.Path == "/" && u.RawPath == "" {
+		u.Path = ""
+	}
+	return &u, u.String(), nil
+}
+
+func validateHostPort(hostport string) error {
+	if strings.HasPrefix(hostport, "[") {
+		if strings.HasSuffix(hostport, "]") {
+			if len(hostport) <= 2 {
+				return errors.New("empty IPv6 host")
+			}
+			return nil
+		}
+		host, port, err := net.SplitHostPort(hostport)
+		if err != nil || host == "" {
+			return errors.New("invalid host:port")
+		}
+		return validatePortNumber(port)
+	}
+	if strings.Contains(hostport, ":") {
+		host, port, err := net.SplitHostPort(hostport)
+		if err != nil || host == "" {
+			return errors.New("invalid host:port")
+		}
+		return validatePortNumber(port)
+	}
+	return nil
+}
+
+func validatePortNumber(port string) error {
+	if len(port) == 0 || len(port) > 5 {
+		return errors.New("invalid port")
+	}
+	var n int
+	for i := 0; i < len(port); i++ {
+		if port[i] < '0' || port[i] > '9' {
+			return errors.New("invalid port")
+		}
+		n = n*10 + int(port[i]-'0')
+	}
+	if n < 1 || n > 65535 {
+		return errors.New("port out of range")
+	}
+	return nil
 }
 
 // IsAllowlisted reports whether ip falls inside any configured allowlist CIDR.

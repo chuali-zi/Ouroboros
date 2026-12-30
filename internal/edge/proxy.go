@@ -25,11 +25,15 @@ import (
 )
 
 const (
-	maxReplayBodyBytes      = 64 << 10
-	defaultDecoyDialTimeout = 2 * time.Second
-	defaultDecoyRespTimeout = 25 * time.Second
-	maxQueryTokenScan       = 16
-	maxTokenCandidateBytes  = 4096
+	maxReplayBodyBytes            = 64 << 10
+	defaultDecoyDialTimeout       = 2 * time.Second
+	defaultDecoyRespTimeout       = 25 * time.Second
+	defaultDecoyUnhealthyCooldown = 5 * time.Second
+	maxQueryTokenScan             = 16
+	maxTokenCandidateBytes        = 4096
+
+	fnvOffset64 uint64 = 14695981039346656037
+	fnvPrime64  uint64 = 1099511628211
 )
 
 // ErrNoPolicyPath is returned by ReloadPolicyFile when neither an explicit path
@@ -42,6 +46,7 @@ var reGenericNativeToken = regexp.MustCompile(`^[a-z0-9]{2,8}_[A-Za-z0-9_-]{32}$
 type ProxyConfig struct {
 	OriginURL          string
 	DecoyURL           string
+	DecoyURLs          []*url.URL
 	Policy             *Policy
 	PolicyPath         string
 	Console            *ConsoleClient
@@ -52,6 +57,8 @@ type ProxyConfig struct {
 	Allowlist          []netip.Prefix
 	TrustProxy         bool
 	DecoyTimeout       time.Duration
+	TarpitMin          time.Duration
+	TarpitMax          time.Duration
 	OriginTransport    http.RoundTripper
 	DecoyTransport     http.RoundTripper
 }
@@ -73,6 +80,9 @@ type Stats struct {
 	PolicyReloads      uint64 `json:"policy_reloads"`
 	PolicyReloadErrors uint64 `json:"policy_reload_errors"`
 	LastReloadUnix     int64  `json:"last_reload_unix"`
+	DecoyPoolSize      int    `json:"decoy_pool_size"`
+	DecoyFailovers     uint64 `json:"decoy_failovers"`
+	TarpitTotalMS      uint64 `json:"tarpit_total_ms"`
 }
 
 // ReloadResponse is returned as JSON by POST /edge/reload on a successful
@@ -92,6 +102,30 @@ type adminReloadError struct {
 	Status   int    `json:"status"`
 }
 
+type decoyNode struct {
+	url            *url.URL
+	proxy          *httputil.ReverseProxy
+	unhealthyUntil atomic.Int64
+}
+
+func (n *decoyNode) isHealthy(nowNano int64) bool {
+	until := n.unhealthyUntil.Load()
+	return until == 0 || nowNano >= until
+}
+
+func (n *decoyNode) markHealthy() {
+	if n.unhealthyUntil.Load() != 0 {
+		n.unhealthyUntil.Store(0)
+	}
+}
+
+func (n *decoyNode) markUnhealthy(nowNano int64, cooldown time.Duration) {
+	if cooldown <= 0 {
+		return
+	}
+	n.unhealthyUntil.Store(nowNano + int64(cooldown))
+}
+
 // Proxy implements the 4-stage Fail-Open L1-L4 Shadow-Diversion Reverse Proxy.
 type Proxy struct {
 	mode                string
@@ -104,10 +138,14 @@ type Proxy struct {
 	policyPath    string
 	reloadMu      sync.Mutex
 
-	console     *ConsoleClient
-	breaker     *Breaker
-	originProxy *httputil.ReverseProxy
-	decoyProxy  *httputil.ReverseProxy
+	console       *ConsoleClient
+	breaker       *Breaker
+	originProxy   *httputil.ReverseProxy
+	decoys        []*decoyNode
+	decoyCooldown time.Duration
+	nowFunc       func() time.Time
+	tarpitMin     time.Duration
+	tarpitMax     time.Duration
 
 	totalRequests      atomic.Uint64
 	originForwarded    atomic.Uint64
@@ -116,6 +154,8 @@ type Proxy struct {
 	allowlistBypassed  atomic.Uint64
 	failOpenFallbacks  atomic.Uint64
 	decoyErrors        atomic.Uint64
+	decoyFailovers     atomic.Uint64
+	tarpitTotalMS      atomic.Uint64
 	policyReloads      atomic.Uint64
 	policyReloadErrors atomic.Uint64
 	lastReloadUnix     atomic.Int64
@@ -128,6 +168,8 @@ type decoyFallback struct {
 	origReq    *http.Request
 	body       []byte
 	replayable bool
+	primaryIdx int
+	triedMask  uint32
 }
 
 type compositeReadCloser struct {
@@ -141,9 +183,30 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 	if err != nil {
 		return nil, err
 	}
-	decoyURL, err := parseUpstreamURL("decoy", cfg.DecoyURL)
+
+	var decoyURLs []*url.URL
+	if len(cfg.DecoyURLs) > 0 {
+		decoyURLs, err = normalizeDecoyURLs(cfg.DecoyURLs)
+	} else {
+		decoyURLs, err = ParseDecoyURLs(cfg.DecoyURL)
+	}
 	if err != nil {
 		return nil, err
+	}
+
+	tarpitMin := cfg.TarpitMin
+	tarpitMax := cfg.TarpitMax
+	if tarpitMin < 0 || tarpitMax < 0 {
+		return nil, errors.New("edge proxy: tarpit duration must not be negative")
+	}
+	if tarpitMin > 0 && tarpitMax == 0 {
+		tarpitMax = tarpitMin
+	}
+	if tarpitMin > tarpitMax {
+		return nil, fmt.Errorf("edge proxy: tarpit min %s exceeds max %s", tarpitMin, tarpitMax)
+	}
+	if tarpitMax > MaxTarpitDuration {
+		return nil, fmt.Errorf("edge proxy: tarpit max %s exceeds maximum %s", tarpitMax, MaxTarpitDuration)
 	}
 
 	mode := strings.TrimSpace(cfg.Mode)
@@ -206,7 +269,7 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 				Timeout:   dialTimeout,
 				KeepAlive: 30 * time.Second,
 			}).DialContext,
-			MaxIdleConns:          64,
+			MaxIdleConns:          max(64, len(decoyURLs)*8),
 			MaxIdleConnsPerHost:   32,
 			IdleConnTimeout:       60 * time.Second,
 			ResponseHeaderTimeout: respTimeout,
@@ -222,6 +285,10 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		policyPath:          strings.TrimSpace(cfg.PolicyPath),
 		console:             cfg.Console,
 		breaker:             breaker,
+		decoyCooldown:       defaultDecoyUnhealthyCooldown,
+		nowFunc:             time.Now,
+		tarpitMin:           tarpitMin,
+		tarpitMax:           tarpitMax,
 	}
 	if cfg.Policy != nil {
 		p.policy.Store(cfg.Policy)
@@ -252,69 +319,101 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		},
 	}
 
-	p.decoyProxy = &httputil.ReverseProxy{
-		Rewrite: func(pr *httputil.ProxyRequest) {
-			pr.SetURL(decoyURL)
-			if pr.In.Host != "" {
-				pr.Out.Host = pr.In.Host
-			}
-			stripOuroborosHeaders(pr.Out.Header)
-			setCleanForwardHeaders(pr.Out.Header, clientIPFromCtx(pr.In.Context()))
-		},
-		ModifyResponse: func(resp *http.Response) error {
-			stripOuroborosHeaders(resp.Header)
-			return nil
-		},
-		Transport: decoyTransport,
-		ErrorLog:  discardLog,
-		ErrorHandler: func(w http.ResponseWriter, outReq *http.Request, _ error) {
-			if outReq.Context().Err() != nil {
-				return
-			}
-			p.decoyErrors.Add(1)
-			p.failOpenFallbacks.Add(1)
-			p.originForwarded.Add(1)
-
-			fb := decoyFallbackFromCtx(outReq.Context())
-			var fallbackReq *http.Request
-			if fb != nil && fb.origReq != nil {
-				fallbackReq = fb.origReq.Clone(outReq.Context())
-				if fb.replayable {
-					if len(fb.body) > 0 {
-						fallbackReq.Body = io.NopCloser(bytes.NewReader(fb.body))
-						fallbackReq.ContentLength = int64(len(fb.body))
-						fallbackReq.TransferEncoding = nil
-					} else {
-						fallbackReq.Body = http.NoBody
-						fallbackReq.ContentLength = 0
-						fallbackReq.TransferEncoding = nil
-					}
-				} else {
-					fallbackReq.Body = http.NoBody
-					fallbackReq.ContentLength = 0
-					fallbackReq.TransferEncoding = nil
+	p.decoys = make([]*decoyNode, len(decoyURLs))
+	for i, u := range decoyURLs {
+		idx := i
+		target := u
+		node := &decoyNode{url: target}
+		node.proxy = &httputil.ReverseProxy{
+			Rewrite: func(pr *httputil.ProxyRequest) {
+				pr.SetURL(target)
+				if pr.In.Host != "" {
+					pr.Out.Host = pr.In.Host
 				}
-			} else {
-				fallbackReq = outReq.Clone(outReq.Context())
-				fallbackReq.URL.Scheme = ""
-				fallbackReq.URL.Host = ""
-				fallbackReq.Body = http.NoBody
-				fallbackReq.ContentLength = 0
-				fallbackReq.TransferEncoding = nil
-			}
-			p.originProxy.ServeHTTP(w, fallbackReq)
-		},
+				stripOuroborosHeaders(pr.Out.Header)
+				setCleanForwardHeaders(pr.Out.Header, clientIPFromCtx(pr.In.Context()))
+			},
+			ModifyResponse: func(resp *http.Response) error {
+				node.markHealthy()
+				stripOuroborosHeaders(resp.Header)
+				return nil
+			},
+			Transport: decoyTransport,
+			ErrorLog:  discardLog,
+			ErrorHandler: func(w http.ResponseWriter, outReq *http.Request, _ error) {
+				p.handleDecoyError(idx, node, w, outReq)
+			},
+		}
+		p.decoys[idx] = node
 	}
 
 	return p, nil
+}
+
+// SelectDecoyIndex maps clientIP to its primary decoy node index in
+// [0, poolSize-1] using lock-free, zero-allocation FNV-1a 64-bit hashing
+// combined with Jump Consistent Hash for campaign stickiness.
+func (p *Proxy) SelectDecoyIndex(clientIP string) int {
+	if p == nil || len(p.decoys) <= 1 {
+		return 0
+	}
+	return jumpConsistentHash(fnv1a64String(clientIP), len(p.decoys))
+}
+
+func fnv1a64String(s string) uint64 {
+	h := fnvOffset64
+	for i := 0; i < len(s); i++ {
+		h ^= uint64(s[i])
+		h *= fnvPrime64
+	}
+	return h
+}
+
+func fnv1a64Pair(a, b string) uint64 {
+	h := fnvOffset64
+	for i := 0; i < len(a); i++ {
+		h ^= uint64(a[i])
+		h *= fnvPrime64
+	}
+	h ^= uint64('|')
+	h *= fnvPrime64
+	for i := 0; i < len(b); i++ {
+		h ^= uint64(b[i])
+		h *= fnvPrime64
+	}
+	return h
+}
+
+func jumpConsistentHash(key uint64, numBuckets int) int {
+	if numBuckets <= 1 {
+		return 0
+	}
+	var b int64 = -1
+	var j int64
+	n := int64(numBuckets)
+	for j < n {
+		b = j
+		key = key*2862933555777941757 + 1
+		j = int64(float64(b+1) * (float64(int64(1)<<31) / float64((key>>33)+1)))
+	}
+	return int(b)
+}
+
+func (p *Proxy) now() time.Time {
+	if p != nil && p.nowFunc != nil {
+		return p.nowFunc()
+	}
+	return time.Now()
 }
 
 // ServeHTTP executes the strict 4-stage Fail-Open pipeline:
 //  1. Allowlist CIDR/IP bypass -> always origin.
 //  2. Virtual-Patch match -> 403/400 in enforce mode, pass-through in alert-only.
 //  3. Shadow-Diversion (enforce mode only): Console L3/L4 verdict OR verified
-//     HoneyToken OR Policy ShadowDiverts match, gated by Breaker -> silent decoy
-//     forward with Fail-Open fallback to origin on dead decoy.
+//     HoneyToken OR Policy ShadowDiverts match, gated by Breaker -> optional
+//     adaptive tarpit -> silent consistent-hash decoy pool forward with
+//     ring-order decoy failover and Fail-Open fallback to origin when all
+//     decoys are unavailable.
 //  4. Default transparent pass-through to origin.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.totalRequests.Add(1)
@@ -347,6 +446,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Stage 3: Shadow-Diversion (enforce mode only).
 	if p.mode == ModeEnforce {
 		divert := false
+		isL4 := false
 
 		// (a) Console IP verdict (cache-first, SSE-warmed, 50ms hard Fail-Open timeout).
 		if p.console != nil && clientIP != "" {
@@ -355,6 +455,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				p.failOpenFallbacks.Add(1)
 			} else if v.Found && (v.RecommendedTier == "L3" || v.RecommendedTier == "L4") {
 				divert = true
+				if v.RecommendedTier == "L4" {
+					isL4 = true
+				}
 			}
 		}
 
@@ -378,7 +481,14 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if divert {
 			if p.breaker.AllowDivert(clientIP) {
 				p.shadowDiverted.Add(1)
-				p.forwardToDecoyWithFallback(w, r)
+				var reqPath string
+				if r.URL != nil {
+					reqPath = r.URL.Path
+				}
+				if !p.applyTarpit(r.Context(), clientIP, reqPath, isL4) {
+					return
+				}
+				p.forwardToDecoyWithFallback(w, r, clientIP)
 				return
 			}
 			// Circuit breaker tripped -> Fail-Open degradation to origin.
@@ -389,6 +499,68 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Stage 4: Default transparent pass-through to origin.
 	p.originForwarded.Add(1)
 	p.originProxy.ServeHTTP(w, r)
+}
+
+func (p *Proxy) computeTarpitDelay(clientIP, reqPath string, isL4 bool) time.Duration {
+	if p == nil || p.tarpitMax <= 0 {
+		return 0
+	}
+	span := p.tarpitMax - p.tarpitMin
+	if span <= 0 {
+		return p.tarpitMin
+	}
+	half := span / 2
+	var lo, hi time.Duration
+	if isL4 {
+		lo = p.tarpitMin + half
+		hi = p.tarpitMax
+	} else {
+		lo = p.tarpitMin
+		hi = p.tarpitMin + half
+	}
+	width := hi - lo
+	if width <= 0 {
+		return lo
+	}
+	h := fnv1a64Pair(clientIP, reqPath)
+	return lo + time.Duration(h%uint64(width+1))
+}
+
+func (p *Proxy) applyTarpit(ctx context.Context, clientIP, reqPath string, isL4 bool) bool {
+	delay := p.computeTarpitDelay(clientIP, reqPath, isL4)
+	if delay <= 0 {
+		return ctx.Err() == nil
+	}
+	if ctx.Err() != nil {
+		return false
+	}
+
+	start := time.Now()
+	timer := time.NewTimer(delay)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}()
+
+	select {
+	case <-timer.C:
+		ms := time.Since(start).Milliseconds()
+		if ms < 1 {
+			ms = 1
+		}
+		p.tarpitTotalMS.Add(uint64(ms))
+		return true
+	case <-ctx.Done():
+		ms := time.Since(start).Milliseconds()
+		if ms > 0 {
+			p.tarpitTotalMS.Add(uint64(ms))
+		}
+		return false
+	}
 }
 
 // Policy returns the currently active immutable Policy snapshot without locking.
@@ -461,8 +633,108 @@ func (p *Proxy) effectiveTokenPrefix(pol *Policy) string {
 	return ""
 }
 
-func (p *Proxy) forwardToDecoyWithFallback(w http.ResponseWriter, r *http.Request) {
-	fb := &decoyFallback{replayable: true}
+func (p *Proxy) selectInitialDecoy(primaryIdx int, nowNano int64) int {
+	n := len(p.decoys)
+	if n <= 1 {
+		return 0
+	}
+	for off := 0; off < n; off++ {
+		idx := (primaryIdx + off) % n
+		if p.decoys[idx].isHealthy(nowNano) {
+			return idx
+		}
+	}
+	// All decoy nodes are in cooldown -> probe recovery starting from primaryIdx.
+	return primaryIdx
+}
+
+func (p *Proxy) selectNextDecoy(failedIdx int, triedMask uint32, nowNano int64) (int, bool) {
+	n := len(p.decoys)
+	for off := 1; off < n; off++ {
+		idx := (failedIdx + off) % n
+		if triedMask&(1<<uint(idx)) != 0 {
+			continue
+		}
+		if p.decoys[idx].isHealthy(nowNano) {
+			return idx, true
+		}
+	}
+	for off := 1; off < n; off++ {
+		idx := (failedIdx + off) % n
+		if triedMask&(1<<uint(idx)) == 0 {
+			return idx, true
+		}
+	}
+	return -1, false
+}
+
+func (p *Proxy) handleDecoyError(idx int, node *decoyNode, w http.ResponseWriter, outReq *http.Request) {
+	if outReq.Context().Err() != nil {
+		return
+	}
+	nowNano := p.now().UnixNano()
+	node.markUnhealthy(nowNano, p.decoyCooldown)
+	p.decoyErrors.Add(1)
+
+	fb := decoyFallbackFromCtx(outReq.Context())
+	if fb != nil && fb.origReq != nil && fb.replayable && len(p.decoys) > 1 {
+		if nextIdx, ok := p.selectNextDecoy(idx, fb.triedMask, nowNano); ok {
+			fb.triedMask |= 1 << uint(nextIdx)
+			p.decoyFailovers.Add(1)
+			retryReq := cloneReplayRequest(fb, outReq)
+			p.decoys[nextIdx].proxy.ServeHTTP(w, retryReq)
+			return
+		}
+	}
+
+	p.failOpenFallbacks.Add(1)
+	p.originForwarded.Add(1)
+	fallbackReq := cloneOriginFallbackRequest(fb, outReq)
+	p.originProxy.ServeHTTP(w, fallbackReq)
+}
+
+func cloneReplayRequest(fb *decoyFallback, outReq *http.Request) *http.Request {
+	req := fb.origReq.Clone(outReq.Context())
+	if len(fb.body) > 0 {
+		req.Body = io.NopCloser(bytes.NewReader(fb.body))
+		req.ContentLength = int64(len(fb.body))
+		req.TransferEncoding = nil
+	} else {
+		req.Body = http.NoBody
+		req.ContentLength = 0
+		req.TransferEncoding = nil
+	}
+	return req
+}
+
+func cloneOriginFallbackRequest(fb *decoyFallback, outReq *http.Request) *http.Request {
+	if fb != nil && fb.origReq != nil {
+		fallbackReq := fb.origReq.Clone(outReq.Context())
+		if fb.replayable && len(fb.body) > 0 {
+			fallbackReq.Body = io.NopCloser(bytes.NewReader(fb.body))
+			fallbackReq.ContentLength = int64(len(fb.body))
+			fallbackReq.TransferEncoding = nil
+		} else {
+			fallbackReq.Body = http.NoBody
+			fallbackReq.ContentLength = 0
+			fallbackReq.TransferEncoding = nil
+		}
+		return fallbackReq
+	}
+	fallbackReq := outReq.Clone(outReq.Context())
+	fallbackReq.URL.Scheme = ""
+	fallbackReq.URL.Host = ""
+	fallbackReq.Body = http.NoBody
+	fallbackReq.ContentLength = 0
+	fallbackReq.TransferEncoding = nil
+	return fallbackReq
+}
+
+func (p *Proxy) forwardToDecoyWithFallback(w http.ResponseWriter, r *http.Request, clientIP string) {
+	fb := &decoyFallback{
+		replayable: true,
+		primaryIdx: p.SelectDecoyIndex(clientIP),
+	}
 	if r.Body != nil && r.Body != http.NoBody {
 		buf, err := io.ReadAll(io.LimitReader(r.Body, maxReplayBodyBytes+1))
 		if err != nil {
@@ -483,9 +755,14 @@ func (p *Proxy) forwardToDecoyWithFallback(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
-	fb.origReq = r.Clone(r.Context())
+	orig := r.Clone(r.Context())
+	orig.Body = http.NoBody
+	fb.origReq = orig
+
+	startIdx := p.selectInitialDecoy(fb.primaryIdx, p.now().UnixNano())
+	fb.triedMask = 1 << uint(startIdx)
 	decoyReq := r.WithContext(context.WithValue(r.Context(), ctxKeyFallback{}, fb))
-	p.decoyProxy.ServeHTTP(w, decoyReq)
+	p.decoys[startIdx].proxy.ServeHTTP(w, decoyReq)
 }
 
 func matchVirtualPatch(pol *Policy, r *http.Request) bool {
@@ -532,6 +809,9 @@ func (p *Proxy) Stats() Stats {
 		PolicyReloads:      p.policyReloads.Load(),
 		PolicyReloadErrors: p.policyReloadErrors.Load(),
 		LastReloadUnix:     p.lastReloadUnix.Load(),
+		DecoyPoolSize:      len(p.decoys),
+		DecoyFailovers:     p.decoyFailovers.Load(),
+		TarpitTotalMS:      p.tarpitTotalMS.Load(),
 	}
 }
 

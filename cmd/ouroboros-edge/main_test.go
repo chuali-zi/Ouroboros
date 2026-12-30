@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -49,7 +50,7 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v4.0.0") {
+	if !strings.Contains(out.String(), "ouroboros-edge v4.1.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -59,6 +60,11 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 		t.Fatalf("empty args help failed: code=%d out=%q", code, out.String())
 	}
 
+	tooManyDecoys := make([]string, edge.MaxDecoyPoolSize+1)
+	for i := range tooManyDecoys {
+		tooManyDecoys[i] = fmt.Sprintf("http://127.0.0.1:%d", 18000+i)
+	}
+
 	// Usage error paths -> exit code 2
 	usageErrCases := [][]string{
 		{"unknown-cmd"},
@@ -66,10 +72,19 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 		{"check"},
 		{"serve"},
 		{"serve", "-origin", "http://127.0.0.1:9000"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "ftp://127.0.0.1:8080"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", strings.Join(tooManyDecoys, ",")},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-mode", "invalid"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-vp-status", "418"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-max-divert-ips", "0"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-verdict-timeout", "10s"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-min", "-1ms"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-max", "-1ms"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-min", "6s"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-max", "6s"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-min", "200ms", "-tarpit-max", "100ms"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-min", "200ms", "-tarpit-max", "0s"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-console", "http://127.0.0.1:8081"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-key-file", "/tmp/x"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-allowlist", "bad-cidr"},
@@ -103,7 +118,7 @@ func TestCheckSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check dir exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v4.0.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
+	if !strings.Contains(out.String(), "ouroboros-edge v4.1.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
 		t.Fatalf("unexpected check output: %q", out.String())
 	}
 
@@ -332,7 +347,7 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
-	if !stats.SSEConnected || stats.TotalRequests != 3 || stats.OriginForwarded != 1 || stats.VirtualPatched != 1 || stats.ShadowDiverted != 1 {
+	if !stats.SSEConnected || stats.TotalRequests != 3 || stats.OriginForwarded != 1 || stats.VirtualPatched != 1 || stats.ShadowDiverted != 1 || stats.DecoyPoolSize != 1 || stats.DecoyFailovers != 0 || stats.TarpitTotalMS != 0 {
 		t.Fatalf("unexpected live admin stats: %+v", stats)
 	}
 
@@ -348,11 +363,13 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		t.Fatalf("admin metrics status=%d ct=%q", mResp.StatusCode, mResp.Header.Get("Content-Type"))
 	}
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.0.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.1.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_requests_total 3\n") ||
 		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(mText, "ouroboros_edge_policy_reloads_total 0\n") ||
-		!strings.Contains(mText, "ouroboros_edge_policy_reload_errors_total 0\n") {
+		!strings.Contains(mText, "ouroboros_edge_policy_reload_errors_total 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_tarpit_ms_total 0\n") {
 		t.Fatalf("unexpected live admin metrics:\n%s", mText)
 	}
 
@@ -771,5 +788,192 @@ func TestServeReloadNoPlanConflict409(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve without -plan did not shut down cleanly")
+	}
+}
+
+func TestServeMultiDecoyPoolAndTarpitCLI(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer originSrv.Close()
+
+	// Dead decoy #0 + healthy decoy #1 verifying comma-separated -decoy failover with POST body replay.
+	deadDecoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadDecoyURL := deadDecoy.URL
+	deadDecoy.Close()
+
+	var (
+		mu       sync.Mutex
+		gotBody  string
+		decoyHit int
+	)
+	aliveDecoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		decoyHit++
+		gotBody = string(b)
+		mu.Unlock()
+		w.Header().Set("X-Backend", "decoy-secondary")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"decoy":"alive"}`))
+	}))
+	defer aliveDecoy.Close()
+
+	// Find an IP whose SelectDecoyIndex on a 2-node pool is 0 (the dead decoy).
+	probeProxy, err := edge.NewProxy(edge.ProxyConfig{
+		OriginURL: originSrv.URL,
+		DecoyURL:  deadDecoyURL + "," + aliveDecoy.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ipForDead string
+	for i := 1; i < 250; i++ {
+		cand := fmt.Sprintf("198.51.100.%d", i)
+		if probeProxy.SelectDecoyIndex(cand) == 0 {
+			ipForDead = cand
+			break
+		}
+	}
+	if ipForDead == "" {
+		t.Fatal("failed to find IP mapping to decoy index 0")
+	}
+
+	tmpDir := t.TempDir()
+	planPath := filepath.Join(tmpDir, "defense-plan.json")
+	planJSON := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "cli-pool-tarpit",
+		"uafg": {
+			"findings": [
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/debug/config","vuln_type":"secret_leak"}
+			]
+		}
+	}`
+	if err := os.WriteFile(planPath, []byte(planJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	outBuf := &syncBuffer{}
+	errBuf := &syncBuffer{}
+	doneCh := make(chan int, 1)
+
+	go func() {
+		doneCh <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-origin", originSrv.URL,
+			"-decoy", deadDecoyURL + " , " + aliveDecoy.URL + " , " + aliveDecoy.URL + "/",
+			"-plan", planPath,
+			"-allowlist", "10.0.0.0/8",
+			"-tarpit-min", "20ms",
+			"-tarpit-max", "40ms",
+			"-trust-proxy",
+			"-admin", "127.0.0.1:0",
+		}, outBuf, errBuf)
+	}()
+
+	var listenURL, adminURL string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := outBuf.String()
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "Listen: ") {
+				listenURL = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "Listen: ")), "/")
+			}
+			if strings.HasPrefix(line, "Admin (loopback-only): ") {
+				adminURL = strings.TrimSpace(strings.TrimPrefix(line, "Admin (loopback-only): "))
+			}
+		}
+		if listenURL != "" && adminURL != "" && strings.Contains(text, "Fail-Open edge proxy ready") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if listenURL == "" || adminURL == "" {
+		cancel()
+		t.Fatalf("serve multi-decoy did not become ready: out=%q err=%q", outBuf.String(), errBuf.String())
+	}
+	banner := outBuf.String()
+	if !strings.Contains(banner, "(2 nodes)") || !strings.Contains(banner, "Tarpit: 20ms..40ms") {
+		cancel()
+		t.Fatalf("unexpected multi-decoy/tarpit banner:\n%s", banner)
+	}
+
+	// Send shadow-diverted POST -> tarpitted >=20ms, fails over from dead decoy #0 to alive decoy #1 with replayed body!
+	payload := `{"cli":"multi-decoy-failover"}`
+	reqStart := time.Now()
+	req, _ := http.NewRequest(http.MethodPost, listenURL+"/debug/config", strings.NewReader(payload))
+	req.Header.Set("X-Forwarded-For", ipForDead)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatalf("POST /debug/config: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+	elapsed := time.Since(reqStart)
+
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Backend") != "decoy-secondary" {
+		cancel()
+		t.Fatalf("expected failover to decoy-secondary, got status=%d backend=%q", resp.StatusCode, resp.Header.Get("X-Backend"))
+	}
+	if elapsed < 18*time.Millisecond {
+		cancel()
+		t.Fatalf("expected tarpit delay >= 20ms, elapsed=%s", elapsed)
+	}
+	mu.Lock()
+	if decoyHit != 1 || gotBody != payload {
+		mu.Unlock()
+		cancel()
+		t.Fatalf("secondary decoy mismatch: hits=%d body=%q", decoyHit, gotBody)
+	}
+	mu.Unlock()
+
+	// Verify admin /edge/stats and /edge/metrics reflect pool=2, failovers=1, failOpen=0, tarpit>=18ms.
+	stResp, err := http.Get(adminURL)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	stBody, _ := io.ReadAll(stResp.Body)
+	_ = stResp.Body.Close()
+	var st edge.Stats
+	if err := json.Unmarshal(stBody, &st); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if st.DecoyPoolSize != 2 || st.DecoyErrors != 1 || st.DecoyFailovers != 1 || st.FailOpenFallbacks != 0 || st.TarpitTotalMS < 18 {
+		cancel()
+		t.Fatalf("unexpected multi-decoy/tarpit stats: %+v", st)
+	}
+
+	metricsURL := strings.TrimSuffix(adminURL, "/edge/stats") + "/edge/metrics"
+	mResp, err := http.Get(metricsURL)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	mBody, _ := io.ReadAll(mResp.Body)
+	_ = mResp.Body.Close()
+	mText := string(mBody)
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v4.1.0",mode="enforce"} 1`) ||
+		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 1\n") ||
+		!strings.Contains(mText, fmt.Sprintf("ouroboros_edge_tarpit_ms_total %d\n", st.TarpitTotalMS)) {
+		cancel()
+		t.Fatalf("unexpected multi-decoy/tarpit metrics:\n%s", mText)
+	}
+
+	cancel()
+	select {
+	case code := <-doneCh:
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%s)", code, errBuf.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve multi-decoy did not shut down cleanly")
 	}
 }

@@ -1,4 +1,4 @@
-// Command ouroboros-edge runs the Ouroboros v4.0.0 pure-Go Fail-Open L1-L4
+// Command ouroboros-edge runs the Ouroboros v4.1.0 pure-Go Fail-Open L1-L4
 // Shadow-Diversion and Virtual-Patching Reverse Proxy.
 package main
 
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"runtime"
@@ -23,8 +24,8 @@ import (
 
 const version = edge.Version
 
-const usage = `ouroboros-edge — Ouroboros v4.0.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
-  ouroboros-edge serve -origin <url> -decoy <url> [-listen 127.0.0.1:8000] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-admin off]
+const usage = `ouroboros-edge — Ouroboros v4.1.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
+  ouroboros-edge serve -origin <url> -decoy <url[,url...]> [-listen 127.0.0.1:8000] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-tarpit-min 0s] [-tarpit-max 0s] [-admin off]
   ouroboros-edge check -plan <defense-plan.json|dir> [-allowlist <cidrs>]
   ouroboros-edge version
 Use a subcommand with -h for detailed flags.
@@ -118,7 +119,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 	listen := fs.String("listen", "127.0.0.1:8000", "public edge HTTP listen address (e.g. 127.0.0.1:8000, :8000)")
 	originURL := fs.String("origin", "", "production application origin URL (http:// or https://)")
-	decoyURL := fs.String("decoy", "", "Ouroboros decoy upstream URL (http:// or https://)")
+	decoyURL := fs.String("decoy", "", "comma-separated Ouroboros decoy upstream URL(s) (1..16 http:// or https://)")
 	planPath := fs.String("plan", "", "optional path to defense-plan.json or bridge output directory")
 	consoleURL := fs.String("console", "", "optional Ouroboros Console loopback URL (e.g. http://127.0.0.1:8081)")
 	keyFile := fs.String("key-file", "", "path to owner-only (0600) Console bearer key file (required when -console is set)")
@@ -128,6 +129,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	vpStatus := fs.Int("vp-status", http.StatusForbidden, "HTTP status code for virtual-patch blocks (403 or 400)")
 	maxDivertIPs := fs.Int("max-divert-ips", edge.DefaultMaxDivertIPs, "max unique diverted IPs per 300s sliding window before Fail-Open breaker trips (1..10000)")
 	verdictTimeout := fs.Duration("verdict-timeout", edge.DefaultVerdictTimeout, "hard Fail-Open timeout for Console verdict/token RPCs (1ms..5s)")
+	tarpitMin := fs.Duration("tarpit-min", 0, "minimum adaptive tarpit delay for shadow-diverted traffic (0..5s, 0 disables)")
+	tarpitMax := fs.Duration("tarpit-max", 0, "maximum adaptive tarpit delay for shadow-diverted traffic (0..5s, >= -tarpit-min)")
 	trustProxy := fs.Bool("trust-proxy", false, "trust incoming X-Forwarded-For / X-Real-IP headers")
 	adminAddr := fs.String("admin", "off", "loopback-only admin stats address (e.g. 127.0.0.1:8001) or off")
 
@@ -146,6 +149,11 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stderr, "ouroboros-edge serve: -origin and -decoy are required")
 		return 2
 	}
+	decoyURLs, err := edge.ParseDecoyURLs(*decoyURL)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: -decoy: %v\n", err)
+		return 2
+	}
 	if err := edge.ValidateMode(*mode); err != nil {
 		fmt.Fprintf(stderr, "ouroboros-edge serve: %v\n", err)
 		return 2
@@ -160,6 +168,28 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	if *verdictTimeout < time.Millisecond || *verdictTimeout > 5*time.Second {
 		fmt.Fprintln(stderr, "ouroboros-edge serve: -verdict-timeout must be between 1ms and 5s")
+		return 2
+	}
+	if *tarpitMin < 0 || *tarpitMin > edge.MaxTarpitDuration {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: -tarpit-min must be between 0 and %s\n", edge.MaxTarpitDuration)
+		return 2
+	}
+	if *tarpitMax < 0 || *tarpitMax > edge.MaxTarpitDuration {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: -tarpit-max must be between 0 and %s\n", edge.MaxTarpitDuration)
+		return 2
+	}
+	tarpitMaxSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "tarpit-max" {
+			tarpitMaxSet = true
+		}
+	})
+	effTarpitMax := *tarpitMax
+	if *tarpitMin > 0 && !tarpitMaxSet {
+		effTarpitMax = *tarpitMin
+	}
+	if *tarpitMin > effTarpitMax {
+		fmt.Fprintln(stderr, "ouroboros-edge serve: -tarpit-min must not exceed -tarpit-max")
 		return 2
 	}
 	if strings.TrimSpace(*consoleURL) != "" && strings.TrimSpace(*keyFile) == "" {
@@ -206,7 +236,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	breaker := edge.NewBreaker(*maxDivertIPs, edge.DefaultBreakerWindow, nil)
 	proxy, err := edge.NewProxy(edge.ProxyConfig{
 		OriginURL:          *originURL,
-		DecoyURL:           *decoyURL,
+		DecoyURLs:          decoyURLs,
 		Policy:             pol,
 		PolicyPath:         trimmedPlan,
 		Console:            consoleClient,
@@ -216,6 +246,8 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		TokenPrefix:        *tokenPrefix,
 		Allowlist:          allowlist,
 		TrustProxy:         *trustProxy,
+		TarpitMin:          *tarpitMin,
+		TarpitMax:          effTarpitMax,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "ouroboros-edge serve: %v\n", err)
@@ -269,7 +301,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		version, *mode, *vpStatus, *maxDivertIPs)
 	fmt.Fprintln(stdout, "Listen:", "http://"+publicLn.Addr().String()+"/")
 	fmt.Fprintln(stdout, "Origin:", strings.TrimSpace(*originURL))
-	fmt.Fprintln(stdout, "Decoy:", strings.TrimSpace(*decoyURL))
+	if len(decoyURLs) == 1 {
+		fmt.Fprintln(stdout, "Decoy:", decoyURLs[0].String())
+	} else {
+		fmt.Fprintf(stdout, "Decoy: %s (%d nodes)\n", formatDecoyPool(decoyURLs), len(decoyURLs))
+	}
+	if effTarpitMax > 0 {
+		fmt.Fprintf(stdout, "Tarpit: %s..%s (shadow-diverted only)\n", *tarpitMin, effTarpitMax)
+	}
 	if pol != nil {
 		fmt.Fprintf(stdout, "Policy: %s (virtual_patches=%d shadow_diverts=%d)\n",
 			firstNonEmpty(pol.RunID, pol.SchemaVersion), len(pol.VirtualPatches), len(pol.ShadowDiverts))
@@ -392,4 +431,12 @@ func firstNonEmpty(values ...string) string {
 		}
 	}
 	return ""
+}
+
+func formatDecoyPool(urls []*url.URL) string {
+	parts := make([]string, len(urls))
+	for i, u := range urls {
+		parts[i] = u.String()
+	}
+	return strings.Join(parts, ",")
 }

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,7 +52,7 @@ func newTestDecoyAndConsole(t *testing.T) (*engine.Store, *httptest.Server, *htt
 	decoySrv := httptest.NewServer(site.New(store))
 	t.Cleanup(decoySrv.Close)
 
-	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v4.0.0-test")
+	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v4.1.0-test")
 	if err != nil {
 		t.Fatalf("console.New: %v", err)
 	}
@@ -563,9 +564,9 @@ func TestProxyPipelineEndToEnd(t *testing.T) {
 	// 6. L3/L4 Verdict Shadow-Diversion via real console.New(...):
 	// Advance attacker IP 198.51.100.77 to L3/L4 by redeeming the minted token.
 	_, err = store.Execute(engine.RequestMeta{
-		IP:        "198.51.100.77",
-		UserAgent: "worker-l4",
-		Method:    "POST",
+		IP:             "198.51.100.77",
+		UserAgent:      "worker-l4",
+		Method:         "POST",
 		Path:           "/api/v1/auth/exchange",
 		PresentedToken: mintedToken,
 	}, func(tx *engine.Tx) engine.ActionResult {
@@ -1699,8 +1700,8 @@ func TestRealConsoleSSESubscriberIntegration(t *testing.T) {
 }
 
 func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
-	if Version != "v4.0.0" {
-		t.Fatalf("Version=%q, want v4.0.0", Version)
+	if Version != "v4.1.0" {
+		t.Fatalf("Version=%q, want v4.1.0", Version)
 	}
 
 	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1709,10 +1710,13 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	}))
 	defer originSrv.Close()
 
-	// Dead decoy server to exercise DecoyErrors + FailOpenFallbacks.
-	deadDecoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	deadDecoyURL := deadDecoy.URL
-	deadDecoy.Close()
+	// Two dead decoy servers to exercise DecoyErrors, DecoyFailovers, and FailOpenFallbacks.
+	deadDecoy1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadDecoy1URL := deadDecoy1.URL
+	deadDecoy1.Close()
+	deadDecoy2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadDecoy2URL := deadDecoy2.URL
+	deadDecoy2.Close()
 
 	planJSON := `{
 		"schema_version": "defense-plan-v1.0",
@@ -1737,12 +1741,14 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	breaker := NewBreaker(1, DefaultBreakerWindow, nil)
 	proxy, err := NewProxy(ProxyConfig{
 		OriginURL:  originSrv.URL,
-		DecoyURL:   deadDecoyURL,
+		DecoyURL:   deadDecoy1URL + "," + deadDecoy2URL,
 		Policy:     pol,
 		PolicyPath: planFile,
 		Breaker:    breaker,
 		Mode:       ModeEnforce,
 		TrustProxy: true,
+		TarpitMin:  time.Millisecond,
+		TarpitMax:  2 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1778,7 +1784,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		}
 	}
 
-	// 2. Drive traffic + one successful reload + one failed reload covering all 13 metric families.
+	// 2. Drive traffic + one successful reload + one failed reload covering all 15 metric families.
 	doProxy := func(path, ip string) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -1788,7 +1794,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	doProxy("/benign", "198.51.100.1")    // origin_forwarded
 	doProxy("/vp?q=evil", "10.0.0.5")     // allowlist_bypassed + origin_forwarded
 	doProxy("/vp?q=evil", "198.51.100.2") // virtual_patched
-	doProxy("/sd", "198.51.100.3")        // shadow_diverted (admits IP #1) -> dead decoy -> decoy_errors + fail_open + origin_forwarded
+	doProxy("/sd", "198.51.100.3")        // shadow_diverted (admits IP #1) -> tarpit -> dead decoy1 -> failover -> dead decoy2 -> fail_open + origin_forwarded
 	doProxy("/sd", "198.51.100.4")        // breaker trips (max=1) -> breaker_open=1, fail_open + origin_forwarded
 
 	if err := proxy.ReloadPolicyFile(""); err != nil {
@@ -1798,7 +1804,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		t.Fatal("expected ReloadPolicyFile error on missing file")
 	}
 
-	// 3. Scrape /edge/stats and /edge/metrics and assert 1:1 parity and exact 13-family Prometheus 0.0.4 format.
+	// 3. Scrape /edge/stats and /edge/metrics and assert 1:1 parity and exact 15-family Prometheus 0.0.4 format.
 	statsRec := httptest.NewRecorder()
 	admin.ServeHTTP(statsRec, httptest.NewRequest(http.MethodGet, "/edge/stats", nil))
 	if statsRec.Code != http.StatusOK {
@@ -1855,6 +1861,8 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		{"ouroboros_edge_sse_connected", "gauge"},
 		{"ouroboros_edge_policy_reloads_total", "counter"},
 		{"ouroboros_edge_policy_reload_errors_total", "counter"},
+		{"ouroboros_edge_decoy_failovers_total", "counter"},
+		{"ouroboros_edge_tarpit_ms_total", "counter"},
 	}
 
 	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
@@ -1878,8 +1886,8 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 			sampleCount++
 		}
 	}
-	if len(gotHelps) != 13 || len(gotTypes) != 13 || sampleCount != 13 {
-		t.Fatalf("unexpected family/sample counts: helps=%d types=%d samples=%d (want 13/13/13)", len(gotHelps), len(gotTypes), sampleCount)
+	if len(gotHelps) != 15 || len(gotTypes) != 15 || sampleCount != 15 {
+		t.Fatalf("unexpected family/sample counts: helps=%d types=%d samples=%d (want 15/15/15)", len(gotHelps), len(gotTypes), sampleCount)
 	}
 	for i, wf := range wantFamilies {
 		if gotHelps[i] != wf.name || gotTypes[i] != wf.name+":"+wf.typ {
@@ -1888,7 +1896,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	}
 
 	wantSamples := map[string]string{
-		`ouroboros_edge_info{version="v4.0.0",mode="enforce"}`: "1",
+		`ouroboros_edge_info{version="v4.1.0",mode="enforce"}`: "1",
 		"ouroboros_edge_requests_total":                        fmt.Sprintf("%d", st.TotalRequests),
 		"ouroboros_edge_origin_forwarded_total":                fmt.Sprintf("%d", st.OriginForwarded),
 		"ouroboros_edge_shadow_diverted_total":                 fmt.Sprintf("%d", st.ShadowDiverted),
@@ -1901,22 +1909,33 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		"ouroboros_edge_sse_connected":                         "0",
 		"ouroboros_edge_policy_reloads_total":                  fmt.Sprintf("%d", st.PolicyReloads),
 		"ouroboros_edge_policy_reload_errors_total":            fmt.Sprintf("%d", st.PolicyReloadErrors),
+		"ouroboros_edge_decoy_failovers_total":                 fmt.Sprintf("%d", st.DecoyFailovers),
+		"ouroboros_edge_tarpit_ms_total":                       fmt.Sprintf("%d", st.TarpitTotalMS),
 	}
 	for k, want := range wantSamples {
 		if samples[k] != want {
 			t.Errorf("metric %s=%q, want %q (stats=%+v)", k, samples[k], want, st)
 		}
 	}
-	if !st.BreakerOpen || st.DecoyErrors != 1 || st.FailOpenFallbacks != 2 || st.TotalRequests != 5 || st.PolicyReloads != 1 || st.PolicyReloadErrors != 1 || st.LastReloadUnix <= 0 {
+	if !st.BreakerOpen || st.DecoyPoolSize != 2 || st.DecoyErrors != 2 || st.DecoyFailovers != 1 || st.TarpitTotalMS < 1 || st.FailOpenFallbacks != 2 || st.TotalRequests != 5 || st.PolicyReloads != 1 || st.PolicyReloadErrors != 1 || st.LastReloadUnix <= 0 {
 		t.Fatalf("unexpected exercised stats: %+v", st)
 	}
 
 	// 4. Verify alert-only mode and SSEConnected=true rendering via RenderMetrics.
-	alertRendered := string(RenderMetrics(Stats{Mode: ModeAlertOnly, SSEConnected: true, PolicyReloads: 2, PolicyReloadErrors: 3}))
-	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v4.0.0",mode="alert-only"} 1`+"\n") ||
+	alertRendered := string(RenderMetrics(Stats{
+		Mode:               ModeAlertOnly,
+		SSEConnected:       true,
+		PolicyReloads:      2,
+		PolicyReloadErrors: 3,
+		DecoyFailovers:     7,
+		TarpitTotalMS:      420,
+	}))
+	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v4.1.0",mode="alert-only"} 1`+"\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_policy_reloads_total 2\n") ||
-		!strings.Contains(alertRendered, "ouroboros_edge_policy_reload_errors_total 3\n") {
+		!strings.Contains(alertRendered, "ouroboros_edge_policy_reload_errors_total 3\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_decoy_failovers_total 7\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_tarpit_ms_total 420\n") {
 		t.Fatalf("unexpected alert-only/SSE render:\n%s", alertRendered)
 	}
 
@@ -2590,5 +2609,886 @@ func TestProxyReloadConcurrentRace(t *testing.T) {
 	}
 	if proxy.Policy() == nil {
 		t.Fatal("active policy unexpectedly nil after concurrent reloads")
+	}
+}
+
+func TestParseDecoyURLsValidationAndDedup(t *testing.T) {
+	// Single URL.
+	urls, err := ParseDecoyURLs("http://127.0.0.1:8080")
+	if err != nil || len(urls) != 1 || urls[0].String() != "http://127.0.0.1:8080" {
+		t.Fatalf("single URL parse failed: urls=%v err=%v", urls, err)
+	}
+
+	// Multiple URLs with whitespace, case differences, trailing root slash dedup, and IPv6/https.
+	urls, err = ParseDecoyURLs(" HTTP://Decoy-1.Internal:8080/ , https://decoy-2.internal:8443 , http://decoy-1.internal:8080 , http://[::1]:8082 , ")
+	if err != nil {
+		t.Fatalf("multi URL parse failed: %v", err)
+	}
+	want := []string{
+		"http://decoy-1.internal:8080",
+		"https://decoy-2.internal:8443",
+		"http://[::1]:8082",
+	}
+	if len(urls) != len(want) {
+		t.Fatalf("got %d URLs (%v), want %d (%v)", len(urls), urls, len(want), want)
+	}
+	for i, w := range want {
+		if urls[i].String() != w {
+			t.Errorf("urls[%d] = %q, want %q", i, urls[i].String(), w)
+		}
+	}
+
+	// Exactly MaxDecoyPoolSize (16) unique URLs + duplicates succeeds.
+	var parts []string
+	for i := 0; i < MaxDecoyPoolSize; i++ {
+		parts = append(parts, fmt.Sprintf("http://127.0.0.1:%d", 18000+i))
+	}
+	parts = append(parts, "http://127.0.0.1:18000", "http://127.0.0.1:18001/")
+	urls16, err := ParseDecoyURLs(strings.Join(parts, ","))
+	if err != nil || len(urls16) != MaxDecoyPoolSize {
+		t.Fatalf("16 unique URLs + dups failed: len=%d err=%v", len(urls16), err)
+	}
+
+	// MaxDecoyPoolSize + 1 (17) unique URLs rejected.
+	parts17 := append(parts, "http://127.0.0.1:19999")
+	if _, err := ParseDecoyURLs(strings.Join(parts17, ",")); err == nil {
+		t.Fatal("expected error for 17 unique decoy URLs")
+	}
+
+	// Invalid cases.
+	for _, raw := range []string{
+		"",
+		"   ",
+		",,,",
+		"ftp://127.0.0.1:8080",
+		"ws://127.0.0.1:8080",
+		"http://",
+		"http://:8080",
+		"127.0.0.1:8080",
+		"http:opaque",
+		"http://127.0.0.1:8080,ftp://127.0.0.1:8081",
+	} {
+		if _, err := ParseDecoyURLs(raw); err == nil {
+			t.Errorf("ParseDecoyURLs(%q) unexpectedly succeeded", raw)
+		}
+	}
+
+	// ProxyConfig.DecoyURLs validation: nil element, invalid scheme/port, >16 unique, and post-init mutation isolation.
+	u1, _ := url.Parse("http://127.0.0.1:18100")
+	u2, _ := url.Parse("http://127.0.0.1:18101")
+	if _, err := NewProxy(ProxyConfig{OriginURL: "http://127.0.0.1:9000", DecoyURLs: []*url.URL{u1, nil}}); err == nil {
+		t.Fatal("expected error for nil element in DecoyURLs")
+	}
+	if _, err := NewProxy(ProxyConfig{OriginURL: "http://127.0.0.1:9000", DecoyURLs: []*url.URL{{Scheme: "ftp", Host: "127.0.0.1:8080"}}}); err == nil {
+		t.Fatal("expected error for ftp scheme in DecoyURLs")
+	}
+	if _, err := NewProxy(ProxyConfig{OriginURL: "http://127.0.0.1:9000", DecoyURLs: []*url.URL{{Scheme: "http", Host: "127.0.0.1:badport"}}}); err == nil {
+		t.Fatal("expected error for invalid port in DecoyURLs")
+	}
+	tooMany := make([]*url.URL, MaxDecoyPoolSize+1)
+	for i := range tooMany {
+		tooMany[i], _ = url.Parse(fmt.Sprintf("http://127.0.0.1:%d", 18200+i))
+	}
+	if _, err := NewProxy(ProxyConfig{OriginURL: "http://127.0.0.1:9000", DecoyURLs: tooMany}); err == nil {
+		t.Fatal("expected error for >16 unique DecoyURLs")
+	}
+
+	// Dedup and mutation isolation on ProxyConfig.DecoyURLs.
+	u1Copy, _ := url.Parse("HTTP://127.0.0.1:18100/")
+	inSlice := []*url.URL{u1, u2, u1Copy}
+	p, err := NewProxy(ProxyConfig{
+		OriginURL: "http://127.0.0.1:9000",
+		DecoyURLs: inSlice,
+	})
+	if err != nil {
+		t.Fatalf("NewProxy(DecoyURLs): %v", err)
+	}
+	u1.Host = "mutated.invalid:9999"
+	inSlice[0] = nil
+	if st := p.Stats(); st.DecoyPoolSize != 2 {
+		t.Fatalf("DecoyPoolSize=%d, want 2", st.DecoyPoolSize)
+	}
+	if p.decoys[0].url.Host != "127.0.0.1:18100" {
+		t.Fatalf("proxy decoy URL mutated externally: %q", p.decoys[0].url.Host)
+	}
+}
+
+func TestSelectDecoyIndexConsistencyStickinessAndDistribution(t *testing.T) {
+	// Nil proxy and single-node pool always return 0.
+	var nilProxy *Proxy
+	if got := nilProxy.SelectDecoyIndex("198.51.100.1"); got != 0 {
+		t.Fatalf("nilProxy.SelectDecoyIndex = %d, want 0", got)
+	}
+	single, err := NewProxy(ProxyConfig{
+		OriginURL: "http://127.0.0.1:9000",
+		DecoyURL:  "http://127.0.0.1:8080",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ip := range []string{"", "198.51.100.1", "2001:db8::1"} {
+		if got := single.SelectDecoyIndex(ip); got != 0 {
+			t.Fatalf("single.SelectDecoyIndex(%q) = %d, want 0", ip, got)
+		}
+	}
+
+	// 3-node and 4-node pools for stickiness, distribution, and Jump Consistent Hash minimal movement.
+	p3, err := NewProxy(ProxyConfig{
+		OriginURL: "http://127.0.0.1:9000",
+		DecoyURL:  "http://127.0.0.1:8080,http://127.0.0.1:8081,http://127.0.0.1:8082",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p4, err := NewProxy(ProxyConfig{
+		OriginURL: "http://127.0.0.1:9000",
+		DecoyURL:  "http://127.0.0.1:8080,http://127.0.0.1:8081,http://127.0.0.1:8082,http://127.0.0.1:8083",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var counts [4]int
+	moved := 0
+	const totalIPs = 400
+	for i := 0; i < totalIPs; i++ {
+		ip := fmt.Sprintf("198.51.%d.%d", i/250, (i%250)+1)
+		idx3 := p3.SelectDecoyIndex(ip)
+		idx4 := p4.SelectDecoyIndex(ip)
+		if idx3 < 0 || idx3 >= 3 || idx4 < 0 || idx4 >= 4 {
+			t.Fatalf("index out of range: idx3=%d idx4=%d", idx3, idx4)
+		}
+		// Campaign stickiness: repeated queries always return identical node.
+		for rep := 0; rep < 5; rep++ {
+			if p4.SelectDecoyIndex(ip) != idx4 {
+				t.Fatalf("non-deterministic SelectDecoyIndex for %s", ip)
+			}
+		}
+		counts[idx4]++
+		if idx4 != idx3 {
+			moved++
+			// Jump Consistent Hash invariant: when growing 3 -> 4, moved keys ONLY land on bucket 3!
+			if idx4 != 3 {
+				t.Fatalf("jump hash invariant violated for %s: %d -> %d", ip, idx3, idx4)
+			}
+		}
+	}
+	for b, c := range counts {
+		if c < 60 || c > 140 {
+			t.Fatalf("unbalanced decoy distribution across 4 buckets: %v (bucket %d has %d)", counts, b, c)
+		}
+	}
+	if moved == 0 || moved > 160 {
+		t.Fatalf("unexpected Jump Consistent Hash movement growing 3->4: moved=%d/%d", moved, totalIPs)
+	}
+
+	// Zero-allocation guarantee.
+	allocs := testing.AllocsPerRun(100, func() {
+		_ = p4.SelectDecoyIndex("198.51.100.42")
+	})
+	if allocs != 0 {
+		t.Fatalf("SelectDecoyIndex allocated %.2f times/op, want 0", allocs)
+	}
+}
+
+func TestMultiDecoyPoolStickinessFailoverAndAllDeadFailOpen(t *testing.T) {
+	pol, err := LoadPolicyBytes([]byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"uafg": {
+			"findings": [{
+				"finding_id": "SD-1",
+				"disposition": "accepted",
+				"action_class": "shadow_divert",
+				"route_path": "/debug/config",
+				"vuln_type": "secret_leak"
+			}]
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Helper: find an IP whose SelectDecoyIndex(ip) == wantIdx.
+	findIPForBucket := func(p *Proxy, wantIdx int) string {
+		for i := 1; i < 1000; i++ {
+			ip := fmt.Sprintf("198.51.100.%d", i)
+			if i > 250 {
+				ip = fmt.Sprintf("203.0.113.%d", i-250)
+			}
+			if p.SelectDecoyIndex(ip) == wantIdx {
+				return ip
+			}
+		}
+		t.Fatalf("could not find IP hashing to bucket %d", wantIdx)
+		return ""
+	}
+
+	t.Run("stickiness_and_primary_dead_failover_with_post_body_replay", func(t *testing.T) {
+		var (
+			originHits atomic.Int64
+			mu         sync.Mutex
+			hits       [3]int
+			lastBody   [3]string
+			lastHost   [3]string
+			lastXFF    [3]string
+			lastMethod [3]string
+		)
+		originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			originHits.Add(1)
+			w.Header().Set("X-Backend", "prod-origin")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer originSrv.Close()
+
+		var decoys [3]*httptest.Server
+		var decoyURLs []string
+		for i := 0; i < 3; i++ {
+			idx := i
+			decoys[idx] = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				b, _ := io.ReadAll(r.Body)
+				mu.Lock()
+				hits[idx]++
+				lastBody[idx] = string(b)
+				lastHost[idx] = r.Host
+				lastXFF[idx] = r.Header.Get("X-Forwarded-For")
+				lastMethod[idx] = r.Method
+				mu.Unlock()
+				w.Header().Set("X-Backend", fmt.Sprintf("decoy-%d", idx))
+				w.WriteHeader(http.StatusOK)
+				_, _ = fmt.Fprintf(w, `{"decoy":%d}`, idx)
+			}))
+			decoyURLs = append(decoyURLs, decoys[idx].URL)
+		}
+		defer func() {
+			for _, d := range decoys {
+				d.Close()
+			}
+		}()
+
+		var nowMu sync.Mutex
+		now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+		proxy, err := NewProxy(ProxyConfig{
+			OriginURL:  originSrv.URL,
+			DecoyURL:   strings.Join(decoyURLs, ","),
+			Policy:     pol,
+			Mode:       ModeEnforce,
+			TrustProxy: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		proxy.nowFunc = func() time.Time {
+			nowMu.Lock()
+			defer nowMu.Unlock()
+			return now
+		}
+
+		edgeSrv := httptest.NewServer(proxy)
+		defer edgeSrv.Close()
+
+		// 1. Stickiness: IP hashing to bucket 0 hits decoy-0 repeatedly.
+		ip0 := findIPForBucket(proxy, 0)
+		for i := 0; i < 3; i++ {
+			req, _ := http.NewRequest(http.MethodGet, edgeSrv.URL+"/debug/config", nil)
+			req.Header.Set("X-Forwarded-For", ip0)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if resp.Header.Get("X-Backend") != "decoy-0" {
+				t.Fatalf("expected sticky decoy-0, got %q", resp.Header.Get("X-Backend"))
+			}
+		}
+		if st := proxy.Stats(); st.DecoyPoolSize != 3 || st.DecoyFailovers != 0 || st.DecoyErrors != 0 || st.FailOpenFallbacks != 0 {
+			t.Fatalf("unexpected healthy pool stats: %+v", st)
+		}
+
+		// 2. Kill primary decoy-0 -> POST with JSON payload MUST failover in ring order to decoy-1 with body replay and failOpenFallbacks==0!
+		decoys[0].Close()
+
+		payload := `{"op":"dump","blob":"` + strings.Repeat("Z", 8192) + `"}`
+		req, _ := http.NewRequest(http.MethodPost, edgeSrv.URL+"/debug/config?mode=1", bytes.NewBufferString(payload))
+		req.Host = "api.prod.test"
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-Forwarded-For", ip0)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("POST failover failed: %v", err)
+		}
+		respBody, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Backend") != "decoy-1" || string(respBody) != `{"decoy":1}` {
+			t.Fatalf("expected failover to decoy-1, got status=%d backend=%q body=%q", resp.StatusCode, resp.Header.Get("X-Backend"), string(respBody))
+		}
+		if originHits.Load() != 0 {
+			t.Fatalf("origin must NOT be hit when secondary decoy is alive, originHits=%d", originHits.Load())
+		}
+		mu.Lock()
+		if lastMethod[1] != http.MethodPost || lastBody[1] != payload || lastHost[1] != "api.prod.test" || lastXFF[1] != ip0 {
+			t.Fatalf("decoy-1 replayed request mismatch: method=%q bodyLen=%d host=%q xff=%q", lastMethod[1], len(lastBody[1]), lastHost[1], lastXFF[1])
+		}
+		mu.Unlock()
+
+		st := proxy.Stats()
+		if st.DecoyErrors != 1 || st.DecoyFailovers != 1 || st.FailOpenFallbacks != 0 || st.OriginForwarded != 0 {
+			t.Fatalf("unexpected failover stats: %+v", st)
+		}
+
+		// 3. Immediate follow-up request during 5s cooldown skips dead decoy-0 directly to decoy-1 without new error!
+		req2, _ := http.NewRequest(http.MethodGet, edgeSrv.URL+"/debug/config", nil)
+		req2.Header.Set("X-Forwarded-For", ip0)
+		resp2, err := http.DefaultClient.Do(req2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp2.Body.Close()
+		if resp2.Header.Get("X-Backend") != "decoy-1" {
+			t.Fatalf("expected cooldown-bypass directly to decoy-1, got %q", resp2.Header.Get("X-Backend"))
+		}
+		if st2 := proxy.Stats(); st2.DecoyErrors != 1 || st2.FailOpenFallbacks != 0 {
+			t.Fatalf("expected cooldown to avoid hitting dead decoy-0 again, got %+v", st2)
+		}
+
+		// 4. Kill decoy-1 as well -> double failover to decoy-2 with POST body replay and STILL failOpenFallbacks==0!
+		decoys[1].Close()
+		nowMu.Lock()
+		now = now.Add(10 * time.Second) // expire decoy-0 cooldown so ring order 0 -> 1 -> 2 is exercised!
+		nowMu.Unlock()
+
+		req3, _ := http.NewRequest(http.MethodPost, edgeSrv.URL+"/debug/config", bytes.NewBufferString(`{"hop":"third"}`))
+		req3.Header.Set("X-Forwarded-For", ip0)
+		resp3, err := http.DefaultClient.Do(req3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp3.Body.Close()
+		if resp3.StatusCode != http.StatusOK || resp3.Header.Get("X-Backend") != "decoy-2" {
+			t.Fatalf("expected failover to decoy-2, got status=%d backend=%q", resp3.StatusCode, resp3.Header.Get("X-Backend"))
+		}
+		mu.Lock()
+		if lastBody[2] != `{"hop":"third"}` {
+			t.Fatalf("decoy-2 body=%q, want %q", lastBody[2], `{"hop":"third"}`)
+		}
+		mu.Unlock()
+		if st3 := proxy.Stats(); st3.DecoyErrors != 3 || st3.DecoyFailovers != 3 || st3.FailOpenFallbacks != 0 || originHits.Load() != 0 {
+			t.Fatalf("expected 2-hop failover to decoy-2 with 0 fail-open, got stats=%+v originHits=%d", st3, originHits.Load())
+		}
+	})
+
+	t.Run("all_decoys_dead_fail_open_and_cooldown_recovery_probe", func(t *testing.T) {
+		var (
+			originMu   sync.Mutex
+			originBody string
+			originHits int
+		)
+		originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			originMu.Lock()
+			originHits++
+			originBody = string(b)
+			originMu.Unlock()
+			w.Header().Set("X-Backend", "prod-origin")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"origin_recovered":true}`))
+		}))
+		defer originSrv.Close()
+
+		// Controllable decoy transport so we can simulate all-dead -> recovery probe cleanly.
+		var nodeDown [3]atomic.Bool
+		nodeDown[0].Store(true)
+		nodeDown[1].Store(true)
+		nodeDown[2].Store(true)
+		var probeCounts [3]atomic.Int64
+
+		decoyRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			var idx int
+			switch r.URL.Host {
+			case "decoy0.internal:8080":
+				idx = 0
+			case "decoy1.internal:8080":
+				idx = 1
+			case "decoy2.internal:8080":
+				idx = 2
+			default:
+				return nil, fmt.Errorf("unexpected decoy host %q", r.URL.Host)
+			}
+			probeCounts[idx].Add(1)
+			if nodeDown[idx].Load() {
+				return nil, errors.New("connection refused")
+			}
+			body := []byte(fmt.Sprintf(`{"recovered_decoy":%d}`, idx))
+			return &http.Response{
+				StatusCode:    http.StatusOK,
+				Status:        "200 OK",
+				Proto:         "HTTP/1.1",
+				ProtoMajor:    1,
+				ProtoMinor:    1,
+				Header:        http.Header{"X-Backend": {fmt.Sprintf("decoy-%d", idx)}},
+				Body:          io.NopCloser(bytes.NewReader(body)),
+				ContentLength: int64(len(body)),
+				Request:       r,
+			}, nil
+		})
+
+		proxy, err := NewProxy(ProxyConfig{
+			OriginURL:      originSrv.URL,
+			DecoyURL:       "http://decoy0.internal:8080,http://decoy1.internal:8080,http://decoy2.internal:8080",
+			Policy:         pol,
+			Mode:           ModeEnforce,
+			TrustProxy:     true,
+			DecoyTransport: decoyRT,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		edgeSrv := httptest.NewServer(proxy)
+		defer edgeSrv.Close()
+
+		ip1 := findIPForBucket(proxy, 1)
+
+		// 1. All 3 decoys dead -> tries 1 -> 2 -> 0 (3 errors, 2 failovers) -> ONLY THEN Fails-Open to origin with body replay!
+		payload := `{"all_dead":"replay_to_origin"}`
+		req, _ := http.NewRequest(http.MethodPost, edgeSrv.URL+"/debug/config", bytes.NewBufferString(payload))
+		req.Header.Set("X-Forwarded-For", ip1)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Backend") != "prod-origin" {
+			t.Fatalf("expected Fail-Open to prod-origin, got status=%d backend=%q", resp.StatusCode, resp.Header.Get("X-Backend"))
+		}
+		originMu.Lock()
+		if originHits != 1 || originBody != payload {
+			t.Fatalf("origin fallback mismatch: hits=%d body=%q", originHits, originBody)
+		}
+		originMu.Unlock()
+		if probeCounts[0].Load() != 1 || probeCounts[1].Load() != 1 || probeCounts[2].Load() != 1 {
+			t.Fatalf("expected all 3 decoys tried once before Fail-Open, got probes=%d,%d,%d",
+				probeCounts[0].Load(), probeCounts[1].Load(), probeCounts[2].Load())
+		}
+		st := proxy.Stats()
+		if st.DecoyErrors != 3 || st.DecoyFailovers != 2 || st.FailOpenFallbacks != 1 || st.OriginForwarded != 1 {
+			t.Fatalf("unexpected all-dead Fail-Open stats: %+v", st)
+		}
+
+		// 2. All 3 nodes are now in cooldown; bring primary decoy-1 back online -> next request MUST still probe from primaryIdx (1) and recover immediately!
+		nodeDown[1].Store(false)
+		reqRec, _ := http.NewRequest(http.MethodGet, edgeSrv.URL+"/debug/config", nil)
+		reqRec.Header.Set("X-Forwarded-For", ip1)
+		respRec, err := http.DefaultClient.Do(reqRec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = respRec.Body.Close()
+		if respRec.StatusCode != http.StatusOK || respRec.Header.Get("X-Backend") != "decoy-1" {
+			t.Fatalf("expected recovery probe to primary decoy-1, got status=%d backend=%q", respRec.StatusCode, respRec.Header.Get("X-Backend"))
+		}
+		if proxy.decoys[1].unhealthyUntil.Load() != 0 {
+			t.Fatalf("expected decoy-1 unhealthyUntil reset to 0 after recovery, got %d", proxy.decoys[1].unhealthyUntil.Load())
+		}
+		if st2 := proxy.Stats(); st2.FailOpenFallbacks != 1 {
+			t.Fatalf("recovery request must not fail-open, stats=%+v", st2)
+		}
+	})
+
+	t.Run("non_replayable_large_body_fails_open_without_decoy_retry", func(t *testing.T) {
+		originHits := atomic.Int64{}
+		originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			originHits.Add(1)
+			w.Header().Set("X-Backend", "prod-origin")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer originSrv.Close()
+
+		dead0 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		dead0URL := dead0.URL
+		dead0.Close()
+		alive1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Backend", "decoy-1")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer alive1.Close()
+
+		proxy, err := NewProxy(ProxyConfig{
+			OriginURL:  originSrv.URL,
+			DecoyURL:   dead0URL + "," + alive1.URL,
+			Policy:     pol,
+			Mode:       ModeEnforce,
+			TrustProxy: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		edgeSrv := httptest.NewServer(proxy)
+		defer edgeSrv.Close()
+
+		ip0 := findIPForBucket(proxy, 0)
+		largeBody := bytes.Repeat([]byte("X"), maxReplayBodyBytes+1024)
+		req, _ := http.NewRequest(http.MethodPost, edgeSrv.URL+"/debug/config", bytes.NewReader(largeBody))
+		req.Header.Set("X-Forwarded-For", ip0)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Backend") != "prod-origin" || originHits.Load() != 1 {
+			t.Fatalf("expected non-replayable large body to fail-open directly to origin, got status=%d backend=%q originHits=%d",
+				resp.StatusCode, resp.Header.Get("X-Backend"), originHits.Load())
+		}
+		if st := proxy.Stats(); st.DecoyErrors != 1 || st.DecoyFailovers != 0 || st.FailOpenFallbacks != 1 {
+			t.Fatalf("unexpected non-replayable stats: %+v", st)
+		}
+	})
+}
+
+func TestAdaptiveTarpitL3L4SafetyRedlinesAndContextCancel(t *testing.T) {
+	// 1. Config validation and normalization.
+	for _, tc := range []struct {
+		name string
+		min  time.Duration
+		max  time.Duration
+	}{
+		{"neg-min", -time.Millisecond, 10 * time.Millisecond},
+		{"neg-max", 0, -time.Millisecond},
+		{"min-gt-max", 200 * time.Millisecond, 100 * time.Millisecond},
+		{"exceeds-5s", 0, MaxTarpitDuration + time.Millisecond},
+	} {
+		if _, err := NewProxy(ProxyConfig{
+			OriginURL: "http://127.0.0.1:9000",
+			DecoyURL:  "http://127.0.0.1:8080",
+			TarpitMin: tc.min,
+			TarpitMax: tc.max,
+		}); err == nil {
+			t.Errorf("expected NewProxy error for tarpit case %s (%v..%v)", tc.name, tc.min, tc.max)
+		}
+	}
+
+	// Normalization: TarpitMin > 0 && TarpitMax == 0 -> TarpitMax = TarpitMin.
+	normProxy, err := NewProxy(ProxyConfig{
+		OriginURL: "http://127.0.0.1:9000",
+		DecoyURL:  "http://127.0.0.1:8080",
+		TarpitMin: 50 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("TarpitMin normalization failed: %v", err)
+	}
+	if normProxy.tarpitMin != 50*time.Millisecond || normProxy.tarpitMax != 50*time.Millisecond {
+		t.Fatalf("unexpected normalized tarpit bounds: %v..%v", normProxy.tarpitMin, normProxy.tarpitMax)
+	}
+
+	// 2. Deterministic L3/L4 jitter band & 0-alloc guarantee.
+	bandProxy, err := NewProxy(ProxyConfig{
+		OriginURL: "http://127.0.0.1:9000",
+		DecoyURL:  "http://127.0.0.1:8080",
+		TarpitMin: 40 * time.Millisecond,
+		TarpitMax: 120 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mid := 80 * time.Millisecond
+	for i := 0; i < 50; i++ {
+		ip := fmt.Sprintf("198.51.100.%d", i+1)
+		path := fmt.Sprintf("/api/v1/item/%d", i)
+		dL3 := bandProxy.computeTarpitDelay(ip, path, false)
+		dL4 := bandProxy.computeTarpitDelay(ip, path, true)
+		if dL3 < 40*time.Millisecond || dL3 > mid {
+			t.Fatalf("L3 delay %v outside [40ms, 80ms]", dL3)
+		}
+		if dL4 < mid || dL4 > 120*time.Millisecond {
+			t.Fatalf("L4 delay %v outside [80ms, 120ms]", dL4)
+		}
+		if bandProxy.computeTarpitDelay(ip, path, false) != dL3 || bandProxy.computeTarpitDelay(ip, path, true) != dL4 {
+			t.Fatal("computeTarpitDelay is not deterministic")
+		}
+	}
+	if allocs := testing.AllocsPerRun(100, func() {
+		_ = bandProxy.computeTarpitDelay("198.51.100.1", "/debug/config", true)
+	}); allocs != 0 {
+		t.Fatalf("computeTarpitDelay allocated %.2f times/op, want 0", allocs)
+	}
+
+	// 3. Safety Redlines: Allowlist, Virtual-Patch, Benign Origin, alert-only, and Breaker-tripped MUST NEVER be tarpitted!
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer originSrv.Close()
+
+	decoyHits := atomic.Int64{}
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		decoyHits.Add(1)
+		w.Header().Set("X-Backend", "decoy")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer decoySrv.Close()
+
+	pol, err := LoadPolicyBytes([]byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"allowlist": ["10.0.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/vp","param":"q","exploit_pattern":"(?i)evil"},
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/sd","vuln_type":"secret_leak"}
+			]
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	redlineProxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Policy:     pol,
+		Breaker:    NewBreaker(1, DefaultBreakerWindow, nil),
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+		TarpitMin:  300 * time.Millisecond,
+		TarpitMax:  500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	checkFastNoTarpit := func(label, path, ip string, wantCode int) {
+		t.Helper()
+		start := time.Now()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Forwarded-For", ip)
+		redlineProxy.ServeHTTP(rec, req)
+		elapsed := time.Since(start)
+		if rec.Code != wantCode {
+			t.Fatalf("%s: status=%d, want %d", label, rec.Code, wantCode)
+		}
+		if elapsed > 100*time.Millisecond {
+			t.Fatalf("%s was unexpectedly tarpitted: elapsed=%s", label, elapsed)
+		}
+	}
+	checkFastNoTarpit("allowlist", "/sd", "10.0.0.5", http.StatusOK)
+	checkFastNoTarpit("virtual-patch", "/vp?q=evil", "198.51.100.1", http.StatusForbidden)
+	checkFastNoTarpit("benign-origin", "/benign", "198.51.100.2", http.StatusOK)
+	if st := redlineProxy.Stats(); st.TarpitTotalMS != 0 {
+		t.Fatalf("expected TarpitTotalMS==0 across allowlist/vp/origin, got %d", st.TarpitTotalMS)
+	}
+
+	// alert-only mode MUST NEVER tarpit even on /sd!
+	alertProxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Policy:     pol,
+		Mode:       ModeAlertOnly,
+		TrustProxy: true,
+		TarpitMin:  300 * time.Millisecond,
+		TarpitMax:  500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	startAlert := time.Now()
+	recAlert := httptest.NewRecorder()
+	reqAlert := httptest.NewRequest(http.MethodGet, "/sd", nil)
+	reqAlert.Header.Set("X-Forwarded-For", "198.51.100.9")
+	alertProxy.ServeHTTP(recAlert, reqAlert)
+	if time.Since(startAlert) > 100*time.Millisecond || alertProxy.Stats().TarpitTotalMS != 0 {
+		t.Fatalf("alert-only mode must never tarpit: elapsed=%s tarpitMS=%d", time.Since(startAlert), alertProxy.Stats().TarpitTotalMS)
+	}
+
+	// Breaker-tripped Fail-Open MUST NEVER tarpit!
+	redlineProxy.breaker.AllowDivert("198.51.100.50") // fill capacity=1
+	checkFastNoTarpit("breaker-tripped", "/sd", "198.51.100.51", http.StatusOK)
+	if st := redlineProxy.Stats(); st.TarpitTotalMS != 0 || !st.BreakerOpen {
+		t.Fatalf("breaker-tripped request must not tarpit: %+v", st)
+	}
+
+	// 4. Real L3 vs L4 adaptive tarpit timing & TarpitTotalMS accounting.
+	consClient, err := NewConsoleClient("http://127.0.0.1:1", testConsoleKey, 50*time.Millisecond, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer consClient.CloseIdleConnections()
+	consClient.Cache().Set("198.51.100.73", engine.Verdict{IP: "198.51.100.73", Found: true, RecommendedTier: "L3"})
+	consClient.Cache().Set("198.51.100.74", engine.Verdict{IP: "198.51.100.74", Found: true, RecommendedTier: "L4"})
+
+	tarpitProxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Console:    consClient,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+		TarpitMin:  30 * time.Millisecond,
+		TarpitMax:  90 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tStartL3 := time.Now()
+	recL3 := httptest.NewRecorder()
+	reqL3 := httptest.NewRequest(http.MethodGet, "/l3-path", nil)
+	reqL3.Header.Set("X-Forwarded-For", "198.51.100.73")
+	tarpitProxy.ServeHTTP(recL3, reqL3)
+	elapsedL3 := time.Since(tStartL3)
+	if recL3.Header().Get("X-Backend") != "decoy" || elapsedL3 < 25*time.Millisecond {
+		t.Fatalf("L3 tarpit failed: backend=%q elapsed=%s", recL3.Header().Get("X-Backend"), elapsedL3)
+	}
+	msAfterL3 := tarpitProxy.Stats().TarpitTotalMS
+	if msAfterL3 < 25 {
+		t.Fatalf("expected TarpitTotalMS >= 25 after L3, got %d", msAfterL3)
+	}
+
+	tStartL4 := time.Now()
+	recL4 := httptest.NewRecorder()
+	reqL4 := httptest.NewRequest(http.MethodGet, "/l4-path", nil)
+	reqL4.Header.Set("X-Forwarded-For", "198.51.100.74")
+	tarpitProxy.ServeHTTP(recL4, reqL4)
+	elapsedL4 := time.Since(tStartL4)
+	if recL4.Header().Get("X-Backend") != "decoy" || elapsedL4 < 55*time.Millisecond {
+		t.Fatalf("L4 tarpit failed: backend=%q elapsed=%s", recL4.Header().Get("X-Backend"), elapsedL4)
+	}
+	msAfterL4 := tarpitProxy.Stats().TarpitTotalMS
+	if msAfterL4-msAfterL3 < 55 {
+		t.Fatalf("expected L4 tarpit delta >= 55ms, got %d (total=%d)", msAfterL4-msAfterL3, msAfterL4)
+	}
+
+	// Sub-millisecond positive delay records at least 1ms.
+	subMSProxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Policy:     pol,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+		TarpitMin:  200 * time.Microsecond,
+		TarpitMax:  200 * time.Microsecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recSub := httptest.NewRecorder()
+	reqSub := httptest.NewRequest(http.MethodGet, "/sd", nil)
+	reqSub.Header.Set("X-Forwarded-For", "198.51.100.75")
+	subMSProxy.ServeHTTP(recSub, reqSub)
+	if stSub := subMSProxy.Stats(); stSub.TarpitTotalMS < 1 {
+		t.Fatalf("expected sub-ms tarpit to record >= 1ms, got %+v", stSub)
+	}
+
+	// 5. Context cancellation aborts tarpit immediately and does NOT forward to decoy!
+	decoyHitsBefore := decoyHits.Load()
+	cancelProxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Policy:     pol,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+		TarpitMin:  2 * time.Second,
+		TarpitMax:  3 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+
+	cancelStart := time.Now()
+	recCancel := httptest.NewRecorder()
+	reqCancel := httptest.NewRequest(http.MethodGet, "/sd", nil).WithContext(ctx)
+	reqCancel.Header.Set("X-Forwarded-For", "198.51.100.79")
+	cancelProxy.ServeHTTP(recCancel, reqCancel)
+	cancelElapsed := time.Since(cancelStart)
+
+	if cancelElapsed > 300*time.Millisecond {
+		t.Fatalf("tarpit did not abort promptly on context cancel: elapsed=%s", cancelElapsed)
+	}
+	if decoyHits.Load() != decoyHitsBefore {
+		t.Fatalf("canceled tarpit request MUST NOT forward to decoy (hits=%d -> %d)", decoyHitsBefore, decoyHits.Load())
+	}
+	stCancel := cancelProxy.Stats()
+	if stCancel.ShadowDiverted != 1 || stCancel.OriginForwarded != 0 || stCancel.TarpitTotalMS == 0 || stCancel.TarpitTotalMS > 500 {
+		t.Fatalf("unexpected canceled tarpit stats: %+v", stCancel)
+	}
+}
+
+func TestMultiDecoyFailoverAndTarpitConcurrentRace(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer originSrv.Close()
+
+	deadDecoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadURL := deadDecoy.URL
+	deadDecoy.Close()
+
+	alive1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer alive1.Close()
+
+	alive2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer alive2.Close()
+
+	pol, err := LoadPolicyBytes([]byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"uafg": {
+			"findings": [{
+				"finding_id": "SD-1",
+				"disposition": "accepted",
+				"action_class": "shadow_divert",
+				"route_path": "/sd",
+				"vuln_type": "secret_leak"
+			}]
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   deadURL + "," + alive1.URL + "," + alive2.URL,
+		Policy:     pol,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+		TarpitMin:  time.Millisecond,
+		TarpitMax:  3 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := NewAdminHandler(proxy)
+
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodPost, "/sd", strings.NewReader(`{"probe":true}`))
+				req.Header.Set("X-Forwarded-For", fmt.Sprintf("198.51.100.%d", (id*16+i)%24+1))
+				proxy.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK {
+					t.Errorf("concurrent /sd status=%d", rec.Code)
+				}
+				mRec := httptest.NewRecorder()
+				admin.ServeHTTP(mRec, httptest.NewRequest(http.MethodGet, "/edge/metrics", nil))
+				if mRec.Code != http.StatusOK {
+					t.Errorf("concurrent /edge/metrics status=%d", mRec.Code)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+
+	st := proxy.Stats()
+	if st.DecoyPoolSize != 3 || st.ShadowDiverted != 120 || st.FailOpenFallbacks != 0 || st.TarpitTotalMS < 120 {
+		t.Fatalf("unexpected concurrent multi-decoy/tarpit stats: %+v", st)
 	}
 }
