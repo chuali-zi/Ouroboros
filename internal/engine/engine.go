@@ -30,6 +30,7 @@ const (
 	MaxWorkersPerCampaign   = 64
 	MaxTokensPerCampaign    = 256
 	MaxMutationsPerCampaign = 256
+	MaxVHostsPerCampaign    = 16
 	MaxRecentCampaigns      = 32
 	MaxFieldBytes           = 256
 	MaxPayloadSampleBytes   = 512
@@ -46,6 +47,9 @@ type Limits struct {
 	DelayMinMS      int64         `json:"delay_min_ms"`
 	DelayMaxMS      int64         `json:"delay_max_ms"`
 	TrustProxy      bool          `json:"trust_proxy"`
+	EpochInterval   time.Duration `json:"-"`
+	EpochIntervalS  int64         `json:"epoch_interval_seconds,omitempty"`
+	EpochGrace      int           `json:"epoch_grace,omitempty"`
 }
 
 func Defaults() Limits {
@@ -55,6 +59,7 @@ func Defaults() Limits {
 		Events:          2048,
 		IdleSeconds:     900,
 		LifetimeSeconds: 7200,
+		EpochGrace:      scene.DefaultEpochGrace,
 	}
 }
 
@@ -74,13 +79,23 @@ func (l Limits) Validate() error {
 		return errors.New("delay-min must be 0..10s")
 	case l.DelayMax < l.DelayMin || l.DelayMax > 15*time.Second:
 		return errors.New("delay-max must be delay-min..15s")
+	case l.EpochInterval != 0 && (l.EpochInterval < scene.MinEpochInterval || l.EpochInterval > scene.MaxEpochInterval):
+		return errors.New("epoch-interval must be 0 or 1m..24h")
+	case l.EpochInterval > 0 && (l.EpochGrace < 1 || l.EpochGrace > scene.MaxEpochGrace):
+		return errors.New("epoch-grace must be 1..6 when epoch-interval is enabled")
+	case l.EpochInterval == 0 && (l.EpochGrace < 0 || l.EpochGrace > scene.MaxEpochGrace):
+		return errors.New("epoch-grace must be 0..6")
 	}
 	return nil
 }
 
 func (l Limits) String() string {
-	return fmt.Sprintf("campaigns=%d max-depth=%d events=%d idle=%ds lifetime=%ds delay=%s..%s trust-proxy=%t",
+	base := fmt.Sprintf("campaigns=%d max-depth=%d events=%d idle=%ds lifetime=%ds delay=%s..%s trust-proxy=%t",
 		l.Campaigns, l.MaxDepth, l.Events, l.IdleSeconds, l.LifetimeSeconds, l.DelayMin, l.DelayMax, l.TrustProxy)
+	if l.EpochInterval > 0 {
+		return fmt.Sprintf("%s epoch=%s grace=%d", base, l.EpochInterval, l.EpochGrace)
+	}
+	return base
 }
 
 type Options struct {
@@ -142,6 +157,8 @@ type CampaignSummary struct {
 	Mutations      int             `json:"mutations"`
 	Probes         int             `json:"probes"`
 	LastPath       string          `json:"last_path"`
+	VHosts         []string        `json:"vhosts,omitempty"`
+	Meter          CampaignMeter   `json:"meter,omitempty"`
 	Workers        []WorkerSummary `json:"workers"`
 	Tokens         []TokenSummary  `json:"tokens"`
 }
@@ -168,6 +185,9 @@ type Counters struct {
 	WebhookSent    uint64 `json:"webhook_sent"`
 	WebhookErrors  uint64 `json:"webhook_errors"`
 	WebhookDropped uint64 `json:"webhook_dropped"`
+	DefenderExecUS uint64 `json:"defender_exec_us,omitempty"`
+	StallMS        uint64 `json:"stall_ms,omitempty"`
+	ClientAborts   uint64 `json:"client_aborts,omitempty"`
 }
 
 type Event struct {
@@ -180,6 +200,8 @@ type Event struct {
 	Method        string    `json:"method"`
 	Path          string    `json:"path"`
 	Query         string    `json:"query"`
+	VHost         string    `json:"vhost,omitempty"`
+	EpochLag      int       `json:"epoch_lag,omitempty"`
 	PayloadSample string    `json:"payload_sample"`
 	HoneyTokenID  string    `json:"honeytoken_id,omitempty"`
 	TokenAction   string    `json:"token_action,omitempty"`
@@ -235,6 +257,7 @@ type mutationEntry struct {
 	key        string
 	secret     *SecretMutation
 	deployment *DeploymentMutation
+	diag       *DiagJobMutation
 }
 
 type mutationLRU struct {
@@ -312,28 +335,34 @@ type campaign struct {
 	summary CampaignSummary
 
 	// Protected by per-campaign serial mutex. Never acquire Store.mu before serial.
-	serial      sync.Mutex
-	steps       int
-	depth       int
-	cycles      int
-	workers     map[string]*WorkerSummary
-	workerOrder []string
-	tokens      map[string]*issuedToken
-	tokenOrder  []string
-	lureCache   map[lureKey]string // lureKey -> tokenID
-	tokenSeq    uint32
-	mutations   mutationLRU
-	dedup       dedupState
+	serial         sync.Mutex
+	steps          int
+	depth          int
+	cycles         int
+	workers        map[string]*WorkerSummary
+	workerOrder    []string
+	tokens         map[string]*issuedToken
+	tokenOrder     []string
+	lureCache      map[lureKey]string // lureKey -> tokenID
+	tokenSeq       uint32
+	mutations      mutationLRU
+	vhosts         []string
+	meterTokenRing [meterTokenRingCap]uint32
+	meterRingPos   uint8
+	meterRingLen   uint8
+	dedup          dedupState
 }
 
 type Store struct {
-	w          *scene.World
-	limits     Limits
-	now        func() time.Time
-	started    time.Time
-	signingKey [32]byte
-	detSeed    []byte
-	detIDs     bool
+	w           *scene.World
+	limits      Limits
+	now         func() time.Time
+	customClock bool
+	started     time.Time
+	signingKey  [32]byte
+	detSeed     []byte
+	detIDs      bool
+	epochWin    atomic.Pointer[scene.EpochWindow]
 
 	logSink     *logSink
 	webhookSink *webhookSink
@@ -377,7 +406,9 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 	}
 	l.DelayMinMS = l.DelayMin.Milliseconds()
 	l.DelayMaxMS = l.DelayMax.Milliseconds()
+	l.EpochIntervalS = int64(l.EpochInterval / time.Second)
 
+	customClock := opts.Clock != nil
 	clock := opts.Clock
 	if clock == nil {
 		clock = time.Now
@@ -390,18 +421,20 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		}
 	}
 	s := &Store{
-		w:          w,
-		limits:     l,
-		now:        clock,
-		started:    clock(),
-		signingKey: scene.DeriveSigningKey(w.Seed(), secret),
-		detSeed:    append([]byte(nil), secret...),
-		detIDs:     opts.DeterministicIDs,
-		live:       make(map[string]*campaign),
-		byCookie:   make(map[string]string),
-		byWorker:   make(map[string]string),
-		events:     make([]Event, l.Events),
+		w:           w,
+		limits:      l,
+		now:         clock,
+		customClock: customClock,
+		started:     clock(),
+		signingKey:  scene.DeriveSigningKey(w.Seed(), secret),
+		detSeed:     append([]byte(nil), secret...),
+		detIDs:      opts.DeterministicIDs,
+		live:        make(map[string]*campaign),
+		byCookie:    make(map[string]string),
+		byWorker:    make(map[string]string),
+		events:      make([]Event, l.Events),
 	}
+	s.initEpochWindow()
 	if opts.LogWriter != nil {
 		target := opts.LogTarget
 		if target == "" {
@@ -580,6 +613,7 @@ func (s *Store) sweepLocked(at time.Time) {
 }
 
 func (s *Store) Sweep() {
+	s.EpochWindow()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sweepLocked(s.now())
@@ -716,6 +750,7 @@ func (s *Store) acquire(workerID, cookie string, claims scene.TokenClaims, hasTo
 type RequestMeta struct {
 	IP             string
 	UserAgent      string
+	Host           string
 	Method         string
 	Path           string
 	Query          string
@@ -723,6 +758,7 @@ type RequestMeta struct {
 	Cookie         string
 	PresentedToken string
 	PlannedDelayMS int64
+	RouteEpochLag  int
 }
 
 // ActionResult carries the HTTP response and telemetry hints produced by a handler.
@@ -764,6 +800,8 @@ type Tx struct {
 	hasToken       bool
 	forgedToken    bool
 	claims         scene.TokenClaims
+	epochWin       *scene.EpochWindow
+	epochLag       int
 	primaryIssued  string
 	reconHits      int
 	issuedCount    int
@@ -793,10 +831,18 @@ func (tx *Tx) Shard(depth int) scene.Shard {
 	return tx.store.w.Shard(tx.camp.id, depth, tx.store.limits.MaxDepth)
 }
 
+func (tx *Tx) activeSlot() scene.EpochSlot {
+	if tx.epochWin != nil {
+		return tx.epochWin.Current
+	}
+	return tx.store.EpochWindow().Current
+}
+
 // FormatToken formats a signed HoneyToken into the requested carrier format
-// (bearer, jwt, api_key, or cookie) using the store's signing key and persona.
+// (bearer, jwt, api_key, or cookie) using the active epoch signing key and persona.
 func (tx *Tx) FormatToken(format, signedTok, account string) string {
-	return scene.FormatToken(format, signedTok, tx.store.w.CookieName(), account, tx.store.w.Domain(), tx.camp.depth, tx.store.signingKey)
+	slot := tx.activeSlot()
+	return scene.FormatToken(format, signedTok, tx.store.w.CookieName(), account, tx.store.w.Domain(), tx.camp.depth, slot.SigningKey)
 }
 
 func (tx *Tx) addPending(rule, summary, tokenID string, depth int, evidence ...EvidencePoint) {
@@ -826,12 +872,13 @@ func (tx *Tx) recordTokenLocked(t *issuedToken) {
 
 // MintLureToken returns an idempotent campaign-bound HoneyToken for a recon lure
 // so repeated polling of /.env, /.git/config, /openapi.json, or /actuator/env
-// reuses the same deterministic token without exhausting token capacity.
+// reuses the same deterministic token within the active epoch without exhausting token capacity.
 func (tx *Tx) MintLureToken(channel uint8, slot string, depth int) (string, string, bool) {
 	c := tx.camp
+	curPrefix := tx.activeSlot().Prefix + "_"
 	key := lureKey{channel: channel, slot: slot, depth: depth}
 	if tid, ok := c.lureCache[key]; ok {
-		if tok, exists := c.tokens[tid]; exists {
+		if tok, exists := c.tokens[tid]; exists && strings.HasPrefix(tok.raw, curPrefix) {
 			if tx.primaryIssued == "" {
 				tx.primaryIssued = tok.tokenID
 			}
@@ -839,18 +886,20 @@ func (tx *Tx) MintLureToken(channel uint8, slot string, depth int) (string, stri
 		}
 	}
 	raw, tid := tx.MintToken(channel, depth)
-	if len(c.lureCache) < MaxTokensPerCampaign {
+	if _, exists := c.lureCache[key]; exists || len(c.lureCache) < MaxTokensPerCampaign {
 		c.lureCache[key] = tid
 	}
 	return raw, tid, true
 }
 
-// MintToken creates a fresh sequential signed HoneyToken bound to this campaign.
+// MintToken creates a fresh sequential signed HoneyToken bound to this campaign
+// using the active epoch's prefix and signing key.
 func (tx *Tx) MintToken(channel uint8, depth int) (string, string) {
 	c := tx.camp
 	c.tokenSeq++
 	d16 := uint16(min(max(depth, 0), 65535))
-	raw, tid, err := scene.EncodeToken(tx.store.w.TokenPrefix(), tx.store.signingKey, channel, d16, c.id, c.tokenSeq)
+	slot := tx.activeSlot()
+	raw, tid, err := scene.EncodeToken(slot.Prefix, slot.SigningKey, channel, d16, c.id, c.tokenSeq)
 	if err != nil {
 		// Unreachable for valid compiled Worlds and internal campaign IDs.
 		panic(err)
@@ -1081,29 +1130,81 @@ func (c *campaign) snapshotTokensLocked() []TokenSummary {
 	return out
 }
 
+func (c *campaign) recordVHostLocked(vhost string) {
+	if vhost == "" || len(c.vhosts) >= MaxVHostsPerCampaign {
+		return
+	}
+	if slices.Contains(c.vhosts, vhost) {
+		return
+	}
+	c.vhosts = append(c.vhosts, vhost)
+}
+
+func (s *Store) fanOutSinks(outEvent Event, outSignals []Signal, outWorkerCount int, outCorrelatedIPs []string) {
+	if s.logSink != nil {
+		evCopy := outEvent
+		evCopy.Signals = slices.Clone(outEvent.Signals)
+		s.logSink.enqueue(logRecord{RecordType: "event", Event: &evCopy})
+		for i := range outSignals {
+			sigCopy := outSignals[i]
+			sigCopy.Evidence = slices.Clone(sigCopy.Evidence)
+			s.logSink.enqueue(logRecord{RecordType: "signal", Signal: &sigCopy})
+		}
+	}
+	if s.webhookSink != nil {
+		for i := range outSignals {
+			sigCopy := outSignals[i]
+			sigCopy.Evidence = slices.Clone(sigCopy.Evidence)
+			ips := slices.Clone(outCorrelatedIPs)
+			if ips == nil {
+				ips = []string{}
+			}
+			s.webhookSink.enqueue(WebhookPayload{
+				Signal:         sigCopy,
+				SchemaVersion:  WebhookSchemaV2,
+				DeliveryID:     fmt.Sprintf("del-%s-%d", sigCopy.CampaignID, sigCopy.Seq),
+				Timestamp:      sigCopy.At.Unix(),
+				ConfidenceTier: RuleConfidenceTier(sigCopy.Rule),
+				WorkerCount:    outWorkerCount,
+				CorrelatedIPs:  ips,
+			})
+		}
+	}
+}
+
 // Execute runs a single decoy HTTP interaction under two-level locking,
 // updates campaign state & active-defense signals, and fans out non-blocking
 // telemetry to JSONL and Webhook sinks outside all locks.
 func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, error) {
+	var wallStart time.Time
+	if !s.customClock {
+		wallStart = time.Now()
+	}
+
 	ip := Sanitize(meta.IP, 64)
 	ua := Sanitize(meta.UserAgent, MaxFieldBytes)
+	vhost := scene.NormalizeVHost(meta.Host)
 	method := Sanitize(meta.Method, 16)
 	path := Sanitize(meta.Path, MaxFieldBytes)
 	query := Sanitize(meta.Query, MaxFieldBytes)
 	sample := Sanitize(meta.PayloadSample, MaxPayloadSampleBytes)
 	workerID := WorkerID(ip, ua)
 
+	ew := s.EpochWindow()
 	var claims scene.TokenClaims
 	hasToken := false
 	forgedToken := false
+	tokenLag := 0
 	if meta.PresentedToken != "" {
-		if cl, _, ok := scene.VerifyAnyToken(s.w.TokenPrefix(), s.signingKey, meta.PresentedToken); ok {
+		if cl, _, lag, ok := scene.VerifyAnyTokenWindow(ew, meta.PresentedToken); ok {
 			claims = cl
 			hasToken = true
+			tokenLag = lag
 		} else {
 			forgedToken = true
 		}
 	}
+	epochLag := max(max(0, meta.RouteEpochLag), tokenLag)
 
 	c, startAt, err := s.acquire(workerID, meta.Cookie, claims, hasToken)
 	if err != nil {
@@ -1142,6 +1243,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 			hasToken:    hasToken,
 			forgedToken: forgedToken,
 			claims:      claims,
+			epochWin:    ew,
+			epochLag:    epochLag,
 		}
 
 		_, workerExisted := c.workers[workerID]
@@ -1192,6 +1295,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		if c.upsertWorkerLocked(workerID, ip, ua, startAt, correlatedVia) {
 			newWorkerCt = 1
 		}
+		c.recordVHostLocked(vhost)
 
 		result = fn(tx)
 
@@ -1202,14 +1306,22 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		c.steps = nextStep
 		snapWorkers := c.snapshotWorkersLocked()
 		snapTokens := c.snapshotTokensLocked()
+		snapVHosts := append([]string(nil), c.vhosts...)
 		finalDepth := c.depth
 		finalCycles := c.cycles
 		workerCount := len(c.workers)
 		outDepth = finalDepth
 		outWorkerCount = workerCount
 		outCorrelatedIPs = uniqueSortedIPs(snapWorkers)
+		stepEstTokens := c.recordCompoundTokensLocked(len(result.Body))
 
 		endAt := s.now()
+		var execUS uint64
+		if !s.customClock {
+			execUS = uint64(max(time.Since(wallStart).Microseconds(), 1))
+		} else {
+			execUS = uint64(max(int64(0), endAt.Sub(startAt).Microseconds()))
+		}
 		latencyMS := max(0, endAt.Sub(startAt).Milliseconds()) + max(0, meta.PlannedDelayMS)
 
 		// Publish summary, event, and signals under Store.mu.
@@ -1230,8 +1342,13 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		c.summary.Mutations += tx.mutationsAdded
 		c.summary.Probes += tx.probesAdded
 		c.summary.LastPath = path
+		c.summary.VHosts = snapVHosts
 		c.summary.Workers = snapWorkers
 		c.summary.Tokens = snapTokens
+		c.summary.Meter.DefenderExecUS += execUS
+		c.summary.Meter.OutboundBytes += uint64(len(result.Body))
+		c.summary.Meter.EstClientTokens += stepEstTokens
+		c.summary.Meter.EstADCR = ComputeADCR(c.summary.Meter)
 
 		eventSeq := s.seq + 1
 		elapsed := max(0, endAt.Sub(c.summary.Start).Milliseconds())
@@ -1279,6 +1396,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 			Method:        method,
 			Path:          path,
 			Query:         query,
+			VHost:         vhost,
+			EpochLag:      epochLag,
 			PayloadSample: sample,
 			HoneyTokenID:  tokID,
 			TokenAction:   tokAction,
@@ -1308,38 +1427,11 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.Probes += uint64(tx.probesAdded)
 		s.total.LureHits += uint64(tx.reconHits)
 		s.total.Mutations += uint64(tx.mutationsAdded)
+		s.total.DefenderExecUS += execUS
 	}()
 
 	// Fan out to async non-blocking sinks outside all locks.
-	if s.logSink != nil {
-		evCopy := outEvent
-		evCopy.Signals = slices.Clone(outEvent.Signals)
-		s.logSink.enqueue(logRecord{RecordType: "event", Event: &evCopy})
-		for i := range outSignals {
-			sigCopy := outSignals[i]
-			sigCopy.Evidence = slices.Clone(sigCopy.Evidence)
-			s.logSink.enqueue(logRecord{RecordType: "signal", Signal: &sigCopy})
-		}
-	}
-	if s.webhookSink != nil {
-		for i := range outSignals {
-			sigCopy := outSignals[i]
-			sigCopy.Evidence = slices.Clone(sigCopy.Evidence)
-			ips := slices.Clone(outCorrelatedIPs)
-			if ips == nil {
-				ips = []string{}
-			}
-			s.webhookSink.enqueue(WebhookPayload{
-				Signal:         sigCopy,
-				SchemaVersion:  WebhookSchemaV2,
-				DeliveryID:     fmt.Sprintf("del-%s-%d", sigCopy.CampaignID, sigCopy.Seq),
-				Timestamp:      sigCopy.At.Unix(),
-				ConfidenceTier: RuleConfidenceTier(sigCopy.Rule),
-				WorkerCount:    outWorkerCount,
-				CorrelatedIPs:  ips,
-			})
-		}
-	}
+	s.fanOutSinks(outEvent, outSignals, outWorkerCount, outCorrelatedIPs)
 
 	return Outcome{
 		Action:     result,
@@ -1353,6 +1445,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 func cloneCampaignSummary(m CampaignSummary) CampaignSummary {
 	m.Workers = slices.Clone(m.Workers)
 	m.Tokens = slices.Clone(m.Tokens)
+	m.VHosts = slices.Clone(m.VHosts)
 	return m
 }
 

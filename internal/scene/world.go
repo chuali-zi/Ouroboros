@@ -240,8 +240,7 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 	}
 	eff, cycle := w.EffectiveTier(depth, maxDepth)
 	tier := w.tierName(eff)
-	hosts := w.Hosts()
-	host := hosts[depth%len(hosts)]
+	host := w.MeshHost(campaignID, depth)
 
 	rHash := w.deriveBytes(campaignID, depth, "meta")
 	region := w.profile.Regions[int(binary.BigEndian.Uint32(rHash[0:4]))%len(w.profile.Regions)]
@@ -351,7 +350,7 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 // scenario's configured service entries, linked to the depth-0 shard resources.
 func (w *World) BaseServices(campaignID string, maxDepth int) []ServiceInfo {
 	base := w.Shard(campaignID, 0, maxDepth)
-	host := w.Hosts()[0]
+	host := w.MeshHost(campaignID, 0)
 	out := make([]ServiceInfo, 0, len(w.profile.Services))
 	for i, spec := range w.profile.Services {
 		id := fmt.Sprintf("svc-%s-d0-%s", spec.Slug, w.shortHex(campaignID, 0, "base-svc-"+spec.Slug))

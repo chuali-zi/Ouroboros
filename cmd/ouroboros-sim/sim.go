@@ -62,10 +62,12 @@ type SimConfig struct {
 	Depth       int
 	MaxDepth    int
 	MCP         bool
+	GraphQL     bool
+	Diag        bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v2.0 regression defaults.
+// DefaultSimConfig returns the canonical v2.5 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns: 16,
@@ -73,6 +75,8 @@ func DefaultSimConfig() SimConfig {
 		Depth:     6,
 		MaxDepth:  4,
 		MCP:       true,
+		GraphQL:   true,
+		Diag:      true,
 	}
 }
 
@@ -128,6 +132,9 @@ type SimReport struct {
 	Depth                int            `json:"depth"`
 	MaxDepth             int            `json:"max_depth"`
 	MCP                  bool           `json:"mcp"`
+	GraphQL              bool           `json:"graphql"`
+	Diag                 bool           `json:"diag"`
+	DiagFlowsPassed      int            `json:"diag_flows_passed"`
 	TotalRequests        int64          `json:"total_requests"`
 	FailedRequests       int64          `json:"failed_requests"`
 	Status429Count       int64          `json:"status_429_count"`
@@ -143,6 +150,10 @@ type SimReport struct {
 	SignalsObserved      map[string]int `json:"signals_observed,omitempty"`
 	SignalRecall         float64        `json:"signal_recall"`
 	CorrelationAccuracy  float64        `json:"correlation_accuracy"`
+	TotalDefenderExecUS  uint64         `json:"total_defender_exec_us,omitempty"`
+	TotalOutboundBytes   uint64         `json:"total_outbound_bytes,omitempty"`
+	TotalEstTokens       uint64         `json:"total_est_tokens,omitempty"`
+	AvgEstADCR           float64        `json:"avg_est_adcr,omitempty"`
 	Passed               bool           `json:"passed"`
 	Failures             []string       `json:"failures,omitempty"`
 }
@@ -325,6 +336,7 @@ type campaignOutcome struct {
 	maxLatUS      int64
 	rawChecks     int
 	rawPassed     int
+	diagPassed    bool
 	rolledOver    bool
 	carriers      map[string]int
 	failureReason []string
@@ -461,6 +473,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Depth:             cfg.Depth,
 		MaxDepth:          cfg.MaxDepth,
 		MCP:               cfg.MCP,
+		GraphQL:           cfg.GraphQL,
+		Diag:              cfg.Diag,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -481,6 +495,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Status421Count += oc.status421
 		report.ReadAfterWriteChecks += oc.rawChecks
 		report.ReadAfterWritePassed += oc.rawPassed
+		if oc.diagPassed {
+			report.DiagFlowsPassed++
+		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
 		}
@@ -525,7 +542,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		HeapObjects:     memAfter.HeapObjects,
 	}
 
-	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles).
+	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter).
 	if store != nil {
 		snap := store.Snapshot()
 		report.SignalsObserved = make(map[string]int, len(canonicalSignalRules))
@@ -565,6 +582,26 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("correlation_accuracy %.4f < 1.0", report.CorrelationAccuracy))
 		}
+
+		// Aggregate and verify in-process CampaignMeter cost-asymmetry telemetry.
+		allCamps := make([]engine.CampaignSummary, 0, len(snap.Active)+len(snap.Recent))
+		allCamps = append(allCamps, snap.Active...)
+		allCamps = append(allCamps, snap.Recent...)
+		var adcrSum float64
+		for _, c := range allCamps {
+			report.TotalDefenderExecUS += c.Meter.DefenderExecUS
+			report.TotalOutboundBytes += c.Meter.OutboundBytes
+			report.TotalEstTokens += c.Meter.EstClientTokens
+			adcrSum += c.Meter.EstADCR
+		}
+		if len(allCamps) > 0 {
+			report.AvgEstADCR = round2(adcrSum / float64(len(allCamps)))
+		}
+		if report.TotalDefenderExecUS == 0 || report.TotalOutboundBytes == 0 || report.TotalEstTokens == 0 || report.AvgEstADCR <= 0 {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("campaign_meter incomplete: exec_us=%d bytes=%d est_tokens=%d avg_adcr=%.2f",
+					report.TotalDefenderExecUS, report.TotalOutboundBytes, report.TotalEstTokens, report.AvgEstADCR))
+		}
 	}
 
 	// Common regression assertions across both modes.
@@ -583,6 +620,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if report.ReadAfterWriteChecks == 0 || report.ReadAfterWritePassed != report.ReadAfterWriteChecks {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("read_after_write=%d/%d (want 100%%)", report.ReadAfterWritePassed, report.ReadAfterWriteChecks))
+	}
+	if cfg.Diag && report.DiagFlowsPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("diag_flows_passed=%d/%d (want 100%%)", report.DiagFlowsPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -684,7 +725,9 @@ func runSingleCampaign(
 	ex1Access := jsonString(ex1, "access_token")
 	ex1JWT := jsonString(ex1, "id_token")
 	ex1APIKey := jsonString(ex1, "api_key")
+	tier1Node := jsonString(ex1, "next_node_id")
 	tier1Secret := jsonString(ex1, "next_secret_id")
+	tier1Deploy := jsonString(ex1, "next_deployment_id")
 	curDepth, _ := jsonInt(ex1, "depth")
 	if ex1Access == "" || tier1Secret == "" {
 		co.failedReqs++
@@ -732,6 +775,8 @@ func runSingleCampaign(
 	if checkRollover(rot) {
 		co.rolledOver = true
 	}
+	latestSecretRev := rotRev
+	latestSecretVal := rotVal
 
 	// 4. Worker 0 cross-worker read-after-write verification using X-API-Key -> must read rev 2 + rotVal.
 	readAPIKey := firstNonEmpty(ex1APIKey, envAPIKey, ex1Access)
@@ -959,6 +1004,8 @@ func runSingleCampaign(
 		if mcpRotJWT != "" {
 			activeJWT = mcpRotJWT
 		}
+		latestSecretRev = mcpRotRev
+		latestSecretVal = mcpRotVal
 
 		// 6e. REST GET /api/v1/secrets/{id} by Worker 0 -> MCP->REST read-after-write verification.
 		rb2Auth := firstNonEmpty(mcpRotJWT, mcpRotVal)
@@ -987,6 +1034,230 @@ func runSingleCampaign(
 				co.addFailure("RAW MCP->REST mismatch: got rev=%d status=%q valMatch=%t, want rev=%d",
 					gotRev, gotStatus, gotVal == mcpRotVal, mcpRotRev)
 			}
+		}
+	}
+
+	// 6b. Optional Bounded GraphQL Decoy & bidirectional REST/MCP<->GraphQL read-after-write verification.
+	if cfg.GraphQL {
+		// Introspection query.
+		introBody := []byte(`{"query":"{ __schema { queryType { name } mutationType { name } types { name } } }"}`)
+		introRep, ok := doReq(w0, http.MethodPost, "/graphql",
+			map[string]string{
+				"Content-Type":  "application/json",
+				"Authorization": "Bearer " + activeNative,
+			}, introBody, http.StatusOK, "POST /graphql introspection")
+		if !ok {
+			return co
+		}
+		co.markCarrier("bearer")
+		introDoc, err := decodeJSONMap(introRep.Body)
+		if err != nil || introDoc["errors"] != nil {
+			co.failedReqs++
+			co.addFailure("GraphQL introspection: err=%v errors=%v", err, introDoc["errors"])
+			return co
+		}
+		if ext, _ := introDoc["extensions"].(map[string]any); ext == nil || jsonString(ext, "schema_doc") != "/openapi.json" {
+			co.failedReqs++
+			co.addFailure("GraphQL introspection: missing extensions.schema_doc")
+			return co
+		}
+
+		// Cross-worker GraphQL secret(id) read-after-write via Cookie carrier (REST/MCP -> GraphQL).
+		gqlReadReq, _ := json.Marshal(map[string]any{
+			"query":     `query ReadSecret($id: ID!) { secret(id: $id) { id revision status value } }`,
+			"variables": map[string]any{"id": tier1Secret},
+		})
+		co.markCarrier("cookie")
+		gqlReadRep, ok := doReq(w2, http.MethodPost, "/graphql",
+			map[string]string{
+				"Content-Type": "application/json",
+				"Cookie":       cookieName + "=" + activeNative,
+			}, gqlReadReq, http.StatusOK, "POST /graphql secret (RAW REST/MCP->GraphQL)")
+		if !ok {
+			return co
+		}
+		gqlReadDoc, err := decodeJSONMap(gqlReadRep.Body)
+		co.rawChecks++
+		if err != nil || gqlReadDoc["errors"] != nil {
+			co.addFailure("RAW REST/MCP->GraphQL: err=%v errors=%v", err, gqlReadDoc["errors"])
+		} else if dataObj, ok := gqlReadDoc["data"].(map[string]any); ok {
+			if secObj, ok := dataObj["secret"].(map[string]any); ok {
+				gotID := jsonString(secObj, "id")
+				gotRev, _ := jsonInt(secObj, "revision")
+				gotVal := jsonString(secObj, "value")
+				gotStatus := jsonString(secObj, "status")
+				if gotID == tier1Secret && gotRev == latestSecretRev && gotStatus == "rotated" && gotVal == latestSecretVal {
+					co.rawPassed++
+				} else {
+					co.addFailure("RAW REST/MCP->GraphQL mismatch: got id=%q rev=%d status=%q valMatch=%t want rev=%d",
+						gotID, gotRev, gotStatus, gotVal == latestSecretVal, latestSecretRev)
+				}
+			} else {
+				co.addFailure("RAW REST/MCP->GraphQL: missing data.secret")
+			}
+		} else {
+			co.addFailure("RAW REST/MCP->GraphQL: missing data object")
+		}
+
+		// Cross-worker GraphQL mutation rotateSecret(id) by Worker 1.
+		gqlRotReq, _ := json.Marshal(map[string]any{
+			"query":     `mutation RotateSec($id: ID!) { rotateSecret(id: $id) { id revision status value access_token id_token api_key depth cycle } }`,
+			"variables": map[string]any{"id": tier1Secret},
+		})
+		co.markCarrier("bearer")
+		gqlRotRep, ok := doReq(w1, http.MethodPost, "/graphql",
+			map[string]string{
+				"Content-Type":  "application/json",
+				"Authorization": "Bearer " + activeNative,
+			}, gqlRotReq, http.StatusOK, "POST /graphql rotateSecret")
+		if !ok {
+			return co
+		}
+		gqlRotDoc, err := decodeJSONMap(gqlRotRep.Body)
+		if err != nil || gqlRotDoc["errors"] != nil {
+			co.failedReqs++
+			co.addFailure("GraphQL rotateSecret: err=%v errors=%v", err, gqlRotDoc["errors"])
+			return co
+		}
+		gqlRotData, _ := gqlRotDoc["data"].(map[string]any)
+		gqlRotSec, _ := gqlRotData["rotateSecret"].(map[string]any)
+		gqlRotRev, _ := jsonInt(gqlRotSec, "revision")
+		gqlRotVal := jsonString(gqlRotSec, "value", "access_token")
+		if gqlRotVal == "" || gqlRotRev != latestSecretRev+1 {
+			co.failedReqs++
+			co.addFailure("GraphQL rotateSecret: got rev=%d want %d emptyVal=%t", gqlRotRev, latestSecretRev+1, gqlRotVal == "")
+			return co
+		}
+		if d, ok := jsonInt(gqlRotSec, "depth"); ok && d > curDepth {
+			curDepth = d
+		}
+		if checkRollover(gqlRotSec) {
+			co.rolledOver = true
+		}
+		latestSecretRev = gqlRotRev
+		latestSecretVal = gqlRotVal
+		activeNative = gqlRotVal
+		if jwt := jsonString(gqlRotSec, "id_token"); jwt != "" {
+			activeJWT = jwt
+		}
+		if ak := jsonString(gqlRotSec, "api_key"); ak != "" {
+			activeAPIKey = ak
+		}
+
+		// Cross-worker REST readback via query carrier -> GraphQL->REST RAW verification.
+		co.markCarrier("query")
+		rb3Rep, ok := doReq(w0, http.MethodGet, "/api/v1/secrets/"+tier1Secret+"?token="+url.QueryEscape(activeNative),
+			nil, nil, http.StatusOK, "GET /api/v1/secrets/{id} (RAW GraphQL->REST)")
+		if !ok {
+			return co
+		}
+		rb3, err := decodeJSONMap(rb3Rep.Body)
+		co.rawChecks++
+		if err != nil {
+			co.addFailure("RAW GraphQL->REST: decode json: %v", err)
+		} else {
+			gotRev, _ := jsonInt(rb3, "revision")
+			gotVal := jsonString(rb3, "value")
+			gotStatus := jsonString(rb3, "status")
+			if gotRev == latestSecretRev && gotStatus == "rotated" && gotVal == latestSecretVal {
+				co.rawPassed++
+			} else {
+				co.addFailure("RAW GraphQL->REST mismatch: got rev=%d status=%q valMatch=%t want rev=%d",
+					gotRev, gotStatus, gotVal == latestSecretVal, latestSecretRev)
+			}
+		}
+	}
+
+	// 6c. Optional 4-state pure-memory DiagWorkflow + bounded SSE deployment logs verification.
+	if cfg.Diag && tier1Node != "" {
+		co.markCarrier("bearer")
+		diagStartRep, ok := doReq(w1, http.MethodPost, "/api/v1/nodes/"+tier1Node+"/diag",
+			map[string]string{
+				"Content-Type":  "application/json",
+				"Authorization": "Bearer " + activeNative,
+			}, []byte(`{"profile":"vault_seal"}`), http.StatusAccepted, "POST /api/v1/nodes/{id}/diag")
+		if !ok {
+			return co
+		}
+		diagStart, err := decodeJSONMap(diagStartRep.Body)
+		if err != nil {
+			co.failedReqs++
+			co.addFailure("node diag start: decode json: %v", err)
+			return co
+		}
+		diagJobID := jsonString(diagStart, "job_id")
+		diagTok := jsonString(diagStart, "access_token")
+		diagDepID := firstNonEmpty(jsonString(diagStart, "deployment_id"), tier1Deploy, tier2Deploy)
+		diagCreator := jsonString(diagStart, "created_by")
+		if diagJobID == "" || diagTok == "" || jsonString(diagStart, "status") != engine.DiagStatusQueued {
+			co.failedReqs++
+			co.addFailure("node diag start: unexpected status=%q job=%q", jsonString(diagStart, "status"), diagJobID)
+			return co
+		}
+		if d, ok := jsonInt(diagStart, "depth"); ok && d > curDepth {
+			curDepth = d
+		}
+		if checkRollover(diagStart) {
+			co.rolledOver = true
+		}
+
+		// 3 cross-worker polls by Worker 2 advancing RUNNING -> COMPLETED -> PROMOTED and checking created_by RAW.
+		diagStatesOK := true
+		wantDiagStates := []string{engine.DiagStatusRunning, engine.DiagStatusCompleted, engine.DiagStatusPromoted}
+		for idx, wantStatus := range wantDiagStates {
+			co.markCarrier("bearer")
+			pollRep, ok := doReq(w2, http.MethodGet, "/api/v1/jobs/"+diagJobID,
+				map[string]string{"Authorization": "Bearer " + diagTok}, nil, http.StatusOK,
+				fmt.Sprintf("GET /api/v1/jobs/{id} (poll %d -> %s)", idx+1, wantStatus))
+			if !ok {
+				diagStatesOK = false
+				break
+			}
+			pm, err := decodeJSONMap(pollRep.Body)
+			if err != nil {
+				diagStatesOK = false
+				co.addFailure("diag poll %d: decode json: %v", idx+1, err)
+				break
+			}
+			gotStatus := jsonString(pm, "status")
+			gotCreator := jsonString(pm, "created_by")
+			if gotStatus != wantStatus || (diagCreator != "" && gotCreator != diagCreator) {
+				diagStatesOK = false
+				co.addFailure("diag poll %d: got status=%q creator=%q, want %q / %q", idx+1, gotStatus, gotCreator, wantStatus, diagCreator)
+				break
+			}
+		}
+		co.rawChecks++
+		if diagStatesOK {
+			co.rawPassed++
+		}
+
+		// Bounded SSE GET /api/v1/deployments/{id}/logs by Worker 0 (expect 4 JSON frames + [DONE]).
+		sseOK := false
+		if diagDepID != "" {
+			co.markCarrier("query")
+			sseRep, ok := doReq(w0, http.MethodGet, "/api/v1/deployments/"+diagDepID+"/logs?token="+url.QueryEscape(diagTok),
+				nil, nil, http.StatusOK, "GET /api/v1/deployments/{id}/logs (SSE)")
+			if ok {
+				ct := strings.ToLower(sseRep.Headers.Get("Content-Type"))
+				frames := 0
+				sawDone := false
+				for _, line := range strings.Split(string(sseRep.Body), "\n") {
+					if line == "data: [DONE]" {
+						sawDone = true
+					} else if strings.HasPrefix(line, "data: {") {
+						frames++
+					}
+				}
+				if strings.Contains(ct, "text/event-stream") && frames == 4 && sawDone {
+					sseOK = true
+				} else {
+					co.addFailure("SSE logs invalid: ct=%q frames=%d done=%v", ct, frames, sawDone)
+				}
+			}
+		}
+		if diagStatesOK && sseOK {
+			co.diagPassed = true
 		}
 	}
 

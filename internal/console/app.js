@@ -113,7 +113,13 @@ function campaignDetail(c) {
  by("depthBar").innerHTML =
   '<div class="row"><span>因果循环深度</span><b class="mono">Depth ' + num(c.depth) + ' / ' + num(maxD) + '　·　循环滚动 ' + num(c.cycles) + ' 轮</b></div>' +
   '<div class="meter"><span class="' + (c.depth >= 4 ? "deep" : "") + '" style="width:' + pct + '%"></span></div>' +
-  '<div class="row muted"><span>已签发 ' + num(c.tokens_issued) + ' 枚凭据 · 已兑现 ' + num(c.tokens_redeemed) + ' 次</span><span>异常探测 ' + num(c.probes) + ' 次</span></div>';
+  '<div class="row muted"><span>已签发 ' + num(c.tokens_issued) + ' 枚凭据 · 已兑现 ' + num(c.tokens_redeemed) + ' 次</span><span>异常探测 ' + num(c.probes) + ' 次</span></div>' +
+  (c.meter && c.meter.est_client_tokens > 0
+   ? '<div class="row muted"><span>成本不对称 ADCR ' + esc(String(c.meter.est_adcr || 0)) + 'x · 估算对手 Token ' + num(c.meter.est_client_tokens) + '</span><span>防守耗时 ' + num(c.meter.defender_exec_us) + ' µs · 滞留 ' + num(c.meter.stall_ms) + ' ms</span></div>'
+   : '') +
+  ((c.vhosts && c.vhosts.length > 0)
+   ? '<div class="row muted"><span>命中虚拟主机 (' + num(c.vhosts.length) + ')</span><span class="mono">' + esc(c.vhosts.slice(0, 3).join(", ")) + (c.vhosts.length > 3 ? " …" : "") + '</span></div>'
+   : '');
 
  const workers = c.workers || [];
  by("workerList").innerHTML = workers.map(w =>
@@ -134,18 +140,18 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker 保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/Diag）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "custom_lure",
+  lure: e => (e.route_kind || "").startsWith("recon_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
-  pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || (e.signals || []).includes("stateful_chain_pivot"),
+  pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -158,12 +164,13 @@ function events() {
    ? '<button class="eventlink" data-pick="' + esc(e.campaign_id) + '">' + esc(e.campaign_id) + '</button>'
    : '<span class="mono muted">' + esc(e.campaign_id) + '</span>';
   const reqPath = e.method + " " + e.path + (e.query ? "?" + e.query : "");
+  const pathExtra = (e.vhost ? " [" + e.vhost + "]" : "") + (e.epoch_lag ? " (lag=" + e.epoch_lag + ")" : "");
   const tokCell = e.honeytoken_id ? '<span class="mono">' + esc(e.honeytoken_id) + '</span> <span class="muted">' + esc(e.token_action || "") + '</span>' : (e.token_action === "invalid" ? '<span class="pill warn">伪造凭据</span>' : "—");
   const sigPills = (e.signals || []).map(r => '<span class="pill ' + (ruleDefs[r]?.sev || "low") + '">' + esc(ruleDefs[r]?.title || r) + '</span>').join("") || "—";
   const stStyle = e.status >= 400 ? "warn" : "good";
   return '<tr><td class="mono">#' + num(e.seq) + '</td><td class="mono">' + stamp(e.at) + '</td><td>' + campBtn + '</td>' +
    '<td><span class="mono">' + esc(e.worker_id) + '</span><br><span class="muted mono">' + esc(e.ip) + '</span></td>' +
-   '<td class="mono" title="' + esc(reqPath) + '">' + esc(reqPath.length > 46 ? reqPath.slice(0, 46) + "…" : reqPath) + '</td>' +
+   '<td class="mono" title="' + esc(reqPath + pathExtra) + '">' + esc(reqPath.length > 46 ? reqPath.slice(0, 46) + "…" : reqPath) + '</td>' +
    '<td>' + tokCell + '</td><td class="mono">d' + num(e.depth) + '</td>' +
    '<td><span class="pill ' + stStyle + '">' + num(e.status) + '</span></td>' +
    '<td class="mono">' + num(e.latency_ms) + ' ms</td><td>' + sigPills + '</td></tr>';
@@ -209,6 +216,7 @@ function signals() {
 
 function rules() {
  const l = data.limits, t = data.total, s = data.sinks || {};
+ const epochLabel = l.epoch_interval_seconds ? (l.epoch_interval_seconds + "s (宽限 " + num(l.epoch_grace || 0) + " 期)") : "未启用";
  const grid = [
   ["欺骗画像", data.product + " (" + data.domain + ")"],
   ["场景版本 / 指纹", data.version + " / " + data.profile],
@@ -217,7 +225,9 @@ function rules() {
   ["事件环 / 信号环", num(l.events) + " / " + num(data.signals.capacity)],
   ["空闲 / 硬存活", l.idle_seconds + "s / " + l.lifetime_seconds + "s"],
   ["Tarpit 抖动区间", l.delay_min_ms + "ms .. " + l.delay_max_ms + "ms"],
-  ["信任反代头 (-trust-proxy)", l.trust_proxy ? "已开启" : "已关闭"]
+  ["动态目标 Epoch MTD", epochLabel],
+  ["信任反代头 (-trust-proxy)", l.trust_proxy ? "已开启" : "已关闭"],
+  ["防守执行 / 滞留 / 中断", num(t.defender_exec_us || 0) + " µs / " + num(t.stall_ms || 0) + " ms / " + num(t.client_aborts || 0)]
  ];
  const logLabel = s.log_enabled ? s.log_target + " (" + (s.log_format || "jsonl").toUpperCase() + ")" : "未启用";
  const whLabel = s.webhook_enabled ? s.webhook_target + (s.webhook_signed ? " [HMAC-SHA256]" : "") : "未启用";
@@ -225,7 +235,8 @@ function rules() {
   ["遥测日志 Sink", logLabel],
   ["日志已写入 / 丢弃", num(t.log_written) + " / " + num(t.log_dropped)],
   ["Webhook 告警 Sink", whLabel],
-  ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)]
+  ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
+  ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"]
  ];
  by("rules").innerHTML =
   '<h2>运行边界与告警 Sink 状态</h2><p>' + esc(data.product) + '　·　' + (mode === "demo" ? "离线 16 步 ARTEX 剧本" : "实时服务进程") + '</p>' +

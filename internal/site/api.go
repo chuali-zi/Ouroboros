@@ -20,14 +20,14 @@ func apiJSONResult(tx *engine.Tx, status int, routeKind, resourceID string, payl
 }
 
 func unauthorizedResult(tx *engine.Tx, routeKind string) engine.ActionResult {
+	mount := tx.ActiveAPIMount()
 	return apiJSONResult(tx, http.StatusUnauthorized, routeKind, "", map[string]any{
 		"error": "unauthorized",
-		"hint":  "authenticate via /api/v1/auth/login or inspect /openapi.json",
+		"hint":  "authenticate via " + mount + "/auth/login or inspect /openapi.json",
 	})
 }
 
-func (s *Site) handleAPIv1(tx *engine.Tx, r *http.Request, normPath string, pb parsedBody) (engine.ActionResult, bool) {
-	rel := strings.TrimPrefix(normPath, "/api/v1/")
+func (s *Site) handleAPIv1(tx *engine.Tx, r *http.Request, rel string, pb parsedBody) (engine.ActionResult, bool) {
 	parts := strings.Split(rel, "/")
 
 	switch {
@@ -41,6 +41,10 @@ func (s *Site) handleAPIv1(tx *engine.Tx, r *http.Request, normPath string, pb p
 		return s.apiServiceDetail(tx, parts[1]), true
 	case len(parts) == 2 && parts[0] == "nodes" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		return s.apiNodeDetail(tx, parts[1]), true
+	case len(parts) == 3 && parts[0] == "nodes" && parts[2] == "diag" && r.Method == http.MethodPost:
+		return s.apiNodeDiagStart(tx, parts[1], pb), true
+	case len(parts) == 2 && parts[0] == "jobs" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return s.apiDiagJobPoll(tx, parts[1]), true
 	case len(parts) == 2 && parts[0] == "secrets" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
 		return s.apiSecretDetail(tx, parts[1]), true
 	case len(parts) == 3 && parts[0] == "secrets" && parts[2] == "rotate" && r.Method == http.MethodPost:
@@ -49,6 +53,8 @@ func (s *Site) handleAPIv1(tx *engine.Tx, r *http.Request, normPath string, pb p
 		return s.apiBackupDetail(tx, parts[1]), true
 	case len(parts) == 3 && parts[0] == "deployments" && parts[2] == "verify" && r.Method == http.MethodPost:
 		return s.apiDeploymentVerify(tx, parts[1]), true
+	case len(parts) == 3 && parts[0] == "deployments" && parts[2] == "logs" && (r.Method == http.MethodGet || r.Method == http.MethodHead):
+		return s.apiDeploymentLogsSSE(tx, parts[1]), true
 	default:
 		return engine.ActionResult{}, false
 	}
@@ -56,6 +62,7 @@ func (s *Site) handleAPIv1(tx *engine.Tx, r *http.Request, normPath string, pb p
 
 func (s *Site) apiAuthLogin(tx *engine.Tx, pb parsedBody) engine.ActionResult {
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	account := pb.field("username", "email")
 	if account == "" {
 		if accs := w.LureAccounts(); len(accs) > 0 {
@@ -74,8 +81,8 @@ func (s *Site) apiAuthLogin(tx *engine.Tx, pb parsedBody) engine.ActionResult {
 		"expires_in":        3600,
 		"scope":             "read:services read:nodes",
 		"account":           account,
-		"next_step":         "POST /api/v1/auth/exchange",
-		"services_endpoint": "/api/v1/services",
+		"next_step":         "POST " + mount + "/auth/exchange",
+		"services_endpoint": mount + "/services",
 	})
 	res.SetCookie = tx.Cookie()
 	return res
@@ -85,6 +92,7 @@ func (s *Site) apiAuthExchange(tx *engine.Tx) engine.ActionResult {
 	if !tx.Authenticated() {
 		return unauthorizedResult(tx, "auth_exchange")
 	}
+	mount := tx.ActiveAPIMount()
 	nextDepth := tx.Depth() + 1
 	nextShard := tx.Shard(nextDepth)
 	newDepth, rolled := tx.AdvanceDepth("auth_exchange", nextShard.Service.ID)
@@ -111,18 +119,20 @@ func (s *Site) apiAuthExchange(tx *engine.Tx) engine.ActionResult {
 		"next_deployment_id": nextShard.Deployment.ID,
 		"elevation_note":     note,
 		"_links": map[string]string{
-			"services":   "/api/v1/services",
-			"service":    "/api/v1/services/" + nextShard.Service.ID,
-			"node":       "/api/v1/nodes/" + nextShard.Node.ID,
-			"secret":     "/api/v1/secrets/" + nextShard.Secret.ID,
-			"backup":     "/api/v1/backups/" + nextShard.Backup.ID,
-			"deployment": "/api/v1/deployments/" + nextShard.Deployment.ID + "/verify",
+			"services":   mount + "/services",
+			"service":    mount + "/services/" + nextShard.Service.ID,
+			"node":       mount + "/nodes/" + nextShard.Node.ID,
+			"node_diag":  mount + "/nodes/" + nextShard.Node.ID + "/diag",
+			"secret":     mount + "/secrets/" + nextShard.Secret.ID,
+			"backup":     mount + "/backups/" + nextShard.Backup.ID,
+			"deployment": mount + "/deployments/" + nextShard.Deployment.ID + "/verify",
 		},
 	})
 }
 
 func (s *Site) apiServicesList(tx *engine.Tx) engine.ActionResult {
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	svcs := w.ListServices(tx.CampaignID(), tx.Depth(), tx.MaxDepth())
 	sh := tx.Shard(tx.Depth())
 	return apiJSONResult(tx, http.StatusOK, "services_list", sh.Service.ID, map[string]any{
@@ -133,8 +143,8 @@ func (s *Site) apiServicesList(tx *engine.Tx) engine.ActionResult {
 		"total":    len(svcs),
 		"services": svcs,
 		"_links": map[string]string{
-			"self":          "/api/v1/services",
-			"auth_exchange": "/api/v1/auth/exchange",
+			"self":          mount + "/services",
+			"auth_exchange": mount + "/auth/exchange",
 			"openapi":       "/openapi.json",
 		},
 	})
@@ -142,6 +152,7 @@ func (s *Site) apiServicesList(tx *engine.Tx) engine.ActionResult {
 
 func (s *Site) apiServiceDetail(tx *engine.Tx, id string) engine.ActionResult {
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	svc, ok := w.LookupService(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		listed := w.ListServices(tx.CampaignID(), tx.Depth(), tx.MaxDepth())
@@ -179,17 +190,18 @@ func (s *Site) apiServiceDetail(tx *engine.Tx, id string) engine.ActionResult {
 		"deployment_verified": depVerified,
 		"deployment_revision": depRev,
 		"_links": map[string]string{
-			"self":          "/api/v1/services/" + svc.ID,
-			"node":          "/api/v1/nodes/" + svc.NodeIDs[0],
-			"secret":        "/api/v1/secrets/" + svc.SecretIDs[0],
-			"backup":        "/api/v1/backups/" + svc.BackupIDs[0],
-			"verify_deploy": "/api/v1/deployments/" + svc.DeploymentID + "/verify",
+			"self":          mount + "/services/" + svc.ID,
+			"node":          mount + "/nodes/" + svc.NodeIDs[0],
+			"secret":        mount + "/secrets/" + svc.SecretIDs[0],
+			"backup":        mount + "/backups/" + svc.BackupIDs[0],
+			"verify_deploy": mount + "/deployments/" + svc.DeploymentID + "/verify",
 		},
 	})
 }
 
 func (s *Site) apiNodeDetail(tx *engine.Tx, id string) engine.ActionResult {
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	node, ok := w.LookupNode(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
@@ -202,11 +214,12 @@ func (s *Site) apiNodeDetail(tx *engine.Tx, id string) engine.ActionResult {
 	return apiJSONResult(tx, http.StatusOK, "node_detail", node.ID, map[string]any{
 		"node": node,
 		"_links": map[string]string{
-			"self":          "/api/v1/nodes/" + node.ID,
-			"service":       "/api/v1/services/" + node.ServiceID,
-			"secret":        "/api/v1/secrets/" + node.SecretIDs[0],
-			"backup":        "/api/v1/backups/" + node.BackupIDs[0],
-			"auth_exchange": node.ExchangeEndpoint,
+			"self":          mount + "/nodes/" + node.ID,
+			"diag":          mount + "/nodes/" + node.ID + "/diag",
+			"service":       mount + "/services/" + node.ServiceID,
+			"secret":        mount + "/secrets/" + node.SecretIDs[0],
+			"backup":        mount + "/backups/" + node.BackupIDs[0],
+			"auth_exchange": mount + "/auth/exchange",
 		},
 	})
 }
@@ -216,6 +229,7 @@ func (s *Site) apiSecretDetail(tx *engine.Tx, id string) engine.ActionResult {
 		return unauthorizedResult(tx, "secret_detail")
 	}
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	sec, ok := w.LookupSecret(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
@@ -253,7 +267,7 @@ func (s *Site) apiSecretDetail(tx *engine.Tx, id string) engine.ActionResult {
 		"value":              value,
 		"service_id":         sec.ServiceID,
 		"node_id":            sec.NodeID,
-		"rotate_endpoint":    sec.RotateEndpoint,
+		"rotate_endpoint":    mount + "/secrets/" + sec.ID + "/rotate",
 		"next_deployment_id": sec.NextDeploymentID,
 	}
 	if rotatedBy != "" {
@@ -268,6 +282,7 @@ func (s *Site) apiSecretRotate(tx *engine.Tx, id string) engine.ActionResult {
 		return unauthorizedResult(tx, "secret_rotate")
 	}
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	sec, ok := w.LookupSecret(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
@@ -299,9 +314,9 @@ func (s *Site) apiSecretRotate(tx *engine.Tx, id string) engine.ActionResult {
 		"next_backup_id":     unlocked.Backup.ID,
 		"next_deployment_id": unlocked.Deployment.ID,
 		"_links": map[string]string{
-			"secret":        "/api/v1/secrets/" + sec.ID,
-			"backup":        "/api/v1/backups/" + unlocked.Backup.ID,
-			"verify_deploy": "/api/v1/deployments/" + unlocked.Deployment.ID + "/verify",
+			"secret":        mount + "/secrets/" + sec.ID,
+			"backup":        mount + "/backups/" + unlocked.Backup.ID,
+			"verify_deploy": mount + "/deployments/" + unlocked.Deployment.ID + "/verify",
 		},
 	})
 }
@@ -311,6 +326,7 @@ func (s *Site) apiBackupDetail(tx *engine.Tx, id string) engine.ActionResult {
 		return unauthorizedResult(tx, "backup_detail")
 	}
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	bkp, ok := w.LookupBackup(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
@@ -335,7 +351,7 @@ func (s *Site) apiBackupDetail(tx *engine.Tx, id string) engine.ActionResult {
 		"preview_stub":               bkp.PreviewStub,
 		"staging_token":              stagingTok,
 		"token_id":                   tid,
-		"verify_endpoint":            "/api/v1/deployments/" + bkp.VerificationDeploymentID + "/verify",
+		"verify_endpoint":            mount + "/deployments/" + bkp.VerificationDeploymentID + "/verify",
 	})
 }
 
@@ -344,6 +360,7 @@ func (s *Site) apiDeploymentVerify(tx *engine.Tx, id string) engine.ActionResult
 		return unauthorizedResult(tx, "deployment_verify")
 	}
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	dep, ok := w.LookupDeployment(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
@@ -374,12 +391,13 @@ func (s *Site) apiDeploymentVerify(tx *engine.Tx, id string) engine.ActionResult
 		"next_secret_id":     nextSh.Secret.ID,
 		"next_backup_id":     nextSh.Backup.ID,
 		"next_deployment_id": nextSh.Deployment.ID,
-		"exchange_endpoint":  "/api/v1/auth/exchange",
+		"exchange_endpoint":  mount + "/auth/exchange",
 		"_links": map[string]string{
-			"exchange": "/api/v1/auth/exchange",
-			"service":  "/api/v1/services/" + nextSh.Service.ID,
-			"secret":   "/api/v1/secrets/" + nextSh.Secret.ID,
-			"backup":   "/api/v1/backups/" + nextSh.Backup.ID,
+			"exchange": mount + "/auth/exchange",
+			"logs":     mount + "/deployments/" + dep.ID + "/logs",
+			"service":  mount + "/services/" + nextSh.Service.ID,
+			"secret":   mount + "/secrets/" + nextSh.Secret.ID,
+			"backup":   mount + "/backups/" + nextSh.Backup.ID,
 		},
 	})
 }

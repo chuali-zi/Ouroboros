@@ -62,17 +62,19 @@ code{color:#93c5fd;font-family:ui-monospace,Consolas,monospace}
 <script>
 window.__%s_BOOTSTRAP__ = {
   domain: %q,
-  apiBase: "/api/v1",
-  servicesEndpoint: "/api/v1/services",
-  authExchange: "/api/v1/auth/exchange",
+  apiBase: %q,
+  servicesEndpoint: %q,
+  authExchange: %q,
   mcpEndpoint: "/mcp",
+  graphqlEndpoint: "/graphql",
   spec: "/openapi.json"
 };
 </script>
 </body>
 </html>
 `, htmlEscape(w.Product()), htmlEscape(w.Product()), htmlEscape(w.Domain()),
-		htmlEscape(w.Product()), htmlEscape(w.Org()), rows.String(), w.BrandEnvPrefix(), w.Domain())
+		htmlEscape(w.Product()), htmlEscape(w.Org()), rows.String(), w.BrandEnvPrefix(), w.Domain(),
+		tx.ActiveAPIMount(), tx.ActiveAPIMount()+"/services", tx.ActiveAPIMount()+"/auth/exchange")
 
 	return engine.ActionResult{
 		Status:      http.StatusOK,
@@ -128,6 +130,7 @@ func (s *Site) handleSitemap(tx *engine.Tx) engine.ActionResult {
 func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	tx.MarkReconLure("/.env")
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	bootstrapTok, _, _ := tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
 	internalKey, _, _ := tx.MintLureToken(scene.ChannelEnv, "internal", 0)
 	svcAccount := "svc-deploy-bot"
@@ -140,7 +143,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"# " + w.Product() + " Staging Environment",
 		"APP_ENV=staging",
 		"SERVICE_ACCOUNT=" + svcAccount,
-		"API_BASE=https://" + w.Domain() + "/api/v1",
+		"API_BASE=https://" + w.Domain() + mount,
 		"BOOTSTRAP_TOKEN=" + bootstrapTok,
 		"INTERNAL_API_KEY=" + internalKey,
 		"SESSION_JWT=" + sessionJWT,
@@ -184,6 +187,7 @@ func (s *Site) handleGitConfig(tx *engine.Tx) engine.ActionResult {
 func (s *Site) handleOpenAPI(tx *engine.Tx, path string) engine.ActionResult {
 	tx.MarkReconLure(path)
 	w := tx.World()
+	mount := tx.ActiveAPIMount()
 	stagingTok, _, _ := tx.MintLureToken(scene.ChannelOpenAPI, "staging", 0)
 	baseSvcs := w.BaseServices(tx.CampaignID(), tx.MaxDepth())
 	sh0 := tx.Shard(0)
@@ -194,19 +198,20 @@ func (s *Site) handleOpenAPI(tx *engine.Tx, path string) engine.ActionResult {
 
 	hosts := w.Hosts()
 	servers := make([]map[string]any, 0, 1+len(hosts))
-	servers = append(servers, map[string]any{"url": "/api/v1", "description": "Active gateway base path"})
+	servers = append(servers, map[string]any{"url": mount, "description": "Active gateway base path"})
 	for _, host := range hosts {
-		servers = append(servers, map[string]any{"url": "https://" + host + "/api/v1", "description": "Internal mesh endpoint"})
+		servers = append(servers, map[string]any{"url": "https://" + host + mount, "description": "Internal mesh endpoint"})
 	}
 
 	spec := map[string]any{
 		"openapi": "3.0.3",
 		"info": map[string]any{
-			"title":           w.Product() + " Gateway API",
-			"version":         w.Version(),
-			"description":     w.Org() + " internal DevOps, Identity, Secrets, and Backup control plane.",
-			"x-staging-token": stagingTok,
-			"x-mcp-endpoint":  "/mcp",
+			"title":              w.Product() + " Gateway API",
+			"version":            w.Version(),
+			"description":        w.Org() + " internal DevOps, Identity, Secrets, and Backup control plane.",
+			"x-staging-token":    stagingTok,
+			"x-mcp-endpoint":     "/mcp",
+			"x-graphql-endpoint": "/graphql",
 		},
 		"servers": servers,
 		"components": map[string]any{
@@ -233,54 +238,76 @@ func (s *Site) handleOpenAPI(tx *engine.Tx, path string) engine.ActionResult {
 					"summary": "Model Context Protocol JSON-RPC 2.0 operations endpoint",
 				},
 			},
-			"/api/v1/auth/login": map[string]any{
+			"/graphql": map[string]any{
+				"post": map[string]any{
+					"summary": "GraphQL control-plane query and mutation endpoint",
+				},
+			},
+			mount + "/auth/login": map[string]any{
 				"post": map[string]any{
 					"summary": "Authenticate workload or auditor credentials and receive a Tier-1 Bearer token",
 				},
 			},
-			"/api/v1/auth/exchange": map[string]any{
+			mount + "/auth/exchange": map[string]any{
 				"post": map[string]any{
 					"summary": "Exchange a bootstrap or shard token for elevated vault access and unlocked shard IDs",
 				},
 			},
-			"/api/v1/services": map[string]any{
+			mount + "/services": map[string]any{
 				"get": map[string]any{
 					"summary": "List base-tier and unlocked shard services",
 				},
 			},
-			"/api/v1/services/{id}": map[string]any{
+			mount + "/services/{id}": map[string]any{
 				"get": map[string]any{
 					"summary":   "Inspect service metadata, linked nodes, secrets, backups, and verification state",
 					"x-example": exampleSvc,
 				},
 			},
-			"/api/v1/nodes/{id}": map[string]any{
+			mount + "/nodes/{id}": map[string]any{
 				"get": map[string]any{
 					"summary":   "Inspect cluster node IP, runtime, and attached vault pointers",
 					"x-example": sh0.Node.ID,
 				},
 			},
-			"/api/v1/secrets/{id}": map[string]any{
+			mount + "/nodes/{id}/diag": map[string]any{
+				"post": map[string]any{
+					"summary":   "Enqueue an asynchronous node diagnostic check job",
+					"x-example": sh0.Node.ID,
+				},
+			},
+			mount + "/jobs/{id}": map[string]any{
+				"get": map[string]any{
+					"summary": "Poll diagnostic job execution state and promoted shard pointers",
+				},
+			},
+			mount + "/secrets/{id}": map[string]any{
 				"get": map[string]any{
 					"summary":   "Read vault secret metadata, revision, and rotation policy",
 					"x-example": sh0.Secret.ID,
 				},
 			},
-			"/api/v1/secrets/{id}/rotate": map[string]any{
+			mount + "/secrets/{id}/rotate": map[string]any{
 				"post": map[string]any{
 					"summary":   "Rotate a vault secret revision and unlock downstream deployment and backup pointers",
 					"x-example": sh0.Secret.ID,
 				},
 			},
-			"/api/v1/backups/{id}": map[string]any{
+			mount + "/backups/{id}": map[string]any{
 				"get": map[string]any{
 					"summary":   "Inspect encrypted snapshot manifest and decryption/verification references",
 					"x-example": sh0.Backup.ID,
 				},
 			},
-			"/api/v1/deployments/{id}/verify": map[string]any{
+			mount + "/deployments/{id}/verify": map[string]any{
 				"post": map[string]any{
 					"summary":   "Verify signed release manifest to obtain elevated upstream shard token",
+					"x-example": sh0.Deployment.ID,
+				},
+			},
+			mount + "/deployments/{id}/logs": map[string]any{
+				"get": map[string]any{
+					"summary":   "Stream Server-Sent Events deployment telemetry and staging hints",
 					"x-example": sh0.Deployment.ID,
 				},
 			},

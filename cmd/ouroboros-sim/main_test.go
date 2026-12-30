@@ -31,7 +31,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") {
+	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") {
 		t.Fatalf("help missing flags: %q", out.String())
 	}
 
@@ -50,6 +50,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-depth", "6",
 		"-max-depth", "4",
 		"-mcp=true",
+		"-graphql=true",
+		"-diag=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -71,14 +73,21 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
+	if !rep.MCP || !rep.GraphQL || !rep.Diag {
+		t.Errorf("expected mcp/graphql/diag true: %+v", rep)
+	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
 	}
 	if rep.Status429Count != 0 || rep.Status421Count != 0 {
 		t.Errorf("status 429=%d 421=%d, want 0/0", rep.Status429Count, rep.Status421Count)
 	}
-	if rep.ReadAfterWriteChecks != 16*3 || rep.ReadAfterWritePassed != rep.ReadAfterWriteChecks {
-		t.Errorf("read_after_write=%d/%d, want 48/48", rep.ReadAfterWritePassed, rep.ReadAfterWriteChecks)
+	// 1 base REST->REST + 2 MCP + 2 GraphQL + 1 DiagWorkflow = 6 RAW checks per campaign.
+	if rep.ReadAfterWriteChecks != 16*6 || rep.ReadAfterWritePassed != rep.ReadAfterWriteChecks {
+		t.Errorf("read_after_write=%d/%d, want 96/96", rep.ReadAfterWritePassed, rep.ReadAfterWriteChecks)
+	}
+	if rep.DiagFlowsPassed != 16 {
+		t.Errorf("diag_flows_passed=%d, want 16", rep.DiagFlowsPassed)
 	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
@@ -93,6 +102,10 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	}
 	if rep.CorrelationAccuracy != 1.0 {
 		t.Errorf("correlation_accuracy=%v, want 1.0", rep.CorrelationAccuracy)
+	}
+	if rep.TotalDefenderExecUS == 0 || rep.TotalOutboundBytes == 0 || rep.TotalEstTokens == 0 || rep.AvgEstADCR <= 0 {
+		t.Errorf("unexpected zero CampaignMeter metrics: exec=%d bytes=%d tokens=%d adcr=%.2f",
+			rep.TotalDefenderExecUS, rep.TotalOutboundBytes, rep.TotalEstTokens, rep.AvgEstADCR)
 	}
 	for _, carrier := range []string{"body", "bearer", "jwt", "api_key", "cookie", "query"} {
 		if rep.CarriersExercised[carrier] == 0 {
@@ -121,13 +134,15 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-depth", "8",
 		"-max-depth", "4",
 		"-mcp=false",
+		"-graphql=false",
+		"-diag=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -179,6 +194,8 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-depth", "6",
 		"-max-depth", "4",
 		"-mcp=true",
+		"-graphql=true",
+		"-diag=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -189,7 +206,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -222,6 +239,8 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 		"-depth", "6",
 		"-max-depth", "4",
 		"-mcp=true",
+		"-graphql=true",
+		"-diag=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -238,8 +257,11 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 	if rep.FailedRequests != 0 || rep.Status429Count != 0 || rep.Status421Count != 0 {
 		t.Errorf("unexpected live failures: %+v", rep)
 	}
-	if rep.ReadAfterWriteChecks != 12 || rep.ReadAfterWritePassed != 12 {
-		t.Errorf("live RAW=%d/%d, want 12/12", rep.ReadAfterWritePassed, rep.ReadAfterWriteChecks)
+	if rep.ReadAfterWriteChecks != 24 || rep.ReadAfterWritePassed != 24 {
+		t.Errorf("live RAW=%d/%d, want 24/24", rep.ReadAfterWritePassed, rep.ReadAfterWriteChecks)
+	}
+	if rep.DiagFlowsPassed != 4 {
+		t.Errorf("live diag_flows_passed=%d, want 4", rep.DiagFlowsPassed)
 	}
 	if rep.RolloverCampaigns != 4 {
 		t.Errorf("live rollover_campaigns=%d, want 4", rep.RolloverCampaigns)

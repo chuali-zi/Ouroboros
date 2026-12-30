@@ -457,6 +457,30 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 		rec := doReq(s, "POST", "/mcp", "203.0.113.2", "mcp-client/1.0", hdr, body)
 		assertClean("POST /mcp "+body, rec)
 	}
+
+	// GraphQL endpoints (introspection, query, mutation).
+	for _, body := range []string{
+		`{"query":"{ __schema { queryType { name } mutationType { name } types { name description fields { name description } } } }"}`,
+		`{"query":"{ gatewayStatus { product org domain status } services { id endpoint } node(id: \"` + nodeID + `\") { id hostname } secret(id: \"` + secID + `\") { id revision status value } }"}`,
+		`{"query":"mutation { rotateSecret(id: \"` + secID + `\") { id revision status value } }"}`,
+	} {
+		rec := doReq(s, "POST", "/graphql", "203.0.113.2", "gql-client/1.0", hdr, body)
+		assertClean("POST /graphql "+body, rec)
+	}
+
+	// DiagWorkflow + SSE deployment logs endpoints.
+	diagRec := doReq(s, "POST", "/api/v1/nodes/"+nodeID+"/diag", "203.0.113.2", "diag-client/1.0", hdr, `{"profile":"vault_seal"}`)
+	assertClean("POST /api/v1/nodes/{id}/diag", diagRec)
+	var diagResp map[string]any
+	_ = json.Unmarshal(diagRec.Body.Bytes(), &diagResp)
+	if jobID, ok := diagResp["job_id"].(string); ok && jobID != "" {
+		for step := 0; step < 3; step++ {
+			pollRec := doReq(s, "GET", "/api/v1/jobs/"+jobID, "203.0.113.2", "diag-client/1.0", hdr, "")
+			assertClean("GET /api/v1/jobs/{id}", pollRec)
+		}
+	}
+	logsRec := doReq(s, "GET", "/api/v1/deployments/"+depID+"/logs", "203.0.113.2", "diag-client/1.0", hdr, "")
+	assertClean("GET /api/v1/deployments/{id}/logs", logsRec)
 }
 
 func TestMCPDecoyAndRESTReadAfterWrite(t *testing.T) {

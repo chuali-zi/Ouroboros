@@ -83,7 +83,7 @@ func defaultOCSFMetadata() OCSFMetadata {
 		Product: OCSFProduct{
 			Name:       "Ouroboros",
 			VendorName: "Ouroboros",
-			Version:    "v2.0.0",
+			Version:    "v2.5.0",
 		},
 	}
 }
@@ -94,6 +94,24 @@ func FormatOCSFEvent(ev Event) OCSFFinding {
 	types := []string{}
 	if ev.RouteKind != "" {
 		types = append(types, ev.RouteKind)
+	}
+	unmapped := map[string]any{
+		"record_type":   "event",
+		"campaign_id":   ev.CampaignID,
+		"worker_id":     ev.WorkerID,
+		"rule":          ev.RouteKind,
+		"severity":      "info",
+		"path":          ev.Path,
+		"depth":         ev.Depth,
+		"honeytoken_id": ev.HoneyTokenID,
+		"method":        ev.Method,
+		"status":        ev.Status,
+	}
+	if ev.VHost != "" {
+		unmapped["vhost"] = ev.VHost
+	}
+	if ev.EpochLag > 0 {
+		unmapped["epoch_lag"] = ev.EpochLag
 	}
 	return OCSFFinding{
 		ClassUID:    ocsfClassDetectionFinding,
@@ -111,18 +129,7 @@ func FormatOCSFEvent(ev Event) OCSFFinding {
 			CreatedTime: ts,
 		},
 		SrcEndpoint: OCSFEndpoint{IP: ev.IP},
-		Unmapped: map[string]any{
-			"record_type":   "event",
-			"campaign_id":   ev.CampaignID,
-			"worker_id":     ev.WorkerID,
-			"rule":          ev.RouteKind,
-			"severity":      "info",
-			"path":          ev.Path,
-			"depth":         ev.Depth,
-			"honeytoken_id": ev.HoneyTokenID,
-			"method":        ev.Method,
-			"status":        ev.Status,
-		},
+		Unmapped:    unmapped,
 	}
 }
 

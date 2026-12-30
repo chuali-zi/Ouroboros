@@ -24,10 +24,13 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v2.0.0"},
+		{"version", true, "Ouroboros v2.5.0"},
 		{"check", true, "Helios Cloud Ops"},
-		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf", true, "max-depth=32"},
+		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
+		{"check -epoch-interval 30s", false, ""},
+		{"check -epoch-interval 5m -epoch-grace 0", false, ""},
+		{"check -epoch-interval 5m -epoch-grace 7", false, ""},
 		{"check -log-format xml", false, ""},
 		{"check -webhook ftp://invalid.example", false, ""},
 		{"check -campaigns 0", false, ""},
@@ -36,6 +39,7 @@ func TestCommandLine(t *testing.T) {
 		{"check -delay-min 2s -delay-max 1s", false, ""},
 		{"serve -console off -key-file missing -listen 127.0.0.1:0", false, ""},
 		{"serve -console 0.0.0.0:0 -listen 127.0.0.1:0", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -ssh-listen invalid-addr", false, ""},
 		{"unknown", false, ""},
 		{"check -unknown", false, ""},
 		{"check unexpected", false, ""},
@@ -83,6 +87,9 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 		"serve",
 		"-listen", "0.0.0.0:0",
 		"-console", "127.0.0.1:0",
+		"-ssh-listen", "127.0.0.1:0",
+		"-epoch-interval", "10m",
+		"-epoch-grace", "2",
 		"-log", logFile,
 		"-log-format", "ocsf",
 		"-webhook", "https://soc.internal/hooks/ouroboros",
@@ -95,7 +102,7 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 		t.Fatalf("serve failed: %v", err)
 	}
 	out := b.String()
-	if !strings.Contains(out, "Target:") || !strings.Contains(out, "Observer (loopback-only):") || !strings.Contains(out, "Telemetry Log (OCSF):") || !strings.Contains(out, "(HMAC-SHA256 signed)") {
+	if !strings.Contains(out, "Target:") || !strings.Contains(out, "Observer (loopback-only):") || !strings.Contains(out, "SSH Decoy:") || !strings.Contains(out, "Epoch MTD:") || !strings.Contains(out, "Telemetry Log (OCSF):") || !strings.Contains(out, "(HMAC-SHA256 signed)") {
 		t.Fatalf("unexpected serve output: %s", out)
 	}
 	if strings.Contains(out, whSecret) {

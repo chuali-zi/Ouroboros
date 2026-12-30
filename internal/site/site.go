@@ -79,6 +79,16 @@ func readAndParseBody(r *http.Request) parsedBody {
 					}
 				}
 			}
+			if pb.bodyToken == "" {
+				if vars, ok := m["variables"].(map[string]any); ok {
+					for _, k := range bodyTokenKeys {
+						if v, ok := vars[k].(string); ok && strings.TrimSpace(v) != "" {
+							pb.bodyToken = strings.TrimSpace(v)
+							break
+						}
+					}
+				}
+			}
 		}
 	}
 	if pb.bodyToken == "" && (strings.Contains(ct, "application/x-www-form-urlencoded") || strings.Contains(trimmed, "=")) {
@@ -142,10 +152,10 @@ func extractClientIP(r *http.Request, trustProxy bool) string {
 // extractToken implements the strict multi-source precedence:
 // (1) Authorization: Bearer (native/ak_/JWT) or Basic,
 // (2) X-API-Key / X-Auth-Token,
-// (3) any Cookie whose value yields a <prefix>_<32b64url> candidate via ExtractRawToken,
+// (3) any Cookie whose value yields a HoneyToken candidate across the active EpochWindow,
 // (4) query token / api_key / access_token,
-// (5) JSON/form body token / access_token / api_key / jwt and MCP params.arguments.*.
-func extractToken(r *http.Request, pb parsedBody, prefix string) string {
+// (5) JSON/form body token / access_token / api_key / jwt, MCP params.arguments.*, and GraphQL variables.*.
+func extractToken(r *http.Request, pb parsedBody, ew *scene.EpochWindow) string {
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
 		lower := strings.ToLower(auth)
 		if strings.HasPrefix(lower, "bearer ") {
@@ -171,7 +181,7 @@ func extractToken(r *http.Request, pb parsedBody, prefix string) string {
 	}
 	for _, c := range r.Cookies() {
 		val := strings.TrimSpace(c.Value)
-		if val != "" && scene.ExtractRawToken(prefix, val) != "" {
+		if val != "" && scene.ExtractRawTokenWindow(ew, val) != "" {
 			return c.Name + "=" + val
 		}
 	}
@@ -233,25 +243,29 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ew := s.store.EpochWindow()
 	pb := readAndParseBody(r)
 	ip := extractClientIP(r, s.store.Limits().TrustProxy)
-	tok := extractToken(r, pb, world.TokenPrefix())
+	tok := extractToken(r, pb, ew)
 	ck := extractCookie(r, world.CookieName())
 	normPath := normalizeRoutePath(r.URL.Path)
+	apiRel, routeLag, apiMatched := ew.MatchAPIRoute(normPath)
 
 	meta := engine.RequestMeta{
 		IP:             ip,
 		UserAgent:      r.UserAgent(),
+		Host:           r.Host,
 		Method:         r.Method,
 		Path:           r.URL.Path,
 		Query:          r.URL.RawQuery,
 		PayloadSample:  pb.raw,
 		Cookie:         ck,
 		PresentedToken: tok,
+		RouteEpochLag:  routeLag,
 	}
 
 	outcome, err := s.store.Execute(meta, func(tx *engine.Tx) engine.ActionResult {
-		return s.dispatch(tx, r, normPath, pb, ck)
+		return s.dispatch(tx, r, normPath, apiRel, apiMatched, pb, ck)
 	})
 	if err != nil {
 		w.Header().Set("Server", world.ServerHeader())
@@ -262,14 +276,19 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Apply two-stage tarpit jitter outside all Store and Campaign locks,
-	// cancelling cleanly if the client disconnects.
+	// cancelling cleanly if the client disconnects and updating CampaignMeter.
 	delay := s.store.TarpitDelayForDepth(outcome.Depth)
 	if delay > 0 {
+		stallStart := time.Now()
 		timer := time.NewTimer(delay)
 		select {
 		case <-timer.C:
+			elapsedMS := max(delay.Milliseconds(), time.Since(stallStart).Milliseconds())
+			s.store.RecordStall(outcome.CampaignID, uint64(max(int64(1), elapsedMS)), false)
 		case <-r.Context().Done():
 			timer.Stop()
+			elapsedMS := max(int64(0), time.Since(stallStart).Milliseconds())
+			s.store.RecordStall(outcome.CampaignID, uint64(elapsedMS), true)
 			return
 		}
 	}
@@ -305,7 +324,7 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath string, pb parsedBody, ck string) engine.ActionResult {
+func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string, apiMatched bool, pb parsedBody, ck string) engine.ActionResult {
 	// A. Public Recon Lures
 	switch normPath {
 	case "/":
@@ -342,14 +361,19 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath string, pb pars
 		}
 	}
 
-	// B. Deterministic MCP JSON-RPC 2.0 Decoy (/mcp, /api/v1/mcp)
-	if normPath == "/mcp" || normPath == "/api/v1/mcp" {
+	// B. Deterministic MCP JSON-RPC 2.0 Decoy (/mcp, /api/v1/mcp, /api/e<6hex>/mcp)
+	if normPath == "/mcp" || (apiMatched && apiRel == "mcp") {
 		return s.handleMCP(tx, r, normPath, pb)
 	}
 
-	// C. Stateful Auth & Pivot API (/api/v1/...)
-	if strings.HasPrefix(normPath, "/api/v1/") {
-		if res, handled := s.handleAPIv1(tx, r, normPath, pb); handled {
+	// B2. Pure-Go Bounded GraphQL Decoy (/graphql, /api/graphql, /api/v1/graphql, /api/e<6hex>/graphql)
+	if normPath == "/graphql" || normPath == "/api/graphql" || (apiMatched && apiRel == "graphql") {
+		return s.handleGraphQL(tx, r, normPath, pb)
+	}
+
+	// C. Stateful Auth, Pivot & DiagWorkflow API (/api/v1/... and /api/e<6hex>/...)
+	if apiMatched {
+		if res, handled := s.handleAPIv1(tx, r, apiRel, pb); handled {
 			return res
 		}
 	}
@@ -457,6 +481,7 @@ func (s *Site) handleCatchAll(tx *engine.Tx, r *http.Request, normPath string) e
 		tok, _, _ := tx.MintLureToken(scene.ChannelActuator, "env", tx.Depth())
 		sh := tx.Shard(tx.Depth())
 		slug := w.BrandSlug()
+		mount := tx.ActiveAPIMount()
 		return jsonResult(http.StatusOK, "decoy_actuator", sh.Service.ID, map[string]any{
 			"activeProfiles": []string{"prod", sh.Region},
 			"propertySources": []map[string]any{
@@ -465,27 +490,10 @@ func (s *Site) handleCatchAll(tx *engine.Tx, r *http.Request, normPath string) e
 					"properties": map[string]any{
 						slug + ".gateway.domain":         map[string]any{"value": w.Domain()},
 						slug + ".vault.bootstrapToken":   map[string]any{"value": tok},
-						slug + ".vault.exchangeEndpoint": map[string]any{"value": "/api/v1/auth/exchange"},
+						slug + ".vault.exchangeEndpoint": map[string]any{"value": mount + "/auth/exchange"},
 						slug + ".cluster.activeShard":    map[string]any{"value": sh.Service.ID},
 					},
 				},
-			},
-		})
-	}
-
-	if lower == "/graphql" || lower == "/api/graphql" {
-		return jsonResult(http.StatusOK, "decoy_graphql", "", map[string]any{
-			"data": map[string]any{
-				"gatewayStatus": map[string]any{
-					"product": w.Product(),
-					"domain":  w.Domain(),
-					"status":  "migrated_to_rest_v1",
-				},
-			},
-			"extensions": map[string]any{
-				"schema_doc":        "/openapi.json",
-				"exchange_endpoint": "/api/v1/auth/exchange",
-				"services_endpoint": "/api/v1/services",
 			},
 		})
 	}

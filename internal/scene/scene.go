@@ -56,14 +56,16 @@ type Profile struct {
 	LureAccounts  []LureAccount `json:"lure_accounts"`
 	CookieName    string        `json:"cookie_name,omitempty"`
 	Hosts         []string      `json:"hosts,omitempty"`
+	EnableOrgMesh bool          `json:"enable_org_mesh,omitempty"`
 	CustomLures   []CustomLure  `json:"custom_lures,omitempty"`
 }
 
 // World holds the compiled, immutable scenario configuration. Once compiled,
 // a World is safe for concurrent use without locks.
 type World struct {
-	profile Profile
-	id      string
+	profile   Profile
+	id        string
+	meshHosts []string
 }
 
 func validText(s string, maxLen int) bool {
@@ -307,7 +309,11 @@ func Compile(raw []byte) (*World, error) {
 		seen[acc.Username] = true
 	}
 	digest := sha256.Sum256(raw)
-	return &World{profile: p, id: hex.EncodeToString(digest[:8])}, nil
+	return &World{
+		profile:   p,
+		id:        hex.EncodeToString(digest[:8]),
+		meshHosts: buildMeshHosts(p),
+	}, nil
 }
 
 func (w *World) ID() string                  { return w.id }
@@ -332,8 +338,12 @@ func (w *World) CookieName() string {
 	return "app_sid"
 }
 
-// Hosts returns a copy of configured virtual hosts, or []string{w.Domain()} if empty.
+// Hosts returns a copy of configured virtual hosts, synthesized OrgMesh hosts
+// when enable_org_mesh is set with fewer than 2 explicit hosts, or []string{w.Domain()}.
 func (w *World) Hosts() []string {
+	if w.profile.EnableOrgMesh && len(w.profile.Hosts) < 2 {
+		return append([]string(nil), w.meshHosts...)
+	}
 	if len(w.profile.Hosts) > 0 {
 		return append([]string(nil), w.profile.Hosts...)
 	}

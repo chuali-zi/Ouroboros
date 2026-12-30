@@ -34,6 +34,7 @@ type TokenVerification struct {
 	Redeemed      bool   `json:"redeemed"`
 	RedeemedCount int    `json:"redeemed_count,omitempty"`
 	CampaignState string `json:"campaign_state,omitempty"`
+	EpochLag      int    `json:"epoch_lag,omitempty"`
 }
 
 func severityRank(sev string) int {
@@ -204,10 +205,11 @@ func (s *Store) VerdictForIP(ip string) Verdict {
 	}
 }
 
-// VerifyToken validates a presented HoneyToken in any supported format and looks up
-// its campaign state and redemption counts under Store.mu.
+// VerifyToken validates a presented HoneyToken in any supported format across
+// the active EpochWindow (current + grace slots) and looks up its campaign
+// state and redemption counts under Store.mu.
 func (s *Store) VerifyToken(rawToken string) TokenVerification {
-	claims, format, ok := scene.VerifyAnyToken(s.w.TokenPrefix(), s.signingKey, rawToken)
+	claims, format, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), rawToken)
 	if !ok {
 		return TokenVerification{Valid: false}
 	}
@@ -252,5 +254,6 @@ func (s *Store) VerifyToken(rawToken string) TokenVerification {
 		Redeemed:      redeemedCount > 0,
 		RedeemedCount: redeemedCount,
 		CampaignState: state,
+		EpochLag:      lag,
 	}
 }

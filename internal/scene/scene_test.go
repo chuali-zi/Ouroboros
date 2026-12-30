@@ -101,14 +101,30 @@ func TestCustomProfileHostsLuresAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected CloudAccessKeyID: %q", ak)
 	}
 
-	// Host rotation across depths.
+	// OrgMesh host rotation across depths covers both configured hosts deterministically.
 	s0 := w.Shard("0123456789ab", 0, 16)
 	s1 := w.Shard("0123456789ab", 1, 16)
-	if !strings.Contains(s0.Service.Endpoint, "pay-core.acme.internal") || !strings.Contains(s1.Service.Endpoint, "vault.acme.internal") {
-		t.Fatalf("host rotation failed: d0=%q d1=%q", s0.Service.Endpoint, s1.Service.Endpoint)
+	s0Again := w.Shard("0123456789ab", 0, 16)
+	if s0.Service.Endpoint != s0Again.Service.Endpoint || s0.Node.Hostname != s0Again.Node.Hostname {
+		t.Fatalf("host selection not deterministic: %q vs %q", s0.Service.Endpoint, s0Again.Service.Endpoint)
 	}
-	if !strings.Contains(s0.Node.Hostname, "pay-core.acme.internal") || !strings.Contains(s1.Node.Hostname, "vault.acme.internal") {
-		t.Fatalf("node hostname rotation failed: d0=%q d1=%q", s0.Node.Hostname, s1.Node.Hostname)
+	wantHosts := map[string]bool{"pay-core.acme.internal": true, "vault.acme.internal": true}
+	seenSvcHosts := map[string]bool{}
+	seenNodeHosts := map[string]bool{}
+	for _, h := range []string{"pay-core.acme.internal", "vault.acme.internal"} {
+		if strings.Contains(s0.Service.Endpoint, h) || strings.Contains(s1.Service.Endpoint, h) {
+			seenSvcHosts[h] = true
+		}
+		if strings.Contains(s0.Node.Hostname, h) || strings.Contains(s1.Node.Hostname, h) {
+			seenNodeHosts[h] = true
+		}
+	}
+	if len(seenSvcHosts) != len(wantHosts) || len(seenNodeHosts) != len(wantHosts) {
+		t.Fatalf("host rotation set coverage failed: d0=%q d1=%q node0=%q node1=%q",
+			s0.Service.Endpoint, s1.Service.Endpoint, s0.Node.Hostname, s1.Node.Hostname)
+	}
+	if s0.Node.Hostname == s1.Node.Hostname {
+		t.Fatalf("adjacent depths repeated node host: %q", s0.Node.Hostname)
 	}
 	if strings.Contains(strings.ToLower(s0.Secret.KeyName), "helios") || strings.Contains(strings.ToLower(s0.Backup.Bucket), "helios") {
 		t.Fatalf("OpSec leak in shard: key=%q bucket=%q", s0.Secret.KeyName, s0.Backup.Bucket)

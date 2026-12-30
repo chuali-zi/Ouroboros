@@ -267,3 +267,64 @@ func TestVerdictAndVerifyTokenEndpoints(t *testing.T) {
 		t.Fatalf("unexpected forged verify-token result: err=%v tv=%+v", err, tvBad)
 	}
 }
+
+func TestExportSTIX21Endpoint(t *testing.T) {
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// Boundary checks: auth, origin, method, no query params.
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		want         int
+	}{
+		{"GET", "/control/export/stix21", nil, 401},
+		{"GET", "/control/export/stix21", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, 403},
+		{"POST", "/control/export/stix21", auth, 405},
+		{"GET", "/control/export/stix21?foo=1", auth, 400},
+	} {
+		rec := doGet(c, tc.method, tc.path, tc.hdr)
+		if rec.Code != tc.want {
+			t.Errorf("%s %s: got %d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+		if rec.Code != 200 && rec.Header().Get("ETag") != "" {
+			t.Errorf("%s %s disclosed ETag on error", tc.method, tc.path)
+		}
+	}
+
+	// Initial export -> 200 with STIX 2.1 Content-Type and ETag W/"stix-snap-v2-...".
+	r1 := doGet(c, "GET", "/control/export/stix21", auth)
+	tag1 := r1.Header().Get("ETag")
+	if r1.Code != 200 || r1.Header().Get("Content-Type") != engine.STIXMediaType || !strings.HasPrefix(tag1, `W/"stix-snap-v2-`) {
+		t.Fatalf("unexpected initial STIX response: code=%d ct=%q etag=%q", r1.Code, r1.Header().Get("Content-Type"), tag1)
+	}
+	var b1 engine.STIXBundle
+	if err := json.Unmarshal(r1.Body.Bytes(), &b1); err != nil || b1.Type != "bundle" || !strings.HasPrefix(b1.ID, "bundle--") {
+		t.Fatalf("invalid STIX bundle: err=%v b=%+v", err, b1)
+	}
+
+	// Unchanged state with If-None-Match -> 304 Not Modified.
+	auth304 := http.Header{"Authorization": {"Bearer " + testKey}, "If-None-Match": {tag1}}
+	*now = now.Add(time.Second)
+	r2 := doGet(c, "GET", "/control/export/stix21", auth304)
+	if r2.Code != 304 || r2.Body.Len() != 0 || r2.Header().Get("ETag") != tag1 {
+		t.Fatalf("expected 304 on unchanged STIX bundle, got %d etag=%q", r2.Code, r2.Header().Get("ETag"))
+	}
+
+	// Activity updates ETag and populates campaign indicators & SCOs.
+	_, err := s.Execute(engine.RequestMeta{IP: "198.51.100.55", UserAgent: "agent", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r3 := doGet(c, "GET", "/control/export/stix21", auth304)
+	if r3.Code != 200 || r3.Header().Get("ETag") == tag1 {
+		t.Fatalf("expected fresh 200 STIX bundle after event, got code=%d etag=%q", r3.Code, r3.Header().Get("ETag"))
+	}
+	var b3 engine.STIXBundle
+	if err := json.Unmarshal(r3.Body.Bytes(), &b3); err != nil || len(b3.Objects) <= len(b1.Objects) {
+		t.Fatalf("expected additional STIX objects after campaign activity: err=%v old=%d new=%d", err, len(b1.Objects), len(b3.Objects))
+	}
+}

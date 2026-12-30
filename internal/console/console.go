@@ -180,7 +180,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(c.html)
-	case "/control/snapshot", "/control/signals", "/control/verdict":
+	case "/control/snapshot", "/control/signals", "/control/verdict", "/control/export/stix21":
 		if !c.authorize(w, r) {
 			return
 		}
@@ -206,6 +206,28 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		prior := validator(r.Header)
+		if r.URL.Path == "/control/export/stix21" {
+			priorSnap := ""
+			if strings.HasPrefix(prior, "stix-") {
+				priorSnap = strings.TrimPrefix(prior, "stix-")
+			}
+			snap, snapStamp, changed := c.store.SnapshotSince(priorSnap)
+			stixTag := "stix-" + snapStamp
+			h.Set("ETag", `W/"`+stixTag+`"`)
+			if !changed && prior == stixTag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			var bundle engine.STIXBundle
+			if changed {
+				bundle = engine.ExportSTIX21FromSnapshot(snap)
+			} else {
+				bundle = c.store.ExportSTIX21()
+			}
+			h.Set("Content-Type", engine.STIXMediaType)
+			_ = json.NewEncoder(w).Encode(bundle)
+			return
+		}
 		if r.URL.Path == "/control/signals" {
 			var after uint64
 			if raw := r.URL.RawQuery; raw != "" {

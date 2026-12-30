@@ -24,12 +24,13 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/server"
 	"github.com/chuali-zi/Ouroboros/internal/site"
+	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 )
 
-const version = "v2.0.0"
+const version = "v2.5.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081]
+  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""]
   ouroboros check [-scenario config/default.json]
   ouroboros demo [-out observation.html]
   ouroboros version
@@ -102,16 +103,19 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags.DurationVar(&l.DelayMin, "delay-min", l.DelayMin, "minimum tarpit jitter duration (0..10s)")
 	flags.DurationVar(&l.DelayMax, "delay-max", l.DelayMax, "maximum tarpit jitter duration (delay-min..15s)")
 	flags.BoolVar(&l.TrustProxy, "trust-proxy", l.TrustProxy, "trust X-Forwarded-For / X-Real-IP headers")
+	flags.DurationVar(&l.EpochInterval, "epoch-interval", l.EpochInterval, "moving-target epoch rotation interval (0=off, or 1m..24h)")
+	flags.IntVar(&l.EpochGrace, "epoch-grace", l.EpochGrace, "number of previous epochs retained in grace window (1..6 when enabled)")
 	logPath := flags.String("log", "", "telemetry and signal log path (- for stdout)")
 	logFormat := flags.String("log-format", engine.LogFormatJSONL, "telemetry log format: jsonl or ocsf")
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, ops, keyFile string
+	var listen, ops, keyFile, sshListen string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
 		flags.StringVar(&ops, "console", "127.0.0.1:8081", "observer console loopback address or off")
 		flags.StringVar(&keyFile, "key-file", "", "read an owner-only (0600) bearer key file instead of generating a temporary key")
+		flags.StringVar(&sshListen, "ssh-listen", "", "optional RFC 4253 SSH banner + HASSH decoy listen address (e.g. 0.0.0.0:2222, empty=off)")
 	}
 
 	if err := flags.Parse(args[1:]); err != nil {
@@ -222,8 +226,30 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("-key-file requires an observer")
 	}
 
+	var (
+		sshLn  net.Listener
+		sshSrv *sshdecoy.Server
+	)
+	if sshListen != "" {
+		sshLn, err = server.Listen(sshListen)
+		if err != nil {
+			return fmt.Errorf("listen -ssh-listen: %w", err)
+		}
+		defer sshLn.Close()
+		sshCfg := sshdecoy.DefaultConfig()
+		sshCfg.DelayMin = l.DelayMin
+		sshCfg.DelayMax = l.DelayMax
+		sshSrv = sshdecoy.New(store, sshCfg)
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	fmt.Fprintln(out, "Observer (loopback-only):", observer)
+	if sshLn != nil {
+		fmt.Fprintln(out, "SSH Decoy:", sshLn.Addr().String())
+	}
+	if l.EpochInterval > 0 {
+		fmt.Fprintf(out, "Epoch MTD: interval=%s grace=%d\n", l.EpochInterval, l.EpochGrace)
+	}
 	if *logPath != "" {
 		fmt.Fprintf(out, "Telemetry Log (%s): %s\n", strings.ToUpper(*logFormat), *logPath)
 	}
@@ -235,7 +261,29 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 	}
 	fmt.Fprintln(out, "Synthetic active-defense decoy only. SIGINT or SIGTERM to stop.")
-	return server.Run(ctx, store.Sweep, endpoints...)
+
+	if sshSrv == nil {
+		return server.Run(ctx, store.Sweep, endpoints...)
+	}
+
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	sshDone := make(chan error, 1)
+	go func() {
+		err := sshSrv.Serve(runCtx, sshLn)
+		if err != nil && runCtx.Err() == nil {
+			cancelRun()
+		}
+		sshDone <- err
+	}()
+
+	httpErr := server.Run(runCtx, store.Sweep, endpoints...)
+	cancelRun()
+	sshErr := <-sshDone
+	if httpErr != nil {
+		return httpErr
+	}
+	return sshErr
 }
 
 func browserTargetURL(addr string) string {
