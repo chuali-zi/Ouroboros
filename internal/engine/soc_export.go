@@ -292,12 +292,12 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement (SSH HASSH, Redis, PostgreSQL, DNS OOB)
+	// Rule 3: Cross-Protocol Lateral Movement (SSH HASSH, Redis, PostgreSQL, DNS OOB, SMTP)
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, or DNS Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, DNS, or SMTP Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL wire, or UDP DNS OOB canary decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, mail-relay abuse, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL wire, UDP DNS OOB canary, or ESMTP/SMTP decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
@@ -306,6 +306,7 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - attack.exfiltration\n")
 	out.WriteString("  - attack.t1021\n")
 	out.WriteString("  - attack.t1048\n")
+	out.WriteString("  - attack.t1071.003\n")
 	out.WriteString("logsource:\n")
 	out.WriteString("  category: network_connection\n")
 	out.WriteString("  product: ouroboros\n")
@@ -316,6 +317,7 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("      - " + yamlQuote("redis_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("pg_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("dns_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("smtp_decoy") + "\n")
 	if len(hasshes) > 0 {
 		out.WriteString("  selection_hassh:\n")
 		out.WriteString("    hassh:\n")
@@ -746,6 +748,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "postgres"
 	case "dns_decoy":
 		return "dns"
+	case "smtp_decoy":
+		return "smtp"
 	case "labyrinth_git":
 		return "git"
 	case "labyrinth_s3_list", "labyrinth_s3_object":
@@ -760,6 +764,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "postgres"
 	case "DNS":
 		return "dns"
+	case "SMTP":
+		return "smtp"
 	default:
 		return "http"
 	}
@@ -776,6 +782,8 @@ func protocolFromUA(ua string) string {
 		return "postgres"
 	case strings.HasPrefix(lower, "dns-client"):
 		return "dns"
+	case strings.HasPrefix(lower, "smtp-client"):
+		return "smtp"
 	default:
 		return "http"
 	}
@@ -791,6 +799,8 @@ func protocolFromChannel(ch string) string {
 		return "postgres"
 	case "dns":
 		return "dns"
+	case "smtp":
+		return "smtp"
 	case "object_store":
 		return "s3"
 	case "git", "git_commit":

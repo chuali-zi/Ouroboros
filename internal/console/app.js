@@ -72,11 +72,12 @@ function summary() {
  const redisProbes = t.redis_probes || 0;
  const pgProbes = t.pg_probes || 0;
  const dnsProbes = t.dns_probes || 0;
+ const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes - aiGatewayProbes);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - dnsProbes - smtpProbes - aiGatewayProbes);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -90,6 +91,7 @@ function summary() {
   ["Redis RESP2/RESP3", num(redisProbes), "AUTH 验签与敏感键诱捕", ""],
   ["PostgreSQL v3.0", num(pgProbes), "线缆握手与敏感表诱捕", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
+  ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
   ["活跃战役平均 ADCR", avgADCR.toFixed(2) + "x", active > 0 ? ("活跃 " + num(active) + " 场战役成本不对称比") : "暂无活跃战役", " adcr"]
  ];
@@ -178,7 +180,7 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/DNS）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
@@ -189,7 +191,7 @@ function events() {
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "dns_decoy"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -279,7 +281,7 @@ function rules() {
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (49 族 / 55 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (50 族 / 56 序列)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =

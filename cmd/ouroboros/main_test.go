@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"encoding/xml"
@@ -38,7 +39,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v4.0.0"},
+		{"version", true, "Ouroboros v4.1.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -58,6 +59,7 @@ func TestCommandLine(t *testing.T) {
 		{"serve -listen 127.0.0.1:0 -console off -pg-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -dns-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -dns-listen localhost:5353", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -smtp-listen invalid-addr", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-listen 127.0.0.1:0", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-peers http://127.0.0.1:8444", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-key-file missing.key", false, ""},
@@ -112,6 +114,7 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 		"-redis-listen", "127.0.0.1:0",
 		"-pg-listen", "127.0.0.1:0",
 		"-dns-listen", "127.0.0.1:0",
+		"-smtp-listen", "127.0.0.1:0",
 		"-epoch-interval", "10m",
 		"-epoch-grace", "2",
 		"-log", logFile,
@@ -126,7 +129,7 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 		t.Fatalf("serve failed: %v", err)
 	}
 	out := b.String()
-	for _, want := range []string{"Target:", "Observer (loopback-only):", "SSH Decoy:", "Redis Decoy:", "PostgreSQL Decoy:", "DNS Decoy:", "Epoch MTD:", "Telemetry Log (OCSF):", "(HMAC-SHA256 signed)"} {
+	for _, want := range []string{"Target:", "Observer (loopback-only):", "SSH Decoy:", "Redis Decoy:", "PostgreSQL Decoy:", "DNS Decoy:", "SMTP Decoy:", "Epoch MTD:", "Telemetry Log (OCSF):", "(HMAC-SHA256 signed)"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("serve output missing %q:\n%s", want, out)
 		}
@@ -497,7 +500,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v4.0.0"`,
+		`ouroboros_info{version="v4.1.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -520,7 +523,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.0.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v4.1.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -708,7 +711,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("invalid S3 terraform.tfstate: err=%v body=%s", err, string(tfBody))
 	}
 
-	// 4. Verify Console /control/metrics (45 families) + /control/export/{sigma,iocs.json,iocs.csv}.
+	// 4. Verify Console /control/metrics (50 families) + /control/export/{sigma,iocs.json,iocs.csv}.
 	consoleGet := func(path, ifNoneMatch string) (*http.Response, []byte) {
 		t.Helper()
 		req, _ := http.NewRequest(http.MethodGet, obsBase+path, nil)
@@ -736,12 +739,12 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 49 {
-		t.Fatalf("OpenMetrics family count=%d, want 49", typeLines)
+	if typeLines != 50 {
+		t.Fatalf("OpenMetrics family count=%d, want 50", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v4.0.0"`,
+		`ouroboros_info{version="v4.1.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -783,7 +786,235 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v4.0.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v4.1.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+		if !strings.Contains(logText, want) {
+			t.Errorf("OCSF log missing %s", want)
+		}
+	}
+}
+
+func TestServeSMTPDecoyEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "smtp-e2e.ocsf.jsonl")
+
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-smtp-listen", "127.0.0.1:0",
+			"-log", logFile,
+			"-log-format", "ocsf",
+		}, &out)
+	}()
+
+	var targetURL, observerBase, observerKey, smtpAddr string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Target: "):
+					targetURL = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					obs := strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): "))
+					observerBase, observerKey, _ = strings.Cut(obs, "#key=")
+				case strings.HasPrefix(line, "SMTP Decoy: "):
+					smtpAddr = strings.TrimSpace(strings.TrimPrefix(line, "SMTP Decoy: "))
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if targetURL == "" || observerBase == "" || observerKey == "" || smtpAddr == "" {
+		cancel()
+		t.Fatalf("failed to parse startup addresses:\n%s", out.String())
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	base := strings.TrimRight(targetURL, "/")
+	obsBase := strings.TrimRight(observerBase, "/")
+
+	// 1. Fetch /.env and extract SMTP_URL HoneyToken credentials.
+	envResp, err := client.Get(base + "/.env")
+	if err != nil {
+		t.Fatalf("GET /.env: %v", err)
+	}
+	envBody, _ := io.ReadAll(envResp.Body)
+	_ = envResp.Body.Close()
+	if envResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /.env status=%d", envResp.StatusCode)
+	}
+	var smtpUser, smtpPass string
+	for _, line := range strings.Split(string(envBody), "\n") {
+		if strings.HasPrefix(line, "SMTP_URL=") {
+			u, err := url.Parse(strings.TrimSpace(strings.TrimPrefix(line, "SMTP_URL=")))
+			if err != nil || u.User == nil {
+				t.Fatalf("parse SMTP_URL: %v (%s)", err, line)
+			}
+			smtpUser = u.User.Username()
+			smtpPass, _ = u.User.Password()
+		}
+	}
+	if smtpUser == "" || !strings.HasPrefix(smtpPass, "hlk_") {
+		t.Fatalf("missing SMTP_URL credentials in /.env:\n%s", string(envBody))
+	}
+
+	// 2. Dial TCP ESMTP decoy -> EHLO -> AUTH PLAIN -> VRFY -> MAIL -> RCPT -> DATA -> QUIT -> wait EOF.
+	smtpConn, err := net.DialTimeout("tcp", smtpAddr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial SMTP decoy %s: %v", smtpAddr, err)
+	}
+	_ = smtpConn.SetDeadline(time.Now().Add(5 * time.Second))
+	sbr := bufio.NewReader(smtpConn)
+	readSMTPReply := func() (int, string) {
+		t.Helper()
+		var lines []string
+		for {
+			line, err := sbr.ReadString('\n')
+			if err != nil {
+				t.Fatalf("read SMTP reply: %v", err)
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if len(line) < 3 {
+				t.Fatalf("short SMTP reply line %q", line)
+			}
+			code, err := strconv.Atoi(line[:3])
+			if err != nil {
+				t.Fatalf("invalid SMTP code in %q: %v", line, err)
+			}
+			lines = append(lines, line)
+			if len(line) == 3 || line[3] == ' ' {
+				return code, strings.Join(lines, "\n")
+			}
+		}
+	}
+	sendSMTP := func(cmd string) {
+		t.Helper()
+		if _, err := smtpConn.Write([]byte(cmd)); err != nil {
+			t.Fatalf("write SMTP %q: %v", cmd, err)
+		}
+	}
+
+	if code, msg := readSMTPReply(); code != 220 || !strings.Contains(msg, "ESMTP") {
+		t.Fatalf("unexpected 220 greeting: code=%d msg=%q", code, msg)
+	}
+	sendSMTP("EHLO cli-smtp-e2e.internal\r\n")
+	if code, msg := readSMTPReply(); code != 250 || !strings.Contains(msg, "AUTH PLAIN LOGIN") || !strings.Contains(msg, "VRFY") {
+		t.Fatalf("unexpected EHLO reply: code=%d msg=%q", code, msg)
+	}
+	plainB64 := base64.StdEncoding.EncodeToString([]byte("\x00" + smtpUser + "\x00" + smtpPass))
+	sendSMTP("AUTH PLAIN " + plainB64 + "\r\n")
+	if code, msg := readSMTPReply(); code != 235 {
+		t.Fatalf("unexpected AUTH PLAIN reply: code=%d msg=%q", code, msg)
+	}
+	sendSMTP("VRFY ops-audit\r\n")
+	codeV, msgV := readSMTPReply()
+	if codeV != 250 || !strings.Contains(msgV, "[relay-key=hlk_") {
+		t.Fatalf("unexpected VRFY reply: code=%d msg=%q", codeV, msgV)
+	}
+	_, afterKey, ok := strings.Cut(msgV, "[relay-key=")
+	if !ok {
+		t.Fatalf("missing [relay-key=] in VRFY reply %q", msgV)
+	}
+	smtpMintedTok, _, ok := strings.Cut(afterKey, "]")
+	if !ok || !strings.HasPrefix(smtpMintedTok, "hlk_") {
+		t.Fatalf("failed to extract ChannelSMTP token from %q", msgV)
+	}
+
+	sendSMTP("MAIL FROM:<" + smtpUser + "@helios-ops.internal>\r\n")
+	if code, msg := readSMTPReply(); code != 250 {
+		t.Fatalf("unexpected MAIL FROM reply: code=%d msg=%q", code, msg)
+	}
+	sendSMTP("RCPT TO:<ops-audit@helios-ops.internal>\r\n")
+	if code, msg := readSMTPReply(); code != 250 {
+		t.Fatalf("unexpected RCPT TO reply: code=%d msg=%q", code, msg)
+	}
+	sendSMTP("DATA\r\n")
+	if code, msg := readSMTPReply(); code != 354 {
+		t.Fatalf("unexpected DATA reply: code=%d msg=%q", code, msg)
+	}
+	sendSMTP("Subject: Staging Key Sync\r\nFrom: ops@helios-ops.internal\r\n\r\nsynthetic blackhole test payload\r\n.\r\n")
+	if code, msg := readSMTPReply(); code != 250 || !strings.Contains(msg, "queued as ") {
+		t.Fatalf("unexpected DATA end reply: code=%d msg=%q", code, msg)
+	}
+	sendSMTP("QUIT\r\n")
+	if code, msg := readSMTPReply(); code != 221 {
+		t.Fatalf("unexpected QUIT reply: code=%d msg=%q", code, msg)
+	}
+	// Wait for server EOF so OnProbe (RecordSMTPProbe) completes before inspecting Console metrics.
+	var eofBuf [1]byte
+	_, _ = smtpConn.Read(eofBuf[:])
+	_ = smtpConn.Close()
+
+	// 3. Redeem ChannelSMTP=22 token back against HTTP /api/v1/services -> 200 OK.
+	redeemReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/services", nil)
+	redeemReq.Header.Set("Authorization", "Bearer "+smtpMintedTok)
+	redeemResp, err := client.Do(redeemReq)
+	if err != nil {
+		t.Fatalf("redeem ChannelSMTP token on HTTP: %v", err)
+	}
+	_, _ = io.Copy(io.Discard, redeemResp.Body)
+	_ = redeemResp.Body.Close()
+	if redeemResp.StatusCode != http.StatusOK {
+		t.Fatalf("redeem ChannelSMTP token status=%d, want 200", redeemResp.StatusCode)
+	}
+
+	// 4. Verify Console /control/metrics exposes 50 families and ouroboros_smtp_probes_total == 1.
+	mReq, _ := http.NewRequest(http.MethodGet, obsBase+"/control/metrics", nil)
+	mReq.Header.Set("Authorization", "Bearer "+observerKey)
+	mResp, err := client.Do(mReq)
+	if err != nil {
+		t.Fatalf("GET /control/metrics: %v", err)
+	}
+	mBody, _ := io.ReadAll(mResp.Body)
+	_ = mResp.Body.Close()
+	if mResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /control/metrics status=%d", mResp.StatusCode)
+	}
+	mText := string(mBody)
+	typeLines := 0
+	for _, line := range strings.Split(mText, "\n") {
+		if strings.HasPrefix(line, "# TYPE ") {
+			typeLines++
+		}
+	}
+	if typeLines != 50 {
+		t.Fatalf("OpenMetrics family count=%d, want 50", typeLines)
+	}
+	for _, want := range []string{
+		"ouroboros_smtp_probes_total 1\n",
+		`ouroboros_info{version="v4.1.0"`,
+	} {
+		if !strings.Contains(mText, want) {
+			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
+		}
+	}
+
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v4.1.0 log.
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned error on graceful shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown with SMTP decoy")
+	}
+
+	logRaw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read OCSF log: %v", err)
+	}
+	logText := string(logRaw)
+	for _, want := range []string{`"v4.1.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}

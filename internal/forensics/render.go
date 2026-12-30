@@ -305,8 +305,8 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		fmt.Fprintf(b, "%d. **[凭据与云元数据加固]**：检测到凭据获取/有效账户复用迹象（`T1552.001`/`T1552.005`/`T1078`），核查真实环境 IMDSv2 强制策略、`.env`/`.git`/Secret 暴露面并轮换疑似受影响凭据。\n", step)
 		step++
 	}
-	if hasTech["T1021.004"] || hasTech["T1048.003"] {
-		fmt.Fprintf(b, "%d. **[跨协议横向与外带阻断]**：检测到 SSH/DNS 诱捕交互（`T1021.004`/`T1048.003`），在防火墙与递归 DNS 审计 SSH HASSH 指纹及异常外带域名解析请求。\n", step)
+	if hasTech["T1021.004"] || hasTech["T1048.003"] || hasTech["T1071.003"] {
+		fmt.Fprintf(b, "%d. **[跨协议横向、外带与邮件中继阻断]**：检测到 SSH/DNS/SMTP 诱捕交互（`T1021.004`/`T1048.003`/`T1071.003`），在防火墙、邮件中继网关与递归 DNS 审计 SSH HASSH 指纹、异常外带域名解析及未授权 SMTP 认证/投递尝试。\n", step)
 		step++
 	}
 	if hasTech["T1213"] || hasTech["T1190"] {
@@ -354,7 +354,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "dns_decoy" || strings.HasPrefix(rk, "ai_gateway_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || strings.HasPrefix(rk, "ai_gateway_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 			}
@@ -505,16 +505,18 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement or collection across SSH (HASSH), Redis, PostgreSQL, DNS OOB, or synthetic AI gateway decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, mail-relay abuse, or collection across SSH (HASSH), Redis, PostgreSQL, DNS OOB, SMTP, or synthetic AI gateway decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")
 		out.WriteString("tags:\n")
 		out.WriteString("  - attack.collection\n")
+		out.WriteString("  - attack.command_and_control\n")
 		out.WriteString("  - attack.exfiltration\n")
 		out.WriteString("  - attack.lateral_movement\n")
 		out.WriteString("  - attack.t1021.004\n")
 		out.WriteString("  - attack.t1048.003\n")
+		out.WriteString("  - attack.t1071.003\n")
 		out.WriteString("  - attack.t1213\n")
 		out.WriteString("logsource:\n")
 		out.WriteString("  category: network_connection\n")

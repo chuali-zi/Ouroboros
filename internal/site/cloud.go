@@ -217,6 +217,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	dbName := strings.ReplaceAll(w.BrandSlug(), "-", "_") + "_prod"
 	redisURL := "redis://default:" + rawTok + "@redis." + w.Domain() + ":6379/0"
 	databaseURL := "postgres://" + svcAccount + ":" + rawTok + "@pg." + w.Domain() + ":5432/" + dbName + "?sslmode=prefer"
+	smtpURL := "smtp://" + svcAccount + ":" + rawTok + "@mail." + w.Domain() + ":587"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -264,6 +265,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"jwt_token":       b64(jwtTok),
 				"redis_url":       b64(redisURL),
 				"database_url":    b64(databaseURL),
+				"smtp_url":        b64(smtpURL),
 			},
 		},
 	}

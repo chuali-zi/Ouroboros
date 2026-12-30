@@ -262,6 +262,7 @@ const (
 	protoRedis dataDecoyProto = iota + 1
 	protoPG
 	protoDNS
+	protoSMTP
 )
 
 type dataDecoyInput struct {
@@ -849,6 +850,9 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		case protoDNS:
 			s.total.DNSProbes++
 			s.totalDNSProbes++
+		case protoSMTP:
+			s.total.SMTPProbes++
+			s.totalSMTPProbes++
 		}
 
 		if len(outCorrelatedIPs) > 0 {

@@ -298,7 +298,7 @@ func TestAnalyzeNativeAndOCSFMixed(t *testing.T) {
 	}
 }
 
-func TestMITREAllNineTechniques(t *testing.T) {
+func TestMITREAllTenTechniques(t *testing.T) {
 	t0 := time.Date(2026, 12, 30, 13, 0, 0, 0, time.UTC)
 
 	tests := []struct {
@@ -451,6 +451,46 @@ func TestMITREAllNineTechniques(t *testing.T) {
 			}),
 			wantTech: "T1592",
 		},
+		{
+			name: "T1071.003 via Native smtp_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c10", "ip": "203.0.113.58", "method": "SMTP", "path": "/smtp/data", "route_kind": "smtp_decoy",
+				},
+			}),
+			wantTech: "T1071.003",
+		},
+		{
+			name: "T1071.003 via OCSF 2004 smtp_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(5 * time.Second).UnixMilli(),
+				"message":      "SMTP /smtp/vrfy -> 200 (smtp_decoy)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c10-2",
+					"title":        "Ouroboros Decoy Event: smtp_decoy",
+					"types":        []string{"smtp_decoy"},
+					"created_time": t0.Add(5 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.59"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c10",
+					"worker_id":   "w-smtp-ocsf",
+					"rule":        "smtp_decoy",
+					"severity":    "info",
+					"path":        "/smtp/vrfy",
+					"method":      "SMTP",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1071.003",
+		},
 	}
 
 	allLines := make([]string, 0, len(tests))
@@ -472,12 +512,12 @@ func TestMITREAllNineTechniques(t *testing.T) {
 		}
 	}
 
-	// Combined log must hit ALL 9 canonical MITRE techniques.
+	// Combined log must hit ALL 10 canonical MITRE techniques.
 	combined, err := Analyze(strings.NewReader(strings.Join(allLines, "\n") + "\n"))
 	if err != nil {
 		t.Fatalf("combined Analyze error: %v", err)
 	}
-	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592"}
+	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592", "T1071.003"}
 	gotSet := map[string]bool{}
 	for _, m := range combined.MITRE {
 		gotSet[m.TechniqueID] = true
@@ -487,8 +527,32 @@ func TestMITREAllNineTechniques(t *testing.T) {
 			t.Errorf("combined report missing MITRE technique %s (got %v)", id, gotSet)
 		}
 	}
-	if combined.Summary.MITRECount != 9 {
-		t.Errorf("MITRECount=%d, want 9", combined.Summary.MITRECount)
+	if combined.Summary.MITRECount != 10 {
+		t.Errorf("MITRECount=%d, want 10", combined.Summary.MITRECount)
+	}
+	if !slices.Contains(combined.Summary.Protocols, "smtp") {
+		t.Errorf("Summary.Protocols missing smtp: %v", combined.Summary.Protocols)
+	}
+	// Verify c10 promoted at least to L2 (isProbeEvent recognizes smtp_decoy) and renders in Sigma + Markdown.
+	var foundC10 bool
+	for _, camp := range combined.Campaigns {
+		if camp.CampaignID == "c10" {
+			foundC10 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "smtp") || !slices.Contains(camp.MITRETechniques, "T1071.003") {
+				t.Errorf("unexpected c10 SMTP campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
+		}
+	}
+	if !foundC10 {
+		t.Fatal("combined report missing SMTP campaign c10")
+	}
+	sigmaYAML := string(RenderSigmaYAML(combined))
+	if !strings.Contains(sigmaYAML, `"smtp_decoy"`) || !strings.Contains(sigmaYAML, "attack.t1071.003") {
+		t.Errorf("RenderSigmaYAML missing smtp_decoy or attack.t1071.003:\n%s", sigmaYAML)
+	}
+	mdReport := string(RenderMarkdown(combined))
+	if !strings.Contains(mdReport, "T1071.003") || !strings.Contains(mdReport, "Application Layer Protocol: Mail Protocols") {
+		t.Errorf("RenderMarkdown missing T1071.003 details")
 	}
 
 	// Non-matching benign record yields 0 MITRE matches.

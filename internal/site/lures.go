@@ -136,6 +136,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	redisPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "redis-url", 0)
 	pgPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "pg-url", 0)
 	oobTok, _, _ := tx.MintLureToken(scene.ChannelEnv, "oob-dns", 0)
+	smtpPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "smtp-url", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -157,6 +158,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"REDIS_URL=redis://default:" + redisPass + "@redis." + w.Domain() + ":6379/0",
 		"DATABASE_URL=postgres://" + svcAccount + ":" + pgPass + "@pg." + w.Domain() + ":5432/" + dbName + "?sslmode=prefer",
 		"OOB_TELEMETRY_HOST=" + oobTok + ".oast." + w.Domain(),
+		"SMTP_URL=smtp://" + svcAccount + ":" + smtpPass + "@mail." + w.Domain() + ":587",
 		"",
 	}, "\n")
 	return engine.ActionResult{

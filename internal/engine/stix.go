@@ -180,6 +180,7 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 	campHasRedis := make(map[string]bool)
 	campHasPG := make(map[string]bool)
 	campHasDNS := make(map[string]bool)
+	campHasSMTP := make(map[string]bool)
 	campHasAIGateway := make(map[string]bool)
 
 	for _, sig := range snap.Signals.Items {
@@ -215,6 +216,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			campHasPG[ev.CampaignID] = true
 		case ev.RouteKind == "dns_decoy":
 			campHasDNS[ev.CampaignID] = true
+		case ev.RouteKind == "smtp_decoy":
+			campHasSMTP[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "ai_gateway"):
 			campHasAIGateway[ev.CampaignID] = true
 		}
@@ -305,7 +308,7 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 				}
 			}
 		}
-		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], hasAIGateway)
+		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway)
 
 		numObserved := camp.Steps
 		if numObserved < 1 {
@@ -458,8 +461,8 @@ func stixIndicatorTypes(camp CampaignSummary, maxSev string) []string {
 	return []string{"anomalous-activity"}
 }
 
-func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasAIGateway bool) []string {
-	labels := make([]string, 0, 7+len(rules))
+func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway bool) []string {
+	labels := make([]string, 0, 8+len(rules))
 	labels = append(labels, "campaign:"+camp.ID)
 	if camp.State != "" {
 		labels = append(labels, "state:"+camp.State)
@@ -475,6 +478,9 @@ func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, has
 	}
 	if hasDNS {
 		labels = append(labels, "dns-decoy")
+	}
+	if hasSMTP {
+		labels = append(labels, "smtp-decoy")
 	}
 	if hasAIGateway {
 		labels = append(labels, "ai-gateway-decoy")

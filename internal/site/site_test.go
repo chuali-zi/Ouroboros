@@ -771,7 +771,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -799,13 +799,23 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected OOB_TELEMETRY_HOST %q", oobHost)
 	}
 	oobTok := strings.TrimSuffix(oobHost, ".oast.helios-ops.internal")
-	if redisPass == pgPass || redisPass == oobTok || pgPass == oobTok {
-		t.Fatalf("expected distinct HoneyTokens for redis-url, pg-url, and oob-dns slots: redis=%q pg=%q oob=%q", redisPass, pgPass, oobTok)
+
+	sURL, err := url.Parse(envMap["SMTP_URL"])
+	if err != nil || sURL.Scheme != "smtp" || sURL.Host != "mail.helios-ops.internal:587" {
+		t.Fatalf("unexpected SMTP_URL %q (err=%v)", envMap["SMTP_URL"], err)
+	}
+	smtpPass, hasSPass := sURL.User.Password()
+	if sURL.User.Username() != envMap["SERVICE_ACCOUNT"] || !hasSPass {
+		t.Fatalf("unexpected SMTP_URL userinfo: %v (want user %q)", sURL.User, envMap["SERVICE_ACCOUNT"])
+	}
+
+	if redisPass == pgPass || redisPass == oobTok || pgPass == oobTok || smtpPass == redisPass || smtpPass == pgPass || smtpPass == oobTok {
+		t.Fatalf("expected distinct HoneyTokens for redis-url, pg-url, oob-dns, and smtp-url slots: redis=%q pg=%q oob=%q smtp=%q", redisPass, pgPass, oobTok, smtpPass)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
 	slot := store.EpochWindow().Current
-	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok} {
+	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
 			t.Fatalf("%s token failed scene.VerifyAnyToken: cl=%+v fmt=%q ok=%v", label, cl, format, ok)
@@ -861,6 +871,9 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	}
 	if !strings.Contains(cBody, "OOB_TELEMETRY_HOST=ksk_") || !strings.Contains(cBody, ".oast.core.kestrel.internal") {
 		t.Fatalf("custom /.env missing branded OOB_TELEMETRY_HOST:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "SMTP_URL=smtp://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@mail.core.kestrel.internal:587") {
+		t.Fatalf("custom /.env missing branded SMTP_URL:\n%s", cBody)
 	}
 }
 

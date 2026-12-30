@@ -6,7 +6,7 @@ metadata:
   labels:
     app.kubernetes.io/name: ouroboros
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v4.0.0
+    app.kubernetes.io/version: v4.1.0
 data:
   # Default scenario loaded from the finops-gateway industry preset (OpSec zero-leak, <= 32 KiB).
   # Mounted via `subPath: scenario.json` so ouroboros `os.Lstat` sees a regular file rather than a symlink.

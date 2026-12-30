@@ -477,7 +477,8 @@ func TestSTIXDataDecoyLabels(t *testing.T) {
 			{Seq: 1, At: t0.Add(5 * time.Second), CampaignID: "camp-redis-pg", IP: "198.51.100.21", Method: "REDIS", Path: "/redis/auth", RouteKind: "redis_decoy", Status: 200},
 			{Seq: 2, At: t0.Add(10 * time.Second), CampaignID: "camp-redis-pg", IP: "203.0.113.22", Method: "POSTGRES", Path: "/postgres/query", RouteKind: "pg_decoy", Status: 200},
 			{Seq: 3, At: t0.Add(12 * time.Second), CampaignID: "camp-redis-pg", IP: "198.51.100.23", Method: "DNS", Path: "/dns/canary", RouteKind: "dns_decoy", Status: 200},
-			{Seq: 4, At: t0.Add(15 * time.Second), CampaignID: "camp-http-only", IP: "192.0.2.11", Method: "GET", Path: "/.env", RouteKind: "recon_env", Status: 200},
+			{Seq: 4, At: t0.Add(13 * time.Second), CampaignID: "camp-redis-pg", IP: "198.51.100.23", Method: "SMTP", Path: "/smtp/data", RouteKind: "smtp_decoy", Status: 200},
+			{Seq: 5, At: t0.Add(15 * time.Second), CampaignID: "camp-http-only", IP: "192.0.2.11", Method: "GET", Path: "/.env", RouteKind: "recon_env", Status: 200},
 		},
 	}
 
@@ -503,13 +504,13 @@ func TestSTIXDataDecoyLabels(t *testing.T) {
 		}
 		return false
 	}
-	if !hasLabel(dataLabels, "redis-decoy") || !hasLabel(dataLabels, "pg-decoy") || !hasLabel(dataLabels, "dns-decoy") {
-		t.Fatalf("expected redis-decoy, pg-decoy, and dns-decoy labels on camp-redis-pg, got %v", dataLabels)
+	if !hasLabel(dataLabels, "redis-decoy") || !hasLabel(dataLabels, "pg-decoy") || !hasLabel(dataLabels, "dns-decoy") || !hasLabel(dataLabels, "smtp-decoy") {
+		t.Fatalf("expected redis-decoy, pg-decoy, dns-decoy, and smtp-decoy labels on camp-redis-pg, got %v", dataLabels)
 	}
 	if hasLabel(dataLabels, "ssh-decoy") {
 		t.Fatalf("unexpected ssh-decoy label on camp-redis-pg: %v", dataLabels)
 	}
-	if hasLabel(httpLabels, "redis-decoy") || hasLabel(httpLabels, "pg-decoy") || hasLabel(httpLabels, "ssh-decoy") || hasLabel(httpLabels, "dns-decoy") {
+	if hasLabel(httpLabels, "redis-decoy") || hasLabel(httpLabels, "pg-decoy") || hasLabel(httpLabels, "ssh-decoy") || hasLabel(httpLabels, "dns-decoy") || hasLabel(httpLabels, "smtp-decoy") {
 		t.Fatalf("unexpected data decoy label on HTTP-only campaign: %v", httpLabels)
 	}
 }

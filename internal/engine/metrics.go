@@ -44,6 +44,7 @@ type MetricsSnapshot struct {
 	TotalRedisProbes            uint64
 	TotalPGProbes               uint64
 	TotalDNSProbes              uint64
+	TotalSMTPProbes             uint64
 	TotalAIGatewayProbes        uint64
 	TotalFrictionTokensInflated uint64
 	TotalFedVerdictsIngested    uint64
@@ -132,6 +133,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalRedis := s.totalRedisProbes
 	totalPG := s.totalPGProbes
 	totalDNS := s.totalDNSProbes
+	totalSMTP := s.totalSMTPProbes
 	totalAIGateway := s.totalAIGatewayProbes
 	totalFrictionInflated := s.totalFrictionTokensInflated
 	totalFedIngested := s.totalFedVerdictsIngested
@@ -161,6 +163,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 		TotalRedisProbes:            totalRedis,
 		TotalPGProbes:               totalPG,
 		TotalDNSProbes:              totalDNS,
+		TotalSMTPProbes:             totalSMTP,
 		TotalAIGatewayProbes:        totalAIGateway,
 		TotalFrictionTokensInflated: totalFrictionInflated,
 		TotalFedVerdictsIngested:    totalFedIngested,

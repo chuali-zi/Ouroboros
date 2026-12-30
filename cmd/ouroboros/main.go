@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v4.0.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v4.1.0 active-defense decoy server,
 // its isolated loopback-only observer console, optional HMAC verdict federation,
 // and offline campaign forensics analyzer.
 package main
@@ -34,13 +34,14 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/server"
 	"github.com/chuali-zi/Ouroboros/internal/site"
+	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 )
 
-const version = "v4.0.0"
+const version = "v4.1.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""]
   ouroboros check [-scenario config/default.json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
   ouroboros demo [-out observation.html]
@@ -146,7 +147,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, ops, keyFile, sshListen, redisListen, pgListen, dnsListen string
+	var listen, ops, keyFile, sshListen, redisListen, pgListen, dnsListen, smtpListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
@@ -156,6 +157,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&redisListen, "redis-listen", "", "optional Redis RESP2/RESP3 decoy listen address (e.g. 0.0.0.0:6379, empty=off)")
 		flags.StringVar(&pgListen, "pg-listen", "", "optional PostgreSQL v3.0 wire-protocol decoy listen address (e.g. 0.0.0.0:5432, empty=off)")
 		flags.StringVar(&dnsListen, "dns-listen", "", "optional RFC 1035 UDP DNS OOB canary decoy listen address (e.g. 0.0.0.0:5353, empty=off)")
+		flags.StringVar(&smtpListen, "smtp-listen", "", "optional RFC 5321/4954 ESMTP/SMTP decoy listen address (e.g. 0.0.0.0:2525, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
 		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
 		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
@@ -459,6 +461,38 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var smtpLn net.Listener
+	if smtpListen != "" {
+		smtpLn, err = server.Listen(smtpListen)
+		if err != nil {
+			return fmt.Errorf("listen -smtp-listen: %w", err)
+		}
+		defer smtpLn.Close()
+		smtpCfg := smtpdecoy.DefaultConfig()
+		smtpCfg.World = w
+		smtpCfg.DelayMin = l.DelayMin
+		smtpCfg.DelayMax = l.DelayMax
+		smtpCfg.TokenChannel = scene.ChannelSMTP
+		smtpCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		smtpCfg.MintToken = func(req smtpdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelSMTP
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		smtpCfg.OnProbe = func(p smtpdecoy.Probe) {
+			_, _ = store.RecordSMTPProbe(toEngineSMTPProbe(p))
+		}
+		smtpSrv := smtpdecoy.New(smtpCfg)
+		ln := smtpLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return smtpSrv.Serve(runCtx, ln)
+		})
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	fmt.Fprintln(out, "Observer (loopback-only):", observer)
 	if sshLn != nil {
@@ -472,6 +506,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if dnsPC != nil {
 		fmt.Fprintln(out, "DNS Decoy:", dnsPC.LocalAddr().String())
+	}
+	if smtpLn != nil {
+		fmt.Fprintln(out, "SMTP Decoy:", smtpLn.Addr().String())
 	}
 	if fedHub != nil {
 		fedListenLabel := "off"
@@ -646,6 +683,45 @@ func toEngineDNSProbe(p dnsdecoy.Probe) engine.DNSProbe {
 		IssuedTokens:  issued,
 		BytesRead:     p.BytesRead,
 		BytesWritten:  p.BytesWritten,
+	}
+}
+
+func toEngineSMTPProbe(p smtpdecoy.Probe) engine.SMTPProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.SMTPProbe{
+		IP:            p.IP,
+		HeloHost:      p.HeloHost,
+		AuthMechanism: p.AuthMechanism,
+		AuthUser:      p.AuthUser,
+		AuthAttempted: p.AuthAttempted,
+		TokenValid:    p.TokenValid,
+		TokenFormat:   p.TokenFormat,
+		TokenEpochLag: p.TokenEpochLag,
+		TokenClaims:   p.TokenClaims,
+		ForgedToken:   p.ForgedToken,
+		Commands:      p.Commands,
+		CommandCount:  p.CommandCount,
+		MailFrom:      p.MailFrom,
+		RcptTo:        p.RcptTo,
+		VrfyQueries:   p.VrfyQueries,
+		DataReceived:  p.DataReceived,
+		DataBytes:     p.DataBytes,
+		MessageID:     p.MessageID,
+		IssuedTokens:  issued,
+		BytesRead:     p.BytesRead,
+		BytesWritten:  p.BytesWritten,
+		StallMS:       p.StallMS,
 	}
 }
 

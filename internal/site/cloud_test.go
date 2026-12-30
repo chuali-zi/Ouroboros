@@ -244,8 +244,8 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
@@ -258,6 +258,10 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode database_url: %v", err)
 	}
+	k8sSMTPBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["smtp_url"])
+	if err != nil {
+		t.Fatalf("decode smtp_url: %v", err)
+	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
 		t.Fatalf("unexpected K8s redis_url %q (err=%v)", string(k8sRedisBytes), err)
@@ -268,12 +272,20 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected K8s database_url %q (err=%v)", string(k8sPGBytes), err)
 	}
 	kpPass, _ := kpURL.User.Password()
-	if krPass != rawTok || kpPass != rawTok {
-		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q want=%q", krPass, kpPass, rawTok)
+	ksURL, err := url.Parse(string(k8sSMTPBytes))
+	if err != nil || ksURL.Scheme != "smtp" || ksURL.Host != "mail.helios-ops.internal:587" || ksURL.User.Username() == "" {
+		t.Fatalf("unexpected K8s smtp_url %q (err=%v)", string(k8sSMTPBytes), err)
+	}
+	ksPass, _ := ksURL.User.Password()
+	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q want=%q", krPass, kpPass, ksPass, rawTok)
 	}
 	slot := store.EpochWindow().Current
 	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, krPass); !ok || cl.Channel != scene.ChannelK8sAPI {
 		t.Fatalf("K8s redis_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
+	}
+	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, ksPass); !ok || cl.Channel != scene.ChannelK8sAPI {
+		t.Fatalf("K8s smtp_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
 	}
 
 	// Worker B redeems K8s token via Bearer on POST /graphql.

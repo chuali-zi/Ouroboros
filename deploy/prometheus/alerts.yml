@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v4.0.0.
-# Every metric name and label strictly matches the frozen v4.0.0 OpenMetrics contract.
+# Prometheus alerting rules for Ouroboros v4.1.0.
+# Every metric name and label strictly matches the frozen v4.1.0 OpenMetrics contract.
 
 groups:
   - name: ouroboros_active_defense
@@ -63,6 +63,16 @@ groups:
         annotations:
           summary: "Ouroboros UDP DNS OOB canary decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} UDP DNS decoy query/canary probe(s) in the last 5m; inspect /control/snapshot, Sigma rules, or IOC exports for out-of-band exfiltration."
+
+      - alert: OuroborosSMTPDecoyProbed
+        expr: increase(ouroboros_smtp_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros ESMTP/SMTP decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} ESMTP/SMTP decoy session(s) in the last 5m; inspect /control/snapshot, STIX smtp-decoy labels, or Sigma T1071.003 rules for credential replay and mail-relay abuse."
 
       - alert: OuroborosAIGatewayDecoyProbed
         expr: increase(ouroboros_ai_gateway_probes_total[5m]) > 0
@@ -167,6 +177,16 @@ groups:
         annotations:
           summary: "Ouroboros Edge encountered decoy upstream errors"
           description: "ouroboros_edge_decoy_errors_total increased by {{ $value | printf \"%.0f\" }} in 5m; check ouroboros decoy listener health and timeouts."
+
+      - alert: OuroborosEdgeDecoyFailoverSpike
+        expr: increase(ouroboros_edge_decoy_failovers_total[5m]) > 5
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge decoy pool failover spike detected"
+          description: "ouroboros_edge_decoy_failovers_total increased by {{ $value | printf \"%.0f\" }} in 5m; inspect multi-decoy consistent-hash pool health before pool exhaustion triggers Fail-Open origin fallback."
 
       - alert: OuroborosEdgePolicyReloadFailed
         expr: increase(ouroboros_edge_policy_reload_errors_total[5m]) > 0

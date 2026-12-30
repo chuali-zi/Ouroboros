@@ -379,6 +379,13 @@ var mitreCatalog = []mitreSpec{
 		tacticTag: "attack.reconnaissance",
 		techTag:   "attack.t1592",
 	},
+	{
+		id:        "T1071.003",
+		name:      "Application Layer Protocol: Mail Protocols",
+		tactic:    "Command and Control",
+		tacticTag: "attack.command_and_control",
+		techTag:   "attack.t1071.003",
+	},
 }
 
 var mitreByID = func() map[string]mitreSpec {
@@ -1559,7 +1566,7 @@ type mitreHit struct {
 	indicator string
 }
 
-// matchMITRE evaluates all 9 deterministic MITRE ATT&CK rules against a single
+// matchMITRE evaluates all 10 deterministic MITRE ATT&CK rules against a single
 // normalized telemetry record and returns hits in canonical catalog order.
 func matchMITRE(rec normalizedRecord) []mitreHit {
 	rk := strings.ToLower(rec.routeKind)
@@ -1634,6 +1641,10 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 	// 9. T1592: Gather Victim Host Information
 	if ind, ok := matchT1592(rk, paths); ok {
 		hits = append(hits, mitreHit{id: "T1592", indicator: ind})
+	}
+	// 10. T1071.003: Application Layer Protocol: Mail Protocols (SMTP)
+	if ind, ok := matchT1071003(rk, method, paths); ok {
+		hits = append(hits, mitreHit{id: "T1071.003", indicator: ind})
 	}
 
 	return hits
@@ -1795,6 +1806,21 @@ func matchT1592(rk string, paths []string) (string, bool) {
 	return "", false
 }
 
+func matchT1071003(rk, method string, paths []string) (string, bool) {
+	if rk == "smtp_decoy" {
+		return "route:smtp_decoy", true
+	}
+	if method == "SMTP" {
+		return "method:SMTP", true
+	}
+	for _, p := range paths {
+		if p == "/smtp" || strings.HasPrefix(p, "/smtp/") {
+			return "path:" + p, true
+		}
+	}
+	return "", false
+}
+
 func computeOfflineADCR(estClientTokens, eventCount, outboundBytes uint64) float64 {
 	if estClientTokens == 0 {
 		return 0
@@ -1829,6 +1855,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "postgres"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
+	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
+		return "smtp"
 	case strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(lp, "/v1/") || lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/"):
 		return "ai_gateway"
 	case rk == "labyrinth_git" || rk == "recon_git" || lp == "/.git" || strings.HasPrefix(lp, "/.git/"):
@@ -1852,6 +1880,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "redis_decoy" ||
 		rk == "pg_decoy" ||
 		rk == "dns_decoy" ||
+		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||
 		rk == "graphql_probe" ||
 		rk == "decoy_actuator" ||

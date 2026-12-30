@@ -111,6 +111,8 @@ func TestExportSigmaYAMLStructureDeterminismAndCustomPrefix(t *testing.T) {
 		`"redis_decoy"`,
 		`"pg_decoy"`,
 		`"dns_decoy"`,
+		`"smtp_decoy"`,
+		`attack.t1071.003`,
 		`"198.51.100.11"`,
 		`"2001:db8::42"`,
 	} {

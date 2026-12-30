@@ -193,6 +193,7 @@ type Counters struct {
 	RedisProbes            uint64 `json:"redis_probes,omitempty"`
 	PGProbes               uint64 `json:"pg_probes,omitempty"`
 	DNSProbes              uint64 `json:"dns_probes,omitempty"`
+	SMTPProbes             uint64 `json:"smtp_probes,omitempty"`
 	AIGatewayProbes        uint64 `json:"ai_gateway_probes,omitempty"`
 	FrictionTokensInflated uint64 `json:"friction_tokens_inflated,omitempty"`
 	FedVerdictsIngested    uint64 `json:"fed_verdicts_ingested,omitempty"`
@@ -406,6 +407,7 @@ type Store struct {
 	totalRedisProbes            uint64
 	totalPGProbes               uint64
 	totalDNSProbes              uint64
+	totalSMTPProbes             uint64
 	totalAIGatewayProbes        uint64
 	totalFrictionTokensInflated uint64
 	totalFedVerdictsIngested    uint64

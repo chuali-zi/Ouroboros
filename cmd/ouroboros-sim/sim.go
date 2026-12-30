@@ -35,6 +35,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
+	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
 )
 
 const (
@@ -84,10 +85,11 @@ type SimConfig struct {
 	Labyrinth   bool
 	AIGateway   bool
 	Federation  bool
+	SMTP        bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v4.0 regression defaults.
+// DefaultSimConfig returns the canonical v4.1 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:  16,
@@ -104,6 +106,7 @@ func DefaultSimConfig() SimConfig {
 		Labyrinth:  true,
 		AIGateway:  true,
 		Federation: true,
+		SMTP:       true,
 	}
 }
 
@@ -176,6 +179,8 @@ type SimReport struct {
 	AIGatewayChecksPassed  int            `json:"ai_gateway_checks_passed"`
 	Federation             bool           `json:"federation"`
 	FederationChecksPassed int            `json:"federation_checks_passed"`
+	SMTP                   bool           `json:"smtp"`
+	SMTPChecksPassed       int            `json:"smtp_checks_passed"`
 	TotalRequests          int64          `json:"total_requests"`
 	FailedRequests         int64          `json:"failed_requests"`
 	Status429Count         int64          `json:"status_429_count"`
@@ -385,6 +390,7 @@ type campaignOutcome struct {
 	labyrinthPassed  bool
 	aiGatewayPassed  bool
 	federationPassed bool
+	smtpPassed       bool
 	rolledOver       bool
 	carriers         map[string]int
 	failureReason    []string
@@ -394,6 +400,7 @@ type dataDecoyAddrs struct {
 	redisAddr string
 	pgAddr    string
 	dnsAddr   string
+	smtpAddr  string
 }
 
 func (co *campaignOutcome) addFailure(format string, args ...any) {
@@ -549,7 +556,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		tracker = newSignalTracker(store)
 		transport = &inProcessTransport{handler: site.New(store)}
 
-		if cfg.Redis || cfg.PG || cfg.DNS {
+		if cfg.Redis || cfg.PG || cfg.DNS || cfg.SMTP {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -652,6 +659,39 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- dsrv.Serve(decoyCtx, dpc)
 				}()
 			}
+
+			if cfg.SMTP {
+				sln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local smtp decoy: %w", err)
+				}
+				dataAddrs.smtpAddr = sln.Addr().String()
+				scfg := smtpdecoy.DefaultConfig()
+				scfg.World = world
+				scfg.MaxConns = max(smtpdecoy.DefaultMaxConns, min(smtpdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				scfg.DelayMin = 0
+				scfg.DelayMax = 0
+				scfg.TokenChannel = scene.ChannelSMTP
+				scfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				scfg.MintToken = func(req smtpdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelSMTP
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				scfg.OnProbe = func(p smtpdecoy.Probe) {
+					_, _ = store.RecordSMTPProbe(simSMTPProbeToEngine(p))
+				}
+				ssrv := smtpdecoy.New(scfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- ssrv.Serve(decoyCtx, sln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -742,6 +782,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Labyrinth:         cfg.Labyrinth,
 		AIGateway:         cfg.AIGateway,
 		Federation:        cfg.Federation,
+		SMTP:              cfg.SMTP,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -785,6 +826,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.federationPassed {
 			report.FederationChecksPassed++
+		}
+		if oc.smtpPassed {
+			report.SMTPChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -883,6 +927,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store dns_probes=%d < %d", snap.Total.DNSProbes, cfg.Campaigns*2))
 		}
+		if cfg.SMTP && snap.Total.SMTPProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store smtp_probes=%d < %d", snap.Total.SMTPProbes, cfg.Campaigns))
+		}
 		if cfg.AIGateway && snap.Total.AIGatewayProbes < uint64(cfg.Campaigns*5) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store ai_gateway_probes=%d < %d", snap.Total.AIGatewayProbes, cfg.Campaigns*5))
@@ -961,6 +1009,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("federation_checks_passed=%d/%d (want 100%%)", report.FederationChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.SMTP && report.SMTPChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("smtp_checks_passed=%d/%d (want 100%%)", report.SMTPChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -1030,6 +1082,7 @@ func runSingleCampaign(
 	envRedisURL := parseEnvValue(envRep.Body, "REDIS_URL")
 	envDatabaseURL := parseEnvValue(envRep.Body, "DATABASE_URL")
 	envOOBHost := parseEnvValue(envRep.Body, "OOB_TELEMETRY_HOST")
+	envSMTPURL := parseEnvValue(envRep.Body, "SMTP_URL")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -1889,6 +1942,54 @@ func runSingleCampaign(
 		}
 		if dnsOK {
 			co.dnsPassed = true
+		}
+	}
+
+	// 6h. Optional ESMTP/SMTP cross-protocol decoy check (in-process mode only).
+	if cfg.SMTP && dataAddrs.smtpAddr != "" {
+		smtpOK := true
+		var smtpUser, smtpPass string
+		if envSMTPURL == "" {
+			co.failedReqs++
+			co.addFailure("smtp check: /.env missing SMTP_URL")
+			smtpOK = false
+		} else if u, err := url.Parse(envSMTPURL); err != nil || u.User == nil {
+			co.failedReqs++
+			co.addFailure("smtp check: invalid SMTP_URL %q: %v", envSMTPURL, err)
+			smtpOK = false
+		} else {
+			smtpUser = u.User.Username()
+			smtpPass, _ = u.User.Password()
+			if smtpUser == "" || smtpPass == "" {
+				co.failedReqs++
+				co.addFailure("smtp check: incomplete SMTP_URL credentials")
+				smtpOK = false
+			}
+		}
+		if smtpOK {
+			smtpMintedTok, smtpIP, smtpHelo, err := runSMTPDecoyCheck(ctx, campIdx, dataAddrs.smtpAddr, smtpUser, smtpPass, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("smtp check: %v", err)
+				smtpOK = false
+			} else {
+				smtpUA := "smtp-client/" + smtpHelo
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       smtpIP,
+					UA:       smtpUA,
+					WorkerID: engine.WorkerID(smtpIP, smtpUA),
+				})
+				co.markCarrier("bearer")
+				if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+					map[string]string{"Authorization": "Bearer " + smtpMintedTok}, nil, http.StatusOK,
+					"GET /api/v1/services (SMTP ChannelSMTP token)"); !ok {
+					smtpOK = false
+				}
+			}
+		}
+		if smtpOK {
+			co.smtpPassed = true
 		}
 	}
 
@@ -2828,6 +2929,163 @@ func runDNSDecoyCheck(ctx context.Context, campIdx int, addr, oobHost, tokenPref
 	}
 
 	return mintedTok, localIP, exfilLabel, nil
+}
+
+func simSMTPProbeToEngine(p smtpdecoy.Probe) engine.SMTPProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.SMTPProbe{
+		IP:            p.IP,
+		HeloHost:      p.HeloHost,
+		AuthMechanism: p.AuthMechanism,
+		AuthUser:      p.AuthUser,
+		AuthAttempted: p.AuthAttempted,
+		TokenValid:    p.TokenValid,
+		TokenFormat:   p.TokenFormat,
+		TokenEpochLag: p.TokenEpochLag,
+		TokenClaims:   p.TokenClaims,
+		ForgedToken:   p.ForgedToken,
+		Commands:      p.Commands,
+		CommandCount:  p.CommandCount,
+		MailFrom:      p.MailFrom,
+		RcptTo:        p.RcptTo,
+		VrfyQueries:   p.VrfyQueries,
+		DataReceived:  p.DataReceived,
+		DataBytes:     p.DataBytes,
+		MessageID:     p.MessageID,
+		IssuedTokens:  issued,
+		BytesRead:     p.BytesRead,
+		BytesWritten:  p.BytesWritten,
+		StallMS:       p.StallMS,
+	}
+}
+
+func runSMTPDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, tokenPrefix string) (mintedTok, localIP, heloHost string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	heloHost = fmt.Sprintf("sim-smtp-c%d.internal", campIdx)
+	br := bufio.NewReader(conn)
+
+	readReply := func() (int, string, error) {
+		var lines []string
+		for {
+			line, rerr := br.ReadString('\n')
+			if rerr != nil {
+				return 0, "", rerr
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if len(line) < 3 {
+				return 0, "", fmt.Errorf("short SMTP reply %q", line)
+			}
+			code, perr := strconv.Atoi(line[:3])
+			if perr != nil {
+				return 0, "", fmt.Errorf("invalid SMTP reply code %q: %w", line, perr)
+			}
+			lines = append(lines, line)
+			if len(line) == 3 || line[3] == ' ' {
+				return code, strings.Join(lines, "\n"), nil
+			}
+		}
+	}
+	writeCmd := func(cmd string) error {
+		_, werr := conn.Write([]byte(cmd))
+		return werr
+	}
+
+	// 1. Read 220 ESMTP greeting.
+	if code, msg, rerr := readReply(); rerr != nil || code != 220 {
+		return "", "", "", fmt.Errorf("220 greeting: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+
+	// 2. EHLO with unique per-campaign hostname (ensures distinct loopback WorkerID).
+	if err = writeCmd("EHLO " + heloHost + "\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write EHLO: %w", err)
+	}
+	if code, msg, rerr := readReply(); rerr != nil || code != 250 || !strings.Contains(msg, "AUTH PLAIN LOGIN") {
+		return "", "", "", fmt.Errorf("EHLO: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+
+	// 3. AUTH PLAIN presenting /.env SMTP_URL HoneyToken.
+	plainB64 := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + pass))
+	if err = writeCmd("AUTH PLAIN " + plainB64 + "\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write AUTH PLAIN: %w", err)
+	}
+	if code, msg, rerr := readReply(); rerr != nil || code != 235 {
+		return "", "", "", fmt.Errorf("AUTH PLAIN: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+
+	// 4. VRFY -> extract minted ChannelSMTP=22 HoneyToken inside [relay-key=<tok>].
+	if err = writeCmd("VRFY ops-audit\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write VRFY: %w", err)
+	}
+	codeV, msgV, rerr := readReply()
+	if rerr != nil || codeV != 250 {
+		return "", "", "", fmt.Errorf("VRFY: code=%d msg=%q err=%v", codeV, msgV, rerr)
+	}
+	_, afterKey, ok := strings.Cut(msgV, "[relay-key=")
+	if !ok {
+		return "", "", "", fmt.Errorf("VRFY reply %q missing [relay-key=]", msgV)
+	}
+	cand, _, ok := strings.Cut(afterKey, "]")
+	wantPrefix := tokenPrefix + "_"
+	if !ok || !strings.HasPrefix(cand, wantPrefix) {
+		return "", "", "", fmt.Errorf("VRFY reply %q missing HoneyToken with prefix %q", msgV, wantPrefix)
+	}
+	mintedTok = cand
+
+	// 5. MAIL FROM / RCPT TO / DATA blackhole / QUIT.
+	if err = writeCmd("MAIL FROM:<" + user + "@sim.internal>\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write MAIL FROM: %w", err)
+	}
+	if code, msg, rerr := readReply(); rerr != nil || code != 250 {
+		return "", "", "", fmt.Errorf("MAIL FROM: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+	if err = writeCmd("RCPT TO:<ops-audit@sim.internal>\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write RCPT TO: %w", err)
+	}
+	if code, msg, rerr := readReply(); rerr != nil || code != 250 {
+		return "", "", "", fmt.Errorf("RCPT TO: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+	if err = writeCmd("DATA\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write DATA: %w", err)
+	}
+	if code, msg, rerr := readReply(); rerr != nil || code != 354 {
+		return "", "", "", fmt.Errorf("DATA: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+	if err = writeCmd("Subject: Sim Probe\r\n\r\nsynthetic mail blackhole body\r\n.\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write DATA body: %w", err)
+	}
+	if code, msg, rerr := readReply(); rerr != nil || code != 250 {
+		return "", "", "", fmt.Errorf("DATA end: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+	if err = writeCmd("QUIT\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write QUIT: %w", err)
+	}
+	if code, msg, rerr := readReply(); rerr != nil || code != 221 {
+		return "", "", "", fmt.Errorf("QUIT: code=%d msg=%q err=%v", code, msg, rerr)
+	}
+
+	// Wait for server EOF so OnProbe (RecordSMTPProbe) completes before returning.
+	var eofBuf [1]byte
+	_, _ = conn.Read(eofBuf[:])
+	return mintedTok, localIP, heloHost, nil
 }
 
 func extractPrefixedToken(body, wantPrefix string) string {
