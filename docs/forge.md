@@ -1,8 +1,8 @@
-# Ouroboros v4.1.0 离线五格式场景编译器与语义 Diff 指南（`ouroboros-forge`）
+# Ouroboros v4.2.0 离线五格式场景编译器与语义 Diff 指南（`ouroboros-forge`）
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档为 **Ouroboros v4.1.0** 离线 API 规格与流量日志场景编译器 **`ouroboros-forge`**（`internal/forge` + `cmd/ouroboros-forge`，统一版本 **`v4.1.0`**）提供完整的技术规范与操作手册。v4.1.0 将输入格式由 3 种扩展至 **5 种**——支持 **OpenAPI 3.x JSON**、**Swagger 2.0 JSON**、**HAR 1.2 浏览器/代理抓包（零密钥剥离）**、**HTTP Access Log（Common / Combined / Nginx / Envoy 纯词法零正则）**与**纯文本路由清单**——在本地确定性编译为高度贴合目标业务域、满足 OpSec 零泄露且经 `scene.Compile()` 与 `safejson` 强校验的 `scenario.json`，并新增 **`ouroboros-forge diff`** 语义差异对比子命令（退出码 `0`/`1`/`2`），赋能 GitOps 与 CI/CD 场景变更评审。
+本文档为 **Ouroboros v4.2.0** 离线 API 规格与流量日志场景编译器 **`ouroboros-forge`**（`internal/forge` + `cmd/ouroboros-forge`，统一版本 **`v4.2.0`**）提供完整的技术规范与操作手册。`ouroboros-forge` 支持 **5 种离线输入格式**——**OpenAPI 3.x JSON**、**Swagger 2.0 JSON**、**HAR 1.2 浏览器/代理抓包（零密钥剥离）**、**HTTP Access Log（Common / Combined / Nginx / Envoy 纯词法零正则）**与**纯文本路由清单**——在本地确定性编译为高度贴合目标业务域、满足 OpSec 零泄露且经 `scene.Compile()` 与 `safejson` 强校验的 `scenario.json`，并提供 **`ouroboros-forge diff`** 语义差异对比子命令（退出码 `0`/`1`/`2`），赋能 GitOps 与 CI/CD 场景变更评审。
 
 ---
 
@@ -10,12 +10,12 @@
 
 ### 1.1 与 `ouroboros-bridge` 的职责分工
 
-Ouroboros v4.1.0 在离线策略生成侧提供两枚互补的零依赖编译工具（全部 5 枚二进制版本统一为 `v4.1.0`）：
+Ouroboros v4.2.0 在离线策略生成侧提供两枚互补的零依赖编译工具（全部 5 枚二进制版本统一为 `v4.2.0`）：
 
 | 编译器组件 | 输入源 | 核心算法 | 典型产物与适用场景 |
 | :--- | :--- | :--- | :--- |
-| **`ouroboros-bridge`** (`v4.1.0`) | 内网授权预渗透报告（`zhuyin.assessment-bundle.v1` / `defense-report.v1` / 通用发现 JSON，`<= 16 MiB`）、治理文件与可选 `-nodes` 集群列表 | 6 规则 `TruthGate` + `UAFG v1.0` + Auto-Retire + 纯 Go Edmonds-Karp 最小割 + 8 项 `preflight` | 输出 4 类防线产物（`scenario.json`、`nginx-defense.conf`、`envoy-routes.json`、`defense-plan.json`）及可选第 5 产物 `federation-mesh.json`，用于漏洞发现后的紧急动态免疫与多节点集群编排 |
-| **`ouroboros-forge`** (`v4.1.0`) | 业务方既有 API 契约或真实抓包/日志（**5 种格式**：OpenAPI 3.x、Swagger 2.0、**HAR 1.2**、**HTTP Access Log**、纯文本路由清单，`<= 4 MiB`） | `ParseAuto` 5 格式摄入 + HAR 零密钥剥离 + 纯词法 `{id}` 归一化 + 保留路由防冲突 + 高价值路由排序 + `safejson` 裁剪编译 + **`diff` 语义对比** | 输出 OpSec 洁净的 **`scenario.json`**（`<= 32 KiB`），无需文档或预渗透即可从真实浏览器 HAR 或 Nginx/Envoy 日志分钟级克隆高仿真诱捕面 |
+| **`ouroboros-bridge`** (`v4.2.0`) | 内网授权预渗透报告（`zhuyin.assessment-bundle.v1` / `defense-report.v1` / 通用发现 JSON，`<= 16 MiB`）、治理文件与可选 `-nodes` 集群列表 | 6 规则 `TruthGate` + `UAFG v1.0` + Auto-Retire + 纯 Go Edmonds-Karp 最小割 + 8 项 `preflight` | 输出 4 类防线产物（`scenario.json`、`nginx-defense.conf`、`envoy-routes.json`、`defense-plan.json`）及可选第 5 产物 `federation-mesh.json`，用于漏洞发现后的紧急动态免疫与多节点集群编排 |
+| **`ouroboros-forge`** (`v4.2.0`) | 业务方既有 API 契约或真实抓包/日志（**5 种格式**：OpenAPI 3.x、Swagger 2.0、HAR 1.2、HTTP Access Log、纯文本路由清单，`<= 4 MiB`） | `ParseAuto` 5 格式摄入 + HAR 零密钥剥离 + 纯词法 `{id}` 归一化 + 保留路由防冲突 + 高价值路由排序 + `safejson` 裁剪编译 + `diff` 语义对比 | 输出 OpSec 洁净的 **`scenario.json`**（`<= 32 KiB`），无需文档或预渗透即可从真实浏览器 HAR 或 Nginx/Envoy 日志分钟级克隆高仿真诱捕面 |
 
 两枚编译器均严守 Ouroboros 全局安全不变量：**Go 1.22 纯标准库**（`go.mod` 零第三方依赖、零 CGO）、**零 `os/exec`**、**`internal/forge/parse.go` 零 `regexp`**、**零运行时 LLM**、**零外部网络请求**。
 
@@ -50,7 +50,7 @@ flowchart LR
         JSON["scenario.json (原子 O_EXCL 0644 或 stdout)"]
         DIFF["ouroboros-forge diff -old -new (双边 scene.Compile, 退出码 0/1/2)"]
         OB["ouroboros check & serve"]
-        SIM["ouroboros-sim v4.1.0 回归验证"]
+        SIM["ouroboros-sim v4.2.0 回归验证 (13项专项 + 基线闸门)"]
     end
 
     OAS --> AUTO
@@ -68,7 +68,7 @@ flowchart LR
 ### 1.3 离线零依赖构建
 
 ```bash
-# 本地构建 ouroboros-forge v4.1.0（要求 Go 1.22+，零外部依赖）
+# 本地构建 ouroboros-forge v4.2.0（要求 Go 1.22+，零外部依赖）
 go build -trimpath -o ouroboros-forge ./cmd/ouroboros-forge
 
 # 生产静态构建（零 CGO）
@@ -76,7 +76,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 
 # 验证版本输出
 ./ouroboros-forge version
-# 输出：ouroboros-forge v4.1.0 <go-version> <os>/<arch>
+# 输出：ouroboros-forge v4.2.0 <go-version> <os>/<arch>
 ```
 
 ---
@@ -93,8 +93,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 | `FormatAuto` | `"auto"` | 自动探测全部 **5 种格式**（默认） |
 | `FormatOpenAPI` | `"openapi"` | 显式按 OpenAPI 3.x JSON 解析 |
 | `FormatSwagger` | `"swagger"` | 显式按 Swagger 2.0 JSON 解析 |
-| **`FormatHAR`** *(v4.1.0)* | `"har"` | 显式按 HAR 1.2 JSON 抓包解析（零密钥剥离） |
-| **`FormatAccessLog`** *(v4.1.0)* | `"accesslog"` | 显式按 Common / Combined / Nginx / Envoy HTTP 访问日志解析 |
+| `FormatHAR` | `"har"` | 显式按 HAR 1.2 JSON 抓包解析（零密钥剥离） |
+| `FormatAccessLog` | `"accesslog"` | 显式按 Common / Combined / Nginx / Envoy HTTP 访问日志解析 |
 | `FormatRoutes` | `"routes"` | 显式按纯文本路由清单解析 |
 
 ### 2.2 中间规格数据模型
@@ -111,10 +111,10 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 | :--- | :--- |
 | `ParseOpenAPI(raw []byte) (*Spec, error)` | 解析 OpenAPI 3.x JSON：提取 `openapi`、`info`、`servers`、`paths`、`components.securitySchemes` 及全局/操作级 `security`。 |
 | `ParseSwagger(raw []byte) (*Spec, error)` | 解析 Swagger 2.0 JSON（要求 `swagger == "2.0"`）：提取 `info`、`host`、`basePath`、`paths`、`securityDefinitions` 及 `security`。 |
-| **`ParseHAR(raw []byte) (*Spec, error)`** *(v4.1.0)* | 解析 HAR 1.2 JSON（`log.entries[].request.{method,url,headers}`，`<= 4 MiB` + UTF-8）：**严格剥离全部 URL Query 参数、Fragment 与 Userinfo**；内部 `harHeader` 结构体**刻意省略 `value` 字段**，仅检查敏感头名（`Authorization`、`Proxy-Authorization`、`Cookie`、`X-API-Key`、`X-Auth-Token`）推断 `Endpoint.Auth` 与 `Spec.AuthSchemes`，确保**零真实会话密钥/Cookie/Token 字节进入 `Spec` 或编译产物**；路径动态段经纯词法归一化为 `{id}`；按命中频次截断至 `MaxEndpoints = 512`。 |
-| **`ParseAccessLog(raw []byte) (*Spec, error)`** *(v4.1.0)* | **纯词法零 `regexp`** 解析 Apache Common / Combined、Nginx（含 `host="..."`）与 Envoy 访问日志：扫描引号请求行（`"METHOD /path?query HTTP/x"`）提取方法、主机与路径，剥离 query/fragment，动态段归一化为 `{id}`，按命中频次截断至 `MaxEndpoints = 512`，主机列表按命中频次降序 + 字典序输出。 |
+| `ParseHAR(raw []byte) (*Spec, error)` | 解析 HAR 1.2 JSON（`log.entries[].request.{method,url,headers}`，`<= 4 MiB` + UTF-8）：**严格剥离全部 URL Query 参数、Fragment 与 Userinfo**；内部 `harHeader` 结构体**刻意省略 `value` 字段**，仅检查敏感头名（`Authorization`、`Proxy-Authorization`、`Cookie`、`X-API-Key`、`X-Auth-Token`）推断 `Endpoint.Auth` 与 `Spec.AuthSchemes`，确保**零真实会话密钥/Cookie/Token 字节进入 `Spec` 或编译产物**；路径动态段经纯词法归一化为 `{id}`；按命中频次截断至 `MaxEndpoints = 512`。 |
+| `ParseAccessLog(raw []byte) (*Spec, error)` | **纯词法零 `regexp`** 解析 Apache Common / Combined、Nginx（含 `host="..."`）与 Envoy 访问日志：扫描引号请求行（`"METHOD /path?query HTTP/x"`）提取方法、主机与路径，剥离 query/fragment，动态段归一化为 `{id}`，按命中频次截断至 `MaxEndpoints = 512`，主机列表按命中频次降序 + 字典序输出。 |
 | `ParseRoutes(raw []byte) (*Spec, error)` | 解析按行书写的 `METHOD /path`、`/path` 或完整 `http(s)://` URL 清单；跳过空行与 `#` 注释行。 |
-| `ParseAuto(raw []byte) (*Spec, error)` | 剥离 UTF-8 BOM 与首尾空白：1) 若首字节为 `{`，探测顶层键 `"openapi"` → `ParseOpenAPI`、`"swagger"` → `ParseSwagger`、`"log"` 对象 → **`ParseHAR`**（未识别 JSON 对象直接报错）；2) 非 JSON 输入执行词法前瞻（检查前 32 条有效行是否含 `"METHOD ... HTTP/` 请求行），命中则交由 **`ParseAccessLog`**，否则交由 `ParseRoutes`。 |
+| `ParseAuto(raw []byte) (*Spec, error)` | 剥离 UTF-8 BOM 与首尾空白：1) 若首字节为 `{`，探测顶层键 `"openapi"` → `ParseOpenAPI`、`"swagger"` → `ParseSwagger`、`"log"` 对象 → `ParseHAR`（未识别 JSON 对象直接报错）；2) 非 JSON 输入执行词法前瞻（检查前 32 条有效行是否含 `"METHOD ... HTTP/` 请求行），命中则交由 `ParseAccessLog`，否则交由 `ParseRoutes`。 |
 | `ParseFormat(raw []byte, format string) (*Spec, error)` | 按 `auto` / `openapi` / `swagger` / `har` / `accesslog` / `routes` 分派对应解析器。 |
 
 **纯词法零正则动态路径段归一化规则（HAR & Access Log 共用）**：
@@ -128,8 +128,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 - `internal/forge/testdata/sample-openapi3.json`
 - `internal/forge/testdata/sample-swagger2.json`
 - `internal/forge/testdata/sample-routes.txt`
-- `internal/forge/testdata/sample.har` *(v4.1.0)*
-- `internal/forge/testdata/sample-access.log` *(v4.1.0)*
+- `internal/forge/testdata/sample.har`
+- `internal/forge/testdata/sample-access.log`
 
 ---
 
@@ -144,7 +144,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 - **路径参数 `{param}` / `:param` 规范化**：优先保留首个参数前的静态目录前缀（配合 `LookupCustomLure` 前缀匹配），冲突时回退替换 `env`/`ns`/`tenant` → `prod`、`id`/`uid` → `1001`、其余 → `default`；
 - **高价值关键词排序（18 关键词）与 `<= 32 KiB` 强检**：优先保留含 `admin`/`config`/`export`/`user`/`key`/`token`/`secret`/`internal`/`debug`/`backup`/`vault`/`credential`/`auth`/`billing`/`audit`/`deploy`/`role`/`iam` 的路由（上限 `32`），超 `scene.MaxConfigBytes (32 KiB)` 时从低优先级尾部裁剪，最终进程内执行 `scene.Compile(scenarioJSON)` 强检通过后返回。
 
-### 3.2 语义化场景差异对比（`internal/forge/diff.go`, v4.1.0 新增）
+### 3.2 语义化场景差异对比（`internal/forge/diff.go`）
 
 在持续演进业务诱捕面时，运维与安全工程师常需要审查两份 `scenario.json`（如不同版本 OpenAPI、HAR 或 Access Log 编译产物）之间的精确语义差异：
 
@@ -161,21 +161,21 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 
 ## 4. `ouroboros-forge` 完整 CLI 参考与退出码契约
 
-`cmd/ouroboros-forge`（`v4.1.0`）仅使用标准库 `flag.FlagSet`，提供 **4 个**子命令：
+`cmd/ouroboros-forge`（`v4.2.0`）仅使用标准库 `flag.FlagSet`，提供 **4 个**子命令：
 
 | 子命令 | 用途 | 完整语法 |
 | :--- | :--- | :--- |
-| `version` | 输出版本（`v4.1.0`）、Go 版本与目标平台 | `ouroboros-forge version` |
+| `version` | 输出版本（`v4.2.0`）、Go 版本与目标平台 | `ouroboros-forge version` |
 | `inspect` | 解析并审查输入规格/HAR/日志的摘要、认证方案与端点统计（不写出场景文件） | `ouroboros-forge inspect -input <file\|-> [-format auto\|openapi\|swagger\|har\|accesslog\|routes] [-json]` |
 | `compile` | 将 5 种输入源之一编译为通过 `scene.Compile()` 强检的 `scenario.json` | `ouroboros-forge compile -input <file\|-> [-format auto\|openapi\|swagger\|har\|accesslog\|routes] [options]` |
-| **`diff`** *(v4.1.0)* | 双边 `scene.Compile()` 校验并输出两份 `scenario.json` 的语义差异报告（退出码 `0`=无差异、`1`=有差异、`2`=错误） | `ouroboros-forge diff -old <a.json> -new <b.json> [-json]` |
+| `diff` | 双边 `scene.Compile()` 校验并输出两份 `scenario.json` 的语义差异报告（退出码 `0`=无差异、`1`=有差异、`2`=错误） | `ouroboros-forge diff -old <a.json> -new <b.json> [-json]` |
 
 ### 4.1 `compile` 全量参数表
 
 | 参数 | 类型 | 默认值 | 说明与约束 |
 | :--- | :--- | :---: | :--- |
 | `-input` | `string` | **必填** | 输入规格/HAR/日志文件路径，或 `"-"` 表示从 `stdin` 读取（硬上限 `4 MiB`） |
-| `-format` | `string` | `"auto"` | 输入格式：`auto` \| `openapi` \| `swagger` \| **`har`** \| **`accesslog`** \| `routes` |
+| `-format` | `string` | `"auto"` | 输入格式：`auto` \| `openapi` \| `swagger` \| `har` \| `accesslog` \| `routes` |
 | `-domain` | `string` | 自动派生 | 覆写伪装内部域名 |
 | `-product` | `string` | 自动派生 | 覆写伪装产品名 |
 | `-org` | `string` | 自动派生 | 覆写伪装组织名 |
@@ -191,14 +191,14 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 ### 4.2 `inspect` 与 `diff` 参数表
 
 - **`inspect`**：`-input <file|->`（必填）、`-format auto|openapi|swagger|har|accesslog|routes`（默认 `auto`）、`-json`（默认 `false`）。
-- **`diff`** *(v4.1.0)*：`-old <baseline.json>`（必填，拒符号链接）、`-new <updated.json>`（必填，拒符号链接）、`-json`（默认 `false`，输出 `ScenarioDiffReport` JSON）。
+- **`diff`**：`-old <baseline.json>`（必填，拒符号链接）、`-new <updated.json>`（必填，拒符号链接）、`-json`（默认 `false`，输出 `ScenarioDiffReport` JSON）。
 
 ### 4.3 退出码契约
 
 | 子命令 | 退出码 `0` | 退出码 `1` | 退出码 `2` |
 | :--- | :--- | :--- | :--- |
 | `version` / `inspect` / `compile` | 执行成功 | 编译失败、`scene.Compile()` 未通过或目标文件已存在（`O_EXCL`）/ 落盘失败 | 用法错误、缺失 `-input`、文件超 `4 MiB`、非法 UTF-8 或格式无法解析 |
-| **`diff`** *(v4.1.0)* | **两份场景语义完全一致（`has_changes == false`）** | **检测到语义差异（`has_changes == true`，便于 CI 漂移门禁）** | **CLI 参数非法、文件不存在、符号链接、超 `32 KiB` 或任一方 `scene.Compile()` 失败** |
+| `diff` | **两份场景语义完全一致（`has_changes == false`）** | **检测到语义差异（`has_changes == true`，便于 CI 漂移门禁）** | **CLI 参数非法、文件不存在、符号链接、超 `32 KiB` 或任一方 `scene.Compile()` 失败** |
 
 ---
 
@@ -237,24 +237,23 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 ./ouroboros-forge diff -old ./ledger-har.json -new ./ledger-log.json -json | jq '{has_changes, bytes_delta, lures_added, lures_removed}'
 ```
 
-### 5.2 无缝接入 `ouroboros check`、`serve` 与 `ouroboros-sim v4.1.0`
+### 5.2 无缝接入 `ouroboros check`、`serve` 与 `ouroboros-sim v4.2.0`
 
 ```bash
 # 1) 主引擎静态预检
 ./ouroboros check -scenario ./ledger-har.json -epoch-interval 1h -epoch-grace 2 -log-format ocsf
 
-# 2) 全栈 11 项专项回归验证（含 SMTP、AI 网关/RAG 与双节点联邦）
+# 2) 全栈 13 项专项回归验证（含 TLS JA4、WebSocket、SMTP、AI 网关/RAG 与双节点联邦）
 ./ouroboros-sim \
   -scenario ./ledger-har.json \
   -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp=true -graphql=true -diag=true -cloud=true \
-  -redis=true -pg=true -dns=true -labyrinth=true \
-  -ai-gateway=true -federation=true -smtp=true -json
+  -mcp -graphql -diag -cloud -redis -pg -dns -labyrinth \
+  -ai-gateway -federation -smtp -tls -ws -json
 ```
 
 ### 5.3 双模糊测试与 4 项微基准回归
 
-`internal/forge/fuzz_test.go` 内置 **2 个**原生 Go 模糊测试目标——`FuzzForgeParseAuto` 与 **v4.1.0 新增 `FuzzForgeParseHARAndAccessLog`**（全仓 **18 个** `func Fuzz*` 目标之一，强断言零 query/fragment 泄露、零 OpSec 泄露、`<= 32 KiB` 且恒过 `scene.Compile()`）；`internal/forge/bench_test.go` 内置 **4 项**微基准（实测 `BenchmarkForgeCompileOpenAPI3`: `954.71 µs/op`、`BenchmarkForgeCompileRoutes`: `513.56 µs/op`、**`BenchmarkForgeCompileHAR`: `732.14 µs/op`**，详见 [量化性能基准报告](benchmarks.md)）：
+`internal/forge/fuzz_test.go` 内置 **2 个**原生 Go 模糊测试目标——`FuzzForgeParseAuto` 与 `FuzzForgeParseHARAndAccessLog`（全仓 **20 个** `func Fuzz*` 目标之一，强断言零 query/fragment 泄露、零 OpSec 泄露、`<= 32 KiB` 且恒过 `scene.Compile()`）；`internal/forge/bench_test.go` 内置 **4 项**微基准（v4.2.0 实测 `BenchmarkForgeCompileOpenAPI3`: `934.14 µs/op`、`BenchmarkForgeCompileRoutes`: `525.68 µs/op`、`BenchmarkForgeCompileHAR`: `725.33 µs/op`，详见 [量化性能基准报告](benchmarks.md)）：
 
 ```bash
 go test -race -count=1 ./internal/forge/... ./cmd/ouroboros-forge/...
@@ -267,12 +266,13 @@ go test -fuzz=FuzzForgeParseHARAndAccessLog -fuzztime=5s ./internal/forge
 
 ## 6. 相关文档
 
-- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **10 项 ATT&CK 离线取证**详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转与 Sim CI/CD 回归闸门详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 10 项 ATT&CK 离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - 外带 UDP DNS 金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- Redis RESP、PostgreSQL Wire 与 **ESMTP/SMTP 凭据诱捕**详见 [数据面与邮件凭据诱捕手册](data-decoys.md)。
-- Fail-Open 多诱饵高可用池与 L3/L4 自适应 Tarpit 边缘代理详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
-- 预渗透策略编译、`-nodes` 联邦拓扑与 **8 项 `preflight`** 详见 [Bridge 与 Sim 指南](bridge.md)。
+- Redis RESP、PostgreSQL Wire 与 ESMTP/SMTP 凭据诱捕详见 [数据面与邮件凭据诱捕手册](data-decoys.md)。
+- Fail-Open 原生 TLS、多诱饵高可用池与 L3/L4 自适应 Tarpit 边缘代理详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
+- 预渗透策略编译、`-nodes` 联邦拓扑与 8 项 `preflight` 详见 [Bridge 与 Sim 指南](bridge.md)。
 - `custom_lures[]` 渲染规则与 OpSec 净化详见 [欺骗面与因果循环设计](deception-design.md)。
 - 完整构建与生产部署清单详见 [构建与生产部署指南](deployment.md)。
-- **13 包 43 项微基准**与 `ouroboros-sim v4.1.0` 实测详见 [量化性能基准报告](benchmarks.md)。
+- **14 包 46 项微基准**与 `ouroboros-sim v4.2.0` 实测详见 [量化性能基准报告](benchmarks.md)。
 - 4 MiB 摄入边界、HAR 零密钥剥离与安全不变量详见 [安全边界与合规](../SECURITY.md)。
