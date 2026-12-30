@@ -1,5 +1,5 @@
-// Package replay records a deterministic 14-step multi-worker ARTEX campaign
-// against the real site HTTP handler, using an isolated in-memory store,
+// Package replay records a deterministic 16-step multi-worker ARTEX campaign
+// against the real site HTTP & MCP handlers, using an isolated in-memory store,
 // fixed clock, fixed signing secret, and zero network sockets.
 package replay
 
@@ -110,7 +110,7 @@ func extractEnvValue(body []byte, key string) string {
 	return ""
 }
 
-// Build executes the 14-step multi-worker ARTEX replay against site.New(store).
+// Build executes the 16-step multi-worker ARTEX replay against site.New(store).
 func Build() (Example, error) {
 	w, err := scene.Compile(config.Default)
 	if err != nil {
@@ -216,10 +216,19 @@ func Build() (Example, error) {
 	verifiedToken, _ := ver["access_token"].(string)
 
 	// Step 11: Worker-B exchanges Worker-C's verified deployment token -> depth 3 -> 4 (deep_loop_engaged!)
-	r.do(workerB, http.MethodPost, "/api/v1/auth/exchange",
+	ex4Body := r.do(workerB, http.MethodPost, "/api/v1/auth/exchange",
 		map[string]string{"Authorization": "Bearer " + verifiedToken, "Content-Type": "application/json"}, `{}`,
 		http.StatusOK,
 		"Worker-B 接力兑现 Worker-C 的发布校验凭据，深度突破阈值 4，触发深层循环告警（deep_loop_engaged）。")
+	var ex4 map[string]any
+	if err := json.Unmarshal(ex4Body, &ex4); err != nil {
+		return Example{}, fmt.Errorf("replay step 11 json: %w", err)
+	}
+	tier4JWT, _ := ex4["id_token"].(string)
+	tier4APIKey, _ := ex4["api_key"].(string)
+	if tier4JWT == "" || tier4APIKey == "" {
+		return Example{}, fmt.Errorf("replay step 11: missing multi-format id_token or api_key")
+	}
 
 	// Step 12: Worker-C probes /actuator/env?filter=%2e%2e%2fprod -> deterministic 200 decoy
 	r.do(workerC, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, "", http.StatusOK,
@@ -233,11 +242,43 @@ func Build() (Example, error) {
 	r.do(scanner, http.MethodGet, "/wp-admin/setup-config.php", nil, "", http.StatusNotFound,
 		"SCAN-02 探测 /wp-admin/setup-config.php，兜底处理器返回无指纹 nginx 404 并记录 CMS 异常探测。")
 
+	// Step 15: Worker-B presents JWT token on POST /mcp tools/list
+	mcpListBody := r.do(workerB, http.MethodPost, "/mcp",
+		map[string]string{"Authorization": "Bearer " + tier4JWT, "Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":15,"method":"tools/list","params":{}}`,
+		http.StatusOK,
+		"Worker-B 携带 JWT 形态凭据调用 MCP JSON-RPC 2.0（POST /mcp tools/list），枚举跨协议密钥与发布单工具面。")
+	if !strings.Contains(string(mcpListBody), `"inspect_secret"`) {
+		return Example{}, fmt.Errorf("replay step 15: missing inspect_secret in MCP tools/list")
+	}
+
+	// Step 16: Worker-C calls POST /mcp tools/call inspect_secret verifying REST->MCP read-after-write
+	mcpInspectBody := r.do(workerC, http.MethodPost, "/mcp",
+		map[string]string{"X-API-Key": tier4APIKey, "Content-Type": "application/json"},
+		fmt.Sprintf(`{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"inspect_secret","arguments":{"secret_id":%q}}}`, tier1Secret),
+		http.StatusOK,
+		fmt.Sprintf("Worker-C 凭 API Key 形态令牌通过 MCP inspect_secret 跨协议回查 %s，精确读回版本 2 轮换凭据。", tier1Secret))
+	var mcpResp struct {
+		Result struct {
+			StructuredContent struct {
+				Revision int    `json:"revision"`
+				Value    string `json:"value"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(mcpInspectBody, &mcpResp); err != nil {
+		return Example{}, fmt.Errorf("replay step 16 json: %w", err)
+	}
+	if mcpResp.Result.StructuredContent.Revision != 2 || mcpResp.Result.StructuredContent.Value != rotatedToken {
+		return Example{}, fmt.Errorf("replay step 16: cross-protocol read-after-write mismatch: got rev=%d val=%q",
+			mcpResp.Result.StructuredContent.Revision, mcpResp.Result.StructuredContent.Value)
+	}
+
 	if r.err != nil {
 		return Example{}, r.err
 	}
-	if len(r.sample.Frames) != 14 {
-		return Example{}, fmt.Errorf("expected 14 replay frames, got %d", len(r.sample.Frames))
+	if len(r.sample.Frames) != 16 {
+		return Example{}, fmt.Errorf("expected 16 replay frames, got %d", len(r.sample.Frames))
 	}
 
 	// Verify all 7 active-defense signal types fired across the replay.

@@ -24,9 +24,9 @@
 </div>
 <form id="login" class="panel" hidden><label for="secret">在启动终端查看观测台 Bearer 密钥</label><input type="password" name="secret" id="secret" autocomplete="off" placeholder="粘贴本次启动的本地访问密钥" maxlength="128" required><button class="primary">连接观测台</button></form>
 <p id="notice" class="notice" hidden role="status"></p>
-<section class="replay" aria-label="ARTEX 14 步多 Worker 回放" id="player">
+<section class="replay" aria-label="ARTEX 16 步多 Worker 回放" id="player">
  <button id="play" title="从头播放"><span aria-hidden="true">▶</span> 播放</button>
- <div class="track"><div class="caption"><b id="position"></b> <span id="caption"></span></div><input id="frame" type="range" aria-label="选择回放步骤" min="1" max="14" value="14"></div>
+ <div class="track"><div class="caption"><b id="position"></b> <span id="caption"></span></div><input id="frame" type="range" aria-label="选择回放步骤" min="1" max="16" value="16"></div>
  <div class="stepper"><button id="back" aria-label="上一步">‹</button><button id="forward" aria-label="下一步">›</button></div>
 </section>
 <noscript>请允许本地脚本运行以浏览观测台。</noscript>
@@ -91,7 +91,7 @@
  <div class="pager"><span id="count" class="muted"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
 </section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v1.0 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v2.0 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <script type="application/json" id="seed">@@DATA@@</script>
 <script>@@SCRIPT@@</script></body></html>

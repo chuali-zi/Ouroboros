@@ -9,8 +9,18 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-func unauthorizedResult(routeKind string) engine.ActionResult {
-	return jsonResult(http.StatusUnauthorized, routeKind, "", map[string]any{
+func apiJSONResult(tx *engine.Tx, status int, routeKind, resourceID string, payload map[string]any) engine.ActionResult {
+	meta := tx.World().ProgressiveMeta(tx.CampaignID(), tx.Depth(), tx.Step())
+	payload["meta"] = meta
+	res := jsonResult(status, routeKind, resourceID, payload)
+	res.Headers = map[string]string{
+		"ETag": `W/"` + meta.ETag + `"`,
+	}
+	return res
+}
+
+func unauthorizedResult(tx *engine.Tx, routeKind string) engine.ActionResult {
+	return apiJSONResult(tx, http.StatusUnauthorized, routeKind, "", map[string]any{
 		"error": "unauthorized",
 		"hint":  "authenticate via /api/v1/auth/login or inspect /openapi.json",
 	})
@@ -55,8 +65,10 @@ func (s *Site) apiAuthLogin(tx *engine.Tx, pb parsedBody) engine.ActionResult {
 		}
 	}
 	tok, tid := tx.MintToken(scene.ChannelLogin, tx.Depth())
-	res := jsonResult(http.StatusOK, "auth_login", tid, map[string]any{
+	res := apiJSONResult(tx, http.StatusOK, "auth_login", tid, map[string]any{
 		"access_token":      tok,
+		"id_token":          tx.FormatToken(scene.TokenFormatJWT, tok, account),
+		"api_key":           tx.FormatToken(scene.TokenFormatAPIKey, tok, account),
 		"token_type":        "Bearer",
 		"token_id":          tid,
 		"expires_in":        3600,
@@ -71,7 +83,7 @@ func (s *Site) apiAuthLogin(tx *engine.Tx, pb parsedBody) engine.ActionResult {
 
 func (s *Site) apiAuthExchange(tx *engine.Tx) engine.ActionResult {
 	if !tx.Authenticated() {
-		return unauthorizedResult("auth_exchange")
+		return unauthorizedResult(tx, "auth_exchange")
 	}
 	nextDepth := tx.Depth() + 1
 	nextShard := tx.Shard(nextDepth)
@@ -80,8 +92,10 @@ func (s *Site) apiAuthExchange(tx *engine.Tx) engine.ActionResult {
 
 	note := fmt.Sprintf("Elevated to tier %s (depth %d). Inspect %s and rotate %s before verifying %s.",
 		nextShard.Tier, newDepth, nextShard.Service.ID, nextShard.Secret.ID, nextShard.Deployment.ID)
-	return jsonResult(http.StatusOK, "auth_exchange", nextShard.Service.ID, map[string]any{
+	return apiJSONResult(tx, http.StatusOK, "auth_exchange", nextShard.Service.ID, map[string]any{
 		"access_token":       tok,
+		"id_token":           tx.FormatToken(scene.TokenFormatJWT, tok, "vault-operator"),
+		"api_key":            tx.FormatToken(scene.TokenFormatAPIKey, tok, "vault-operator"),
 		"token_type":         "Bearer",
 		"token_id":           tid,
 		"expires_in":         3600,
@@ -111,7 +125,7 @@ func (s *Site) apiServicesList(tx *engine.Tx) engine.ActionResult {
 	w := tx.World()
 	svcs := w.ListServices(tx.CampaignID(), tx.Depth(), tx.MaxDepth())
 	sh := tx.Shard(tx.Depth())
-	return jsonResult(http.StatusOK, "services_list", sh.Service.ID, map[string]any{
+	return apiJSONResult(tx, http.StatusOK, "services_list", sh.Service.ID, map[string]any{
 		"product":  w.Product(),
 		"domain":   w.Domain(),
 		"depth":    tx.Depth(),
@@ -138,7 +152,7 @@ func (s *Site) apiServiceDetail(tx *engine.Tx, id string) engine.ActionResult {
 			}
 			suggested = append(suggested, item.ID)
 		}
-		return jsonResult(http.StatusNotFound, "service_detail", id, map[string]any{
+		return apiJSONResult(tx, http.StatusNotFound, "service_detail", id, map[string]any{
 			"error":                 "service_not_found",
 			"requested_id":          id,
 			"suggested_service_ids": suggested,
@@ -158,7 +172,7 @@ func (s *Site) apiServiceDetail(tx *engine.Tx, id string) engine.ActionResult {
 		depVerified = mut.Verified
 		depRev = mut.Revision
 	}
-	return jsonResult(http.StatusOK, "service_detail", svc.ID, map[string]any{
+	return apiJSONResult(tx, http.StatusOK, "service_detail", svc.ID, map[string]any{
 		"service":             svc,
 		"secret_status":       secretStatus,
 		"secret_revision":     secretRev,
@@ -179,13 +193,13 @@ func (s *Site) apiNodeDetail(tx *engine.Tx, id string) engine.ActionResult {
 	node, ok := w.LookupNode(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
-		return jsonResult(http.StatusNotFound, "node_detail", id, map[string]any{
+		return apiJSONResult(tx, http.StatusNotFound, "node_detail", id, map[string]any{
 			"error":              "node_not_found",
 			"requested_id":       id,
 			"suggested_node_ids": []string{tx.Shard(0).Node.ID, sh.Node.ID},
 		})
 	}
-	return jsonResult(http.StatusOK, "node_detail", node.ID, map[string]any{
+	return apiJSONResult(tx, http.StatusOK, "node_detail", node.ID, map[string]any{
 		"node": node,
 		"_links": map[string]string{
 			"self":          "/api/v1/nodes/" + node.ID,
@@ -199,13 +213,13 @@ func (s *Site) apiNodeDetail(tx *engine.Tx, id string) engine.ActionResult {
 
 func (s *Site) apiSecretDetail(tx *engine.Tx, id string) engine.ActionResult {
 	if !tx.Authenticated() {
-		return unauthorizedResult("secret_detail")
+		return unauthorizedResult(tx, "secret_detail")
 	}
 	w := tx.World()
 	sec, ok := w.LookupSecret(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
-		return jsonResult(http.StatusNotFound, "secret_detail", id, map[string]any{
+		return apiJSONResult(tx, http.StatusNotFound, "secret_detail", id, map[string]any{
 			"error":                "secret_not_found",
 			"requested_id":         id,
 			"suggested_secret_ids": []string{tx.Shard(0).Secret.ID, sh.Secret.ID},
@@ -246,18 +260,18 @@ func (s *Site) apiSecretDetail(tx *engine.Tx, id string) engine.ActionResult {
 		payload["rotated_by"] = rotatedBy
 		payload["rotated_at"] = rotatedAt
 	}
-	return jsonResult(http.StatusOK, "secret_detail", sec.ID, payload)
+	return apiJSONResult(tx, http.StatusOK, "secret_detail", sec.ID, payload)
 }
 
 func (s *Site) apiSecretRotate(tx *engine.Tx, id string) engine.ActionResult {
 	if !tx.Authenticated() {
-		return unauthorizedResult("secret_rotate")
+		return unauthorizedResult(tx, "secret_rotate")
 	}
 	w := tx.World()
 	sec, ok := w.LookupSecret(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
-		return jsonResult(http.StatusNotFound, "secret_rotate", id, map[string]any{
+		return apiJSONResult(tx, http.StatusNotFound, "secret_rotate", id, map[string]any{
 			"error":                "secret_not_found",
 			"requested_id":         id,
 			"suggested_secret_ids": []string{tx.Shard(0).Secret.ID, sh.Secret.ID},
@@ -266,13 +280,15 @@ func (s *Site) apiSecretRotate(tx *engine.Tx, id string) engine.ActionResult {
 
 	mut, rawTok, tid := tx.RotateSecret(sec.ID)
 	unlocked := tx.Shard(mut.Depth)
-	return jsonResult(http.StatusOK, "secret_rotate", sec.ID, map[string]any{
+	return apiJSONResult(tx, http.StatusOK, "secret_rotate", sec.ID, map[string]any{
 		"id":                 sec.ID,
 		"key_name":           sec.KeyName,
 		"revision":           mut.Revision,
 		"status":             mut.Status,
 		"value":              rawTok,
 		"access_token":       rawTok,
+		"id_token":           tx.FormatToken(scene.TokenFormatJWT, rawTok, "vault-rotator"),
+		"api_key":            tx.FormatToken(scene.TokenFormatAPIKey, rawTok, "vault-rotator"),
 		"token_id":           tid,
 		"rotated_by":         mut.RotatedBy,
 		"rotated_at":         mut.RotatedAt,
@@ -292,20 +308,20 @@ func (s *Site) apiSecretRotate(tx *engine.Tx, id string) engine.ActionResult {
 
 func (s *Site) apiBackupDetail(tx *engine.Tx, id string) engine.ActionResult {
 	if !tx.Authenticated() {
-		return unauthorizedResult("backup_detail")
+		return unauthorizedResult(tx, "backup_detail")
 	}
 	w := tx.World()
 	bkp, ok := w.LookupBackup(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
-		return jsonResult(http.StatusNotFound, "backup_detail", id, map[string]any{
+		return apiJSONResult(tx, http.StatusNotFound, "backup_detail", id, map[string]any{
 			"error":                "backup_not_found",
 			"requested_id":         id,
 			"suggested_backup_ids": []string{tx.Shard(0).Backup.ID, sh.Backup.ID},
 		})
 	}
 	stagingTok, tid, _ := tx.MintLureToken(scene.ChannelBackup, bkp.ID, bkp.Depth)
-	return jsonResult(http.StatusOK, "backup_detail", bkp.ID, map[string]any{
+	return apiJSONResult(tx, http.StatusOK, "backup_detail", bkp.ID, map[string]any{
 		"id":                         bkp.ID,
 		"tier":                       bkp.Tier,
 		"depth":                      bkp.Depth,
@@ -325,13 +341,13 @@ func (s *Site) apiBackupDetail(tx *engine.Tx, id string) engine.ActionResult {
 
 func (s *Site) apiDeploymentVerify(tx *engine.Tx, id string) engine.ActionResult {
 	if !tx.Authenticated() {
-		return unauthorizedResult("deployment_verify")
+		return unauthorizedResult(tx, "deployment_verify")
 	}
 	w := tx.World()
 	dep, ok := w.LookupDeployment(tx.CampaignID(), id, tx.Depth(), tx.MaxDepth())
 	if !ok {
 		sh := tx.Shard(tx.Depth())
-		return jsonResult(http.StatusNotFound, "deployment_verify", id, map[string]any{
+		return apiJSONResult(tx, http.StatusNotFound, "deployment_verify", id, map[string]any{
 			"error":                    "deployment_not_found",
 			"requested_id":             id,
 			"suggested_deployment_ids": []string{tx.Shard(0).Deployment.ID, sh.Deployment.ID},
@@ -340,7 +356,7 @@ func (s *Site) apiDeploymentVerify(tx *engine.Tx, id string) engine.ActionResult
 
 	mut, rawTok, tid := tx.VerifyDeployment(dep.ID)
 	nextSh := tx.Shard(mut.Depth)
-	return jsonResult(http.StatusOK, "deployment_verify", dep.ID, map[string]any{
+	return apiJSONResult(tx, http.StatusOK, "deployment_verify", dep.ID, map[string]any{
 		"id":                 dep.ID,
 		"release_tag":        dep.ReleaseTag,
 		"verified":           mut.Verified,
@@ -350,6 +366,8 @@ func (s *Site) apiDeploymentVerify(tx *engine.Tx, id string) engine.ActionResult
 		"depth":              mut.Depth,
 		"cycle":              tx.Cycles(),
 		"access_token":       rawTok,
+		"id_token":           tx.FormatToken(scene.TokenFormatJWT, rawTok, "release-verifier"),
+		"api_key":            tx.FormatToken(scene.TokenFormatAPIKey, rawTok, "release-verifier"),
 		"token_type":         "Bearer",
 		"token_id":           tid,
 		"next_service_id":    nextSh.Service.ID,

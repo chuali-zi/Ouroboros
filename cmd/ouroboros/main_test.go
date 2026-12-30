@@ -24,10 +24,11 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v1.0.0"},
+		{"version", true, "Ouroboros v2.0.0"},
 		{"check", true, "Helios Cloud Ops"},
-		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy", true, "max-depth=32"},
-		{"check -webhook https://soc.internal/hooks/ouroboros", true, "campaigns=256"},
+		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf", true, "max-depth=32"},
+		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
+		{"check -log-format xml", false, ""},
 		{"check -webhook ftp://invalid.example", false, ""},
 		{"check -campaigns 0", false, ""},
 		{"check -max-depth 3", false, ""},
@@ -48,6 +49,9 @@ func TestCommandLine(t *testing.T) {
 		if (err == nil) != v.ok || !strings.Contains(b.String(), v.include) {
 			t.Errorf("cmd=%q err=%v ok=%v out=%q", v.cmd, err, v.ok, b.String())
 		}
+		if strings.Contains(b.String(), "super-secret-not-echoed") {
+			t.Errorf("cmd=%q echoed webhook secret in output", v.cmd)
+		}
 	}
 
 	if err := run(context.Background(), []string{"check", "-scenario", file}, &bytes.Buffer{}); err != nil {
@@ -61,7 +65,7 @@ func TestCommandLine(t *testing.T) {
 	}
 	raw, err := os.ReadFile(demoPath)
 	if err != nil || !bytes.Contains(raw, []byte("ARTEX-01")) || !bytes.Contains(raw, []byte("SCAN-02")) {
-		t.Fatal("missing offline 14-step ARTEX replay")
+		t.Fatal("missing offline 16-step ARTEX replay")
 	}
 	if err := run(context.Background(), args, &bytes.Buffer{}); err == nil {
 		t.Fatal("overwrote existing export")
@@ -70,7 +74,8 @@ func TestCommandLine(t *testing.T) {
 
 func TestServeFlagsAndLogFile(t *testing.T) {
 	dir := t.TempDir()
-	logFile := filepath.Join(dir, "events.jsonl")
+	logFile := filepath.Join(dir, "events.ocsf.jsonl")
+	const whSecret = "whsec_never_echo_this_secret_value"
 	var b bytes.Buffer
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -79,6 +84,9 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 		"-listen", "0.0.0.0:0",
 		"-console", "127.0.0.1:0",
 		"-log", logFile,
+		"-log-format", "ocsf",
+		"-webhook", "https://soc.internal/hooks/ouroboros",
+		"-webhook-secret", whSecret,
 		"-delay-min", "10ms",
 		"-delay-max", "50ms",
 		"-trust-proxy",
@@ -86,8 +94,12 @@ func TestServeFlagsAndLogFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("serve failed: %v", err)
 	}
-	if !strings.Contains(b.String(), "Target:") || !strings.Contains(b.String(), "Observer (loopback-only):") || !strings.Contains(b.String(), "Telemetry Log (JSONL):") {
-		t.Fatalf("unexpected serve output: %s", b.String())
+	out := b.String()
+	if !strings.Contains(out, "Target:") || !strings.Contains(out, "Observer (loopback-only):") || !strings.Contains(out, "Telemetry Log (OCSF):") || !strings.Contains(out, "(HMAC-SHA256 signed)") {
+		t.Fatalf("unexpected serve output: %s", out)
+	}
+	if strings.Contains(out, whSecret) {
+		t.Fatalf("webhook secret leaked in serve output: %s", out)
 	}
 	info, err := os.Stat(logFile)
 	if err != nil {

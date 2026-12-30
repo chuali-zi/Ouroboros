@@ -141,11 +141,11 @@ function campaignDetail(c) {
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_"),
+  lure: e => (e.route_kind || "").startsWith("recon_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "custom_lure",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
-  pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || (e.signals || []).includes("stateful_chain_pivot"),
+  pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_")
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -219,14 +219,16 @@ function rules() {
   ["Tarpit 抖动区间", l.delay_min_ms + "ms .. " + l.delay_max_ms + "ms"],
   ["信任反代头 (-trust-proxy)", l.trust_proxy ? "已开启" : "已关闭"]
  ];
+ const logLabel = s.log_enabled ? s.log_target + " (" + (s.log_format || "jsonl").toUpperCase() + ")" : "未启用";
+ const whLabel = s.webhook_enabled ? s.webhook_target + (s.webhook_signed ? " [HMAC-SHA256]" : "") : "未启用";
  const sinkGrid = [
-  ["JSONL 日志 Sink", s.log_enabled ? s.log_target : "未启用"],
-  ["JSONL 已写入 / 丢弃", num(t.log_written) + " / " + num(t.log_dropped)],
-  ["Webhook 告警 Sink", s.webhook_enabled ? s.webhook_target : "未启用"],
+  ["遥测日志 Sink", logLabel],
+  ["日志已写入 / 丢弃", num(t.log_written) + " / " + num(t.log_dropped)],
+  ["Webhook 告警 Sink", whLabel],
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)]
  ];
  by("rules").innerHTML =
-  '<h2>运行边界与告警 Sink 状态</h2><p>' + esc(data.product) + '　·　' + (mode === "demo" ? "离线 14 步 ARTEX 剧本" : "实时服务进程") + '</p>' +
+  '<h2>运行边界与告警 Sink 状态</h2><p>' + esc(data.product) + '　·　' + (mode === "demo" ? "离线 16 步 ARTEX 剧本" : "实时服务进程") + '</p>' +
   '<div class="ruleGrid">' + grid.map(([k, v]) => '<div>' + esc(k) + '<b>' + esc(v) + '</b></div>').join("") + '</div>' +
   '<h3>遥测与告警 Sink 健康度</h3>' +
   '<div class="ruleGrid">' + sinkGrid.map(([k, v]) => '<div>' + esc(k) + '<b>' + esc(v) + '</b></div>').join("") + '</div>' +
@@ -234,7 +236,7 @@ function rules() {
   '<p>1. 严格零外部依赖、零运行时 LLM 调用、零真实后端凭据与命令执行能力；所有实体均由 SHA-256 确定性合成。</p>' +
   '<p>2. 观测台强制绑定本地回环地址（loopback-only），与外部诱捕端口物理隔离，启用恒定时间 Bearer 鉴权、Same-Origin 校验与严格 CSP。</p>' +
   '<p>3. 内存严格有界：单战役最多保留 64 个 Worker、256 枚 HoneyToken 与 256 项状态变更 LRU；到达 max-depth 后平滑滚动循环，永不因配额返回 429。</p>' +
-  '<p>4. Tarpit 抖动完全在锁外执行并响应客户端断连取消；JSONL 与 Webhook 均采用有界非阻塞队列，下游拥塞时按计数丢弃而绝不拖慢诱捕面。</p>';
+  '<p>4. Tarpit 抖动完全在锁外执行并响应客户端断连取消；JSONL/OCSF 与签名 Webhook v2 均采用有界非阻塞队列，下游拥塞时按计数丢弃而绝不拖慢诱捕面。</p>';
 }
 
 function render() {
@@ -253,7 +255,7 @@ function paint() {
  by("rules").hidden = !data || tab !== "rules";
  by("export").disabled = observing() ? !feed : !data;
  by("subtitle").textContent = mode === "demo"
-  ? "离线 14 步多 Worker ARTEX 回放 · 经真实 HTTP 处理器录制，覆盖全部 7 类主动防御信号。"
+  ? "离线 16 步多 Worker ARTEX 回放 · 经真实 HTTP/MCP 处理器录制，覆盖全部 7 类主动防御信号。"
   : "实时只读观测 · 监控诱饵面活跃战役、跨 Worker 关联、因果深度与告警 Sink。";
  by("foot").textContent = "";
  signalStatus();

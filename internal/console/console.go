@@ -1,6 +1,7 @@
 // Package console is the operator-only, read-only observer console. It runs on
 // a dedicated loopback listener with Bearer auth, strict CSP, Same-Origin
-// validation, ETag/304 responses, and zero mutation endpoints.
+// validation, ETag/304 responses, edge verdict/token verification queries, and
+// zero mutation endpoints.
 package console
 
 import (
@@ -12,13 +13,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"strings"
 
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/replay"
 )
+
+const maxVerifyTokenBodyBytes = 4096
 
 //go:embed page.html
 var page []byte
@@ -36,7 +41,7 @@ type initData struct {
 }
 
 // Document renders the self-contained observer HTML shell with the offline
-// 14-step ARTEX replay embedded. It never embeds credentials or live traffic.
+// 16-step ARTEX replay embedded. It never embeds credentials or live traffic.
 func Document(target, build string) ([]byte, error) {
 	demo, err := replay.Build()
 	if err != nil {
@@ -88,6 +93,24 @@ func validator(h http.Header) string {
 	return ""
 }
 
+func (c *Console) authorize(w http.ResponseWriter, r *http.Request) bool {
+	if origins := r.Header.Values("Origin"); len(origins) > 1 || (len(origins) == 1 && origins[0] != "http://"+r.Host) {
+		w.WriteHeader(http.StatusForbidden)
+		return false
+	}
+	if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) > 1 || (len(sites) == 1 && sites[0] != "same-origin" && sites[0] != "none") {
+		w.WriteHeader(http.StatusForbidden)
+		return false
+	}
+	supplied := sha256.Sum256([]byte(r.Header.Get("Authorization")))
+	if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(c.hash[:], supplied[:]) != 1 {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="Ouroboros"`)
+		w.WriteHeader(http.StatusUnauthorized)
+		return false
+	}
+	return true
+}
+
 func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -97,12 +120,58 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")
 	h.Set("Content-Security-Policy", c.policy)
 
+	if r.URL.Path == "/control/verify-token" {
+		if r.Method != http.MethodPost {
+			h.Set("Allow", http.MethodPost)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if r.URL.ForceQuery || r.URL.RawQuery != "" || r.URL.IsAbs() || r.URL.RawPath != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if !c.authorize(w, r) {
+			return
+		}
+		if r.Body == nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		raw, err := io.ReadAll(io.LimitReader(r.Body, maxVerifyTokenBodyBytes+1))
+		if err != nil || len(raw) == 0 || len(raw) > maxVerifyTokenBodyBytes {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		var req struct {
+			Token string `json:"token"`
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if _, err := dec.Token(); err != io.EOF {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if strings.TrimSpace(req.Token) == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		res := c.store.VerifyToken(req.Token)
+		h.Set("Content-Type", "application/json; charset=utf-8")
+		_ = json.NewEncoder(w).Encode(res)
+		return
+	}
+
 	if r.Method != http.MethodGet {
 		h.Set("Allow", http.MethodGet)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if r.URL.ForceQuery || (r.URL.RawQuery != "" && r.URL.Path != "/control/signals") || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+	queryAllowed := r.URL.Path == "/control/signals" || r.URL.Path == "/control/verdict"
+	if r.URL.ForceQuery || (r.URL.RawQuery != "" && !queryAllowed) || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
 	}
@@ -111,19 +180,29 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/":
 		h.Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(c.html)
-	case "/control/snapshot", "/control/signals":
-		if origins := r.Header.Values("Origin"); len(origins) > 1 || (len(origins) == 1 && origins[0] != "http://"+r.Host) {
-			w.WriteHeader(http.StatusForbidden)
+	case "/control/snapshot", "/control/signals", "/control/verdict":
+		if !c.authorize(w, r) {
 			return
 		}
-		if sites := r.Header.Values("Sec-Fetch-Site"); len(sites) > 1 || (len(sites) == 1 && sites[0] != "same-origin" && sites[0] != "none") {
-			w.WriteHeader(http.StatusForbidden)
-			return
-		}
-		supplied := sha256.Sum256([]byte(r.Header.Get("Authorization")))
-		if len(r.Header.Values("Authorization")) != 1 || subtle.ConstantTimeCompare(c.hash[:], supplied[:]) != 1 {
-			h.Set("WWW-Authenticate", `Bearer realm="Ouroboros"`)
-			w.WriteHeader(http.StatusUnauthorized)
+		if r.URL.Path == "/control/verdict" {
+			raw := r.URL.RawQuery
+			if raw == "" || strings.Contains(raw, "&") || !strings.HasPrefix(raw, "ip=") {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			q := r.URL.Query()
+			if len(q) != 1 || len(q["ip"]) != 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			addr, err := netip.ParseAddr(q.Get("ip"))
+			if err != nil || addr.Zone() != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			verdict := c.store.VerdictForIP(addr.Unmap().String())
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(verdict)
 			return
 		}
 		prior := validator(r.Header)

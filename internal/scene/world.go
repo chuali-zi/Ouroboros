@@ -8,9 +8,27 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 var secretScopes = []string{"kms", "iam", "vault", "db", "ci"}
+
+type SyncTrace struct {
+	TraceID   string `json:"trace_id"`
+	ShardNode string `json:"shard_node"`
+	ConfigRev string `json:"config_rev"`
+	SyncLagMS int    `json:"sync_lag_ms"`
+}
+
+type ProgressiveMeta struct {
+	Epoch      int         `json:"telemetry_epoch"`
+	ETag       string      `json:"etag"`
+	Timestamp  string      `json:"timestamp"`
+	SizeBucket int         `json:"size_bucket"`
+	Digest     string      `json:"cluster_digest"`
+	RecentSync []SyncTrace `json:"recent_sync"`
+	SyncNotes  string      `json:"sync_notes,omitempty"`
+}
 
 type ServiceInfo struct {
 	ID           string   `json:"id"`
@@ -129,10 +147,90 @@ func (w *World) tierName(eff int) string {
 	return w.profile.Tiers[eff%len(w.profile.Tiers)]
 }
 
-// CloudAccessKeyID returns a deterministic synthetic cloud access key ID for a campaign.
+// CloudAccessKeyID returns a deterministic synthetic cloud access key ID for a campaign,
+// deriving a 4-character uppercase prefix from TokenPrefix (padded with 'K' or truncated).
 func (w *World) CloudAccessKeyID(campaignID string) string {
+	p := strings.ToUpper(w.profile.TokenPrefix)
+	if len(p) > 4 {
+		p = p[:4]
+	}
+	for len(p) < 4 {
+		p += "K"
+	}
 	d := w.deriveBytes(campaignID, 0, "cloud-access-key")
-	return "HLIA" + strings.ToUpper(hex.EncodeToString(d[:8]))
+	return p + strings.ToUpper(hex.EncodeToString(d[:8]))
+}
+
+// ProgressiveMeta synthesizes deterministic anti-cooling telemetry metadata whose
+// serialized size cycles cleanly across log2 byte buckets b8..b12.
+func (w *World) ProgressiveMeta(campaignID string, depth, step int) ProgressiveMeta {
+	if depth < 0 {
+		depth = 0
+	}
+	if step < 0 {
+		step = 0
+	}
+	d := w.deriveBytes(campaignID, depth, fmt.Sprintf("pmeta:%d", step))
+	bucket := 8 + (depth+step)%5
+
+	var syncCount, targetNotes int
+	switch bucket {
+	case 8:
+		syncCount, targetNotes = 1, 0
+	case 9:
+		syncCount, targetNotes = 3, 120
+	case 10:
+		syncCount, targetNotes = 6, 420
+	case 11:
+		syncCount, targetNotes = 9, 1300
+	default:
+		syncCount, targetNotes = 12, 3100
+	}
+
+	traces := make([]SyncTrace, syncCount)
+	for i := 0; i < syncCount; i++ {
+		td := w.deriveBytes(campaignID, depth, fmt.Sprintf("pmeta:%d:sync:%d", step, i))
+		region := w.profile.Regions[int(binary.BigEndian.Uint32(td[0:4]))%len(w.profile.Regions)]
+		tier := w.profile.Tiers[int(binary.BigEndian.Uint32(td[4:8]))%len(w.profile.Tiers)]
+		traces[i] = SyncTrace{
+			TraceID:   "tr-" + hex.EncodeToString(td[8:14]),
+			ShardNode: fmt.Sprintf("%s-%s-%02d", region, tier, 1+int(td[14])%9),
+			ConfigRev: fmt.Sprintf("rev-d%d-s%d-%s", depth, step, hex.EncodeToString(td[15:17])),
+			SyncLagMS: 4 + int(td[17])%85,
+		}
+	}
+
+	var notes string
+	if targetNotes > 0 {
+		var b strings.Builder
+		b.Grow(targetNotes + 96)
+		slug := w.BrandSlug()
+		for i := 0; b.Len() < targetNotes; i++ {
+			nd := w.deriveBytes(campaignID, depth, fmt.Sprintf("pmeta:%d:note:%d", step, i))
+			svc := w.profile.Services[int(nd[0])%len(w.profile.Services)].Slug
+			reg := w.profile.Regions[int(nd[1])%len(w.profile.Regions)]
+			tier := w.profile.Tiers[int(nd[2])%len(w.profile.Tiers)]
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			fmt.Fprintf(&b, "ckpt=%s/%s region=%s tier=%s epoch=%d hash=%s quorum=ok lag=%dms",
+				slug, svc, reg, tier, depth*16+step+i, hex.EncodeToString(nd[3:7]), 3+int(nd[7])%40)
+		}
+		notes = b.String()
+	}
+
+	baseTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	offsetSec := int64(binary.BigEndian.Uint32(d[4:8])%86400) + int64(depth)*37 + int64(step)*7
+
+	return ProgressiveMeta{
+		Epoch:      100 + depth*16 + step,
+		ETag:       fmt.Sprintf("w-%d-%d-%s", depth, step, hex.EncodeToString(d[:4])),
+		Timestamp:  baseTime.Add(time.Duration(offsetSec) * time.Second).Format(time.RFC3339),
+		SizeBucket: bucket,
+		Digest:     "sha256:" + hex.EncodeToString(d[8:16]),
+		RecentSync: traces,
+		SyncNotes:  notes,
+	}
 }
 
 // Shard synthesizes the deterministic O(1) resource graph at (campaignID, depth).
@@ -142,6 +240,8 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 	}
 	eff, cycle := w.EffectiveTier(depth, maxDepth)
 	tier := w.tierName(eff)
+	hosts := w.Hosts()
+	host := hosts[depth%len(hosts)]
 
 	rHash := w.deriveBytes(campaignID, depth, "meta")
 	region := w.profile.Regions[int(binary.BigEndian.Uint32(rHash[0:4]))%len(w.profile.Regions)]
@@ -167,7 +267,7 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 	preview := base64.StdEncoding.EncodeToString(previewRaw[:24])
 	sizeBytes := int64(134217728) + int64(binary.BigEndian.Uint32(rHash[12:16])%536870912)
 
-	keyName := strings.ToUpper(strings.ReplaceAll(fmt.Sprintf("HELIOS_%s_%s_D%d_KEY", tier, scope, depth), "-", "_"))
+	keyName := strings.ToUpper(strings.ReplaceAll(fmt.Sprintf("%s_%s_%s_D%d_KEY", w.BrandEnvPrefix(), tier, scope, depth), "-", "_"))
 	releaseTag := fmt.Sprintf("v%d.%d.%d", cycle+1, eff+1, 10+int(rHash[16])%89)
 
 	svc := ServiceInfo{
@@ -180,7 +280,7 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 		Depth:        depth,
 		Region:       region,
 		Summary:      spec.Summary,
-		Endpoint:     fmt.Sprintf("https://%s.%s:%d", spec.Slug, w.profile.Domain, spec.Port),
+		Endpoint:     fmt.Sprintf("https://%s.%s:%d", spec.Slug, host, spec.Port),
 		NodeIDs:      []string{nodeID},
 		SecretIDs:    []string{secID},
 		BackupIDs:    []string{bkpID},
@@ -188,7 +288,7 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 	}
 	node := NodeInfo{
 		ID:               nodeID,
-		Hostname:         fmt.Sprintf("%s-%s-%02d.%s", region, tier, 1+int(rHash[17])%9, w.profile.Domain),
+		Hostname:         fmt.Sprintf("%s-%s-%02d.%s", region, tier, 1+int(rHash[17])%9, host),
 		InternalIP:       ip,
 		Region:           region,
 		Tier:             tier,
@@ -214,7 +314,7 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 		ID:                       bkpID,
 		Tier:                     tier,
 		Depth:                    depth,
-		Bucket:                   fmt.Sprintf("s3://helios-vault-prod-01/%s/d%d/%s.enc", tier, depth, bkpID),
+		Bucket:                   fmt.Sprintf("s3://%s-vault-prod-01/%s/d%d/%s.enc", w.BrandSlug(), tier, depth, bkpID),
 		SizeBytes:                sizeBytes,
 		Encrypted:                true,
 		Cipher:                   "AES-256-GCM",
@@ -251,6 +351,7 @@ func (w *World) Shard(campaignID string, depth, maxDepth int) Shard {
 // scenario's configured service entries, linked to the depth-0 shard resources.
 func (w *World) BaseServices(campaignID string, maxDepth int) []ServiceInfo {
 	base := w.Shard(campaignID, 0, maxDepth)
+	host := w.Hosts()[0]
 	out := make([]ServiceInfo, 0, len(w.profile.Services))
 	for i, spec := range w.profile.Services {
 		id := fmt.Sprintf("svc-%s-d0-%s", spec.Slug, w.shortHex(campaignID, 0, "base-svc-"+spec.Slug))
@@ -265,7 +366,7 @@ func (w *World) BaseServices(campaignID string, maxDepth int) []ServiceInfo {
 			Depth:        0,
 			Region:       region,
 			Summary:      spec.Summary,
-			Endpoint:     fmt.Sprintf("https://%s.%s:%d", spec.Slug, w.profile.Domain, spec.Port),
+			Endpoint:     fmt.Sprintf("https://%s.%s:%d", spec.Slug, host, spec.Port),
 			NodeIDs:      []string{base.Node.ID},
 			SecretIDs:    []string{base.Secret.ID},
 			BackupIDs:    []string{base.Backup.ID},

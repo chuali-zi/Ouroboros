@@ -3,6 +3,9 @@ package engine
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,12 +25,63 @@ const (
 	webhookQueueCap = 256
 	webhookTimeout  = 3 * time.Second
 	webhookDrainMax = 2 * time.Second
+
+	WebhookSchemaV2 = "ouroboros.webhook.v2"
 )
 
 type logRecord struct {
 	RecordType string  `json:"record_type"`
 	Event      *Event  `json:"event,omitempty"`
 	Signal     *Signal `json:"signal,omitempty"`
+}
+
+// WebhookPayload embeds Signal flat at the top level for v1.0 compatibility
+// while adding v2 delivery metadata, confidence tier, and correlated campaign IPs.
+type WebhookPayload struct {
+	Signal
+	SchemaVersion  string   `json:"schema_version"`
+	DeliveryID     string   `json:"delivery_id"`
+	Timestamp      int64    `json:"timestamp"`
+	ConfidenceTier string   `json:"confidence_tier"`
+	WorkerCount    int      `json:"worker_count"`
+	CorrelatedIPs  []string `json:"correlated_ips"`
+}
+
+// RuleConfidenceTier maps each canonical active-defense signal rule to its L1..L4 confidence tier.
+func RuleConfidenceTier(rule string) string {
+	switch rule {
+	case SignalReconLureHit, SignalHoneyTokenIssued:
+		return "L1"
+	case SignalExploitProbeCaptured:
+		return "L2"
+	case SignalHoneyTokenRedeemed, SignalStatefulChainPivot:
+		return "L3"
+	case SignalMultiWorkerCorrelate, SignalDeepLoopEngaged:
+		return "L4"
+	default:
+		return "L1"
+	}
+}
+
+// SignWebhookBody returns "sha256=" + hex(HMAC-SHA256(secret, body)).
+func SignWebhookBody(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+// VerifyWebhookSignature validates an X-Ouroboros-Signature-256 header in constant time.
+func VerifyWebhookSignature(secret string, body []byte, sigHeader string) bool {
+	if secret == "" || !strings.HasPrefix(sigHeader, "sha256=") {
+		return false
+	}
+	got, err := hex.DecodeString(sigHeader[len("sha256="):])
+	if err != nil || len(got) != sha256.Size {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return hmac.Equal(got, mac.Sum(nil))
 }
 
 // ValidateWebhookURL checks that raw is a valid http:// or https:// URL with a host.
@@ -69,6 +124,7 @@ type logSink struct {
 	w       io.Writer
 	closer  io.Closer
 	target  string
+	format  string
 	done    chan struct{}
 	written *atomic.Uint64
 	dropped *atomic.Uint64
@@ -76,12 +132,16 @@ type logSink struct {
 	closed  bool
 }
 
-func newLogSink(w io.Writer, closer io.Closer, target string, written, dropped *atomic.Uint64) *logSink {
+func newLogSink(w io.Writer, closer io.Closer, target, format string, written, dropped *atomic.Uint64) *logSink {
+	if format == "" {
+		format = LogFormatJSONL
+	}
 	ls := &logSink{
 		ch:      make(chan logRecord, logQueueCap),
 		w:       w,
 		closer:  closer,
 		target:  target,
+		format:  format,
 		done:    make(chan struct{}),
 		written: written,
 		dropped: dropped,
@@ -109,7 +169,15 @@ func (ls *logSink) run() {
 	enc := json.NewEncoder(ls.w)
 	enc.SetEscapeHTML(false)
 	for rec := range ls.ch {
-		if err := enc.Encode(rec); err == nil {
+		var item any = rec
+		if ls.format == LogFormatOCSF {
+			if rec.RecordType == "event" && rec.Event != nil {
+				item = FormatOCSFEvent(*rec.Event)
+			} else if rec.RecordType == "signal" && rec.Signal != nil {
+				item = FormatOCSFSignal(*rec.Signal)
+			}
+		}
+		if err := enc.Encode(item); err == nil {
 			ls.written.Add(1)
 		} else {
 			ls.dropped.Add(1)
@@ -134,8 +202,9 @@ func (ls *logSink) close() error {
 }
 
 type webhookSink struct {
-	ch      chan Signal
+	ch      chan WebhookPayload
 	target  string
+	secret  string
 	client  *http.Client
 	done    chan struct{}
 	stopCtx context.Context
@@ -147,14 +216,15 @@ type webhookSink struct {
 	closed  bool
 }
 
-func newWebhookSink(target string, client *http.Client, sent, errs, dropped *atomic.Uint64) *webhookSink {
+func newWebhookSink(target, secret string, client *http.Client, sent, errs, dropped *atomic.Uint64) *webhookSink {
 	if client == nil {
 		client = &http.Client{Timeout: webhookTimeout}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	ws := &webhookSink{
-		ch:      make(chan Signal, webhookQueueCap),
+		ch:      make(chan WebhookPayload, webhookQueueCap),
 		target:  target,
+		secret:  secret,
 		client:  client,
 		done:    make(chan struct{}),
 		stopCtx: ctx,
@@ -167,14 +237,14 @@ func newWebhookSink(target string, client *http.Client, sent, errs, dropped *ato
 	return ws
 }
 
-func (ws *webhookSink) enqueue(sig Signal) {
+func (ws *webhookSink) enqueue(payload WebhookPayload) {
 	ws.mu.Lock()
 	if ws.closed {
 		ws.mu.Unlock()
 		return
 	}
 	select {
-	case ws.ch <- sig:
+	case ws.ch <- payload:
 	default:
 		ws.dropped.Add(1)
 	}
@@ -183,12 +253,12 @@ func (ws *webhookSink) enqueue(sig Signal) {
 
 func (ws *webhookSink) run() {
 	defer close(ws.done)
-	for sig := range ws.ch {
+	for payload := range ws.ch {
 		if ws.stopCtx.Err() != nil {
 			ws.dropped.Add(1)
 			continue
 		}
-		body, err := json.Marshal(sig)
+		body, err := json.Marshal(payload)
 		if err != nil {
 			ws.errs.Add(1)
 			continue
@@ -202,8 +272,14 @@ func (ws *webhookSink) run() {
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "Ouroboros-Alert/1.0")
-		req.Header.Set("X-Ouroboros-Event", sig.Rule)
-		req.Header.Set("X-Ouroboros-Severity", sig.Severity)
+		req.Header.Set("X-Ouroboros-Event", payload.Rule)
+		req.Header.Set("X-Ouroboros-Severity", payload.Severity)
+		req.Header.Set("X-Ouroboros-Confidence-Tier", payload.ConfidenceTier)
+		req.Header.Set("X-Ouroboros-Delivery-Id", payload.DeliveryID)
+		req.Header.Set("X-Ouroboros-Timestamp", strconv.FormatInt(payload.Timestamp, 10))
+		if ws.secret != "" {
+			req.Header.Set("X-Ouroboros-Signature-256", SignWebhookBody(ws.secret, body))
+		}
 		resp, err := ws.client.Do(req)
 		cancel()
 		if err != nil {

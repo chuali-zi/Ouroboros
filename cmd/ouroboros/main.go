@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v1.0 active-defense decoy server and
+// Command ouroboros runs the Ouroboros v2.0 active-defense decoy server and
 // its isolated loopback-only observer console.
 package main
 
@@ -26,7 +26,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/site"
 )
 
-const version = "v1.0.0"
+const version = "v2.0.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
   ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081]
@@ -59,7 +59,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		fmt.Fprintln(out, "Ouroboros", version, runtime.Version(), runtime.GOOS+"/"+runtime.GOARCH)
 		return nil
 	case "demo":
-		dest := flags.String("out", "observation.html", "write an offline 14-step ARTEX replay to a new file (- for stdout)")
+		dest := flags.String("out", "observation.html", "write an offline 16-step ARTEX replay to a new file (- for stdout)")
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -102,8 +102,10 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	flags.DurationVar(&l.DelayMin, "delay-min", l.DelayMin, "minimum tarpit jitter duration (0..10s)")
 	flags.DurationVar(&l.DelayMax, "delay-max", l.DelayMax, "maximum tarpit jitter duration (delay-min..15s)")
 	flags.BoolVar(&l.TrustProxy, "trust-proxy", l.TrustProxy, "trust X-Forwarded-For / X-Real-IP headers")
-	logPath := flags.String("log", "", "JSONL telemetry and signal log path (- for stdout)")
+	logPath := flags.String("log", "", "telemetry and signal log path (- for stdout)")
+	logFormat := flags.String("log-format", engine.LogFormatJSONL, "telemetry log format: jsonl or ocsf")
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
+	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
 	var listen, ops, keyFile string
 	if cmd == "serve" {
@@ -134,6 +136,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err := l.Validate(); err != nil {
 		return err
 	}
+	if err := engine.ValidateLogFormat(*logFormat); err != nil {
+		return err
+	}
 	if err := engine.ValidateWebhookURL(*webhookURL); err != nil {
 		return err
 	}
@@ -145,7 +150,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 
 	var opts engine.Options
+	opts.LogFormat = *logFormat
 	opts.WebhookURL = *webhookURL
+	opts.WebhookSecret = *webhookSecret
 	if *logPath != "" {
 		lw, lc, err := engine.OpenLogWriter(*logPath, out)
 		if err != nil {
@@ -218,10 +225,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	fmt.Fprintln(out, "Target:", targetURL)
 	fmt.Fprintln(out, "Observer (loopback-only):", observer)
 	if *logPath != "" {
-		fmt.Fprintln(out, "Telemetry Log (JSONL):", *logPath)
+		fmt.Fprintf(out, "Telemetry Log (%s): %s\n", strings.ToUpper(*logFormat), *logPath)
 	}
 	if *webhookURL != "" {
-		fmt.Fprintln(out, "Alert Webhook:", *webhookURL)
+		if *webhookSecret != "" {
+			fmt.Fprintln(out, "Alert Webhook:", *webhookURL, "(HMAC-SHA256 signed)")
+		} else {
+			fmt.Fprintln(out, "Alert Webhook:", *webhookURL)
+		}
 	}
 	fmt.Fprintln(out, "Synthetic active-defense decoy only. SIGINT or SIGTERM to stop.")
 	return server.Run(ctx, store.Sweep, endpoints...)

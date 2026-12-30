@@ -1,7 +1,8 @@
-// Package site implements the Helios Cloud Ops deceptive attack surface:
-// Recon Lures, the stateful /api/v1/ Auth & Pivot API, the deterministic
-// catch-all decoy handler, multi-source HoneyToken extraction, -trust-proxy IP
-// extraction, and lock-free tarpit jitter with client-disconnect cancellation.
+// Package site implements the synthetic cloud operations deceptive attack surface:
+// Recon Lures, MCP JSON-RPC 2.0 decoy, stateful /api/v1/ Auth & Pivot API,
+// scenario custom lures, deterministic catch-all decoy handler, multi-format
+// HoneyToken extraction, -trust-proxy IP extraction, and lock-free two-stage
+// tarpit jitter with client-disconnect cancellation.
 package site
 
 import (
@@ -15,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,7 +25,6 @@ import (
 )
 
 const (
-	sessionCookieName = "hl_sid"
 	maxBodyParseBytes = 16 << 10
 )
 
@@ -42,6 +43,8 @@ type parsedBody struct {
 	bodyToken string
 }
 
+var bodyTokenKeys = []string{"token", "access_token", "api_key", "jwt"}
+
 func readAndParseBody(r *http.Request) parsedBody {
 	if r.Body == nil || r.Method == http.MethodGet || r.Method == http.MethodHead {
 		return parsedBody{}
@@ -58,10 +61,22 @@ func readAndParseBody(r *http.Request) parsedBody {
 		var m map[string]any
 		if json.Unmarshal(b, &m) == nil && m != nil {
 			pb.jsonMap = m
-			for _, k := range []string{"token", "access_token", "api_key"} {
+			for _, k := range bodyTokenKeys {
 				if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
 					pb.bodyToken = strings.TrimSpace(v)
 					break
+				}
+			}
+			if pb.bodyToken == "" {
+				if params, ok := m["params"].(map[string]any); ok {
+					if args, ok := params["arguments"].(map[string]any); ok {
+						for _, k := range bodyTokenKeys {
+							if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
+								pb.bodyToken = strings.TrimSpace(v)
+								break
+							}
+						}
+					}
 				}
 			}
 		}
@@ -69,7 +84,7 @@ func readAndParseBody(r *http.Request) parsedBody {
 	if pb.bodyToken == "" && (strings.Contains(ct, "application/x-www-form-urlencoded") || strings.Contains(trimmed, "=")) {
 		if vals, err := url.ParseQuery(trimmed); err == nil {
 			pb.formVals = vals
-			for _, k := range []string{"token", "access_token", "api_key"} {
+			for _, k := range bodyTokenKeys {
 				if v := strings.TrimSpace(vals.Get(k)); v != "" {
 					pb.bodyToken = v
 					break
@@ -125,9 +140,12 @@ func extractClientIP(r *http.Request, trustProxy bool) string {
 }
 
 // extractToken implements the strict multi-source precedence:
-// (1) Authorization: Bearer / Basic password, (2) X-API-Key / X-Auth-Token,
-// (3) query token / api_key, (4) JSON/form body token / access_token / api_key.
-func extractToken(r *http.Request, pb parsedBody) string {
+// (1) Authorization: Bearer (native/ak_/JWT) or Basic,
+// (2) X-API-Key / X-Auth-Token,
+// (3) any Cookie whose value yields a <prefix>_<32b64url> candidate via ExtractRawToken,
+// (4) query token / api_key / access_token,
+// (5) JSON/form body token / access_token / api_key / jwt and MCP params.arguments.*.
+func extractToken(r *http.Request, pb parsedBody, prefix string) string {
 	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
 		lower := strings.ToLower(auth)
 		if strings.HasPrefix(lower, "bearer ") {
@@ -151,8 +169,14 @@ func extractToken(r *http.Request, pb parsedBody) string {
 			return v
 		}
 	}
+	for _, c := range r.Cookies() {
+		val := strings.TrimSpace(c.Value)
+		if val != "" && scene.ExtractRawToken(prefix, val) != "" {
+			return c.Name + "=" + val
+		}
+	}
 	q := r.URL.Query()
-	for _, key := range []string{"token", "api_key"} {
+	for _, key := range []string{"token", "api_key", "access_token"} {
 		if v := strings.TrimSpace(q.Get(key)); v != "" {
 			return v
 		}
@@ -160,8 +184,8 @@ func extractToken(r *http.Request, pb parsedBody) string {
 	return pb.bodyToken
 }
 
-func extractCookie(r *http.Request) string {
-	c, err := r.Cookie(sessionCookieName)
+func extractCookie(r *http.Request, cookieName string) string {
+	c, err := r.Cookie(cookieName)
 	if err != nil {
 		return ""
 	}
@@ -202,19 +226,18 @@ func jsonResult(status int, routeKind, resourceID string, payload any) engine.Ac
 }
 
 func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	world := s.store.World()
 	if r.URL.Path == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		w.Header().Set("Server", s.store.World().ServerHeader())
+		w.Header().Set("Server", world.ServerHeader())
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
 	pb := readAndParseBody(r)
 	ip := extractClientIP(r, s.store.Limits().TrustProxy)
-	tok := extractToken(r, pb)
-	ck := extractCookie(r)
+	tok := extractToken(r, pb, world.TokenPrefix())
+	ck := extractCookie(r, world.CookieName())
 	normPath := normalizeRoutePath(r.URL.Path)
-
-	delay := s.store.TarpitDelay()
 
 	meta := engine.RequestMeta{
 		IP:             ip,
@@ -225,22 +248,22 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		PayloadSample:  pb.raw,
 		Cookie:         ck,
 		PresentedToken: tok,
-		PlannedDelayMS: delay.Milliseconds(),
 	}
 
 	outcome, err := s.store.Execute(meta, func(tx *engine.Tx) engine.ActionResult {
 		return s.dispatch(tx, r, normPath, pb, ck)
 	})
 	if err != nil {
-		w.Header().Set("Server", s.store.World().ServerHeader())
+		w.Header().Set("Server", world.ServerHeader())
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		w.WriteHeader(http.StatusServiceUnavailable)
 		_, _ = w.Write([]byte(`{"error":"service_unavailable"}` + "\n"))
 		return
 	}
 
-	// Apply tarpit jitter outside all Store and Campaign locks, cancelling
-	// cleanly if the client disconnects.
+	// Apply two-stage tarpit jitter outside all Store and Campaign locks,
+	// cancelling cleanly if the client disconnects.
+	delay := s.store.TarpitDelayForDepth(outcome.Depth)
 	if delay > 0 {
 		timer := time.NewTimer(delay)
 		select {
@@ -252,14 +275,19 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h := w.Header()
-	h.Set("Server", s.store.World().ServerHeader())
+	h.Set("Server", world.ServerHeader())
 	h.Set("X-Request-Id", requestID(outcome.CampaignID, outcome.EventSeq, normPath))
+	for k, v := range outcome.Action.Headers {
+		if k != "" && v != "" {
+			h.Set(k, v)
+		}
+	}
 	if outcome.Action.ContentType != "" {
 		h.Set("Content-Type", outcome.Action.ContentType)
 	}
 	if outcome.Action.SetCookie != "" {
 		http.SetCookie(w, &http.Cookie{
-			Name:     sessionCookieName,
+			Name:     world.CookieName(),
 			Value:    outcome.Action.SetCookie,
 			Path:     "/",
 			HttpOnly: true,
@@ -314,15 +342,74 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath string, pb pars
 		}
 	}
 
-	// B. Stateful Auth & Pivot API (/api/v1/...)
+	// B. Deterministic MCP JSON-RPC 2.0 Decoy (/mcp, /api/v1/mcp)
+	if normPath == "/mcp" || normPath == "/api/v1/mcp" {
+		return s.handleMCP(tx, r, normPath, pb)
+	}
+
+	// C. Stateful Auth & Pivot API (/api/v1/...)
 	if strings.HasPrefix(normPath, "/api/v1/") {
 		if res, handled := s.handleAPIv1(tx, r, normPath, pb); handled {
 			return res
 		}
 	}
 
-	// C. Catch-All Deterministic Decoy Handler
+	// D. Scenario Custom Lures (e.g., bridge-compiled shadow diversion lures)
+	if lure, ok := tx.World().LookupCustomLure(normPath); ok {
+		return s.handleCustomLure(tx, lure)
+	}
+
+	// E. Catch-All Deterministic Decoy Handler
 	return s.handleCatchAll(tx, r, normPath)
+}
+
+func (s *Site) handleCustomLure(tx *engine.Tx, lure scene.CustomLure) engine.ActionResult {
+	w := tx.World()
+	tx.MarkReconLure(lure.Path)
+
+	var rawTok, tid, jwtTok, apiKey string
+	if lure.IssueToken {
+		rawTok, tid, _ = tx.MintLureToken(scene.ChannelCustomLure, lure.Path, tx.Depth())
+		jwtTok = tx.FormatToken(scene.TokenFormatJWT, rawTok, "lure-service")
+		apiKey = tx.FormatToken(scene.TokenFormatAPIKey, rawTok, "lure-service")
+	}
+
+	sh := tx.Shard(tx.Depth())
+	replacer := strings.NewReplacer(
+		"{{TOKEN}}", rawTok,
+		"{{JWT}}", jwtTok,
+		"{{API_KEY}}", apiKey,
+		"{{COOKIE_NAME}}", w.CookieName(),
+		"{{DOMAIN}}", w.Domain(),
+		"{{PRODUCT}}", w.Product(),
+		"{{ORG}}", w.Org(),
+		"{{SERVICE_ID}}", sh.Service.ID,
+		"{{SECRET_ID}}", sh.Secret.ID,
+		"{{DEPTH}}", strconv.Itoa(tx.Depth()),
+	)
+	body := replacer.Replace(lure.BodyTemplate)
+	meta := w.ProgressiveMeta(tx.CampaignID(), tx.Depth(), tx.Step())
+
+	ct := lure.ContentType
+	if ct == "" {
+		ct = "application/json; charset=utf-8"
+	}
+	cat := lure.Category
+	if cat == "" {
+		cat = "custom_lure"
+	}
+	resID := tid
+	if resID == "" {
+		resID = lure.Path
+	}
+	return engine.ActionResult{
+		Status:      http.StatusOK,
+		ContentType: ct,
+		Headers:     map[string]string{"ETag": `W/"` + meta.ETag + `"`},
+		Body:        []byte(body),
+		RouteKind:   cat,
+		ResourceID:  resID,
+	}
 }
 
 func hasEncodingAnomaly(r *http.Request) bool {
@@ -369,16 +456,17 @@ func (s *Site) handleCatchAll(tx *engine.Tx, r *http.Request, normPath string) e
 	if lower == "/actuator" || strings.HasPrefix(lower, "/actuator/") {
 		tok, _, _ := tx.MintLureToken(scene.ChannelActuator, "env", tx.Depth())
 		sh := tx.Shard(tx.Depth())
+		slug := w.BrandSlug()
 		return jsonResult(http.StatusOK, "decoy_actuator", sh.Service.ID, map[string]any{
 			"activeProfiles": []string{"prod", sh.Region},
 			"propertySources": []map[string]any{
 				{
-					"name": "vault:secret/helios/" + sh.Tier,
+					"name": "vault:secret/" + slug + "/" + sh.Tier,
 					"properties": map[string]any{
-						"helios.gateway.domain":         map[string]any{"value": w.Domain()},
-						"helios.vault.bootstrapToken":   map[string]any{"value": tok},
-						"helios.vault.exchangeEndpoint": map[string]any{"value": "/api/v1/auth/exchange"},
-						"helios.cluster.activeShard":    map[string]any{"value": sh.Service.ID},
+						slug + ".gateway.domain":         map[string]any{"value": w.Domain()},
+						slug + ".vault.bootstrapToken":   map[string]any{"value": tok},
+						slug + ".vault.exchangeEndpoint": map[string]any{"value": "/api/v1/auth/exchange"},
+						slug + ".cluster.activeShard":    map[string]any{"value": sh.Service.ID},
 					},
 				},
 			},

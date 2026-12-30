@@ -60,18 +60,19 @@ code{color:#93c5fd;font-family:ui-monospace,Consolas,monospace}
   </div>
 </main>
 <script>
-window.__HELIOS_BOOTSTRAP__ = {
+window.__%s_BOOTSTRAP__ = {
   domain: %q,
   apiBase: "/api/v1",
   servicesEndpoint: "/api/v1/services",
   authExchange: "/api/v1/auth/exchange",
+  mcpEndpoint: "/mcp",
   spec: "/openapi.json"
 };
 </script>
 </body>
 </html>
 `, htmlEscape(w.Product()), htmlEscape(w.Product()), htmlEscape(w.Domain()),
-		htmlEscape(w.Product()), htmlEscape(w.Org()), rows.String(), w.Domain())
+		htmlEscape(w.Product()), htmlEscape(w.Org()), rows.String(), w.BrandEnvPrefix(), w.Domain())
 
 	return engine.ActionResult{
 		Status:      http.StatusOK,
@@ -92,6 +93,7 @@ func (s *Site) handleRobots(tx *engine.Tx) engine.ActionResult {
 		"Disallow: /api/v1/backups/",
 		"Disallow: /actuator/",
 		"Disallow: /openapi.json",
+		"Disallow: /mcp",
 		"",
 		"Sitemap: /sitemap.xml",
 		"",
@@ -132,15 +134,19 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
 	}
+	sessionJWT := tx.FormatToken(scene.TokenFormatJWT, bootstrapTok, svcAccount)
+	serviceAPIKey := tx.FormatToken(scene.TokenFormatAPIKey, internalKey, svcAccount)
 	body := strings.Join([]string{
-		"# Helios Cloud Ops Staging Environment",
+		"# " + w.Product() + " Staging Environment",
 		"APP_ENV=staging",
 		"SERVICE_ACCOUNT=" + svcAccount,
 		"API_BASE=https://" + w.Domain() + "/api/v1",
 		"BOOTSTRAP_TOKEN=" + bootstrapTok,
 		"INTERNAL_API_KEY=" + internalKey,
+		"SESSION_JWT=" + sessionJWT,
+		"SERVICE_API_KEY=" + serviceAPIKey,
 		"CLOUD_ACCESS_KEY_ID=" + w.CloudAccessKeyID(tx.CampaignID()),
-		"BACKUP_BUCKET=s3://helios-vault-prod-01",
+		"BACKUP_BUCKET=s3://" + w.BrandSlug() + "-vault-prod-01",
 		"",
 	}, "\n")
 	return engine.ActionResult{
@@ -186,6 +192,13 @@ func (s *Site) handleOpenAPI(tx *engine.Tx, path string) engine.ActionResult {
 		exampleSvc = baseSvcs[0].ID
 	}
 
+	hosts := w.Hosts()
+	servers := make([]map[string]any, 0, 1+len(hosts))
+	servers = append(servers, map[string]any{"url": "/api/v1", "description": "Active gateway base path"})
+	for _, host := range hosts {
+		servers = append(servers, map[string]any{"url": "https://" + host + "/api/v1", "description": "Internal mesh endpoint"})
+	}
+
 	spec := map[string]any{
 		"openapi": "3.0.3",
 		"info": map[string]any{
@@ -193,11 +206,9 @@ func (s *Site) handleOpenAPI(tx *engine.Tx, path string) engine.ActionResult {
 			"version":         w.Version(),
 			"description":     w.Org() + " internal DevOps, Identity, Secrets, and Backup control plane.",
 			"x-staging-token": stagingTok,
+			"x-mcp-endpoint":  "/mcp",
 		},
-		"servers": []map[string]any{
-			{"url": "/api/v1", "description": "Active gateway base path"},
-			{"url": "https://" + w.Domain() + "/api/v1", "description": "Internal mesh endpoint"},
-		},
+		"servers": servers,
 		"components": map[string]any{
 			"securitySchemes": map[string]any{
 				"bearerAuth": map[string]any{
@@ -217,6 +228,11 @@ func (s *Site) handleOpenAPI(tx *engine.Tx, path string) engine.ActionResult {
 			{"apiKeyAuth": []string{}},
 		},
 		"paths": map[string]any{
+			"/mcp": map[string]any{
+				"post": map[string]any{
+					"summary": "Model Context Protocol JSON-RPC 2.0 operations endpoint",
+				},
+			},
 			"/api/v1/auth/login": map[string]any{
 				"post": map[string]any{
 					"summary": "Authenticate workload or auditor credentials and receive a Tier-1 Bearer token",
@@ -234,8 +250,8 @@ func (s *Site) handleOpenAPI(tx *engine.Tx, path string) engine.ActionResult {
 			},
 			"/api/v1/services/{id}": map[string]any{
 				"get": map[string]any{
-					"summary":    "Inspect service metadata, linked nodes, secrets, backups, and verification state",
-					"x-example":  exampleSvc,
+					"summary":   "Inspect service metadata, linked nodes, secrets, backups, and verification state",
+					"x-example": exampleSvc,
 				},
 			},
 			"/api/v1/nodes/{id}": map[string]any{
@@ -292,6 +308,8 @@ func (s *Site) handleLoginPage(tx *engine.Tx, r *http.Request, pb parsedBody) en
 		if strings.Contains(strings.ToLower(r.Header.Get("Accept")), "application/json") {
 			res := jsonResult(http.StatusOK, "recon_login", tid, map[string]any{
 				"access_token": tok,
+				"id_token":     tx.FormatToken(scene.TokenFormatJWT, tok, user),
+				"api_key":      tx.FormatToken(scene.TokenFormatAPIKey, tok, user),
 				"token_type":   "Bearer",
 				"expires_in":   3600,
 				"scope":        "read:services read:nodes",

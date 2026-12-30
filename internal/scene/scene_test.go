@@ -3,8 +3,11 @@ package scene
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"math"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
 )
@@ -19,6 +22,15 @@ func TestCompileDefaultAndValidation(t *testing.T) {
 	}
 	if len(w.Regions()) != 3 || len(w.Tiers()) != 5 || len(w.Services()) != 4 || len(w.LureAccounts()) != 2 {
 		t.Fatalf("unexpected collection sizes")
+	}
+	if w.CookieName() != "app_sid" {
+		t.Fatalf("default CookieName=%q, want app_sid", w.CookieName())
+	}
+	if hosts := w.Hosts(); len(hosts) != 1 || hosts[0] != "helios-ops.internal" {
+		t.Fatalf("default Hosts=%v", hosts)
+	}
+	if w.BrandSlug() != "helios-ops" || w.BrandEnvPrefix() != "HELIOS_OPS" {
+		t.Fatalf("unexpected brand helpers: slug=%q env=%q", w.BrandSlug(), w.BrandEnvPrefix())
 	}
 
 	// Reject oversized config.
@@ -35,6 +47,105 @@ func TestCompileDefaultAndValidation(t *testing.T) {
 	} {
 		if _, err := Compile(bad); err == nil {
 			t.Errorf("expected compile error for %s", string(bad[:min(len(bad), 80)]))
+		}
+	}
+}
+
+func TestCustomProfileHostsLuresAndOpSec(t *testing.T) {
+	raw := []byte(`{
+		"version": "acme-v2",
+		"product": "Acme Payments Control",
+		"org": "Acme FinTech Group",
+		"domain": "pay-core.acme.internal",
+		"server_header": "envoy/1.30",
+		"token_prefix": "dpp",
+		"seed": 99123,
+		"deep_loop_depth": 4,
+		"cookie_name": "acme_sess",
+		"hosts": ["pay-core.acme.internal", "vault.acme.internal"],
+		"custom_lures": [
+			{
+				"path": "/api/v2/debug",
+				"body_template": "{\"token\":\"{{TOKEN}}\",\"domain\":\"{{DOMAIN}}\"}"
+			},
+			{
+				"path": "/api/v2/debug/config",
+				"content_type": "text/plain; charset=utf-8",
+				"body_template": "<xml>jwt={{JWT}}</xml>\n",
+				"category": "config_leak"
+			}
+		],
+		"regions": ["us-west-2"],
+		"tiers": ["edge", "core"],
+		"services": [
+			{"slug": "ledger-api", "name": "Ledger API", "owner": "payments", "port": 8443, "summary": "Settlement API."},
+			{"slug": "kms-signer", "name": "KMS Signer", "owner": "security", "port": 8200, "summary": "Key signer."}
+		],
+		"lure_accounts": [
+			{"username": "svc-pay-bot", "role": "deployer", "scope": "read:services"}
+		]
+	}`)
+
+	w, err := Compile(raw)
+	if err != nil {
+		t.Fatalf("Compile custom profile: %v", err)
+	}
+	if w.CookieName() != "acme_sess" {
+		t.Fatalf("CookieName=%q", w.CookieName())
+	}
+	if w.BrandSlug() != "pay-core" || w.BrandEnvPrefix() != "PAY_CORE" {
+		t.Fatalf("brand slug=%q env=%q", w.BrandSlug(), w.BrandEnvPrefix())
+	}
+	ak := w.CloudAccessKeyID("0123456789ab")
+	if !strings.HasPrefix(ak, "DPPK") || strings.Contains(ak, "HLIA") {
+		t.Fatalf("unexpected CloudAccessKeyID: %q", ak)
+	}
+
+	// Host rotation across depths.
+	s0 := w.Shard("0123456789ab", 0, 16)
+	s1 := w.Shard("0123456789ab", 1, 16)
+	if !strings.Contains(s0.Service.Endpoint, "pay-core.acme.internal") || !strings.Contains(s1.Service.Endpoint, "vault.acme.internal") {
+		t.Fatalf("host rotation failed: d0=%q d1=%q", s0.Service.Endpoint, s1.Service.Endpoint)
+	}
+	if !strings.Contains(s0.Node.Hostname, "pay-core.acme.internal") || !strings.Contains(s1.Node.Hostname, "vault.acme.internal") {
+		t.Fatalf("node hostname rotation failed: d0=%q d1=%q", s0.Node.Hostname, s1.Node.Hostname)
+	}
+	if strings.Contains(strings.ToLower(s0.Secret.KeyName), "helios") || strings.Contains(strings.ToLower(s0.Backup.Bucket), "helios") {
+		t.Fatalf("OpSec leak in shard: key=%q bucket=%q", s0.Secret.KeyName, s0.Backup.Bucket)
+	}
+
+	// LookupCustomLure exact vs longest segment-prefix.
+	if l, ok := w.LookupCustomLure("/api/v2/debug/config"); !ok || l.Path != "/api/v2/debug/config" || l.Category != "config_leak" || !l.IssueToken {
+		t.Fatalf("exact custom lure lookup failed: ok=%v lure=%+v", ok, l)
+	}
+	if l, ok := w.LookupCustomLure("/api/v2/debug/config/extra"); !ok || l.Path != "/api/v2/debug/config" {
+		t.Fatalf("longest prefix lookup failed: ok=%v lure=%+v", ok, l)
+	}
+	if l, ok := w.LookupCustomLure("/api/v2/debug/other"); !ok || l.Path != "/api/v2/debug" || l.ContentType != "application/json; charset=utf-8" || l.Category != "custom_lure" || !l.IssueToken {
+		t.Fatalf("prefix lookup failed: ok=%v lure=%+v", ok, l)
+	}
+	if _, ok := w.LookupCustomLure("/api/v2/debugging"); ok {
+		t.Fatal("segment prefix falsely matched non-segment path")
+	}
+
+	// Reject colliding/invalid custom lures and cookie_name.
+	for _, tc := range []struct {
+		name string
+		old  string
+		rep  string
+	}{
+		{"bad_cookie", `"acme_sess"`, `"-bad-"`},
+		{"collide_mcp", `"/api/v2/debug"`, `"/mcp"`},
+		{"collide_api_mcp", `"/api/v2/debug"`, `"/api/v1/mcp"`},
+		{"collide_auth", `"/api/v2/debug"`, `"/api/v1/auth/login"`},
+		{"collide_favicon", `"/api/v2/debug"`, `"/favicon.ico"`},
+		{"dotdot_path", `"/api/v2/debug"`, `"/api/../secret"`},
+		{"query_path", `"/api/v2/debug"`, `"/api/v2?x=1"`},
+		{"dup_host", `"vault.acme.internal"`, `"pay-core.acme.internal"`},
+	} {
+		mut := bytes.Replace(raw, []byte(tc.old), []byte(tc.rep), 1)
+		if _, err := Compile(mut); err == nil {
+			t.Errorf("case %s: expected compile error", tc.name)
 		}
 	}
 }
@@ -88,6 +199,114 @@ func TestHoneyTokenCodecAndTamperRejection(t *testing.T) {
 	}
 	if _, ok := VerifyToken("xyz", key, tok); ok {
 		t.Fatal("accepted token under different prefix")
+	}
+}
+
+func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
+	key := DeriveSigningKey(31337, []byte("multiformat-secret-0123456789abc"))
+	cid := "deadbeef0123"
+
+	for _, tc := range []struct {
+		ch   uint8
+		name string
+	}{
+		{ChannelCustomLure, "custom_lure"},
+		{ChannelMCP, "mcp_jsonrpc"},
+		{ChannelDiagVerify, "diag_verify"},
+	} {
+		if ChannelName(tc.ch) != tc.name {
+			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
+		}
+		tok, tid, err := EncodeToken("dpp", key, tc.ch, 3, cid, uint32(tc.ch))
+		if err != nil {
+			t.Fatalf("EncodeToken ch %d: %v", tc.ch, err)
+		}
+		bearer := FormatToken(TokenFormatBearer, tok, "acme_sid", "svc-ops", "acme.internal", 3, key)
+		jwtTok := FormatToken(TokenFormatJWT, tok, "acme_sid", "svc-ops", "acme.internal", 3, key)
+		apiKey := FormatToken(TokenFormatAPIKey, tok, "acme_sid", "svc-ops", "acme.internal", 3, key)
+		cookie := FormatToken(TokenFormatCookie, tok, "acme_sid", "svc-ops", "acme.internal", 3, key)
+
+		if bearer != tok || apiKey != "ak_"+tok || cookie != "acme_sid="+tok || strings.Count(jwtTok, ".") != 2 {
+			t.Fatalf("unexpected formatted carriers: bearer=%q apiKey=%q cookie=%q jwt=%q", bearer, apiKey, cookie, jwtTok)
+		}
+
+		for _, item := range []struct {
+			input   string
+			wantFmt string
+		}{
+			{bearer, TokenFormatBearer},
+			{"Bearer " + bearer, TokenFormatBearer},
+			{jwtTok, TokenFormatJWT},
+			{"Bearer " + jwtTok, TokenFormatJWT},
+			{apiKey, TokenFormatAPIKey},
+			{cookie, TokenFormatCookie},
+			{"other=1; " + cookie + "; tail=2", TokenFormatCookie},
+		} {
+			if extracted := ExtractRawToken("dpp", item.input); extracted != tok {
+				t.Fatalf("ExtractRawToken(%q) = %q, want %q", item.input, extracted, tok)
+			}
+			cl, gotFmt, ok := VerifyAnyToken("dpp", key, item.input)
+			if !ok || gotFmt != item.wantFmt || cl.TokenID != tid || cl.Channel != tc.ch || cl.CampaignID != cid {
+				t.Fatalf("VerifyAnyToken(%q) = (%+v, %q, %v), want fmt=%q tid=%q", item.input, cl, gotFmt, ok, item.wantFmt, tid)
+			}
+		}
+
+		// Tampered JWT signature must fail VerifyAnyToken.
+		tamperedJWT := jwtTok[:len(jwtTok)-1] + "A"
+		if tamperedJWT == jwtTok {
+			tamperedJWT = jwtTok[:len(jwtTok)-1] + "B"
+		}
+		if _, _, ok := VerifyAnyToken("dpp", key, tamperedJWT); ok {
+			t.Fatal("tampered JWT signature was accepted")
+		}
+		// Oversized token (>4 KiB) rejected cleanly.
+		if ExtractRawToken("dpp", strings.Repeat("a", 5000)) != "" {
+			t.Fatal("oversized token not bounded")
+		}
+		if _, _, ok := VerifyAnyToken("dpp", key, strings.Repeat("a", 5000)); ok {
+			t.Fatal("oversized token verified")
+		}
+	}
+}
+
+func TestProgressiveMetaLog2BucketsAndDeterminism(t *testing.T) {
+	w, err := Compile(config.Default)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cid := "0123456789ab"
+	seenETags := map[string]bool{}
+	seenBuckets := map[int]bool{}
+
+	for d := 0; d < 5; d++ {
+		m1 := w.ProgressiveMeta(cid, d, 1)
+		m2 := w.ProgressiveMeta(cid, d, 1)
+		b1, err := json.Marshal(m1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b2, _ := json.Marshal(m2)
+		if !bytes.Equal(b1, b2) {
+			t.Fatalf("ProgressiveMeta depth=%d not deterministic", d)
+		}
+		if _, err := time.Parse(time.RFC3339, m1.Timestamp); err != nil {
+			t.Fatalf("invalid RFC3339 timestamp %q: %v", m1.Timestamp, err)
+		}
+		if seenETags[m1.ETag] {
+			t.Fatalf("duplicate ETag %q", m1.ETag)
+		}
+		seenETags[m1.ETag] = true
+
+		gotLog2 := int(math.Floor(math.Log2(float64(len(b1)))))
+		if gotLog2 != m1.SizeBucket {
+			t.Errorf("depth=%d size_bucket=%d len=%d floor(log2)=%d", d, m1.SizeBucket, len(b1), gotLog2)
+		}
+		seenBuckets[gotLog2] = true
+	}
+	for b := 8; b <= 12; b++ {
+		if !seenBuckets[b] {
+			t.Errorf("missing log2 byte bucket b%d (seen=%v)", b, seenBuckets)
+		}
 	}
 }
 

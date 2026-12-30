@@ -28,8 +28,8 @@ func TestBuildDeterminismAndAllSevenSignals(t *testing.T) {
 	if !bytes.Equal(b1, b2) {
 		t.Fatal("replay.Build() is not deterministic across invocations")
 	}
-	if len(first.Frames) != 14 || len(first.Captions) != 14 {
-		t.Fatalf("got %d frames / %d captions, want 14", len(first.Frames), len(first.Captions))
+	if len(first.Frames) != 16 || len(first.Captions) != 16 {
+		t.Fatalf("got %d frames / %d captions, want 16", len(first.Frames), len(first.Captions))
 	}
 
 	last := first.Frames[len(first.Frames)-1]

@@ -478,3 +478,254 @@ func TestLogSinkDropOnFullDoesNotBlock(t *testing.T) {
 	}
 }
 
+func TestOCSFLogFormatAndSignedWebhookV2(t *testing.T) {
+	if err := ValidateLogFormat("invalid"); err == nil {
+		t.Fatal("expected ValidateLogFormat to reject invalid format")
+	}
+	if _, err := New(testWorld(t), Defaults(), Options{LogFormat: "xml"}); err == nil {
+		t.Fatal("expected New to reject invalid LogFormat")
+	}
+
+	const secret = "whsec_test_signing_secret_012345"
+	var gotPayloads []WebhookPayload
+	var gotSigOK atomic.Int64
+	var gotHeadersOK atomic.Int64
+	var mu sync.Mutex
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sigHdr := r.Header.Get("X-Ouroboros-Signature-256")
+		if VerifyWebhookSignature(secret, body, sigHdr) && !VerifyWebhookSignature("wrong-secret", body, sigHdr) {
+			gotSigOK.Add(1)
+		}
+		if r.Header.Get("X-Ouroboros-Confidence-Tier") != "" &&
+			r.Header.Get("X-Ouroboros-Delivery-Id") != "" &&
+			r.Header.Get("X-Ouroboros-Timestamp") != "" {
+			gotHeadersOK.Add(1)
+		}
+		var wp WebhookPayload
+		if err := json.Unmarshal(body, &wp); err == nil {
+			mu.Lock()
+			gotPayloads = append(gotPayloads, wp)
+			mu.Unlock()
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	var logBuf bytes.Buffer
+	store, err := New(testWorld(t), Defaults(), Options{
+		InstanceSecret:   []byte("ocsf-wh-secret-0123456789abcdef0"),
+		DeterministicIDs: true,
+		LogWriter:        &logBuf,
+		LogTarget:        "ocsf-buf",
+		LogFormat:        LogFormatOCSF,
+		WebhookURL:       srv.URL,
+		WebhookSecret:    secret,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var jwtTok string
+	out1, err := store.Execute(RequestMeta{
+		IP:        "198.51.100.10",
+		UserAgent: "worker-a",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *Tx) ActionResult {
+		if tx.Step() != 1 {
+			t.Errorf("step=%d, want 1", tx.Step())
+		}
+		tx.MarkReconLure("/.env")
+		raw, _, _ := tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		jwtTok = tx.FormatToken(scene.TokenFormatJWT, raw, "svc-a")
+		return ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil || out1.Depth != 0 {
+		t.Fatalf("exec1: err=%v depth=%d", err, out1.Depth)
+	}
+
+	// Worker B redeems JWT token -> cross-worker correlation (L4) + pivot (L3).
+	out2, err := store.Execute(RequestMeta{
+		IP:             "203.0.113.20",
+		UserAgent:      "worker-b",
+		Method:         "POST",
+		Path:           "/api/v1/auth/exchange",
+		PresentedToken: jwtTok,
+	}, func(tx *Tx) ActionResult {
+		if !tx.Authenticated() || tx.Step() != 2 {
+			t.Errorf("auth=%v step=%d", tx.Authenticated(), tx.Step())
+		}
+		tx.AdvanceDepth("auth_exchange", tx.Shard(1).Service.ID)
+		return ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte("ok")}
+	})
+	if err != nil || out2.Depth != 1 || out2.CampaignID != out1.CampaignID {
+		t.Fatalf("exec2: err=%v depth=%d cid=%s vs %s", err, out2.Depth, out2.CampaignID, out1.CampaignID)
+	}
+
+	snap := store.Snapshot()
+	if snap.Sinks.LogFormat != LogFormatOCSF || !snap.Sinks.WebhookSigned {
+		t.Fatalf("unexpected sink status: %+v", snap.Sinks)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Check webhook v2 payloads & signatures.
+	mu.Lock()
+	nPayloads := len(gotPayloads)
+	payloadsCopy := append([]WebhookPayload(nil), gotPayloads...)
+	mu.Unlock()
+	if nPayloads < 4 || gotSigOK.Load() != int64(nPayloads) || gotHeadersOK.Load() != int64(nPayloads) {
+		t.Fatalf("webhook v2 check failed: n=%d sigOK=%d hdrOK=%d", nPayloads, gotSigOK.Load(), gotHeadersOK.Load())
+	}
+	sawL4 := false
+	for _, wp := range payloadsCopy {
+		if wp.SchemaVersion != WebhookSchemaV2 || !strings.HasPrefix(wp.DeliveryID, "del-") {
+			t.Errorf("unexpected webhook envelope: %+v", wp)
+		}
+		if wp.Rule == SignalMultiWorkerCorrelate {
+			sawL4 = true
+			if wp.ConfidenceTier != "L4" || wp.WorkerCount != 2 || len(wp.CorrelatedIPs) != 2 {
+				t.Errorf("unexpected L4 webhook payload: %+v", wp)
+			}
+		}
+	}
+	if !sawL4 {
+		t.Fatal("missing multi_worker_correlation webhook payload")
+	}
+
+	// Check OCSF JSONL lines.
+	sc := bufio.NewScanner(&logBuf)
+	var ocsfEvents, ocsfSignals int
+	for sc.Scan() {
+		var f OCSFFinding
+		if err := json.Unmarshal(sc.Bytes(), &f); err != nil {
+			t.Fatalf("invalid OCSF JSON: %v", err)
+		}
+		if f.ClassUID != 2004 || f.CategoryUID != 2 || f.TypeUID != 200401 || f.ActivityID != 1 {
+			t.Fatalf("bad OCSF identifiers: %+v", f)
+		}
+		if f.SrcEndpoint.IP == "" || f.Time <= 0 {
+			t.Fatalf("missing OCSF endpoint/time: %+v", f)
+		}
+		switch f.Unmapped["record_type"] {
+		case "event":
+			ocsfEvents++
+			if f.SeverityID != 1 || f.Unmapped["path"] == "" {
+				t.Errorf("bad OCSF event finding: %+v", f)
+			}
+		case "signal":
+			ocsfSignals++
+			if f.SeverityID < 2 || f.SeverityID > 5 {
+				t.Errorf("bad OCSF signal severity_id: %+v", f)
+			}
+		default:
+			t.Fatalf("unexpected OCSF record_type: %v", f.Unmapped["record_type"])
+		}
+	}
+	if ocsfEvents != 2 || ocsfSignals < 4 {
+		t.Fatalf("unexpected OCSF counts: events=%d signals=%d", ocsfEvents, ocsfSignals)
+	}
+}
+
+func TestVerdictForIPAndVerifyToken(t *testing.T) {
+	now := time.Date(2026, 12, 29, 9, 0, 0, 0, time.UTC)
+	l := Defaults()
+	l.IdleSeconds = 30
+	store, err := New(testWorld(t), l, Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("verdict-secret-0123456789abcdef0"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Unknown IP -> observe / L1 / Found=false.
+	vNone := store.VerdictForIP("198.51.100.250")
+	if vNone.Found || vNone.Action != "observe" || vNone.RecommendedTier != "L1" || vNone.MaxSeverity != "none" {
+		t.Fatalf("unexpected unknown IP verdict: %+v", vNone)
+	}
+
+	// Worker A recon -> L1/observe.
+	var rawTok, apiKeyTok string
+	_, _ = store.Execute(RequestMeta{IP: "198.51.100.1", UserAgent: "wA", Method: "GET", Path: "/.env"}, func(tx *Tx) ActionResult {
+		tx.MarkReconLure("/.env")
+		rawTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		apiKeyTok = tx.FormatToken(scene.TokenFormatAPIKey, rawTok, "svc")
+		return ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+
+	v1 := store.VerdictForIP("198.51.100.1")
+	if !v1.Found || v1.RecommendedTier != "L1" || v1.Action != "observe" || v1.CampaignState != "active" {
+		t.Fatalf("unexpected L1 verdict: %+v", v1)
+	}
+
+	// VerifyToken before redemption.
+	tv1 := store.VerifyToken(apiKeyTok)
+	if !tv1.Valid || tv1.Format != scene.TokenFormatAPIKey || tv1.Channel != "env" || tv1.Redeemed || tv1.CampaignState != "active" {
+		t.Fatalf("unexpected pre-redemption VerifyToken: %+v", tv1)
+	}
+	if bad := store.VerifyToken("hlk_invalid"); bad.Valid {
+		t.Fatalf("accepted invalid token: %+v", bad)
+	}
+
+	// Worker B redeems -> L4/contain with both IPs correlated.
+	now = now.Add(5 * time.Second)
+	_, _ = store.Execute(RequestMeta{IP: "203.0.113.2", UserAgent: "wB", Method: "POST", Path: "/api/v1/auth/exchange", PresentedToken: apiKeyTok}, func(tx *Tx) ActionResult {
+		tx.AdvanceDepth("auth_exchange", tx.Shard(1).Service.ID)
+		return ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte("ok")}
+	})
+
+	v4 := store.VerdictForIP("203.0.113.2")
+	if !v4.Found || v4.RecommendedTier != "L4" || v4.Action != "contain" || v4.WorkerCount != 2 || len(v4.CorrelatedIPs) != 2 {
+		t.Fatalf("unexpected L4 verdict: %+v", v4)
+	}
+
+	tv2 := store.VerifyToken(rawTok)
+	if !tv2.Valid || tv2.Format != scene.TokenFormatBearer || !tv2.Redeemed || tv2.RedeemedCount != 1 {
+		t.Fatalf("unexpected post-redemption VerifyToken: %+v", tv2)
+	}
+
+	// Expire campaign -> verdict still resolves from recent history as "expired".
+	now = now.Add(60 * time.Second)
+	vExp := store.VerdictForIP("198.51.100.1")
+	if !vExp.Found || vExp.CampaignState != "expired" {
+		t.Fatalf("expected expired campaign verdict, got %+v", vExp)
+	}
+}
+
+func TestTwoStageTarpitDelayBounds(t *testing.T) {
+	l := Defaults()
+	l.DelayMin = 100 * time.Millisecond
+	l.DelayMax = 500 * time.Millisecond
+	store, err := New(testWorld(t), l, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	q1Max := l.DelayMin + (l.DelayMax-l.DelayMin)/4
+	var sumStage1, sumStage2 time.Duration
+	const n = 200
+	for i := 0; i < n; i++ {
+		d1 := store.TarpitDelayForDepth(1)
+		if d1 < l.DelayMin || d1 > q1Max {
+			t.Fatalf("stage 1 delay %v outside [%v, %v]", d1, l.DelayMin, q1Max)
+		}
+		sumStage1 += d1
+
+		d2 := store.TarpitDelayForDepth(4)
+		if d2 < l.DelayMin || d2 > l.DelayMax {
+			t.Fatalf("stage 2 delay %v outside [%v, %v]", d2, l.DelayMin, l.DelayMax)
+		}
+		sumStage2 += d2
+	}
+	if sumStage2 <= sumStage1 {
+		t.Fatalf("expected stage 2 mean (%v) > stage 1 mean (%v)", sumStage2/n, sumStage1/n)
+	}
+}
+

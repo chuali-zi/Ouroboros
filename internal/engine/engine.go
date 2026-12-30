@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	mrand "math/rand/v2"
 	"net/http"
 	"slices"
@@ -89,15 +90,19 @@ type Options struct {
 	LogWriter        io.Writer
 	LogCloser        io.Closer
 	LogTarget        string
+	LogFormat        string
 	WebhookURL       string
+	WebhookSecret    string
 	WebhookClient    *http.Client
 }
 
 type SinkStatus struct {
 	LogEnabled     bool   `json:"log_enabled"`
 	LogTarget      string `json:"log_target,omitempty"`
+	LogFormat      string `json:"log_format,omitempty"`
 	WebhookEnabled bool   `json:"webhook_enabled"`
 	WebhookTarget  string `json:"webhook_target,omitempty"`
+	WebhookSigned  bool   `json:"webhook_signed,omitempty"`
 }
 
 type WorkerSummary struct {
@@ -363,6 +368,13 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 	if err := ValidateWebhookURL(opts.WebhookURL); err != nil {
 		return nil, err
 	}
+	if err := ValidateLogFormat(opts.LogFormat); err != nil {
+		return nil, err
+	}
+	logFormat := opts.LogFormat
+	if logFormat == "" {
+		logFormat = LogFormatJSONL
+	}
 	l.DelayMinMS = l.DelayMin.Milliseconds()
 	l.DelayMaxMS = l.DelayMax.Milliseconds()
 
@@ -395,14 +407,16 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		if target == "" {
 			target = "custom"
 		}
-		s.logSink = newLogSink(opts.LogWriter, opts.LogCloser, target, &s.logWritten, &s.logDropped)
+		s.logSink = newLogSink(opts.LogWriter, opts.LogCloser, target, logFormat, &s.logWritten, &s.logDropped)
 		s.sinksStatus.LogEnabled = true
 		s.sinksStatus.LogTarget = target
+		s.sinksStatus.LogFormat = logFormat
 	}
 	if opts.WebhookURL != "" {
-		s.webhookSink = newWebhookSink(opts.WebhookURL, opts.WebhookClient, &s.webhookSent, &s.webhookErrors, &s.webhookDropped)
+		s.webhookSink = newWebhookSink(opts.WebhookURL, opts.WebhookSecret, opts.WebhookClient, &s.webhookSent, &s.webhookErrors, &s.webhookDropped)
 		s.sinksStatus.WebhookEnabled = true
 		s.sinksStatus.WebhookTarget = opts.WebhookURL
+		s.sinksStatus.WebhookSigned = opts.WebhookSecret != ""
 	}
 	return s, nil
 }
@@ -435,6 +449,43 @@ func (s *Store) TarpitDelay() time.Duration {
 	}
 	span := hi - lo
 	return lo + time.Duration(mrand.Int64N(int64(span)+1))
+}
+
+// TarpitDelayForDepth computes a lock-free two-stage jitter delay strictly within [DelayMin, DelayMax]:
+//   - Stage 1 (depth < 2): lower quartile [lo, lo + span/4] for fast initial engagement.
+//   - Stage 2 (depth >= 2): log-normal-like distribution clamped to [lo, hi] for deeper tarpit friction.
+func (s *Store) TarpitDelayForDepth(depth int) time.Duration {
+	lo, hi := s.limits.DelayMin, s.limits.DelayMax
+	if hi <= 0 {
+		return 0
+	}
+	if hi <= lo {
+		return lo
+	}
+	span := hi - lo
+	if depth < 2 {
+		q := span / 4
+		if q <= 0 {
+			return lo
+		}
+		return lo + time.Duration(mrand.Int64N(int64(q)+1))
+	}
+	center := 0.35 + min(float64(depth-2)*0.05, 0.30)
+	scale := math.Exp(math.Log(center) + 0.65*mrand.NormFloat64())
+	if math.IsNaN(scale) || scale < 0 {
+		scale = 0
+	}
+	if scale > 1 {
+		scale = 1
+	}
+	d := lo + time.Duration(scale*float64(span))
+	if d < lo {
+		return lo
+	}
+	if d > hi {
+		return hi
+	}
+	return d
 }
 
 // Sanitize strips ASCII/Unicode control characters and truncates to maxBytes on a valid UTF-8 boundary.
@@ -611,7 +662,7 @@ func (s *Store) acquire(workerID, cookie string, claims scene.TokenClaims, hasTo
 		return c, now, nil
 	}
 
-	// 2. Valid hl_sid cookie.
+	// 2. Valid session cookie.
 	if cookie != "" {
 		if cid, ok := s.byCookie[cookie]; ok {
 			if c, live := s.live[cid]; live {
@@ -678,6 +729,7 @@ type RequestMeta struct {
 type ActionResult struct {
 	Status      int
 	ContentType string
+	Headers     map[string]string
 	Body        []byte
 	SetCookie   string
 	RouteKind   string
@@ -690,6 +742,7 @@ type Outcome struct {
 	CampaignID string
 	WorkerID   string
 	EventSeq   uint64
+	Depth      int
 }
 
 type pendingSignal struct {
@@ -729,6 +782,7 @@ func (tx *Tx) CampaignID() string                    { return tx.camp.id }
 func (tx *Tx) Cookie() string                        { return tx.camp.cookie }
 func (tx *Tx) WorkerID() string                      { return tx.workerID }
 func (tx *Tx) Now() time.Time                        { return tx.now }
+func (tx *Tx) Step() int                             { return tx.step }
 func (tx *Tx) Depth() int                            { return tx.camp.depth }
 func (tx *Tx) MaxDepth() int                         { return tx.store.limits.MaxDepth }
 func (tx *Tx) Cycles() int                           { return tx.camp.cycles }
@@ -737,6 +791,12 @@ func (tx *Tx) ForgedToken() bool                     { return tx.forgedToken }
 func (tx *Tx) TokenClaims() (scene.TokenClaims, bool) { return tx.claims, tx.hasToken }
 func (tx *Tx) Shard(depth int) scene.Shard {
 	return tx.store.w.Shard(tx.camp.id, depth, tx.store.limits.MaxDepth)
+}
+
+// FormatToken formats a signed HoneyToken into the requested carrier format
+// (bearer, jwt, api_key, or cookie) using the store's signing key and persona.
+func (tx *Tx) FormatToken(format, signedTok, account string) string {
+	return scene.FormatToken(format, signedTok, tx.store.w.CookieName(), account, tx.store.w.Domain(), tx.camp.depth, tx.store.signingKey)
 }
 
 func (tx *Tx) addPending(rule, summary, tokenID string, depth int, evidence ...EvidencePoint) {
@@ -1037,7 +1097,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 	hasToken := false
 	forgedToken := false
 	if meta.PresentedToken != "" {
-		if cl, ok := scene.VerifyToken(s.w.TokenPrefix(), s.signingKey, meta.PresentedToken); ok {
+		if cl, _, ok := scene.VerifyAnyToken(s.w.TokenPrefix(), s.signingKey, meta.PresentedToken); ok {
 			claims = cl
 			hasToken = true
 		} else {
@@ -1052,11 +1112,14 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 
 	c.serial.Lock()
 	var (
-		outEvent    Event
-		outSignals  []Signal
-		result      ActionResult
-		campaignID  string
-		newWorkerCt uint64
+		outEvent         Event
+		outSignals       []Signal
+		result           ActionResult
+		campaignID       string
+		newWorkerCt      uint64
+		outDepth         int
+		outWorkerCount   int
+		outCorrelatedIPs []string
 	)
 
 	func() {
@@ -1142,6 +1205,9 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		finalDepth := c.depth
 		finalCycles := c.cycles
 		workerCount := len(c.workers)
+		outDepth = finalDepth
+		outWorkerCount = workerCount
+		outCorrelatedIPs = uniqueSortedIPs(snapWorkers)
 
 		endAt := s.now()
 		latencyMS := max(0, endAt.Sub(startAt).Milliseconds()) + max(0, meta.PlannedDelayMS)
@@ -1259,7 +1325,19 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		for i := range outSignals {
 			sigCopy := outSignals[i]
 			sigCopy.Evidence = slices.Clone(sigCopy.Evidence)
-			s.webhookSink.enqueue(sigCopy)
+			ips := slices.Clone(outCorrelatedIPs)
+			if ips == nil {
+				ips = []string{}
+			}
+			s.webhookSink.enqueue(WebhookPayload{
+				Signal:         sigCopy,
+				SchemaVersion:  WebhookSchemaV2,
+				DeliveryID:     fmt.Sprintf("del-%s-%d", sigCopy.CampaignID, sigCopy.Seq),
+				Timestamp:      sigCopy.At.Unix(),
+				ConfidenceTier: RuleConfidenceTier(sigCopy.Rule),
+				WorkerCount:    outWorkerCount,
+				CorrelatedIPs:  ips,
+			})
 		}
 	}
 
@@ -1268,6 +1346,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		CampaignID: campaignID,
 		WorkerID:   workerID,
 		EventSeq:   outEvent.Seq,
+		Depth:      outDepth,
 	}, nil
 }
 

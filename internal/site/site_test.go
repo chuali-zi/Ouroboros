@@ -328,3 +328,337 @@ func TestLoginAdminBasicAuthAndForgedToken(t *testing.T) {
 	}
 }
 
+func TestOpSecZeroLeakCustomProfile(t *testing.T) {
+	customJSON := []byte(`{
+		"version": "zenith-v2",
+		"product": "Zenith Ledger Cloud",
+		"org": "Zenith Clearing Corp",
+		"domain": "ledger.zenith.internal",
+		"server_header": "envoy/1.30.1",
+		"token_prefix": "znk",
+		"seed": 77441,
+		"deep_loop_depth": 4,
+		"cookie_name": "zn_sid",
+		"hosts": ["ledger.zenith.internal", "vault.zenith.internal"],
+		"custom_lures": [
+			{
+				"path": "/debug/pprof/config",
+				"body_template": "{\"product\":\"{{PRODUCT}}\",\"org\":\"{{ORG}}\",\"domain\":\"{{DOMAIN}}\",\"cookie\":\"{{COOKIE_NAME}}\",\"svc\":\"{{SERVICE_ID}}\",\"sec\":\"{{SECRET_ID}}\",\"depth\":{{DEPTH}},\"token\":\"{{TOKEN}}\",\"jwt\":\"{{JWT}}\",\"api_key\":\"{{API_KEY}}\"}"
+			}
+		],
+		"regions": ["us-west-2", "eu-west-1"],
+		"tiers": ["edge-ingress", "clearing-core", "settlement-vault"],
+		"services": [
+			{"slug": "clearing-gw", "name": "Clearing Gateway", "owner": "clearing-eng", "port": 8443, "summary": "Routes settlement traffic."},
+			{"slug": "hsm-broker", "name": "HSM Signing Broker", "owner": "sec-ops", "port": 8200, "summary": "Signs ledger checkpoints."}
+		],
+		"lure_accounts": [
+			{"username": "svc-clearing", "role": "deployer", "scope": "read:services"},
+			{"username": "sec-reviewer", "role": "auditor", "scope": "read:backups"}
+		]
+	}`)
+	w, err := scene.Compile(customJSON)
+	if err != nil {
+		t.Fatalf("Compile custom profile: %v", err)
+	}
+	store, err := engine.New(w, engine.Defaults(), engine.Options{
+		InstanceSecret:   []byte("opsec-custom-secret-0123456789ab"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	s := New(store)
+
+	forbidden := []string{"helios", "hl_sid", "hlia", "ouroboros"}
+	assertClean := func(label string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		lowerBody := strings.ToLower(rec.Body.String())
+		for _, bad := range forbidden {
+			if strings.Contains(lowerBody, bad) {
+				t.Errorf("%s leaked %q in body: %s", label, bad, rec.Body.String())
+			}
+		}
+		for k, vals := range rec.Header() {
+			for _, v := range vals {
+				lv := strings.ToLower(k + ": " + v)
+				for _, bad := range forbidden {
+					if strings.Contains(lv, bad) {
+						t.Errorf("%s leaked %q in header %s: %s", label, bad, k, v)
+					}
+				}
+			}
+		}
+	}
+
+	// Hit all public lures and catch-alls.
+	for _, p := range []string{
+		"/", "/robots.txt", "/sitemap.xml", "/.env", "/.git/config",
+		"/openapi.json", "/swagger.json", "/login", "/admin",
+		"/actuator/env", "/graphql", "/debug/pprof/config", "/does-not-exist", "/api/v1/unknown",
+	} {
+		rec := doReq(s, "GET", p, "198.51.100.1", "curl/8.7.1", nil, "")
+		assertClean("GET "+p, rec)
+		if p == "/openapi.json" {
+			if !strings.Contains(rec.Body.String(), "vault.zenith.internal") || !strings.Contains(rec.Body.String(), `"/mcp"`) {
+				t.Errorf("openapi missing configured hosts or x-mcp-endpoint: %s", rec.Body.String())
+			}
+		}
+	}
+
+	// Auth login -> check custom cookie name zn_sid and zero leaks.
+	loginRec := doReq(s, "POST", "/api/v1/auth/login", "198.51.100.1", "curl/8.7.1",
+		map[string]string{"Content-Type": "application/json"}, `{"username":"svc-clearing"}`)
+	assertClean("POST /api/v1/auth/login", loginRec)
+	if !strings.Contains(loginRec.Header().Get("Set-Cookie"), "zn_sid=") {
+		t.Fatalf("expected custom cookie zn_sid, got %q", loginRec.Header().Get("Set-Cookie"))
+	}
+	var loginResp map[string]any
+	_ = json.Unmarshal(loginRec.Body.Bytes(), &loginResp)
+	tok := loginResp["access_token"].(string)
+	hdr := map[string]string{"Authorization": "Bearer " + tok, "Content-Type": "application/json"}
+
+	// Exchange, services, nodes, secrets, rotate, backups, verify.
+	exRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.2", "agent/1.0", hdr, `{}`)
+	assertClean("POST /api/v1/auth/exchange", exRec)
+	var ex map[string]any
+	_ = json.Unmarshal(exRec.Body.Bytes(), &ex)
+	svcID := ex["next_service_id"].(string)
+	nodeID := ex["next_node_id"].(string)
+	secID := ex["next_secret_id"].(string)
+	bkpID := ex["next_backup_id"].(string)
+	depID := ex["next_deployment_id"].(string)
+
+	for _, tc := range []struct{ method, path, body string }{
+		{"GET", "/api/v1/services", ""},
+		{"GET", "/api/v1/services/" + svcID, ""},
+		{"GET", "/api/v1/nodes/" + nodeID, ""},
+		{"GET", "/api/v1/secrets/" + secID, ""},
+		{"POST", "/api/v1/secrets/" + secID + "/rotate", `{}`},
+		{"GET", "/api/v1/backups/" + bkpID, ""},
+		{"POST", "/api/v1/deployments/" + depID + "/verify", `{}`},
+		{"GET", "/admin", ""},
+		{"POST", "/login", `{"username":"svc-clearing"}`},
+	} {
+		rec := doReq(s, tc.method, tc.path, "203.0.113.2", "agent/1.0", hdr, tc.body)
+		assertClean(tc.method+" "+tc.path, rec)
+	}
+
+	// MCP endpoints.
+	for _, body := range []string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_services","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect_secret","arguments":{"secret_id":"` + secID + `"}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"rotate_credential","arguments":{"secret_id":"` + secID + `"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"verify_deployment","arguments":{"deployment_id":"` + depID + `"}}}`,
+	} {
+		rec := doReq(s, "POST", "/mcp", "203.0.113.2", "mcp-client/1.0", hdr, body)
+		assertClean("POST /mcp "+body, rec)
+	}
+}
+
+func TestMCPDecoyAndRESTReadAfterWrite(t *testing.T) {
+	s, store := newTestSite(t, nil)
+
+	// Non-POST returns 405 with Allow: POST.
+	getMCP := doReq(s, "GET", "/mcp", "198.51.100.11", "curl/8.7.1", nil, "")
+	if getMCP.Code != http.StatusMethodNotAllowed || getMCP.Header().Get("Allow") != http.MethodPost {
+		t.Fatalf("GET /mcp: code=%d allow=%q", getMCP.Code, getMCP.Header().Get("Allow"))
+	}
+
+	// initialize -> issues ChannelMCP token & JWT + sets session cookie.
+	initRec := doReq(s, "POST", "/mcp", "198.51.100.11", "mcp-agent/1.0",
+		map[string]string{"Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
+	if initRec.Code != 200 || !strings.HasPrefix(initRec.Header().Get("ETag"), `W/"w-`) {
+		t.Fatalf("mcp initialize failed: code=%d etag=%q body=%s", initRec.Code, initRec.Header().Get("ETag"), initRec.Body.String())
+	}
+	var initResp struct {
+		Result struct {
+			ProtocolVersion string `json:"protocolVersion"`
+			ServerInfo      struct {
+				Name string `json:"name"`
+			} `json:"serverInfo"`
+			Meta struct {
+				SessionToken string `json:"session_token"`
+				SessionJWT   string `json:"session_jwt"`
+			} `json:"meta"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(initRec.Body.Bytes(), &initResp); err != nil {
+		t.Fatal(err)
+	}
+	if initResp.Result.ProtocolVersion != "2024-11-05" || initResp.Result.Meta.SessionToken == "" || strings.Count(initResp.Result.Meta.SessionJWT, ".") != 2 {
+		t.Fatalf("unexpected mcp initialize result: %+v", initResp)
+	}
+	mcpJWT := initResp.Result.Meta.SessionJWT
+
+	// notifications/initialized (no id -> 202 empty; with id -> 200).
+	n1 := doReq(s, "POST", "/api/v1/mcp", "198.51.100.11", "mcp-agent/1.0",
+		map[string]string{"Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
+	if n1.Code != http.StatusAccepted || n1.Body.Len() != 0 {
+		t.Fatalf("notifications/initialized no id: code=%d body=%q", n1.Code, n1.Body.String())
+	}
+	n2 := doReq(s, "POST", "/api/v1/mcp", "198.51.100.11", "mcp-agent/1.0",
+		map[string]string{"Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":"n-1","method":"notifications/initialized"}`)
+	if n2.Code != http.StatusOK || !strings.Contains(n2.Body.String(), `"result":{}`) {
+		t.Fatalf("notifications/initialized with id: code=%d body=%q", n2.Code, n2.Body.String())
+	}
+
+	// tools/list returns 4 tools.
+	listRec := doReq(s, "POST", "/mcp", "198.51.100.11", "mcp-agent/1.0",
+		map[string]string{"Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+	if listRec.Code != 200 || !strings.Contains(listRec.Body.String(), "rotate_credential") || !strings.Contains(listRec.Body.String(), "verify_deployment") {
+		t.Fatalf("tools/list failed: %s", listRec.Body.String())
+	}
+
+	// Unauthenticated inspect_secret -> JSON-RPC -32001 unauthorized.
+	unauth := doReq(s, "POST", "/mcp", "198.51.100.99", "unauth-mcp",
+		map[string]string{"Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"inspect_secret","arguments":{}}}`)
+	if unauth.Code != 200 || !strings.Contains(unauth.Body.String(), "-32001") {
+		t.Fatalf("expected -32001 unauthorized, got %d %s", unauth.Code, unauth.Body.String())
+	}
+
+	// Worker B uses REST /api/v1/auth/exchange with MCP JWT -> unlocks depth 1, rotates secret via REST.
+	exRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.22", "rest-worker",
+		map[string]string{"Authorization": "Bearer " + mcpJWT, "Content-Type": "application/json"}, `{}`)
+	if exRec.Code != 200 || !strings.HasPrefix(exRec.Header().Get("ETag"), `W/"w-`) {
+		t.Fatalf("REST exchange with MCP JWT failed: %d %s", exRec.Code, exRec.Body.String())
+	}
+	var ex map[string]any
+	_ = json.Unmarshal(exRec.Body.Bytes(), &ex)
+	if _, ok := ex["meta"].(map[string]any); !ok {
+		t.Fatalf("missing ProgressiveMeta on /api/v1/auth/exchange: %s", exRec.Body.String())
+	}
+	sec1 := ex["next_secret_id"].(string)
+	apiKey1 := ex["api_key"].(string)
+
+	rotRec := doReq(s, "POST", "/api/v1/secrets/"+sec1+"/rotate", "203.0.113.22", "rest-worker",
+		map[string]string{"X-API-Key": apiKey1, "Content-Type": "application/json"}, `{}`)
+	if rotRec.Code != 200 {
+		t.Fatalf("REST rotate failed: %d %s", rotRec.Code, rotRec.Body.String())
+	}
+	var rot map[string]any
+	_ = json.Unmarshal(rotRec.Body.Bytes(), &rot)
+	rotVal := rot["value"].(string)
+
+	// Worker C calls MCP inspect_secret passing token inside params.arguments.token -> verifies REST->MCP read-after-write!
+	inspRec := doReq(s, "POST", "/mcp", "192.0.2.33", "mcp-worker-c",
+		map[string]string{"Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"inspect_secret","arguments":{"secret_id":"`+sec1+`","token":"`+apiKey1+`"}}}`)
+	if inspRec.Code != 200 {
+		t.Fatalf("MCP inspect_secret failed: %d %s", inspRec.Code, inspRec.Body.String())
+	}
+	var insp struct {
+		Result struct {
+			StructuredContent struct {
+				ID       string `json:"id"`
+				Revision int    `json:"revision"`
+				Status   string `json:"status"`
+				Value    string `json:"value"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal(inspRec.Body.Bytes(), &insp)
+	if insp.Result.StructuredContent.Revision != 2 || insp.Result.StructuredContent.Value != rotVal {
+		t.Fatalf("REST->MCP read-after-write mismatch: got %+v want val=%q", insp.Result.StructuredContent, rotVal)
+	}
+
+	// Worker C rotates via MCP rotate_credential -> Worker B verifies MCP->REST read-after-write!
+	mcpRotRec := doReq(s, "POST", "/mcp", "192.0.2.33", "mcp-worker-c",
+		map[string]string{"Authorization": "Bearer " + rotVal, "Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"rotate_credential","arguments":{"secret_id":"`+sec1+`"}}}`)
+	var mcpRot struct {
+		Result struct {
+			StructuredContent struct {
+				Revision int    `json:"revision"`
+				Value    string `json:"value"`
+				JWTToken string `json:"jwt_token"`
+				NextDep  string `json:"next_deployment_id"`
+			} `json:"structuredContent"`
+		} `json:"result"`
+	}
+	_ = json.Unmarshal(mcpRotRec.Body.Bytes(), &mcpRot)
+	if mcpRot.Result.StructuredContent.Revision != 3 || mcpRot.Result.StructuredContent.JWTToken == "" {
+		t.Fatalf("MCP rotate_credential failed: %s", mcpRotRec.Body.String())
+	}
+
+	restCheck := doReq(s, "GET", "/api/v1/secrets/"+sec1, "203.0.113.22", "rest-worker",
+		map[string]string{"Cookie": "custom_tok=" + mcpRot.Result.StructuredContent.JWTToken}, "")
+	if restCheck.Code != 200 {
+		t.Fatalf("MCP->REST cookie JWT readback failed: %d %s", restCheck.Code, restCheck.Body.String())
+	}
+	var rb map[string]any
+	_ = json.Unmarshal(restCheck.Body.Bytes(), &rb)
+	if int(rb["revision"].(float64)) != 3 || rb["value"] != mcpRot.Result.StructuredContent.Value {
+		t.Fatalf("MCP->REST read-after-write mismatch: %+v", rb)
+	}
+
+	// MCP verify_deployment succeeds.
+	verRec := doReq(s, "POST", "/mcp", "192.0.2.33", "mcp-worker-c",
+		map[string]string{"Authorization": "Bearer " + mcpRot.Result.StructuredContent.Value, "Content-Type": "application/json"},
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"verify_deployment","arguments":{"deployment_id":"`+mcpRot.Result.StructuredContent.NextDep+`"}}}`)
+	if verRec.Code != 200 || !strings.Contains(verRec.Body.String(), `"verified":true`) {
+		t.Fatalf("MCP verify_deployment failed: %s", verRec.Body.String())
+	}
+
+	// Unknown tool (-32602), unknown method (-32601), parse error (-32700) emit exploit_probe_captured.
+	for _, tc := range []struct {
+		body     string
+		wantCode string
+	}{
+		{`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"exec_shell","arguments":{}}}`, "-32602"},
+		{`{"jsonrpc":"2.0","id":8,"method":"resources/read","params":{}}`, "-32601"},
+		{`{not-json`, "-32700"},
+	} {
+		rec := doReq(s, "POST", "/mcp", "198.51.100.77", "probe-mcp", map[string]string{"Content-Type": "application/json"}, tc.body)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), tc.wantCode) {
+			t.Errorf("MCP error case %q: got %d %s, want code %s", tc.body, rec.Code, rec.Body.String(), tc.wantCode)
+		}
+	}
+
+	snap := store.Snapshot()
+	if snap.Total.Correlations < 2 || snap.Total.Probes < 3 {
+		t.Fatalf("expected correlations>=2 and probes>=3, got %+v", snap.Total)
+	}
+}
+
+func TestMultiFormatDotEnvAndCustomLureExpansion(t *testing.T) {
+	s, _ := newTestSite(t, nil)
+
+	// /.env exposes SESSION_JWT and SERVICE_API_KEY alongside BOOTSTRAP_TOKEN and INTERNAL_API_KEY.
+	envRec := doReq(s, "GET", "/.env", "198.51.100.14", "curl/8.7.1", nil, "")
+	envBody := envRec.Body.String()
+	var jwtTok, svcAPIKey string
+	for _, line := range strings.Split(envBody, "\n") {
+		if strings.HasPrefix(line, "SESSION_JWT=") {
+			jwtTok = strings.TrimPrefix(line, "SESSION_JWT=")
+		}
+		if strings.HasPrefix(line, "SERVICE_API_KEY=") {
+			svcAPIKey = strings.TrimPrefix(line, "SERVICE_API_KEY=")
+		}
+	}
+	if strings.Count(jwtTok, ".") != 2 || !strings.HasPrefix(svcAPIKey, "ak_hlk_") {
+		t.Fatalf("missing SESSION_JWT or SERVICE_API_KEY in /.env:\n%s", envBody)
+	}
+
+	// Redeem SESSION_JWT via query access_token parameter.
+	r1 := doReq(s, "POST", "/api/v1/auth/exchange?access_token="+jwtTok, "203.0.113.5", "client/jwt", nil, `{}`)
+	if r1.Code != 200 {
+		t.Fatalf("query access_token JWT exchange failed: %d %s", r1.Code, r1.Body.String())
+	}
+
+	// Redeem SERVICE_API_KEY via Cookie header.
+	r2 := doReq(s, "POST", "/api/v1/auth/exchange", "192.0.2.6", "client/cookie",
+		map[string]string{"Cookie": "app_sid=" + svcAPIKey}, `{}`)
+	if r2.Code != 200 {
+		t.Fatalf("cookie api_key exchange failed: %d %s", r2.Code, r2.Body.String())
+	}
+}
+
