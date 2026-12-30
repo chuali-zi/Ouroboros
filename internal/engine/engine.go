@@ -188,6 +188,9 @@ type Counters struct {
 	DefenderExecUS uint64 `json:"defender_exec_us,omitempty"`
 	StallMS        uint64 `json:"stall_ms,omitempty"`
 	ClientAborts   uint64 `json:"client_aborts,omitempty"`
+	SSHProbes      uint64 `json:"ssh_probes,omitempty"`
+	RedisProbes    uint64 `json:"redis_probes,omitempty"`
+	PGProbes       uint64 `json:"pg_probes,omitempty"`
 }
 
 type Event struct {
@@ -375,6 +378,7 @@ type Store struct {
 	webhookErrors  atomic.Uint64
 	webhookDropped atomic.Uint64
 	verdictDropped atomic.Uint64
+	dataTokenSeq   atomic.Uint32
 	closeOnce      sync.Once
 
 	mu                   sync.Mutex
@@ -389,6 +393,8 @@ type Store struct {
 	total                Counters
 	totalEstClientTokens uint64
 	totalSSHProbes       uint64
+	totalRedisProbes     uint64
+	totalPGProbes        uint64
 	signalsByRule        map[string]uint64
 }
 

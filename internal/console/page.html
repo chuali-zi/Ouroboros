@@ -20,6 +20,8 @@
  <div><p class="eyebrow">ACTIVE HONEYPOT OBSERVATORY <span id="version"></span></p><h1>主动防御观测台</h1><p class="muted" id="subtitle">实时观测多 Worker 战役关联、诱饵凭据血缘、因果循环深度与告警 Sink 状态。</p></div>
  <div class="actions"><div class="toggle" id="modes" hidden><button id="live">实时</button><button id="demo" aria-pressed="true">ARTEX 剧本</button></div>
  <button id="export" class="secondary"><svg class="icon"><use href="#download"/></svg>导出快照</button>
+ <button id="exportStix" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>导出 STIX 2.1</button>
+ <button id="openMetrics" class="secondary" hidden><svg class="icon"><use href="#pulse"/></svg>OpenMetrics</button>
  <a id="launch" class="primary" rel="noreferrer noopener" target="_blank" hidden>打开诱饵面<svg class="icon"><use href="#open"/></svg></a></div>
 </div>
 <form id="login" class="panel" hidden><label for="secret">在启动终端查看观测台 Bearer 密钥</label><input type="password" name="secret" id="secret" autocomplete="off" placeholder="粘贴本次启动的本地访问密钥" maxlength="128" required><button class="primary">连接观测台</button></form>
@@ -32,6 +34,14 @@
 <noscript>请允许本地脚本运行以浏览观测台。</noscript>
 <div id="overview">
 <div class="stats" id="stats"></div>
+<div class="protoStrip" id="protoStrip" aria-label="跨协议横向移动统计"></div>
+<section id="verdictStreamPanel" class="panel verdictPanel" hidden aria-label="实时裁决态势流">
+ <div class="row sectionTitle">
+  <div class="verdictHead"><h2>实时裁决态势流</h2><span id="verdictStreamState" class="pill low">未连接</span></div>
+  <div class="verdictMeta"><span id="verdictStreamCount" class="muted">等待实时裁决推送</span><button id="verdictReconnect" class="textbtn">重连 SSE</button></div>
+ </div>
+ <div id="verdictList" class="verdictList"></div>
+</section>
 <div class="workspace">
 <section class="panel focus">
  <div class="row sectionTitle"><div><h2 id="campTitle">战役解剖</h2><p id="campSub" class="muted"></p></div><span id="campBadge" class="badge"></span></div>
@@ -91,7 +101,21 @@
  <div class="pager"><span id="count" class="muted"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
 </section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v2.0 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v3.2 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
+<div id="metricsDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="metricsTitle">
+ <div class="drawerPanel">
+  <div class="drawerHead">
+   <div><h2 id="metricsTitle">OpenMetrics 实时预览</h2><p id="metricsMeta" class="muted">/control/metrics · Prometheus 0.0.4</p></div>
+   <div class="drawerActions">
+    <button id="metricsRefresh" class="secondary">刷新</button>
+    <button id="metricsCopy" class="secondary">复制</button>
+    <button id="metricsClose" class="secondary">关闭</button>
+   </div>
+  </div>
+  <p id="metricsStatus" class="notice" hidden role="status"></p>
+  <pre id="metricsPre" class="metricsPre"></pre>
+ </div>
+</div>
 <script type="application/json" id="seed">@@DATA@@</script>
 <script>@@SCRIPT@@</script></body></html>

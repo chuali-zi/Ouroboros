@@ -31,7 +31,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") || !strings.Contains(out.String(), "-cloud") {
+	if !strings.Contains(out.String(), "-campaigns") || !strings.Contains(out.String(), "-mcp") || !strings.Contains(out.String(), "-graphql") || !strings.Contains(out.String(), "-diag") || !strings.Contains(out.String(), "-cloud") || !strings.Contains(out.String(), "-redis") || !strings.Contains(out.String(), "-pg") {
 		t.Fatalf("help missing flags: %q", out.String())
 	}
 
@@ -53,6 +53,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-graphql=true",
 		"-diag=true",
 		"-cloud=true",
+		"-redis=true",
+		"-pg=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -68,14 +70,14 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != version {
-		t.Errorf("version=%q, want %q", rep.Version, version)
+	if rep.Version != "v3.2.0" {
+		t.Errorf("version=%q, want v3.2.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
-	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud {
-		t.Errorf("expected mcp/graphql/diag/cloud true: %+v", rep)
+	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG {
+		t.Errorf("expected mcp/graphql/diag/cloud/redis/pg true: %+v", rep)
 	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
@@ -92,6 +94,12 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	}
 	if rep.CloudChecksPassed != 16 {
 		t.Errorf("cloud_checks_passed=%d, want 16", rep.CloudChecksPassed)
+	}
+	if rep.RedisChecksPassed != 16 {
+		t.Errorf("redis_checks_passed=%d, want 16", rep.RedisChecksPassed)
+	}
+	if rep.PGChecksPassed != 16 {
+		t.Errorf("pg_checks_passed=%d, want 16", rep.PGChecksPassed)
 	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
@@ -141,13 +149,15 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-graphql=false",
 		"-diag=false",
 		"-cloud=false",
+		"-redis=false",
+		"-pg=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "Meter:"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -201,6 +211,8 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-mcp=true",
 		"-graphql=true",
 		"-diag=true",
+		"-redis=true",
+		"-pg=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -211,7 +223,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -296,6 +308,8 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		"-depth", "6",
 		"-max-depth", "4",
 		"-mcp=true",
+		"-redis=false",
+		"-pg=false",
 		"-json",
 	}, &out, &errOut)
 	if code != 1 {

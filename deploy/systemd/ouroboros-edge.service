@@ -1,5 +1,5 @@
 [Unit]
-Description=Ouroboros v3.1.0 Fail-Open L1-L4 Shadow-Diversion Edge Proxy
+Description=Ouroboros v3.2.0 Fail-Open L1-L4 Shadow-Diversion Edge Proxy
 Documentation=https://github.com/chuali-zi/Ouroboros
 After=network-online.target ouroboros.service
 Wants=network-online.target ouroboros.service

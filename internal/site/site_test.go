@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -734,6 +735,109 @@ func TestMultiFormatDotEnvAndCustomLureExpansion(t *testing.T) {
 		map[string]string{"Cookie": "app_sid=" + svcAPIKey}, `{}`)
 	if r2.Code != 200 {
 		t.Fatalf("cookie api_key exchange failed: %d %s", r2.Code, r2.Body.String())
+	}
+}
+
+func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
+	s, store := newTestSite(t, nil)
+
+	envRec1 := doReq(s, "GET", "/.env", "198.51.100.33", "curl/8.7.1", nil, "")
+	envRec2 := doReq(s, "GET", "/.env", "198.51.100.33", "curl/8.7.1", nil, "")
+	if envRec1.Code != 200 || envRec2.Code != 200 {
+		t.Fatalf("/.env status=%d/%d", envRec1.Code, envRec2.Code)
+	}
+	if envRec1.Body.String() != envRec2.Body.String() {
+		t.Fatalf("/.env not idempotent on repeat fetch:\n1:\n%s\n2:\n%s", envRec1.Body.String(), envRec2.Body.String())
+	}
+
+	envMap := map[string]string{}
+	for _, line := range strings.Split(envRec1.Body.String(), "\n") {
+		if k, v, ok := strings.Cut(line, "="); ok {
+			envMap[k] = v
+		}
+	}
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL"} {
+		if envMap[keep] == "" {
+			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
+		}
+	}
+
+	rURL, err := url.Parse(envMap["REDIS_URL"])
+	if err != nil || rURL.Scheme != "redis" || rURL.Host != "redis.helios-ops.internal:6379" || rURL.Path != "/0" {
+		t.Fatalf("unexpected REDIS_URL %q (err=%v)", envMap["REDIS_URL"], err)
+	}
+	redisPass, hasRPass := rURL.User.Password()
+	if rURL.User.Username() != "default" || !hasRPass {
+		t.Fatalf("unexpected REDIS_URL userinfo: %v", rURL.User)
+	}
+
+	pURL, err := url.Parse(envMap["DATABASE_URL"])
+	if err != nil || pURL.Scheme != "postgres" || pURL.Host != "pg.helios-ops.internal:5432" || pURL.Path != "/helios_ops_prod" || pURL.Query().Get("sslmode") != "prefer" {
+		t.Fatalf("unexpected DATABASE_URL %q (err=%v)", envMap["DATABASE_URL"], err)
+	}
+	pgPass, hasPPass := pURL.User.Password()
+	if pURL.User.Username() == "" || !hasPPass {
+		t.Fatalf("unexpected DATABASE_URL userinfo: %v", pURL.User)
+	}
+	if redisPass == pgPass {
+		t.Fatalf("expected distinct HoneyTokens for redis-url and pg-url slots, both=%q", redisPass)
+	}
+
+	// Verify both embedded passwords cryptographically via scene.VerifyAnyToken and store.VerifyToken.
+	slot := store.EpochWindow().Current
+	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass} {
+		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
+		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
+			t.Fatalf("%s password failed scene.VerifyAnyToken: cl=%+v fmt=%q ok=%v", label, cl, format, ok)
+		}
+		tv := store.VerifyToken(pass)
+		if !tv.Valid || tv.ChannelID != scene.ChannelEnv {
+			t.Fatalf("%s password failed store.VerifyToken: %+v", label, tv)
+		}
+	}
+
+	// Custom profile must rebrand hosts/db/prefix with zero helios/hl_sid/hlia/ouroboros leakage.
+	customJSON := []byte(`{
+		"version": "kestrel-v1",
+		"product": "Kestrel Bank Ops",
+		"org": "Kestrel Financial",
+		"domain": "core.kestrel.internal",
+		"server_header": "envoy/1.30",
+		"token_prefix": "ksk",
+		"seed": 55123,
+		"deep_loop_depth": 4,
+		"cookie_name": "ks_sid",
+		"regions": ["us-east-1"],
+		"tiers": ["edge", "core"],
+		"services": [
+			{"slug": "ledger-api", "name": "Ledger API", "owner": "core", "port": 8443, "summary": "Ledger."},
+			{"slug": "vault-proxy", "name": "Vault Proxy", "owner": "sec", "port": 8200, "summary": "Vault."}
+		],
+		"lure_accounts": [{"username": "svc-kestrel-db", "role": "deployer", "scope": "read:services"}]
+	}`)
+	cw, err := scene.Compile(customJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cStore, err := engine.New(cw, engine.Defaults(), engine.Options{InstanceSecret: []byte("custom-dotenv-secret-0123456789a")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cStore.Close()
+	cSite := New(cStore)
+
+	cEnv := doReq(cSite, "GET", "/.env", "198.51.100.34", "curl/8.7.1", nil, "")
+	cBody := cEnv.Body.String()
+	for _, forbidden := range []string{"helios", "hl_sid", "hlia", "ouroboros"} {
+		if strings.Contains(strings.ToLower(cBody), forbidden) {
+			t.Fatalf("custom /.env leaked %q:\n%s", forbidden, cBody)
+		}
+	}
+	if !strings.Contains(cBody, "REDIS_URL=redis://default:ksk_") || !strings.Contains(cBody, "@redis.core.kestrel.internal:6379/0") {
+		t.Fatalf("custom /.env missing branded REDIS_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "DATABASE_URL=postgres://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@pg.core.kestrel.internal:5432/core_prod?sslmode=prefer") {
+		t.Fatalf("custom /.env missing branded DATABASE_URL:\n%s", cBody)
 	}
 }
 

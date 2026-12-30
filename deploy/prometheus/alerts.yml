@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v3.1.0.
-# Every metric name and label strictly matches the frozen v3.1.0 OpenMetrics contract.
+# Prometheus alerting rules for Ouroboros v3.2.0.
+# Every metric name and label strictly matches the frozen v3.2.0 OpenMetrics contract.
 
 groups:
   - name: ouroboros_active_defense
@@ -33,6 +33,26 @@ groups:
         annotations:
           summary: "Ouroboros HoneyToken redeemed"
           description: "Ouroboros observed {{ $value | printf \"%.0f\" }} honeytoken_redeemed signal(s) in the last 5m; verify whether the token crossed into production via /control/verify-token."
+
+      - alert: OuroborosRedisDecoyProbed
+        expr: increase(ouroboros_redis_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros Redis RESP decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} Redis decoy session(s) in the last 5m; inspect /control/snapshot or STIX 2.1 export for cross-protocol lateral movement."
+
+      - alert: OuroborosPGDecoyProbed
+        expr: increase(ouroboros_pg_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros PostgreSQL wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} PostgreSQL decoy session(s) in the last 5m; inspect /control/snapshot or STIX 2.1 export for cross-protocol lateral movement."
 
   - name: ouroboros_telemetry_health
     rules:

@@ -1,5 +1,5 @@
 [Unit]
-Description=Ouroboros v3.1.0 Active-Defense Cyclic Honeypot & Observer Console
+Description=Ouroboros v3.2.0 Active-Defense Cyclic Honeypot & Observer Console
 Documentation=https://github.com/chuali-zi/Ouroboros
 After=network-online.target
 Wants=network-online.target

@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v2.0 active-defense decoy server and
+// Command ouroboros runs the Ouroboros v3.2.0 active-defense decoy server and
 // its isolated loopback-only observer console.
 package main
 
@@ -21,16 +21,18 @@ import (
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/server"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 )
 
-const version = "v3.1.0"
+const version = "v3.2.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""]
   ouroboros check [-scenario config/default.json]
   ouroboros demo [-out observation.html]
   ouroboros version
@@ -110,12 +112,14 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, ops, keyFile, sshListen string
+	var listen, ops, keyFile, sshListen, redisListen, pgListen string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
 		flags.StringVar(&ops, "console", "127.0.0.1:8081", "observer console loopback address or off")
 		flags.StringVar(&keyFile, "key-file", "", "read an owner-only (0600) bearer key file instead of generating a temporary key")
 		flags.StringVar(&sshListen, "ssh-listen", "", "optional RFC 4253 SSH banner + HASSH decoy listen address (e.g. 0.0.0.0:2222, empty=off)")
+		flags.StringVar(&redisListen, "redis-listen", "", "optional Redis RESP2/RESP3 decoy listen address (e.g. 0.0.0.0:6379, empty=off)")
+		flags.StringVar(&pgListen, "pg-listen", "", "optional PostgreSQL v3.0 wire-protocol decoy listen address (e.g. 0.0.0.0:5432, empty=off)")
 	}
 
 	if err := flags.Parse(args[1:]); err != nil {
@@ -228,10 +232,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("-key-file requires an observer")
 	}
 
-	var (
-		sshLn  net.Listener
-		sshSrv *sshdecoy.Server
-	)
+	var decoys []func(context.Context) error
+
+	var sshLn net.Listener
 	if sshListen != "" {
 		sshLn, err = server.Listen(sshListen)
 		if err != nil {
@@ -241,13 +244,87 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		sshCfg := sshdecoy.DefaultConfig()
 		sshCfg.DelayMin = l.DelayMin
 		sshCfg.DelayMax = l.DelayMax
-		sshSrv = sshdecoy.New(store, sshCfg)
+		sshSrv := sshdecoy.New(store, sshCfg)
+		ln := sshLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return sshSrv.Serve(runCtx, ln)
+		})
+	}
+
+	var redisLn net.Listener
+	if redisListen != "" {
+		redisLn, err = server.Listen(redisListen)
+		if err != nil {
+			return fmt.Errorf("listen -redis-listen: %w", err)
+		}
+		defer redisLn.Close()
+		redisCfg := redisdecoy.DefaultConfig()
+		redisCfg.World = w
+		redisCfg.DelayMin = l.DelayMin
+		redisCfg.DelayMax = l.DelayMax
+		redisCfg.TokenChannel = scene.ChannelRedis
+		redisCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		redisCfg.MintToken = func(req redisdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelRedis
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		redisCfg.OnProbe = func(p redisdecoy.Probe) {
+			_, _ = store.RecordRedisProbe(toEngineRedisProbe(p))
+		}
+		redisSrv := redisdecoy.New(redisCfg)
+		ln := redisLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return redisSrv.Serve(runCtx, ln)
+		})
+	}
+
+	var pgLn net.Listener
+	if pgListen != "" {
+		pgLn, err = server.Listen(pgListen)
+		if err != nil {
+			return fmt.Errorf("listen -pg-listen: %w", err)
+		}
+		defer pgLn.Close()
+		pgCfg := pgdecoy.DefaultConfig()
+		pgCfg.World = w
+		pgCfg.DelayMin = l.DelayMin
+		pgCfg.DelayMax = l.DelayMax
+		pgCfg.TokenChannel = scene.ChannelPostgres
+		pgCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		pgCfg.MintToken = func(req pgdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelPostgres
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		pgCfg.OnProbe = func(p pgdecoy.Probe) {
+			_, _ = store.RecordPGProbe(toEnginePGProbe(p))
+		}
+		pgSrv := pgdecoy.New(pgCfg)
+		ln := pgLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return pgSrv.Serve(runCtx, ln)
+		})
 	}
 
 	fmt.Fprintln(out, "Target:", targetURL)
 	fmt.Fprintln(out, "Observer (loopback-only):", observer)
 	if sshLn != nil {
 		fmt.Fprintln(out, "SSH Decoy:", sshLn.Addr().String())
+	}
+	if redisLn != nil {
+		fmt.Fprintln(out, "Redis Decoy:", redisLn.Addr().String())
+	}
+	if pgLn != nil {
+		fmt.Fprintln(out, "PostgreSQL Decoy:", pgLn.Addr().String())
 	}
 	if l.EpochInterval > 0 {
 		fmt.Fprintf(out, "Epoch MTD: interval=%s grace=%d\n", l.EpochInterval, l.EpochGrace)
@@ -264,7 +341,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	fmt.Fprintln(out, "Synthetic active-defense decoy only. SIGINT or SIGTERM to stop.")
 
-	if sshSrv == nil {
+	if len(decoys) == 0 {
 		return server.Run(ctx, store.Sweep, endpoints...)
 	}
 
@@ -272,22 +349,100 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	defer cancelRun()
 	stopRunStreams := context.AfterFunc(runCtx, store.CloseVerdictStreams)
 	defer stopRunStreams()
-	sshDone := make(chan error, 1)
-	go func() {
-		err := sshSrv.Serve(runCtx, sshLn)
-		if err != nil && runCtx.Err() == nil {
-			cancelRun()
-		}
-		sshDone <- err
-	}()
+
+	decoyErrs := make(chan error, len(decoys))
+	for _, fn := range decoys {
+		serveFn := fn
+		go func() {
+			err := serveFn(runCtx)
+			if err != nil && runCtx.Err() == nil {
+				cancelRun()
+			}
+			decoyErrs <- err
+		}()
+	}
 
 	httpErr := server.Run(runCtx, store.Sweep, endpoints...)
 	cancelRun()
-	sshErr := <-sshDone
+	var firstDecoyErr error
+	for range decoys {
+		if err := <-decoyErrs; err != nil && firstDecoyErr == nil {
+			firstDecoyErr = err
+		}
+	}
 	if httpErr != nil {
 		return httpErr
 	}
-	return sshErr
+	return firstDecoyErr
+}
+
+func toEngineRedisProbe(p redisdecoy.Probe) engine.RedisProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.RedisProbe{
+		IP:              p.IP,
+		ClientName:      p.ClientName,
+		AuthUser:        p.AuthUser,
+		AuthAttempted:   p.AuthAttempted,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Commands:        p.Commands,
+		CommandCount:    p.CommandCount,
+		SensitiveKeys:   p.SensitiveKeys,
+		IssuedTokens:    issued,
+		ProtocolVersion: p.ProtocolVersion,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func toEnginePGProbe(p pgdecoy.Probe) engine.PGProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.PGProbe{
+		IP:              p.IP,
+		User:            p.User,
+		Database:        p.Database,
+		ApplicationName: p.ApplicationName,
+		SSLRequested:    p.SSLRequested,
+		AuthAttempted:   p.AuthAttempted,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Queries:         p.Queries,
+		QueryCount:      p.QueryCount,
+		SensitiveTables: p.SensitiveTables,
+		IssuedTokens:    issued,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
 }
 
 func browserTargetURL(addr string) string {

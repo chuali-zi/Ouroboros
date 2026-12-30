@@ -95,6 +95,21 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
+	if !strings.Contains(body, "OUROBOROS v3.2") {
+		t.Fatal("static shell footer missing OUROBOROS v3.2")
+	}
+	pageText := string(page)
+	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "http://", "https://"} {
+		if strings.Contains(strings.ToLower(pageText), forbidden) {
+			t.Fatalf("page.html violates strict CSP/offline invariant (%q found)", forbidden)
+		}
+	}
+	scriptText := string(script)
+	for _, mustHave := range []string{"/control/verdicts/stream", "/control/export/stix21", "/control/metrics", `by("metricsPre").textContent`} {
+		if !strings.Contains(scriptText, mustHave) {
+			t.Fatalf("app.js missing expected v3.2 feature marker %q", mustHave)
+		}
+	}
 }
 
 func TestSnapshotAndSignalsETag304(t *testing.T) {
@@ -374,7 +389,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 2. Verify headers, no ETag/304 even with If-None-Match, exact 42 families & 48 series order.
+	// 2. Verify headers, no ETag/304 even with If-None-Match, exact 44 families & 50 series order.
 	scrapeHdr := http.Header{
 		"Authorization": {"Bearer " + testKey},
 		"If-None-Match": {`W/"anything"`},
@@ -451,6 +466,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_epoch_enabled", "gauge"},
 		{"ouroboros_epoch_current_index", "gauge"},
 		{"ouroboros_epoch_grace_slots", "gauge"},
+		{"ouroboros_redis_probes_total", "counter"},
+		{"ouroboros_pg_probes_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -464,7 +481,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 48)
+		sampleOrder := make([]string, 0, 50)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -488,8 +505,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 42 || len(gotTypes) != 42 || len(sampleOrder) != 48 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 42/42/48)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 44 || len(gotTypes) != 44 || len(sampleOrder) != 50 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 44/44/50)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -531,6 +548,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" {
+		t.Fatalf("expected initial redis/pg probes at 0, got redis=%s pg=%s", s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`])
+	}
 	if s0[`ouroboros_epoch_enabled`] != "0" || s0[`ouroboros_epoch_current_index`] != "0" || s0[`ouroboros_epoch_grace_slots`] != "0" {
 		t.Fatalf("expected disabled epoch metrics at 0, got enabled=%s idx=%s grace=%s",
 			s0[`ouroboros_epoch_enabled`], s0[`ouroboros_epoch_current_index`], s0[`ouroboros_epoch_grace_slots`])
@@ -541,7 +561,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + cross-worker + SSH + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + cross-worker + SSH + Redis + PG + stall telemetry, then verify metrics & zero PII/secret leaks.
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
 		tx.MarkReconLure("/.env")
@@ -568,7 +588,45 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.RecordStall(out1.CampaignID, 75, true)
+	claims, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), rawTok)
+	if !ok {
+		t.Fatal("failed to verify rawTok for data decoy probes")
+	}
+	_, err = s.RecordRedisProbe(engine.RedisProbe{
+		IP:            "192.0.2.41",
+		ClientName:    "PrivateRedisClient/7",
+		AuthAttempted: true,
+		TokenValid:    true,
+		TokenFormat:   fmtName,
+		TokenEpochLag: lag,
+		TokenClaims:   claims,
+		Commands:      []string{"AUTH", "GET"},
+		SensitiveKeys: []string{"session:secret_pii"},
+		BytesWritten:  180,
+		StallMS:       10,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.RecordPGProbe(engine.PGProbe{
+		IP:              "192.0.2.42",
+		User:            "PrivatePGUser",
+		Database:        "secret_pii_db",
+		ApplicationName: "PrivatePsqlApp",
+		AuthAttempted:   true,
+		TokenValid:      true,
+		TokenFormat:     fmtName,
+		TokenEpochLag:   lag,
+		TokenClaims:     claims,
+		Queries:         []string{"SELECT * FROM api_keys"},
+		SensitiveTables: []string{"api_keys"},
+		BytesWritten:    220,
+		StallMS:         15,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RecordStall(out1.CampaignID, 50, true)
 
 	r1 := doGet(c, "GET", "/control/metrics", auth)
 	if r1.Code != 200 {
@@ -576,24 +634,30 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	}
 	body1 := r1.Body.String()
 	// Ensure zero high-cardinality or sensitive values leak into metrics output.
-	for _, forbidden := range []string{testKey, "198.51.100.88", "203.0.113.77", "SecretAgentUA", "WorkerTwoUA", out1.CampaignID, out1.WorkerID, rawTok} {
+	for _, forbidden := range []string{
+		testKey, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42",
+		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
+		"secret_pii", out1.CampaignID, out1.WorkerID, rawTok,
+	} {
 		if strings.Contains(body1, forbidden) {
 			t.Fatalf("metrics leaked high-cardinality/sensitive string %q", forbidden)
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "3" || s1["ouroboros_ssh_probes_total"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "3" ||
-		s1["ouroboros_correlations_total"] != "1" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+	if s1["ouroboros_requests_total"] != "5" || s1["ouroboros_ssh_probes_total"] != "1" ||
+		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "5" ||
+		s1["ouroboros_correlations_total"] != "3" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
+			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"],
 			s1["ouroboros_campaigns_active"], s1["ouroboros_workers_active"],
 			s1["ouroboros_correlations_total"], s1["ouroboros_meter_tarpit_ms_total"],
 			s1["ouroboros_meter_client_aborts_total"])
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "1" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "1" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "3" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "3" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -613,7 +677,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	}
 	if s2["ouroboros_campaigns_expired_total"] != "1" ||
 		s2["ouroboros_meter_tokens_burned_total"] != s1["ouroboros_meter_tokens_burned_total"] ||
-		s2["ouroboros_ssh_probes_total"] != s1["ouroboros_ssh_probes_total"] {
+		s2["ouroboros_ssh_probes_total"] != s1["ouroboros_ssh_probes_total"] ||
+		s2["ouroboros_redis_probes_total"] != s1["ouroboros_redis_probes_total"] ||
+		s2["ouroboros_pg_probes_total"] != s1["ouroboros_pg_probes_total"] {
 		t.Fatalf("monotonicity violated across expiry: before=%v after=%v", s1, s2)
 	}
 }
@@ -628,8 +694,10 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		EpochEnabled:      true,
 		EpochCurrentIndex: 123456,
 		EpochGraceSlots:   3,
-	}, "v3.1.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v3.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+		TotalRedisProbes:  7,
+		TotalPGProbes:     9,
+	}, "v3.2.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v3.2.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -641,13 +709,15 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 	}
 	if !strings.Contains(rendered, "ouroboros_epoch_enabled 1\n") ||
 		!strings.Contains(rendered, "ouroboros_epoch_current_index 123456\n") ||
-		!strings.Contains(rendered, "ouroboros_epoch_grace_slots 3\n") {
-		t.Fatalf("enabled epoch metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_epoch_grace_slots 3\n") ||
+		!strings.Contains(rendered, "ouroboros_redis_probes_total 7\n") ||
+		!strings.Contains(rendered, "ouroboros_pg_probes_total 9\n") {
+		t.Fatalf("enabled epoch/data decoy metrics mismatch:\n%s", rendered)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v3.1.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v3.2.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}

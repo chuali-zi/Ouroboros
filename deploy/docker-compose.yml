@@ -1,4 +1,4 @@
-# Ouroboros v3.1.0 Production-Style Local/DMZ Compose Stack
+# Ouroboros v3.2.0 Production-Style Local/DMZ Compose Stack
 #
 # Architecture:
 #   - `ouroboros` owns the shared pod network namespace so `ouroboros-edge` and
@@ -21,7 +21,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ouroboros:v3.1.0
+    image: ouroboros:v3.2.0
     user: "65532:65532"
     read_only: true
     cap_drop:
@@ -36,6 +36,9 @@ services:
       - "127.0.0.1:8080:8080"
       # RFC 4253 SSH Banner + HASSH decoy listener
       - "2222:2222"
+      # Optional v3.2.0 data-plane protocol decoys (uncomment with -redis-listen / -pg-listen below):
+      # - "6379:6379"
+      # - "5432:5432"
       # Prometheus UI/API strictly bound to host loopback (served by prometheus in shared netns)
       - "127.0.0.1:9090:9090"
     command:
@@ -44,6 +47,11 @@ services:
       - "0.0.0.0:8080"
       - "-ssh-listen"
       - "0.0.0.0:2222"
+      # Optional v3.2.0 Redis RESP2/RESP3 and PostgreSQL v3.0 decoys (disabled by default):
+      # - "-redis-listen"
+      # - "0.0.0.0:6379"
+      # - "-pg-listen"
+      # - "0.0.0.0:5432"
       - "-console"
       - "127.0.0.1:8081"
       - "-key-file"
@@ -70,7 +78,7 @@ services:
       - ouroboros_internal
 
   ouroboros-edge:
-    image: ouroboros:v3.1.0
+    image: ouroboros:v3.2.0
     entrypoint:
       - "/usr/local/bin/ouroboros-edge"
     user: "65532:65532"

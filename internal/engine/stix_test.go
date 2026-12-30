@@ -436,3 +436,78 @@ func TestSTIXStoreExportConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSTIXDataDecoyLabels(t *testing.T) {
+	t0 := time.Date(2026, 12, 30, 7, 0, 0, 0, time.UTC)
+	snap := Snapshot{
+		Started: t0,
+		At:      t0.Add(time.Minute),
+		Product: "Atlas Cloud Control",
+		Domain:  "atlas.corp.internal",
+		Profile: "atlas",
+		Version: "v3.2.0",
+		Active: []CampaignSummary{
+			{
+				ID:          "camp-redis-pg",
+				Start:       t0,
+				Last:        t0.Add(30 * time.Second),
+				State:       "active",
+				Steps:       3,
+				WorkerCount: 2,
+				Probes:      2,
+				Workers: []WorkerSummary{
+					{ID: "w-r", IP: "198.51.100.21"},
+					{ID: "w-p", IP: "203.0.113.22"},
+				},
+			},
+			{
+				ID:          "camp-http-only",
+				Start:       t0,
+				Last:        t0.Add(10 * time.Second),
+				State:       "active",
+				Steps:       1,
+				WorkerCount: 1,
+				Workers: []WorkerSummary{
+					{ID: "w-h", IP: "192.0.2.11"},
+				},
+			},
+		},
+		Events: []Event{
+			{Seq: 1, At: t0.Add(5 * time.Second), CampaignID: "camp-redis-pg", IP: "198.51.100.21", Method: "REDIS", Path: "/redis/auth", RouteKind: "redis_decoy", Status: 200},
+			{Seq: 2, At: t0.Add(10 * time.Second), CampaignID: "camp-redis-pg", IP: "203.0.113.22", Method: "POSTGRES", Path: "/postgres/query", RouteKind: "pg_decoy", Status: 200},
+			{Seq: 3, At: t0.Add(15 * time.Second), CampaignID: "camp-http-only", IP: "192.0.2.11", Method: "GET", Path: "/.env", RouteKind: "recon_env", Status: 200},
+		},
+	}
+
+	bundle := ExportSTIX21FromSnapshot(snap)
+	indDataID := STIXID("indicator", "indicator|atlas|camp-redis-pg")
+	indHTTPID := STIXID("indicator", "indicator|atlas|camp-http-only")
+
+	var dataLabels, httpLabels []string
+	for _, obj := range bundle.Objects {
+		if obj.Type == "indicator" && obj.ID == indDataID {
+			dataLabels = obj.Labels
+		}
+		if obj.Type == "indicator" && obj.ID == indHTTPID {
+			httpLabels = obj.Labels
+		}
+	}
+
+	hasLabel := func(labels []string, target string) bool {
+		for _, l := range labels {
+			if l == target {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasLabel(dataLabels, "redis-decoy") || !hasLabel(dataLabels, "pg-decoy") {
+		t.Fatalf("expected redis-decoy and pg-decoy labels on camp-redis-pg, got %v", dataLabels)
+	}
+	if hasLabel(dataLabels, "ssh-decoy") {
+		t.Fatalf("unexpected ssh-decoy label on camp-redis-pg: %v", dataLabels)
+	}
+	if hasLabel(httpLabels, "redis-decoy") || hasLabel(httpLabels, "pg-decoy") || hasLabel(httpLabels, "ssh-decoy") {
+		t.Fatalf("unexpected data decoy label on HTTP-only campaign: %v", httpLabels)
+	}
+}

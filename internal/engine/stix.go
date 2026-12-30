@@ -177,6 +177,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 	campMaxSev := make(map[string]string)
 	campExtraIPs := make(map[string][]string)
 	campHasSSH := make(map[string]bool)
+	campHasRedis := make(map[string]bool)
+	campHasPG := make(map[string]bool)
 
 	for _, sig := range snap.Signals.Items {
 		if sig.CampaignID == "" {
@@ -202,8 +204,13 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		if ev.IP != "" {
 			campExtraIPs[ev.CampaignID] = append(campExtraIPs[ev.CampaignID], ev.IP)
 		}
-		if ev.RouteKind == "ssh_decoy" {
+		switch ev.RouteKind {
+		case "ssh_decoy":
 			campHasSSH[ev.CampaignID] = true
+		case "redis_decoy":
+			campHasRedis[ev.CampaignID] = true
+		case "pg_decoy":
+			campHasPG[ev.CampaignID] = true
 		}
 	}
 
@@ -283,7 +290,7 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		maxSev := campMaxSev[camp.ID]
 		confidence := stixConfidence(camp, maxSev)
 		indTypes := stixIndicatorTypes(camp, maxSev)
-		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID])
+		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID])
 
 		numObserved := camp.Steps
 		if numObserved < 1 {
@@ -436,14 +443,20 @@ func stixIndicatorTypes(camp CampaignSummary, maxSev string) []string {
 	return []string{"anomalous-activity"}
 }
 
-func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH bool) []string {
-	labels := make([]string, 0, 3+len(rules))
+func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG bool) []string {
+	labels := make([]string, 0, 5+len(rules))
 	labels = append(labels, "campaign:"+camp.ID)
 	if camp.State != "" {
 		labels = append(labels, "state:"+camp.State)
 	}
 	if hasSSH {
 		labels = append(labels, "ssh-decoy")
+	}
+	if hasRedis {
+		labels = append(labels, "redis-decoy")
+	}
+	if hasPG {
+		labels = append(labels, "pg-decoy")
 	}
 	if len(rules) > 0 {
 		sortedRules := make([]string, 0, len(rules))

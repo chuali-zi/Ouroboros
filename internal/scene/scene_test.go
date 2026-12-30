@@ -231,6 +231,8 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelDiagVerify, "diag_verify"},
 		{ChannelCloudMeta, "cloud_meta"},
 		{ChannelK8sAPI, "k8s_api"},
+		{ChannelRedis, "redis"},
+		{ChannelPostgres, "postgres"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -284,6 +286,16 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		if _, _, ok := VerifyAnyToken("dpp", key, strings.Repeat("a", 5000)); ok {
 			t.Fatal("oversized token verified")
 		}
+	}
+
+	if ChannelRedis != 16 || ChannelPostgres != 17 {
+		t.Fatalf("unexpected data decoy channel IDs: redis=%d postgres=%d", ChannelRedis, ChannelPostgres)
+	}
+	if ChannelName(18) != "unknown" {
+		t.Fatalf("ChannelName(18)=%q, want unknown", ChannelName(18))
+	}
+	if _, _, err := EncodeToken("dpp", key, 18, 0, cid, 1); err == nil {
+		t.Fatal("EncodeToken accepted unknown channel 18")
 	}
 }
 

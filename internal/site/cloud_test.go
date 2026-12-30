@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -241,6 +242,38 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	tv := store.VerifyToken(rawTok)
 	if !tv.Valid || tv.ChannelID != scene.ChannelK8sAPI || tv.Channel != "k8s_api" {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
+	}
+
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url"} {
+		if secList.Items[1].Data[wantKey] == "" {
+			t.Fatalf("K8s items[1].data missing %q", wantKey)
+		}
+	}
+	k8sRedisBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["redis_url"])
+	if err != nil {
+		t.Fatalf("decode redis_url: %v", err)
+	}
+	k8sPGBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["database_url"])
+	if err != nil {
+		t.Fatalf("decode database_url: %v", err)
+	}
+	krURL, err := url.Parse(string(k8sRedisBytes))
+	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
+		t.Fatalf("unexpected K8s redis_url %q (err=%v)", string(k8sRedisBytes), err)
+	}
+	krPass, _ := krURL.User.Password()
+	kpURL, err := url.Parse(string(k8sPGBytes))
+	if err != nil || kpURL.Scheme != "postgres" || kpURL.Host != "pg.helios-ops.internal:5432" || kpURL.Path != "/helios_ops_prod" || kpURL.Query().Get("sslmode") != "prefer" {
+		t.Fatalf("unexpected K8s database_url %q (err=%v)", string(k8sPGBytes), err)
+	}
+	kpPass, _ := kpURL.User.Password()
+	if krPass != rawTok || kpPass != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q want=%q", krPass, kpPass, rawTok)
+	}
+	slot := store.EpochWindow().Current
+	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, krPass); !ok || cl.Channel != scene.ChannelK8sAPI {
+		t.Fatalf("K8s redis_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
 	}
 
 	// Worker B redeems K8s token via Bearer on POST /graphql.

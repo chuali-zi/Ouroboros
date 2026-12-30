@@ -1,19 +1,24 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +26,8 @@ import (
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 )
@@ -66,10 +73,12 @@ type SimConfig struct {
 	GraphQL     bool
 	Diag        bool
 	Cloud       bool
+	Redis       bool
+	PG          bool
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v3.0 regression defaults.
+// DefaultSimConfig returns the canonical v3.2 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns: 16,
@@ -80,6 +89,8 @@ func DefaultSimConfig() SimConfig {
 		GraphQL:   true,
 		Diag:      true,
 		Cloud:     true,
+		Redis:     true,
+		PG:        true,
 	}
 }
 
@@ -140,6 +151,10 @@ type SimReport struct {
 	DiagFlowsPassed      int            `json:"diag_flows_passed"`
 	Cloud                bool           `json:"cloud"`
 	CloudChecksPassed    int            `json:"cloud_checks_passed"`
+	Redis                bool           `json:"redis"`
+	RedisChecksPassed    int            `json:"redis_checks_passed"`
+	PG                   bool           `json:"pg"`
+	PGChecksPassed       int            `json:"pg_checks_passed"`
 	TotalRequests        int64          `json:"total_requests"`
 	FailedRequests       int64          `json:"failed_requests"`
 	Status429Count       int64          `json:"status_429_count"`
@@ -343,9 +358,16 @@ type campaignOutcome struct {
 	rawPassed     int
 	diagPassed    bool
 	cloudPassed   bool
+	redisPassed   bool
+	pgPassed      bool
 	rolledOver    bool
 	carriers      map[string]int
 	failureReason []string
+}
+
+type dataDecoyAddrs struct {
+	redisAddr string
+	pgAddr    string
 }
 
 func (co *campaignOutcome) addFailure(format string, args ...any) {
@@ -415,12 +437,16 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		cookieName = "app_sid"
 	}
 	customLures := world.CustomLures()
+	tokenPrefix := world.TokenPrefix()
 
 	var (
-		store     *engine.Store
-		transport simTransport
-		tracker   *signalTracker
-		mode      string
+		store       *engine.Store
+		transport   simTransport
+		tracker     *signalTracker
+		mode        string
+		dataAddrs   dataDecoyAddrs
+		decoyCancel context.CancelFunc
+		decoyDones  []chan error
 	)
 	if cfg.TargetURL == "" {
 		mode = modeInProcess
@@ -438,6 +464,78 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		defer func() { _ = store.Close() }()
 		tracker = newSignalTracker(store)
 		transport = &inProcessTransport{handler: site.New(store)}
+
+		if cfg.Redis || cfg.PG {
+			var decoyCtx context.Context
+			decoyCtx, decoyCancel = context.WithCancel(ctx)
+			defer decoyCancel()
+
+			if cfg.Redis {
+				rln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local redis decoy: %w", err)
+				}
+				dataAddrs.redisAddr = rln.Addr().String()
+				rcfg := redisdecoy.DefaultConfig()
+				rcfg.World = world
+				rcfg.MaxConns = max(redisdecoy.DefaultMaxConns, min(redisdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				rcfg.DelayMin = 0
+				rcfg.DelayMax = 0
+				rcfg.TokenChannel = scene.ChannelRedis
+				rcfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				rcfg.MintToken = func(req redisdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelRedis
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				rcfg.OnProbe = func(p redisdecoy.Probe) {
+					_, _ = store.RecordRedisProbe(simRedisProbeToEngine(p))
+				}
+				rsrv := redisdecoy.New(rcfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- rsrv.Serve(decoyCtx, rln)
+				}()
+			}
+
+			if cfg.PG {
+				pln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local pg decoy: %w", err)
+				}
+				dataAddrs.pgAddr = pln.Addr().String()
+				pcfg := pgdecoy.DefaultConfig()
+				pcfg.World = world
+				pcfg.MaxConns = max(pgdecoy.DefaultMaxConns, min(pgdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				pcfg.DelayMin = 0
+				pcfg.DelayMax = 0
+				pcfg.TokenChannel = scene.ChannelPostgres
+				pcfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				pcfg.MintToken = func(req pgdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelPostgres
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				pcfg.OnProbe = func(p pgdecoy.Probe) {
+					_, _ = store.RecordPGProbe(simPGProbeToEngine(p))
+				}
+				psrv := pgdecoy.New(pcfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- psrv.Serve(decoyCtx, pln)
+				}()
+			}
+		}
 	} else {
 		mode = modeLiveHTTP
 		transport = newLiveHTTPTransport(cfg.TargetURL, cfg.Campaigns)
@@ -457,10 +555,16 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		go func(campIdx int) {
 			defer wg.Done()
 			workers := makeCampaignWorkers(campIdx, cfg.Workers)
-			outcomes[campIdx] = runSingleCampaign(ctx, campIdx, workers, transport, cfg, hosts, cookieName, customLures, tracker, &reqCounter)
+			outcomes[campIdx] = runSingleCampaign(ctx, campIdx, workers, transport, cfg, hosts, cookieName, tokenPrefix, customLures, dataAddrs, tracker, &reqCounter)
 		}(i)
 	}
 	wg.Wait()
+	if decoyCancel != nil {
+		decoyCancel()
+		for _, ch := range decoyDones {
+			<-ch
+		}
+	}
 	elapsedWall := time.Since(startWall)
 
 	if tracker != nil {
@@ -482,6 +586,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		GraphQL:           cfg.GraphQL,
 		Diag:              cfg.Diag,
 		Cloud:             cfg.Cloud,
+		Redis:             cfg.Redis,
+		PG:                cfg.PG,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -507,6 +613,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.cloudPassed {
 			report.CloudChecksPassed++
+		}
+		if oc.redisPassed {
+			report.RedisChecksPassed++
+		}
+		if oc.pgPassed {
+			report.PGChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -593,6 +705,15 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				fmt.Sprintf("correlation_accuracy %.4f < 1.0", report.CorrelationAccuracy))
 		}
 
+		if cfg.Redis && snap.Total.RedisProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store redis_probes=%d < %d", snap.Total.RedisProbes, cfg.Campaigns))
+		}
+		if cfg.PG && snap.Total.PGProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store pg_probes=%d < %d", snap.Total.PGProbes, cfg.Campaigns))
+		}
+
 		// Aggregate and verify in-process CampaignMeter cost-asymmetry telemetry.
 		allCamps := make([]engine.CampaignSummary, 0, len(snap.Active)+len(snap.Recent))
 		allCamps = append(allCamps, snap.Active...)
@@ -639,6 +760,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("cloud_checks_passed=%d/%d (want 100%%)", report.CloudChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.Redis && report.RedisChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("redis_checks_passed=%d/%d (want 100%%)", report.RedisChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.PG && report.PGChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("pg_checks_passed=%d/%d (want 100%%)", report.PGChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -657,7 +786,9 @@ func runSingleCampaign(
 	cfg SimConfig,
 	hosts []string,
 	cookieName string,
+	tokenPrefix string,
 	customLures []scene.CustomLure,
+	dataAddrs dataDecoyAddrs,
 	tracker *signalTracker,
 	reqCounter *atomic.Int64,
 ) campaignOutcome {
@@ -702,6 +833,8 @@ func runSingleCampaign(
 	}
 	envJWT := parseEnvValue(envRep.Body, "SESSION_JWT")
 	envAPIKey := parseEnvValue(envRep.Body, "SERVICE_API_KEY")
+	envRedisURL := parseEnvValue(envRep.Body, "REDIS_URL")
+	envDatabaseURL := parseEnvValue(envRep.Body, "DATABASE_URL")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -1433,6 +1566,102 @@ func runSingleCampaign(
 		}
 	}
 
+	// 6e. Optional Redis RESP2/RESP3 cross-protocol decoy check (in-process mode only).
+	if cfg.Redis && dataAddrs.redisAddr != "" {
+		redisOK := true
+		redisPass := ""
+		if envRedisURL == "" {
+			co.failedReqs++
+			co.addFailure("redis check: /.env missing REDIS_URL")
+			redisOK = false
+		} else if u, err := url.Parse(envRedisURL); err != nil || u.User == nil {
+			co.failedReqs++
+			co.addFailure("redis check: invalid REDIS_URL %q: %v", envRedisURL, err)
+			redisOK = false
+		} else {
+			redisPass, _ = u.User.Password()
+			if redisPass == "" {
+				co.failedReqs++
+				co.addFailure("redis check: empty REDIS_URL password")
+				redisOK = false
+			}
+		}
+		if redisOK {
+			redisMintedTok, redisIP, redisClientName, err := runRedisDecoyCheck(ctx, campIdx, dataAddrs.redisAddr, redisPass, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("redis check: %v", err)
+				redisOK = false
+			} else {
+				redisUA := "redis-client/" + redisClientName
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       redisIP,
+					UA:       redisUA,
+					WorkerID: engine.WorkerID(redisIP, redisUA),
+				})
+				co.markCarrier("bearer")
+				if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+					map[string]string{"Authorization": "Bearer " + redisMintedTok}, nil, http.StatusOK,
+					"GET /api/v1/services (Redis ChannelRedis token)"); !ok {
+					redisOK = false
+				}
+			}
+		}
+		if redisOK {
+			co.redisPassed = true
+		}
+	}
+
+	// 6f. Optional PostgreSQL v3.0 wire-protocol cross-protocol decoy check (in-process mode only).
+	if cfg.PG && dataAddrs.pgAddr != "" {
+		pgOK := true
+		var pgUser, pgPass, pgDB string
+		if envDatabaseURL == "" {
+			co.failedReqs++
+			co.addFailure("pg check: /.env missing DATABASE_URL")
+			pgOK = false
+		} else if u, err := url.Parse(envDatabaseURL); err != nil || u.User == nil {
+			co.failedReqs++
+			co.addFailure("pg check: invalid DATABASE_URL %q: %v", envDatabaseURL, err)
+			pgOK = false
+		} else {
+			pgUser = u.User.Username()
+			pgPass, _ = u.User.Password()
+			pgDB = strings.TrimPrefix(u.Path, "/")
+			if pgUser == "" || pgPass == "" || pgDB == "" {
+				co.failedReqs++
+				co.addFailure("pg check: incomplete DATABASE_URL credentials/db")
+				pgOK = false
+			}
+		}
+		if pgOK {
+			pgMintedTok, pgIP, pgAppName, err := runPGDecoyCheck(ctx, campIdx, dataAddrs.pgAddr, pgUser, pgPass, pgDB, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("pg check: %v", err)
+				pgOK = false
+			} else {
+				pgUA := "pg-client/" + pgAppName
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       pgIP,
+					UA:       pgUA,
+					WorkerID: engine.WorkerID(pgIP, pgUA),
+				})
+				co.markCarrier("bearer")
+				if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+					map[string]string{"Authorization": "Bearer " + pgMintedTok}, nil, http.StatusOK,
+					"GET /api/v1/services (PostgreSQL ChannelPostgres token)"); !ok {
+					pgOK = false
+				}
+			}
+		}
+		if pgOK {
+			co.pgPassed = true
+		}
+	}
+
 	// 7. Additional pivots up to cfg.Depth cycling multi-format carriers (cookie, query, jwt, api_key, bearer)
 	// so even default -depth 6 exercises all 5 carriers and cyclic rollover past -max-depth with zero 429/421.
 	carrierOrder := []string{"cookie", "query", "jwt", "api_key", "bearer"}
@@ -1759,4 +1988,312 @@ func firstNonEmpty(vals ...string) string {
 
 func round2(v float64) float64 {
 	return math.Round(v*100) / 100
+}
+
+func simRedisProbeToEngine(p redisdecoy.Probe) engine.RedisProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.RedisProbe{
+		IP:              p.IP,
+		ClientName:      p.ClientName,
+		AuthUser:        p.AuthUser,
+		AuthAttempted:   p.AuthAttempted,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Commands:        p.Commands,
+		CommandCount:    p.CommandCount,
+		SensitiveKeys:   p.SensitiveKeys,
+		IssuedTokens:    issued,
+		ProtocolVersion: p.ProtocolVersion,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func simPGProbeToEngine(p pgdecoy.Probe) engine.PGProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.PGProbe{
+		IP:              p.IP,
+		User:            p.User,
+		Database:        p.Database,
+		ApplicationName: p.ApplicationName,
+		SSLRequested:    p.SSLRequested,
+		AuthAttempted:   p.AuthAttempted,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Queries:         p.Queries,
+		QueryCount:      p.QueryCount,
+		SensitiveTables: p.SensitiveTables,
+		IssuedTokens:    issued,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func localDialIP(conn net.Conn) string {
+	if conn == nil || conn.LocalAddr() == nil {
+		return "127.0.0.1"
+	}
+	if ap, err := netip.ParseAddrPort(conn.LocalAddr().String()); err == nil {
+		return ap.Addr().Unmap().String()
+	}
+	host, _, err := net.SplitHostPort(conn.LocalAddr().String())
+	if err == nil && host != "" {
+		return host
+	}
+	return "127.0.0.1"
+}
+
+func runRedisDecoyCheck(ctx context.Context, campIdx int, addr, redisPass, tokenPrefix string) (mintedTok, localIP, clientName string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	clientName = fmt.Sprintf("sim-redis-c%d", campIdx)
+	br := bufio.NewReader(conn)
+
+	writeRESP := func(args ...string) error {
+		var buf bytes.Buffer
+		fmt.Fprintf(&buf, "*%d\r\n", len(args))
+		for _, a := range args {
+			fmt.Fprintf(&buf, "$%d\r\n%s\r\n", len(a), a)
+		}
+		_, werr := conn.Write(buf.Bytes())
+		return werr
+	}
+	readRESP := func() (string, error) {
+		line, rerr := br.ReadString('\n')
+		if rerr != nil {
+			return "", rerr
+		}
+		line = strings.TrimSuffix(line, "\r\n")
+		if len(line) > 0 && line[0] == '$' {
+			n, perr := strconv.Atoi(line[1:])
+			if perr != nil || n < 0 {
+				return "", fmt.Errorf("unexpected bulk header %q", line)
+			}
+			buf := make([]byte, n+2)
+			if _, rerr = io.ReadFull(br, buf); rerr != nil {
+				return "", rerr
+			}
+			return string(buf[:n]), nil
+		}
+		return line, nil
+	}
+
+	if err = writeRESP("CLIENT", "SETNAME", clientName); err != nil {
+		return "", "", "", fmt.Errorf("CLIENT SETNAME write: %w", err)
+	}
+	if resp, rerr := readRESP(); rerr != nil || resp != "+OK" {
+		return "", "", "", fmt.Errorf("CLIENT SETNAME resp=%q err=%v", resp, rerr)
+	}
+
+	if err = writeRESP("AUTH", "default", redisPass); err != nil {
+		return "", "", "", fmt.Errorf("AUTH write: %w", err)
+	}
+	if resp, rerr := readRESP(); rerr != nil || resp != "+OK" {
+		return "", "", "", fmt.Errorf("AUTH resp=%q err=%v", resp, rerr)
+	}
+
+	if err = writeRESP("INFO"); err != nil {
+		return "", "", "", fmt.Errorf("INFO write: %w", err)
+	}
+	if info, rerr := readRESP(); rerr != nil || !strings.Contains(info, "redis_version:") {
+		return "", "", "", fmt.Errorf("INFO unexpected err=%v len=%d", rerr, len(info))
+	}
+
+	if err = writeRESP("GET", "session:admin"); err != nil {
+		return "", "", "", fmt.Errorf("GET write: %w", err)
+	}
+	mintedTok, err = readRESP()
+	if err != nil {
+		return "", "", "", fmt.Errorf("GET read: %w", err)
+	}
+	if !strings.HasPrefix(mintedTok, tokenPrefix+"_") {
+		return "", "", "", fmt.Errorf("GET session:admin returned non-token %q (want prefix %q_)", mintedTok, tokenPrefix)
+	}
+
+	if err = writeRESP("QUIT"); err != nil {
+		return "", "", "", fmt.Errorf("QUIT write: %w", err)
+	}
+	if resp, rerr := readRESP(); rerr != nil || resp != "+OK" {
+		return "", "", "", fmt.Errorf("QUIT resp=%q err=%v", resp, rerr)
+	}
+	// Wait for server EOF so OnProbe (RecordRedisProbe) completes before returning.
+	var eofBuf [1]byte
+	_, _ = conn.Read(eofBuf[:])
+	return mintedTok, localIP, clientName, nil
+}
+
+func runPGDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, db, tokenPrefix string) (mintedTok, localIP, appName string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	appName = fmt.Sprintf("sim-pg-c%d", campIdx)
+
+	// 1. SSLRequest -> expect 'N'
+	var sslReq [8]byte
+	binary.BigEndian.PutUint32(sslReq[0:4], 8)
+	binary.BigEndian.PutUint32(sslReq[4:8], pgdecoy.SSLRequestCode)
+	if _, err = conn.Write(sslReq[:]); err != nil {
+		return "", "", "", fmt.Errorf("write SSLRequest: %w", err)
+	}
+	var sslResp [1]byte
+	if _, err = io.ReadFull(conn, sslResp[:]); err != nil || sslResp[0] != 'N' {
+		return "", "", "", fmt.Errorf("SSLRequest resp=%q err=%v", sslResp[0], err)
+	}
+
+	// 2. StartupMessage (v3.0)
+	var startupBody bytes.Buffer
+	var proto [4]byte
+	binary.BigEndian.PutUint32(proto[:], pgdecoy.ProtocolVersion30)
+	startupBody.Write(proto[:])
+	for _, s := range []string{"user", user, "database", db, "application_name", appName} {
+		startupBody.WriteString(s)
+		startupBody.WriteByte(0)
+	}
+	startupBody.WriteByte(0)
+	startupPkt := make([]byte, 4+startupBody.Len())
+	binary.BigEndian.PutUint32(startupPkt[0:4], uint32(len(startupPkt)))
+	copy(startupPkt[4:], startupBody.Bytes())
+	if _, err = conn.Write(startupPkt); err != nil {
+		return "", "", "", fmt.Errorf("write StartupMessage: %w", err)
+	}
+
+	readPGMsg := func() (byte, []byte, error) {
+		var hdr [5]byte
+		if _, rerr := io.ReadFull(conn, hdr[:]); rerr != nil {
+			return 0, nil, rerr
+		}
+		n := binary.BigEndian.Uint32(hdr[1:5])
+		if n < 4 || n > 1<<20 {
+			return 0, nil, fmt.Errorf("invalid backend frame length %d", n)
+		}
+		pay := make([]byte, int(n)-4)
+		if len(pay) > 0 {
+			if _, rerr := io.ReadFull(conn, pay); rerr != nil {
+				return 0, nil, rerr
+			}
+		}
+		return hdr[0], pay, nil
+	}
+
+	typ, pay, err := readPGMsg()
+	if err != nil || typ != 'R' || len(pay) != 4 || binary.BigEndian.Uint32(pay) != 3 {
+		return "", "", "", fmt.Errorf("expected AuthCleartextPassword, got type=%q pay=%x err=%v", typ, pay, err)
+	}
+
+	// 3. PasswordMessage ('p') -> wait for AuthenticationOk + ReadyForQuery ('Z')
+	pwPayload := append([]byte(pass), 0)
+	pwMsg := make([]byte, 5+len(pwPayload))
+	pwMsg[0] = 'p'
+	binary.BigEndian.PutUint32(pwMsg[1:5], uint32(4+len(pwPayload)))
+	copy(pwMsg[5:], pwPayload)
+	if _, err = conn.Write(pwMsg); err != nil {
+		return "", "", "", fmt.Errorf("write PasswordMessage: %w", err)
+	}
+	sawAuthOK := false
+	for {
+		typ, pay, err = readPGMsg()
+		if err != nil {
+			return "", "", "", fmt.Errorf("handshake read: %w", err)
+		}
+		if typ == 'R' && len(pay) == 4 && binary.BigEndian.Uint32(pay) == 0 {
+			sawAuthOK = true
+		}
+		if typ == 'Z' {
+			break
+		}
+	}
+	if !sawAuthOK {
+		return "", "", "", errors.New("missing AuthenticationOk frame")
+	}
+
+	// 4. Simple Query ('Q') SELECT * FROM api_keys -> extract minted ChannelPostgres HoneyToken
+	qPayload := append([]byte("SELECT * FROM api_keys"), 0)
+	qMsg := make([]byte, 5+len(qPayload))
+	qMsg[0] = 'Q'
+	binary.BigEndian.PutUint32(qMsg[1:5], uint32(4+len(qPayload)))
+	copy(qMsg[5:], qPayload)
+	if _, err = conn.Write(qMsg); err != nil {
+		return "", "", "", fmt.Errorf("write Query: %w", err)
+	}
+	wantPrefix := tokenPrefix + "_"
+	for {
+		typ, pay, err = readPGMsg()
+		if err != nil {
+			return "", "", "", fmt.Errorf("query read: %w", err)
+		}
+		if typ == 'D' && mintedTok == "" && len(pay) >= 2 {
+			cols := int(binary.BigEndian.Uint16(pay[0:2]))
+			pos := 2
+			for i := 0; i < cols && pos+4 <= len(pay); i++ {
+				clen := int(int32(binary.BigEndian.Uint32(pay[pos : pos+4])))
+				pos += 4
+				if clen < 0 || pos+clen > len(pay) {
+					break
+				}
+				val := string(pay[pos : pos+clen])
+				pos += clen
+				if strings.HasPrefix(val, wantPrefix) {
+					mintedTok = val
+				}
+			}
+		}
+		if typ == 'Z' {
+			break
+		}
+	}
+	if !strings.HasPrefix(mintedTok, wantPrefix) {
+		return "", "", "", fmt.Errorf("SELECT * FROM api_keys did not return HoneyToken with prefix %q", wantPrefix)
+	}
+
+	// 5. Terminate ('X') and wait for server EOF so OnProbe (RecordPGProbe) completes.
+	var termMsg [5]byte
+	termMsg[0] = 'X'
+	binary.BigEndian.PutUint32(termMsg[1:5], 4)
+	_, _ = conn.Write(termMsg[:])
+	var eofBuf [1]byte
+	_, _ = conn.Read(eofBuf[:])
+	return mintedTok, localIP, appName, nil
 }

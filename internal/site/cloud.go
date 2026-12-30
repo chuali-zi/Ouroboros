@@ -210,6 +210,13 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	rawTok, tid, _ := tx.MintLureToken(scene.ChannelK8sAPI, "k8s-secret:"+ns, tx.Depth())
 	saName := "sa-" + w.BrandSlug() + "-controller"
 	jwtTok := tx.FormatToken(scene.TokenFormatJWT, rawTok, saName)
+	svcAccount := "svc-deploy-bot"
+	if accs := w.LureAccounts(); len(accs) > 0 {
+		svcAccount = accs[0].Username
+	}
+	dbName := strings.ReplaceAll(w.BrandSlug(), "-", "_") + "_prod"
+	redisURL := "redis://default:" + rawTok + "@redis." + w.Domain() + ":6379/0"
+	databaseURL := "postgres://" + svcAccount + ":" + rawTok + "@pg." + w.Domain() + ":5432/" + dbName + "?sslmode=prefer"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -255,6 +262,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"access_key_id":   b64(w.CloudAccessKeyID(tx.CampaignID())),
 				"bootstrap_token": b64(rawTok),
 				"jwt_token":       b64(jwtTok),
+				"redis_url":       b64(redisURL),
+				"database_url":    b64(databaseURL),
 			},
 		},
 	}

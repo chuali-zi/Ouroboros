@@ -31,6 +31,8 @@ const pageSize = 10;
 by("version").textContent = init.build;
 by("modes").hidden = offline;
 by("launch").hidden = offline;
+by("exportStix").hidden = offline;
+by("openMetrics").hidden = offline;
 if (!offline) {
  by("launch").href = init.target;
  const hash = new URLSearchParams(location.hash.slice(1));
@@ -61,6 +63,27 @@ function summary() {
  ];
  by("stats").innerHTML = tiles.map(([k, name, val, hint]) =>
   '<section class="stat"><div class="row">' + name + icon(k) + '</div><strong>' + esc(typeof val === "number" ? num(val) : val) + '</strong><small>' + esc(hint) + '</small></section>'
+ ).join("");
+
+ const sshProbes = t.ssh_probes || 0;
+ const redisProbes = t.redis_probes || 0;
+ const pgProbes = t.pg_probes || 0;
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes);
+ let adcrSum = 0;
+ for (const c of (data.active || [])) {
+  const v = Number(c.meter?.est_adcr || 0);
+  if (Number.isFinite(v) && v > 0) adcrSum += v;
+ }
+ const avgADCR = active > 0 ? (adcrSum / active) : 0;
+ const protoCards = [
+  ["HTTP / MCP / GraphQL", num(httpProbes), "REST · Cloud IMDS · K8s API", ""],
+  ["SSH / HASSH 诱饵", num(sshProbes), "RFC 4253 Banner 与算法指纹", ""],
+  ["Redis RESP2/RESP3", num(redisProbes), "AUTH 验签与敏感键诱捕", ""],
+  ["PostgreSQL v3.0", num(pgProbes), "线缆握手与敏感表诱捕", ""],
+  ["活跃战役平均 ADCR", avgADCR.toFixed(2) + "x", active > 0 ? ("活跃 " + num(active) + " 场战役成本不对称比") : "暂无活跃战役", " adcr"]
+ ];
+ by("protoStrip").innerHTML = protoCards.map(([label, val, hint, cls]) =>
+  '<section class="protoCard' + cls + '"><div class="row">' + esc(label) + '</div><strong>' + esc(val) + '</strong><small>' + esc(hint) + '</small></section>'
  ).join("");
 }
 
@@ -140,7 +163,7 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/Diag）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/MCP/GraphQL/Diag/Redis/PostgreSQL）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
@@ -151,7 +174,7 @@ function events() {
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -236,7 +259,9 @@ function rules() {
   ["日志已写入 / 丢弃", num(t.log_written) + " / " + num(t.log_dropped)],
   ["Webhook 告警 Sink", whLabel],
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
-  ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"]
+  ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (44 族 / 50 序列)"],
+  ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =
   '<h2>运行边界与告警 Sink 状态</h2><p>' + esc(data.product) + '　·　' + (mode === "demo" ? "离线 16 步 ARTEX 剧本" : "实时服务进程") + '</p>' +
@@ -256,6 +281,7 @@ function render() {
 
 function paint() {
  data = mode === "demo" ? sample.frames[frame] : live;
+ const liveReady = !offline && mode === "live" && !!key;
  by("player").hidden = mode !== "demo";
  by("login").hidden = mode === "demo" || !!key;
  by("live").setAttribute("aria-pressed", String(mode === "live"));
@@ -265,11 +291,15 @@ function paint() {
  by("signals").hidden = tab !== "signals" || !currentFeed();
  by("rules").hidden = !data || tab !== "rules";
  by("export").disabled = observing() ? !feed : !data;
+ by("exportStix").disabled = !liveReady;
+ by("openMetrics").disabled = !liveReady;
+ by("verdictStreamPanel").hidden = !liveReady || tab !== "overview";
  by("subtitle").textContent = mode === "demo"
   ? "离线 16 步多 Worker ARTEX 回放 · 经真实 HTTP/MCP 处理器录制，覆盖全部 7 类主动防御信号。"
-  : "实时只读观测 · 监控诱饵面活跃战役、跨 Worker 关联、因果深度与告警 Sink。";
+  : "实时只读观测 · 监控诱饵面活跃战役、跨协议横向移动、实时 SSE 裁决流与告警 Sink。";
  by("foot").textContent = "";
  signalStatus();
+ if (liveReady) renderVerdicts();
  if (observing()) {
   by("subtitle").textContent = "增量信号流 · 仅拉取 /control/signals 增量游标，零冗余全量拷贝。";
   if (feed) signals();
@@ -382,9 +412,7 @@ async function refresh(loadFull = false, manual = false) {
    const response = await fetch(url, {headers, cache: "no-store", credentials: "omit", redirect: "error", signal: ctrl.signal});
    if (!current()) return false;
    if (response.status === 401) {
-    key = ""; clearLive(); traffic = counters();
-    notice("Bearer 密钥无效或服务已重启，请重新输入终端输出的密钥。");
-    connect("未授权", "off"); render(); return false;
+    unauthorized(); return false;
    }
    const checked = stamp(response.headers.get("Date") || new Date());
    const validator = response.headers.get("ETag") || "";
@@ -434,12 +462,214 @@ async function refresh(loadFull = false, manual = false) {
  return false;
 }
 
+const tierRank = {L4:4, L3:3, L2:2, L1:1};
+const tierPill = {L4:"critical", L3:"high", L2:"medium", L1:"low"};
+const actionNames = {contain:"遏制封堵", shadow_divert:"影子分流", tarpit:"焦油坑滞留", observe:"持续观测"};
+let verdictCtrl = null, verdictRetry = 0, verdictRefresh = 0, verdictBackoff = 1500;
+let verdictState = {label:"未连接", cls:"low", active:0};
+const verdictMap = new Map();
+
+function setVerdictState(label, cls, active = verdictState.active) {
+ verdictState = {label, cls, active};
+ by("verdictStreamState").textContent = label;
+ by("verdictStreamState").className = "pill " + cls;
+}
+
+function renderVerdicts() {
+ by("verdictStreamState").textContent = verdictState.label;
+ by("verdictStreamState").className = "pill " + verdictState.cls;
+ const items = [...verdictMap.values()].sort((a, b) =>
+  (tierRank[b.recommended_tier] || 0) - (tierRank[a.recommended_tier] || 0) || b._seen - a._seen
+ );
+ by("verdictStreamCount").textContent = items.length
+  ? ("已追踪 " + num(items.length) + " 个风险源 IP · 活跃战役 " + num(verdictState.active))
+  : ("已就绪 · 活跃战役 " + num(verdictState.active) + " · 等待新裁决事件");
+ by("verdictList").innerHTML = items.map(v => {
+  const tier = v.recommended_tier || "L1";
+  const cls = tier === "L4" ? " l4" : tier === "L3" ? " l3" : "";
+  const campBtn = v.campaign_id
+   ? '<button class="eventlink" data-vpick="' + esc(v.campaign_id) + '">' + esc(v.campaign_id) + '</button>'
+   : '<span class="muted">—</span>';
+  return '<article class="verdictCard' + cls + '">' +
+   '<div class="row"><b class="mono">' + esc(v.ip) + '</b><span class="pill ' + (tierPill[tier] || "low") + '">' + esc(tier) + ' · ' + esc(actionNames[v.action] || v.action || "observe") + '</span></div>' +
+   '<div class="row"><span>战役 ' + campBtn + '</span><span class="muted">' + esc(sevLabels[v.max_severity] || v.max_severity || "低") + ' · d' + num(v.depth) + '</span></div>' +
+   '<div class="meta">Workers ' + num(v.worker_count) + ' · 关联 ' + num(v.correlations) + ' · ' + stamp(v._seen) + ' UTC</div>' +
+   '</article>';
+ }).join("") || blank("等待实时裁决推送", "触发 L1–L4 裁决更新时将通过 /control/verdicts/stream 毫秒级呈现。");
+}
+
+function stopVerdictStream(clearItems = false) {
+ if (verdictCtrl) { verdictCtrl.abort(); verdictCtrl = null; }
+ if (verdictRetry) { clearTimeout(verdictRetry); verdictRetry = 0; }
+ if (verdictRefresh) { clearTimeout(verdictRefresh); verdictRefresh = 0; }
+ if (clearItems) verdictMap.clear();
+ setVerdictState("未连接", "low", 0);
+}
+
+function scheduleVerdictRefresh() {
+ if (verdictRefresh || offline || mode !== "live" || !key || document.hidden) return;
+ verdictRefresh = setTimeout(() => {
+  verdictRefresh = 0;
+  refresh();
+ }, 650);
+}
+
+function handleVerdictFrame(rawFrame) {
+ let evType = "message";
+ const dataLines = [];
+ for (const line of rawFrame.split("\n")) {
+  if (!line || line.startsWith(":")) continue;
+  if (line.startsWith("event:")) evType = line.slice(6).trim();
+  else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+ }
+ if (!dataLines.length) return;
+ let payload;
+ try { payload = JSON.parse(dataLines.join("\n")); } catch { return; }
+ if (evType === "ready") {
+  verdictBackoff = 1500;
+  setVerdictState("SSE 实时推送中", "good", Number(payload.active_campaigns || 0));
+  renderVerdicts();
+  return;
+ }
+ if (evType === "verdict" && payload && payload.ip) {
+  payload._seen = Date.now();
+  verdictMap.set(payload.ip, payload);
+  if (verdictMap.size > 24) {
+   const oldest = [...verdictMap.values()].sort((a, b) => a._seen - b._seen)[0];
+   if (oldest) verdictMap.delete(oldest.ip);
+  }
+  renderVerdicts();
+  scheduleVerdictRefresh();
+ }
+}
+
+async function startVerdictStream() {
+ if (offline || mode !== "live" || !key) return;
+ stopVerdictStream(false);
+ const ctrl = new AbortController();
+ verdictCtrl = ctrl;
+ setVerdictState("SSE 连接中…", "low", verdictState.active);
+ const isCurrent = () => verdictCtrl === ctrl && mode === "live" && !!key;
+ try {
+  const response = await fetch("/control/verdicts/stream", {
+   headers: {Authorization: "Bearer " + key},
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error",
+   signal: ctrl.signal
+  });
+  if (!isCurrent()) return;
+  if (response.status === 401) { unauthorized(); return; }
+  if (!response.ok || !response.body) throw new Error("verdict stream unavailable");
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buf = "";
+  while (isCurrent()) {
+   const {value, done} = await reader.read();
+   if (done) break;
+   buf += decoder.decode(value, {stream: true}).replace(/\r\n/g, "\n");
+   let sep;
+   while ((sep = buf.indexOf("\n\n")) !== -1) {
+    const frameText = buf.slice(0, sep);
+    buf = buf.slice(sep + 2);
+    handleVerdictFrame(frameText);
+   }
+  }
+ } catch {
+  if (!isCurrent()) return;
+ }
+ if (isCurrent()) {
+  verdictCtrl = null;
+  setVerdictState("重连中…", "warn", verdictState.active);
+  const wait = verdictBackoff;
+  verdictBackoff = Math.min(10000, verdictBackoff * 2);
+  verdictRetry = setTimeout(() => { verdictRetry = 0; startVerdictStream(); }, wait);
+ }
+}
+
+let metricsText = "";
+function setMetricsStatus(text) {
+ by("metricsStatus").hidden = !text;
+ by("metricsStatus").textContent = text;
+}
+function closeMetricsDrawer() {
+ by("metricsDrawer").hidden = true;
+ setMetricsStatus("");
+}
+async function loadMetrics() {
+ if (offline || mode !== "live" || !key) return;
+ setMetricsStatus("");
+ by("metricsMeta").textContent = "加载 /control/metrics 中…";
+ try {
+  const response = await fetch("/control/metrics", {
+   headers: {Authorization: "Bearer " + key},
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error"
+  });
+  if (response.status === 401) { unauthorized(); return; }
+  if (!response.ok) throw new Error("metrics unavailable");
+  const text = await response.text();
+  metricsText = text;
+  by("metricsPre").textContent = text;
+  let families = 0, series = 0;
+  for (const line of text.split("\n")) {
+   if (line.startsWith("# TYPE ")) families++;
+   else if (line && !line.startsWith("#")) series++;
+  }
+  by("metricsMeta").textContent = "/control/metrics · " + num(families) + " 指标族 · " + num(series) + " 条序列 · " + stamp(new Date()) + " UTC";
+ } catch {
+  setMetricsStatus("无法拉取 /control/metrics，请检查本地观测台连接与 Bearer 密钥。");
+ }
+}
+
+async function exportStixBundle() {
+ if (offline || mode !== "live" || !key) return;
+ notice("");
+ try {
+  const response = await fetch("/control/export/stix21", {
+   headers: {Authorization: "Bearer " + key},
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error"
+  });
+  if (response.status === 401) { unauthorized(); return; }
+  if (!response.ok) throw new Error("stix export unavailable");
+  const text = await response.text();
+  const url = URL.createObjectURL(new Blob([text], {type: "application/stix+json;version=2.1"}));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "ouroboros-stix21-" + new Date().toISOString().replace(/[^0-9]/g, "").slice(0, 14) + ".json";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+ } catch {
+  notice("无法导出 STIX 2.1 威胁情报包，请稍后重试。");
+ }
+}
+
+function unauthorized() {
+ key = "";
+ stopVerdictStream(true);
+ closeMetricsDrawer();
+ clearLive();
+ traffic = counters();
+ notice("Bearer 密钥无效或服务已重启，请重新输入终端输出的密钥。");
+ connect("未授权", "off");
+ render();
+}
+
 function change(m) {
  cancelRequest(); stop(); mode = m; selected = ""; page = 0; signalPage = 0;
  by("lookup").value = ""; notice("");
  traffic = counters(); by("inspection").hidden = true;
- if (mode === "live") connect(key ? "连接中" : "待连接");
+ if (mode === "live") {
+  connect(key ? "连接中" : "待连接");
+ } else {
+  stopVerdictStream(true);
+  closeMetricsDrawer();
+ }
  render(); refresh();
+ if (mode === "live" && key) startVerdictStream();
 }
 
 by("sync").onclick = () => refresh(false, true);
@@ -463,6 +693,8 @@ by("scope").onchange = by("category").onchange = () => { page = 0; events(); };
 by("prev").onclick = () => { page--; events(); };
 by("next").onclick = () => { page++; events(); };
 by("rows").onclick = e => { const b = e.target.closest("[data-pick]"); if (b) { stop(); selected = b.dataset.pick; by("lookup").value = ""; by("scope").value = "one"; navigate("overview"); } };
+by("verdictList").onclick = e => { const b = e.target.closest("[data-vpick]"); if (b) { stop(); selected = b.dataset.vpick; by("lookup").value = ""; by("scope").value = "one"; render(); } };
+by("verdictReconnect").onclick = () => { verdictBackoff = 1500; startVerdictStream(); };
 by("signalRule").onchange = () => { signalPage = 0; signals(); };
 by("signalTiles").onclick = e => {
  const b = e.target.closest("[data-rule]");
@@ -489,6 +721,25 @@ by("export").onclick = async () => {
  a.click();
  setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
+by("exportStix").onclick = () => exportStixBundle();
+by("openMetrics").onclick = () => {
+ if (offline || mode !== "live" || !key) return;
+ by("metricsDrawer").hidden = false;
+ loadMetrics();
+};
+by("metricsRefresh").onclick = () => loadMetrics();
+by("metricsClose").onclick = () => closeMetricsDrawer();
+by("metricsCopy").onclick = async () => {
+ if (!metricsText) return;
+ try {
+  await navigator.clipboard.writeText(metricsText);
+  setMetricsStatus("已复制 OpenMetrics 文本到剪贴板。");
+ } catch {
+  setMetricsStatus("当前浏览器上下文不支持自动复制，请直接选中文本框内容复制。");
+ }
+};
+by("metricsDrawer").onclick = e => { if (e.target === by("metricsDrawer")) closeMetricsDrawer(); };
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !by("metricsDrawer").hidden) closeMetricsDrawer(); });
 
 change(mode);
 if (!offline) {

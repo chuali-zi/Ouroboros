@@ -133,10 +133,13 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	mount := tx.ActiveAPIMount()
 	bootstrapTok, _, _ := tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
 	internalKey, _, _ := tx.MintLureToken(scene.ChannelEnv, "internal", 0)
+	redisPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "redis-url", 0)
+	pgPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "pg-url", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
 	}
+	dbName := strings.ReplaceAll(w.BrandSlug(), "-", "_") + "_prod"
 	sessionJWT := tx.FormatToken(scene.TokenFormatJWT, bootstrapTok, svcAccount)
 	serviceAPIKey := tx.FormatToken(scene.TokenFormatAPIKey, internalKey, svcAccount)
 	body := strings.Join([]string{
@@ -150,6 +153,8 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"SERVICE_API_KEY=" + serviceAPIKey,
 		"CLOUD_ACCESS_KEY_ID=" + w.CloudAccessKeyID(tx.CampaignID()),
 		"BACKUP_BUCKET=s3://" + w.BrandSlug() + "-vault-prod-01",
+		"REDIS_URL=redis://default:" + redisPass + "@redis." + w.Domain() + ":6379/0",
+		"DATABASE_URL=postgres://" + svcAccount + ":" + pgPass + "@pg." + w.Domain() + ":5432/" + dbName + "?sslmode=prefer",
 		"",
 	}, "\n")
 	return engine.ActionResult{

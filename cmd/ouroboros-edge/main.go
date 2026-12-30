@@ -1,4 +1,4 @@
-// Command ouroboros-edge runs the Ouroboros v3.1.0 pure-Go Fail-Open L1-L4
+// Command ouroboros-edge runs the Ouroboros v3.2.0 pure-Go Fail-Open L1-L4
 // Shadow-Diversion and Virtual-Patching Reverse Proxy.
 package main
 
@@ -22,7 +22,7 @@ import (
 
 const version = edge.Version
 
-const usage = `ouroboros-edge — Ouroboros v3.1.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
+const usage = `ouroboros-edge — Ouroboros v3.2.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
   ouroboros-edge serve -origin <url> -decoy <url> [-listen 127.0.0.1:8000] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-admin off]
   ouroboros-edge check -plan <defense-plan.json|dir> [-allowlist <cidrs>]
   ouroboros-edge version

@@ -270,6 +270,7 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		s.total.DefenderExecUS += execUS
 		s.total.StallMS += uint64(stallMS)
 		s.totalEstClientTokens += stepEstTokens
+		s.total.SSHProbes++
 		s.totalSSHProbes++
 
 		if len(outCorrelatedIPs) > 0 {
