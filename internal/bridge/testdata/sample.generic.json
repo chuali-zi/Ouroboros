@@ -1,0 +1,30 @@
+[
+  {
+    "id": "GEN-01",
+    "title": "SQL injection in product filter category param",
+    "severity": "high",
+    "confidence": "confirmed",
+    "vuln_type": "sqli",
+    "cwe": ["CWE-89"],
+    "host": "api.generic.test",
+    "path": "/v2/products",
+    "param": "category",
+    "method": "GET",
+    "poc_verified": true,
+    "evidence": ["GET /v2/products?category=1' OR '1'='1 -> 500"],
+    "steps": ["GET https://api.generic.test/v2/products?category=1' OR '1'='1 -> SQL syntax error"]
+  },
+  {
+    "id": "GEN-02",
+    "title": "Secret config exposure under /debug/config",
+    "severity": "medium",
+    "confidence": "confirmed",
+    "vuln_type": "secret_leak",
+    "cwe": ["CWE-200"],
+    "host": "api.generic.test",
+    "path": "/debug/config",
+    "poc_verified": true,
+    "evidence": ["GET /debug/config -> 200 JSON"],
+    "steps": ["GET https://api.generic.test/debug/config -> 200 with internal keys"]
+  }
+]

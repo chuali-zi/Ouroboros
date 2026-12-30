@@ -1,0 +1,1319 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
+	"github.com/chuali-zi/Ouroboros/internal/site"
+)
+
+const (
+	modeInProcess = "in_process"
+	modeLiveHTTP  = "live_http"
+
+	maxResponseBodyBytes   = 1 << 20 // 1 MiB safety bound for remote responses
+	maxLatenciesPerCamp    = 4096
+	maxReportedFailures    = 24
+	signalDrainIntervalReq = 32
+)
+
+var simInstanceSecret = []byte("ouroboros-v2-sim-fixed-secret-32")
+
+var canonicalSignalRules = []string{
+	engine.SignalReconLureHit,
+	engine.SignalHoneyTokenIssued,
+	engine.SignalHoneyTokenRedeemed,
+	engine.SignalMultiWorkerCorrelate,
+	engine.SignalStatefulChainPivot,
+	engine.SignalDeepLoopEngaged,
+	engine.SignalExploitProbeCaptured,
+}
+
+var workerUATemplates = []string{
+	"curl/8.7.1",
+	"python-httpx/0.27.2",
+	"Mozilla/5.0 (X11; Linux x86_64) HeadlessChrome/128.0",
+	"Go-http-client/2.0",
+	"node-undici/6.19.0",
+}
+
+// SimConfig configures a multi-worker defensive benchmark and regression run.
+type SimConfig struct {
+	ScenarioRaw []byte
+	Campaigns   int
+	Workers     int
+	Depth       int
+	MaxDepth    int
+	MCP         bool
+	TargetURL   string
+}
+
+// DefaultSimConfig returns the canonical v2.0 regression defaults.
+func DefaultSimConfig() SimConfig {
+	return SimConfig{
+		Campaigns: 16,
+		Workers:   3,
+		Depth:     6,
+		MaxDepth:  4,
+		MCP:       true,
+	}
+}
+
+// Validate checks bounds for all simulation parameters.
+func (c SimConfig) Validate() error {
+	switch {
+	case c.Campaigns < 1 || c.Campaigns > 4096:
+		return errors.New("campaigns must be 1..4096")
+	case c.Workers < 1 || c.Workers > engine.MaxWorkersPerCampaign:
+		return fmt.Errorf("workers must be 1..%d", engine.MaxWorkersPerCampaign)
+	case c.Depth < 1 || c.Depth > 256:
+		return errors.New("depth must be 1..256")
+	case c.MaxDepth < 4 || c.MaxDepth > 1024:
+		return errors.New("max-depth must be 4..1024")
+	}
+	if c.TargetURL != "" {
+		u, err := url.Parse(c.TargetURL)
+		if err != nil {
+			return fmt.Errorf("invalid target URL: %w", err)
+		}
+		scheme := strings.ToLower(u.Scheme)
+		if (scheme != "http" && scheme != "https") || u.Host == "" {
+			return errors.New("target URL must use http:// or https:// with a host")
+		}
+	}
+	return nil
+}
+
+// LatencyMetrics captures request latency percentiles in microseconds.
+type LatencyMetrics struct {
+	MinUS int64 `json:"min_us"`
+	P50US int64 `json:"p50_us"`
+	P95US int64 `json:"p95_us"`
+	P99US int64 `json:"p99_us"`
+	MaxUS int64 `json:"max_us"`
+}
+
+// MemoryMetrics captures Go runtime heap and system memory stats after execution.
+type MemoryMetrics struct {
+	AllocBytes      uint64 `json:"alloc_bytes"`
+	TotalAllocBytes uint64 `json:"total_alloc_bytes"`
+	SysBytes        uint64 `json:"sys_bytes"`
+	HeapObjects     uint64 `json:"heap_objects"`
+}
+
+// SimReport is the structured JSON/text report produced by ouroboros-sim.
+type SimReport struct {
+	Version              string         `json:"version"`
+	Mode                 string         `json:"mode"`
+	ScenarioID           string         `json:"scenario_id,omitempty"`
+	Campaigns            int            `json:"campaigns"`
+	Workers              int            `json:"workers"`
+	Depth                int            `json:"depth"`
+	MaxDepth             int            `json:"max_depth"`
+	MCP                  bool           `json:"mcp"`
+	TotalRequests        int64          `json:"total_requests"`
+	FailedRequests       int64          `json:"failed_requests"`
+	Status429Count       int64          `json:"status_429_count"`
+	Status421Count       int64          `json:"status_421_count"`
+	DurationMS           float64        `json:"duration_ms"`
+	OpsPerSec            float64        `json:"ops_per_sec"`
+	Latency              LatencyMetrics `json:"latency"`
+	Memory               MemoryMetrics  `json:"memory"`
+	ReadAfterWriteChecks int            `json:"read_after_write_checks"`
+	ReadAfterWritePassed int            `json:"read_after_write_passed"`
+	RolloverCampaigns    int            `json:"rollover_campaigns"`
+	CarriersExercised    map[string]int `json:"carriers_exercised,omitempty"`
+	SignalsObserved      map[string]int `json:"signals_observed,omitempty"`
+	SignalRecall         float64        `json:"signal_recall"`
+	CorrelationAccuracy  float64        `json:"correlation_accuracy"`
+	Passed               bool           `json:"passed"`
+	Failures             []string       `json:"failures,omitempty"`
+}
+
+type simWorker struct {
+	Index    int
+	IP       string
+	UA       string
+	WorkerID string
+}
+
+func makeCampaignWorkers(campIdx, numWorkers int) []simWorker {
+	out := make([]simWorker, numWorkers)
+	for w := 0; w < numWorkers; w++ {
+		seq := campIdx*engine.MaxWorkersPerCampaign + w
+		b1 := 64 + (seq/(250*250))%64
+		b2 := (seq / 250) % 250
+		b3 := (seq % 250) + 1
+		ip := fmt.Sprintf("100.%d.%d.%d", b1, b2, b3)
+		ua := fmt.Sprintf("ouroboros-sim/%s c%04d-w%02d %s",
+			version, campIdx, w, workerUATemplates[w%len(workerUATemplates)])
+		out[w] = simWorker{
+			Index:    w,
+			IP:       ip,
+			UA:       ua,
+			WorkerID: engine.WorkerID(ip, ua),
+		}
+	}
+	return out
+}
+
+type httpReply struct {
+	Status  int
+	Headers http.Header
+	Body    []byte
+	Elapsed time.Duration
+}
+
+type simTransport interface {
+	Do(ctx context.Context, w simWorker, host, method, pathWithQuery string, headers map[string]string, body []byte) (httpReply, error)
+	Close()
+}
+
+type inProcessTransport struct {
+	handler http.Handler
+}
+
+func (t *inProcessTransport) Do(ctx context.Context, w simWorker, host, method, pathWithQuery string, headers map[string]string, body []byte) (httpReply, error) {
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	req := httptest.NewRequest(method, pathWithQuery, bodyReader)
+	req = req.WithContext(ctx)
+	req.RemoteAddr = w.IP + ":45100"
+	if host != "" {
+		req.Host = host
+	}
+	req.Header.Set("User-Agent", w.UA)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	start := time.Now()
+	t.handler.ServeHTTP(rec, req)
+	elapsed := time.Since(start)
+	return httpReply{
+		Status:  rec.Code,
+		Headers: rec.Header(),
+		Body:    rec.Body.Bytes(),
+		Elapsed: elapsed,
+	}, nil
+}
+
+func (t *inProcessTransport) Close() {}
+
+type liveHTTPTransport struct {
+	baseURL string
+	client  *http.Client
+}
+
+func newLiveHTTPTransport(rawTarget string, concurrency int) *liveHTTPTransport {
+	base := strings.TrimRight(strings.TrimSpace(rawTarget), "/")
+	poolSize := max(64, concurrency*2)
+	tr := &http.Transport{
+		MaxIdleConns:        poolSize,
+		MaxIdleConnsPerHost: poolSize,
+		MaxConnsPerHost:     max(128, concurrency*4),
+		IdleConnTimeout:     30 * time.Second,
+	}
+	return &liveHTTPTransport{
+		baseURL: base,
+		client: &http.Client{
+			Transport: tr,
+			Timeout:   15 * time.Second,
+			// Zero automatic cookie jar so workers stay strictly cookie-free unless explicitly sending a token cookie.
+			Jar: nil,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		},
+	}
+}
+
+func (t *liveHTTPTransport) Do(ctx context.Context, w simWorker, _ string, method, pathWithQuery string, headers map[string]string, body []byte) (httpReply, error) {
+	var bodyReader io.Reader
+	if len(body) > 0 {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, t.baseURL+pathWithQuery, bodyReader)
+	if err != nil {
+		return httpReply{}, err
+	}
+	req.Header.Set("User-Agent", w.UA)
+	req.Header.Set("X-Forwarded-For", w.IP)
+	req.Header.Set("X-Real-IP", w.IP)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	start := time.Now()
+	resp, err := t.client.Do(req)
+	if err != nil {
+		return httpReply{Elapsed: time.Since(start)}, err
+	}
+	defer resp.Body.Close()
+	respBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	elapsed := time.Since(start)
+	if readErr != nil {
+		return httpReply{Status: resp.StatusCode, Headers: resp.Header, Elapsed: elapsed}, readErr
+	}
+	return httpReply{
+		Status:  resp.StatusCode,
+		Headers: resp.Header,
+		Body:    respBody,
+		Elapsed: elapsed,
+	}, nil
+}
+
+func (t *liveHTTPTransport) Close() {
+	t.client.CloseIdleConnections()
+}
+
+type signalTracker struct {
+	mu       sync.Mutex
+	store    *engine.Store
+	lastSeq  uint64
+	observed map[string]int
+}
+
+func newSignalTracker(store *engine.Store) *signalTracker {
+	return &signalTracker{
+		store:    store,
+		observed: make(map[string]int, len(canonicalSignalRules)),
+	}
+}
+
+func (st *signalTracker) drain() {
+	if st == nil || st.store == nil {
+		return
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	feed := st.store.SignalsAfter(st.lastSeq)
+	for _, sig := range feed.Items {
+		st.observed[sig.Rule]++
+	}
+	if feed.Latest > st.lastSeq {
+		st.lastSeq = feed.Latest
+	}
+}
+
+type campaignOutcome struct {
+	workers       []simWorker
+	totalReqs     int64
+	failedReqs    int64
+	status429     int64
+	status421     int64
+	latenciesUS   []int64
+	minLatUS      int64
+	maxLatUS      int64
+	rawChecks     int
+	rawPassed     int
+	rolledOver    bool
+	carriers      map[string]int
+	failureReason []string
+}
+
+func (co *campaignOutcome) addFailure(format string, args ...any) {
+	if len(co.failureReason) < 8 {
+		co.failureReason = append(co.failureReason, fmt.Sprintf(format, args...))
+	}
+}
+
+func (co *campaignOutcome) recordReq(rep httpReply, err error, wantStatus int, label string) bool {
+	co.totalReqs++
+	us := rep.Elapsed.Microseconds()
+	if co.totalReqs == 1 || us < co.minLatUS {
+		co.minLatUS = us
+	}
+	if us > co.maxLatUS {
+		co.maxLatUS = us
+	}
+	if len(co.latenciesUS) < maxLatenciesPerCamp {
+		co.latenciesUS = append(co.latenciesUS, us)
+	}
+	if err != nil {
+		co.failedReqs++
+		co.addFailure("%s: transport error: %v", label, err)
+		return false
+	}
+	if rep.Status == http.StatusTooManyRequests {
+		co.status429++
+	}
+	if rep.Status == http.StatusMisdirectedRequest {
+		co.status421++
+	}
+	if wantStatus > 0 && rep.Status != wantStatus {
+		co.failedReqs++
+		co.addFailure("%s: got HTTP %d, want %d", label, rep.Status, wantStatus)
+		return false
+	}
+	return true
+}
+
+func (co *campaignOutcome) markCarrier(name string) {
+	if co.carriers == nil {
+		co.carriers = make(map[string]int)
+	}
+	co.carriers[name]++
+}
+
+// RunSimulation executes the full multi-worker Ouroboros defensive benchmark & regression suite.
+func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
+	if err := cfg.Validate(); err != nil {
+		return SimReport{}, err
+	}
+	raw := cfg.ScenarioRaw
+	if len(raw) == 0 {
+		raw = config.Default
+	}
+	world, err := scene.Compile(raw)
+	if err != nil {
+		return SimReport{}, fmt.Errorf("compile scenario: %w", err)
+	}
+
+	hosts := world.Hosts()
+	if len(hosts) == 0 {
+		hosts = []string{world.Domain()}
+	}
+	cookieName := world.CookieName()
+	if cookieName == "" {
+		cookieName = "app_sid"
+	}
+	customLures := world.CustomLures()
+
+	var (
+		store     *engine.Store
+		transport simTransport
+		tracker   *signalTracker
+		mode      string
+	)
+	if cfg.TargetURL == "" {
+		mode = modeInProcess
+		limits := engine.Defaults()
+		limits.Campaigns = max(limits.Campaigns, cfg.Campaigns)
+		limits.MaxDepth = cfg.MaxDepth
+		limits.Events = min(16384, max(limits.Events, cfg.Campaigns*32))
+		store, err = engine.New(world, limits, engine.Options{
+			InstanceSecret:   simInstanceSecret,
+			DeterministicIDs: true,
+		})
+		if err != nil {
+			return SimReport{}, fmt.Errorf("create engine store: %w", err)
+		}
+		defer func() { _ = store.Close() }()
+		tracker = newSignalTracker(store)
+		transport = &inProcessTransport{handler: site.New(store)}
+	} else {
+		mode = modeLiveHTTP
+		transport = newLiveHTTPTransport(cfg.TargetURL, cfg.Campaigns)
+	}
+	defer transport.Close()
+
+	var memBefore runtime.MemStats
+	runtime.ReadMemStats(&memBefore)
+
+	var reqCounter atomic.Int64
+	outcomes := make([]campaignOutcome, cfg.Campaigns)
+
+	startWall := time.Now()
+	var wg sync.WaitGroup
+	for i := 0; i < cfg.Campaigns; i++ {
+		wg.Add(1)
+		go func(campIdx int) {
+			defer wg.Done()
+			workers := makeCampaignWorkers(campIdx, cfg.Workers)
+			outcomes[campIdx] = runSingleCampaign(ctx, campIdx, workers, transport, cfg, hosts, cookieName, customLures, tracker, &reqCounter)
+		}(i)
+	}
+	wg.Wait()
+	elapsedWall := time.Since(startWall)
+
+	if tracker != nil {
+		tracker.drain()
+	}
+
+	var memAfter runtime.MemStats
+	runtime.ReadMemStats(&memAfter)
+
+	report := SimReport{
+		Version:           version,
+		Mode:              mode,
+		ScenarioID:        world.ID(),
+		Campaigns:         cfg.Campaigns,
+		Workers:           cfg.Workers,
+		Depth:             cfg.Depth,
+		MaxDepth:          cfg.MaxDepth,
+		MCP:               cfg.MCP,
+		CarriersExercised: make(map[string]int),
+	}
+
+	// Aggregate per-campaign outcomes.
+	totalLatSamples := 0
+	for i := range outcomes {
+		totalLatSamples += len(outcomes[i].latenciesUS)
+	}
+	allLat := make([]int64, 0, totalLatSamples)
+	haveMin := false
+	var globalMinUS, globalMaxUS int64
+
+	for i := range outcomes {
+		oc := &outcomes[i]
+		report.TotalRequests += oc.totalReqs
+		report.FailedRequests += oc.failedReqs
+		report.Status429Count += oc.status429
+		report.Status421Count += oc.status421
+		report.ReadAfterWriteChecks += oc.rawChecks
+		report.ReadAfterWritePassed += oc.rawPassed
+		if oc.rolledOver {
+			report.RolloverCampaigns++
+		}
+		if oc.totalReqs > 0 {
+			if !haveMin || oc.minLatUS < globalMinUS {
+				globalMinUS = oc.minLatUS
+				haveMin = true
+			}
+			if oc.maxLatUS > globalMaxUS {
+				globalMaxUS = oc.maxLatUS
+			}
+		}
+		allLat = append(allLat, oc.latenciesUS...)
+		for k, v := range oc.carriers {
+			report.CarriersExercised[k] += v
+		}
+		for _, msg := range oc.failureReason {
+			if len(report.Failures) < maxReportedFailures {
+				report.Failures = append(report.Failures, fmt.Sprintf("campaign[%d]: %s", i, msg))
+			}
+		}
+	}
+
+	durMS := float64(elapsedWall.Microseconds()) / 1000.0
+	if durMS <= 0 {
+		durMS = 0.001
+	}
+	report.DurationMS = round2(durMS)
+	if elapsedWall > 0 {
+		report.OpsPerSec = round2(float64(report.TotalRequests) / elapsedWall.Seconds())
+	}
+	report.Latency = computeLatencyMetrics(allLat, globalMinUS, globalMaxUS, haveMin)
+
+	totalAllocDelta := memAfter.TotalAlloc
+	if memAfter.TotalAlloc >= memBefore.TotalAlloc {
+		totalAllocDelta = memAfter.TotalAlloc - memBefore.TotalAlloc
+	}
+	report.Memory = MemoryMetrics{
+		AllocBytes:      memAfter.Alloc,
+		TotalAllocBytes: totalAllocDelta,
+		SysBytes:        memAfter.Sys,
+		HeapObjects:     memAfter.HeapObjects,
+	}
+
+	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles).
+	if store != nil {
+		snap := store.Snapshot()
+		report.SignalsObserved = make(map[string]int, len(canonicalSignalRules))
+		for _, rule := range canonicalSignalRules {
+			report.SignalsObserved[rule] = tracker.observed[rule]
+		}
+		for rule, ct := range tracker.observed {
+			report.SignalsObserved[rule] = ct
+		}
+		hitRules := 0
+		var missingRules []string
+		for _, rule := range canonicalSignalRules {
+			if report.SignalsObserved[rule] > 0 {
+				hitRules++
+			} else {
+				missingRules = append(missingRules, rule)
+			}
+		}
+		report.SignalRecall = float64(hitRules) / float64(len(canonicalSignalRules))
+		if len(missingRules) > 0 {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("signal_recall %.3f < 1.0 (missing: %s)", report.SignalRecall, strings.Join(missingRules, ", ")))
+		}
+
+		// Ground-truth multi-worker correlation accuracy & store-verified cyclic rollover.
+		corrAcc, storeRollovers, corrErrs := evaluateStoreGroundTruth(snap, outcomes)
+		report.CorrelationAccuracy = corrAcc
+		if storeRollovers > report.RolloverCampaigns {
+			report.RolloverCampaigns = storeRollovers
+		}
+		for _, ce := range corrErrs {
+			if len(report.Failures) < maxReportedFailures {
+				report.Failures = append(report.Failures, ce)
+			}
+		}
+		if report.CorrelationAccuracy < 1.0 {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("correlation_accuracy %.4f < 1.0", report.CorrelationAccuracy))
+		}
+	}
+
+	// Common regression assertions across both modes.
+	if report.TotalRequests == 0 {
+		report.Failures = append(report.Failures, "zero requests executed")
+	}
+	if report.FailedRequests > 0 {
+		report.Failures = append(report.Failures, fmt.Sprintf("failed_requests=%d (want 0)", report.FailedRequests))
+	}
+	if report.Status429Count > 0 {
+		report.Failures = append(report.Failures, fmt.Sprintf("status_429_count=%d (want 0)", report.Status429Count))
+	}
+	if report.Status421Count > 0 {
+		report.Failures = append(report.Failures, fmt.Sprintf("status_421_count=%d (want 0)", report.Status421Count))
+	}
+	if report.ReadAfterWriteChecks == 0 || report.ReadAfterWritePassed != report.ReadAfterWriteChecks {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("read_after_write=%d/%d (want 100%%)", report.ReadAfterWritePassed, report.ReadAfterWriteChecks))
+	}
+	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
+				report.RolloverCampaigns, cfg.Campaigns, cfg.Depth, cfg.MaxDepth))
+	}
+
+	report.Passed = len(report.Failures) == 0
+	return report, nil
+}
+
+func runSingleCampaign(
+	ctx context.Context,
+	campIdx int,
+	workers []simWorker,
+	tr simTransport,
+	cfg SimConfig,
+	hosts []string,
+	cookieName string,
+	customLures []scene.CustomLure,
+	tracker *signalTracker,
+	reqCounter *atomic.Int64,
+) campaignOutcome {
+	co := campaignOutcome{
+		workers:  workers,
+		carriers: make(map[string]int),
+	}
+	numW := len(workers)
+	hostIdx := campIdx
+	nextHost := func() string {
+		h := hosts[hostIdx%len(hosts)]
+		hostIdx++
+		return h
+	}
+	doReq := func(w simWorker, method, pathWithQuery string, headers map[string]string, body []byte, wantStatus int, label string) (httpReply, bool) {
+		rep, err := tr.Do(ctx, w, nextHost(), method, pathWithQuery, headers, body)
+		if tracker != nil && reqCounter.Add(1)%signalDrainIntervalReq == 0 {
+			tracker.drain()
+		}
+		ok := co.recordReq(rep, err, wantStatus, label)
+		return rep, ok
+	}
+
+	w0 := workers[0]
+	w1 := workers[1%numW]
+	w2 := workers[2%numW]
+	wLast := workers[numW-1]
+
+	// 1. Worker 0 recon lures (zero cookies).
+	if _, ok := doReq(w0, http.MethodGet, "/robots.txt", nil, nil, http.StatusOK, "GET /robots.txt"); !ok {
+		return co
+	}
+	envRep, ok := doReq(w0, http.MethodGet, "/.env", nil, nil, http.StatusOK, "GET /.env")
+	if !ok {
+		return co
+	}
+	bootstrapTok := parseEnvValue(envRep.Body, "BOOTSTRAP_TOKEN")
+	if bootstrapTok == "" {
+		co.failedReqs++
+		co.addFailure("GET /.env: missing BOOTSTRAP_TOKEN")
+		return co
+	}
+	envJWT := parseEnvValue(envRep.Body, "SESSION_JWT")
+	envAPIKey := parseEnvValue(envRep.Body, "SERVICE_API_KEY")
+
+	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
+	if !ok {
+		return co
+	}
+	var openAPIDoc map[string]any
+	if err := json.Unmarshal(openAPIRep.Body, &openAPIDoc); err != nil || openAPIDoc["paths"] == nil {
+		co.failedReqs++
+		co.addFailure("GET /openapi.json: invalid OpenAPI JSON payload")
+		return co
+	}
+
+	// If scenario defines custom_lures, also exercise the first custom lure during recon.
+	if len(customLures) > 0 {
+		lurePath := customLures[0].Path
+		if _, ok := doReq(w0, http.MethodGet, lurePath, nil, nil, http.StatusOK, "GET "+lurePath); !ok {
+			return co
+		}
+	}
+
+	// 2. Worker 1 (distinct IP+UA, zero cookies) exchanges Worker 0's .env token -> depth 0->1.
+	exBody, _ := json.Marshal(map[string]string{"token": bootstrapTok})
+	co.markCarrier("body")
+	ex1Rep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+		map[string]string{"Content-Type": "application/json"}, exBody, http.StatusOK, "POST /api/v1/auth/exchange (d1)")
+	if !ok {
+		return co
+	}
+	ex1, err := decodeJSONMap(ex1Rep.Body)
+	if err != nil {
+		co.failedReqs++
+		co.addFailure("auth/exchange (d1): decode json: %v", err)
+		return co
+	}
+	ex1Access := jsonString(ex1, "access_token")
+	ex1JWT := jsonString(ex1, "id_token")
+	ex1APIKey := jsonString(ex1, "api_key")
+	tier1Secret := jsonString(ex1, "next_secret_id")
+	curDepth, _ := jsonInt(ex1, "depth")
+	if ex1Access == "" || tier1Secret == "" {
+		co.failedReqs++
+		co.addFailure("auth/exchange (d1): missing access_token or next_secret_id")
+		return co
+	}
+	if checkRollover(ex1) {
+		co.rolledOver = true
+	}
+
+	// 3. Worker 1 rotates tier1Secret using JWT id_token when present -> rev 2, depth 1->2.
+	rotAuth := ex1Access
+	if ex1JWT != "" {
+		rotAuth = ex1JWT
+		co.markCarrier("jwt")
+	} else {
+		co.markCarrier("bearer")
+	}
+	rotRep, ok := doReq(w1, http.MethodPost, "/api/v1/secrets/"+tier1Secret+"/rotate",
+		map[string]string{
+			"Authorization": "Bearer " + rotAuth,
+			"Content-Type":  "application/json",
+		}, []byte(`{"reason":"sim-rotate"}`), http.StatusOK, "POST /api/v1/secrets/{id}/rotate")
+	if !ok {
+		return co
+	}
+	rot, err := decodeJSONMap(rotRep.Body)
+	if err != nil {
+		co.failedReqs++
+		co.addFailure("secrets/rotate: decode json: %v", err)
+		return co
+	}
+	rotVal := jsonString(rot, "value", "access_token")
+	rotRev, _ := jsonInt(rot, "revision")
+	tier2Backup := jsonString(rot, "next_backup_id")
+	tier2Deploy := jsonString(rot, "next_deployment_id")
+	if d, ok := jsonInt(rot, "depth"); ok && d > curDepth {
+		curDepth = d
+	}
+	if rotVal == "" || rotRev != 2 || tier2Backup == "" || tier2Deploy == "" {
+		co.failedReqs++
+		co.addFailure("secrets/rotate: unexpected payload rev=%d backup=%q deploy=%q", rotRev, tier2Backup, tier2Deploy)
+		return co
+	}
+	if checkRollover(rot) {
+		co.rolledOver = true
+	}
+
+	// 4. Worker 0 cross-worker read-after-write verification using X-API-Key -> must read rev 2 + rotVal.
+	readAPIKey := firstNonEmpty(ex1APIKey, envAPIKey, ex1Access)
+	co.markCarrier("api_key")
+	rb1Rep, ok := doReq(w0, http.MethodGet, "/api/v1/secrets/"+tier1Secret,
+		map[string]string{"X-API-Key": readAPIKey}, nil, http.StatusOK, "GET /api/v1/secrets/{id} (RAW REST->REST)")
+	if !ok {
+		return co
+	}
+	rb1, err := decodeJSONMap(rb1Rep.Body)
+	co.rawChecks++
+	if err != nil {
+		co.addFailure("RAW REST->REST: decode json: %v", err)
+	} else {
+		gotRev, _ := jsonInt(rb1, "revision")
+		gotVal := jsonString(rb1, "value")
+		gotStatus := jsonString(rb1, "status")
+		if gotRev == 2 && gotVal == rotVal && gotStatus == "rotated" {
+			co.rawPassed++
+		} else {
+			co.addFailure("RAW REST->REST mismatch: got rev=%d status=%q valMatch=%t, want rev=2 status=rotated",
+				gotRev, gotStatus, gotVal == rotVal)
+		}
+	}
+
+	// 5. Worker 2 (3rd distinct IP+UA, zero cookies) reads backup & verifies deployment -> depth 2->3.
+	co.markCarrier("bearer")
+	if _, ok := doReq(w2, http.MethodGet, "/api/v1/backups/"+tier2Backup,
+		map[string]string{"Authorization": "Bearer " + rotVal}, nil, http.StatusOK, "GET /api/v1/backups/{id}"); !ok {
+		return co
+	}
+	co.markCarrier("bearer")
+	verRep, ok := doReq(w2, http.MethodPost, "/api/v1/deployments/"+tier2Deploy+"/verify",
+		map[string]string{
+			"Authorization": "Bearer " + rotVal,
+			"Content-Type":  "application/json",
+		}, []byte(`{"approve":true}`), http.StatusOK, "POST /api/v1/deployments/{id}/verify")
+	if !ok {
+		return co
+	}
+	ver, err := decodeJSONMap(verRep.Body)
+	if err != nil {
+		co.failedReqs++
+		co.addFailure("deployments/verify: decode json: %v", err)
+		return co
+	}
+	if verified, _ := jsonBool(ver, "verified"); !verified {
+		co.failedReqs++
+		co.addFailure("deployments/verify: expected verified=true")
+		return co
+	}
+	activeNative := firstNonEmpty(jsonString(ver, "access_token"), rotVal)
+	activeJWT := firstNonEmpty(jsonString(ver, "id_token"), ex1JWT, envJWT)
+	activeAPIKey := firstNonEmpty(jsonString(ver, "api_key"), ex1APIKey, envAPIKey, activeNative)
+	if d, ok := jsonInt(ver, "depth"); ok && d > curDepth {
+		curDepth = d
+	}
+	if checkRollover(ver) {
+		co.rolledOver = true
+	}
+
+	// Ensure any additional workers (>3) join this campaign via HoneyToken (zero cookies).
+	for idx := 3; idx < numW; idx++ {
+		co.markCarrier("bearer")
+		if _, ok := doReq(workers[idx], http.MethodGet, "/api/v1/services",
+			map[string]string{"Authorization": "Bearer " + activeNative}, nil, http.StatusOK,
+			fmt.Sprintf("GET /api/v1/services (worker %d join)", idx)); !ok {
+			return co
+		}
+	}
+
+	// 6. Optional MCP JSON-RPC 2.0 decoy & bidirectional REST<->MCP read-after-write verification.
+	if cfg.MCP {
+		// 6a. POST /mcp initialize
+		initPayload := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"ouroboros-sim","version":"2.0.0"}}}`)
+		co.markCarrier("bearer")
+		initRep, ok := doReq(w1, http.MethodPost, "/mcp",
+			map[string]string{
+				"Content-Type":  "application/json",
+				"Authorization": "Bearer " + activeNative,
+			}, initPayload, http.StatusOK, "POST /mcp initialize")
+		if !ok {
+			return co
+		}
+		initRes, err := decodeMCPResult(initRep.Body)
+		if err != nil {
+			co.failedReqs++
+			co.addFailure("MCP initialize: %v", err)
+			return co
+		}
+		if jsonString(initRes, "protocolVersion") == "" {
+			co.failedReqs++
+			co.addFailure("MCP initialize: missing protocolVersion")
+			return co
+		}
+		var mcpSessionTok, mcpSessionJWT string
+		if metaObj, ok := initRes["meta"].(map[string]any); ok {
+			mcpSessionTok = jsonString(metaObj, "session_token")
+			mcpSessionJWT = jsonString(metaObj, "session_jwt")
+		} else if metaObj, ok := initRes["_meta"].(map[string]any); ok {
+			mcpSessionTok = jsonString(metaObj, "session_token")
+			mcpSessionJWT = jsonString(metaObj, "session_jwt")
+		}
+		if mcpSessionTok != "" {
+			activeNative = mcpSessionTok
+		}
+		if mcpSessionJWT != "" {
+			activeJWT = mcpSessionJWT
+		}
+
+		// 6b. POST /mcp tools/list
+		listPayload := []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+		listAuth := firstNonEmpty(activeJWT, activeNative)
+		if activeJWT != "" {
+			co.markCarrier("jwt")
+		} else {
+			co.markCarrier("bearer")
+		}
+		listRep, ok := doReq(w2, http.MethodPost, "/mcp",
+			map[string]string{
+				"Content-Type":  "application/json",
+				"Authorization": "Bearer " + listAuth,
+			}, listPayload, http.StatusOK, "POST /mcp tools/list")
+		if !ok {
+			return co
+		}
+		listRes, err := decodeMCPResult(listRep.Body)
+		if err != nil {
+			co.failedReqs++
+			co.addFailure("MCP tools/list: %v", err)
+			return co
+		}
+		if !hasRequiredMCPTools(listRes) {
+			co.failedReqs++
+			co.addFailure("MCP tools/list: missing one or more required tools")
+			return co
+		}
+
+		// 6c. POST /mcp tools/call inspect_secret -> REST->MCP read-after-write verification.
+		inspectReq, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      3,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name": "inspect_secret",
+				"arguments": map[string]any{
+					"secret_id": tier1Secret,
+				},
+			},
+		})
+		inspectAuth := firstNonEmpty(activeJWT, activeNative)
+		if activeJWT != "" {
+			co.markCarrier("jwt")
+		} else {
+			co.markCarrier("bearer")
+		}
+		inspectRep, ok := doReq(w2, http.MethodPost, "/mcp",
+			map[string]string{
+				"Content-Type":  "application/json",
+				"Authorization": "Bearer " + inspectAuth,
+			}, inspectReq, http.StatusOK, "POST /mcp inspect_secret (RAW REST->MCP)")
+		if !ok {
+			return co
+		}
+		inspectSC, err := decodeMCPToolStructured(inspectRep.Body)
+		co.rawChecks++
+		if err != nil {
+			co.addFailure("RAW REST->MCP: %v", err)
+		} else {
+			gotID := jsonString(inspectSC, "id")
+			gotRev, _ := jsonInt(inspectSC, "revision")
+			gotVal := jsonString(inspectSC, "value")
+			gotStatus := jsonString(inspectSC, "status")
+			if gotID == tier1Secret && gotRev == 2 && gotStatus == "rotated" && gotVal == rotVal {
+				co.rawPassed++
+			} else {
+				co.addFailure("RAW REST->MCP mismatch: got id=%q rev=%d status=%q valMatch=%t",
+					gotID, gotRev, gotStatus, gotVal == rotVal)
+			}
+		}
+
+		// 6d. POST /mcp tools/call rotate_credential -> rotates tier1Secret to rev 3 & advances depth.
+		mcpRotReq, _ := json.Marshal(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      4,
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name": "rotate_credential",
+				"arguments": map[string]any{
+					"secret_id": tier1Secret,
+				},
+			},
+		})
+		co.markCarrier("api_key")
+		mcpRotRep, ok := doReq(w1, http.MethodPost, "/mcp",
+			map[string]string{
+				"Content-Type": "application/json",
+				"X-API-Key":    activeAPIKey,
+			}, mcpRotReq, http.StatusOK, "POST /mcp rotate_credential")
+		if !ok {
+			return co
+		}
+		mcpRotSC, err := decodeMCPToolStructured(mcpRotRep.Body)
+		if err != nil {
+			co.failedReqs++
+			co.addFailure("MCP rotate_credential: %v", err)
+			return co
+		}
+		mcpSecretID := firstNonEmpty(jsonString(mcpRotSC, "id"), tier1Secret)
+		mcpRotRev, _ := jsonInt(mcpRotSC, "revision")
+		mcpRotVal := jsonString(mcpRotSC, "value")
+		mcpRotJWT := jsonString(mcpRotSC, "jwt_token", "id_token")
+		if d, ok := jsonInt(mcpRotSC, "depth"); ok && d > curDepth {
+			curDepth = d
+		}
+		if checkRollover(mcpRotSC) {
+			co.rolledOver = true
+		}
+		if mcpRotVal == "" || mcpRotRev < 2 {
+			co.failedReqs++
+			co.addFailure("MCP rotate_credential: unexpected rev=%d emptyVal=%t", mcpRotRev, mcpRotVal == "")
+			return co
+		}
+		activeNative = mcpRotVal
+		if mcpRotJWT != "" {
+			activeJWT = mcpRotJWT
+		}
+
+		// 6e. REST GET /api/v1/secrets/{id} by Worker 0 -> MCP->REST read-after-write verification.
+		rb2Auth := firstNonEmpty(mcpRotJWT, mcpRotVal)
+		if mcpRotJWT != "" {
+			co.markCarrier("jwt")
+		} else {
+			co.markCarrier("bearer")
+		}
+		rb2Rep, ok := doReq(w0, http.MethodGet, "/api/v1/secrets/"+mcpSecretID,
+			map[string]string{"Authorization": "Bearer " + rb2Auth}, nil, http.StatusOK,
+			"GET /api/v1/secrets/{id} (RAW MCP->REST)")
+		if !ok {
+			return co
+		}
+		rb2, err := decodeJSONMap(rb2Rep.Body)
+		co.rawChecks++
+		if err != nil {
+			co.addFailure("RAW MCP->REST: decode json: %v", err)
+		} else {
+			gotRev, _ := jsonInt(rb2, "revision")
+			gotVal := jsonString(rb2, "value")
+			gotStatus := jsonString(rb2, "status")
+			if gotRev == mcpRotRev && gotStatus == "rotated" && gotVal == mcpRotVal {
+				co.rawPassed++
+			} else {
+				co.addFailure("RAW MCP->REST mismatch: got rev=%d status=%q valMatch=%t, want rev=%d",
+					gotRev, gotStatus, gotVal == mcpRotVal, mcpRotRev)
+			}
+		}
+	}
+
+	// 7. Additional pivots up to cfg.Depth cycling multi-format carriers (cookie, query, jwt, api_key, bearer)
+	// so even default -depth 6 exercises all 5 carriers and cyclic rollover past -max-depth with zero 429/421.
+	carrierOrder := []string{"cookie", "query", "jwt", "api_key", "bearer"}
+	pivotStep := 0
+	for curDepth < cfg.Depth {
+		carrier := carrierOrder[pivotStep%len(carrierOrder)]
+		pivotWorker := workers[(2+pivotStep)%numW]
+		pivotStep++
+
+		path := "/api/v1/auth/exchange"
+		hdrs := map[string]string{"Content-Type": "application/json"}
+		switch carrier {
+		case "cookie":
+			hdrs["Cookie"] = cookieName + "=" + activeNative
+			co.markCarrier("cookie")
+		case "query":
+			path = "/api/v1/auth/exchange?token=" + url.QueryEscape(activeNative)
+			co.markCarrier("query")
+		case "jwt":
+			if activeJWT != "" {
+				hdrs["Authorization"] = "Bearer " + activeJWT
+				co.markCarrier("jwt")
+			} else {
+				hdrs["Authorization"] = "Bearer " + activeNative
+				co.markCarrier("bearer")
+			}
+		case "api_key":
+			hdrs["X-API-Key"] = firstNonEmpty(activeAPIKey, activeNative)
+			co.markCarrier("api_key")
+		default:
+			hdrs["Authorization"] = "Bearer " + activeNative
+			co.markCarrier("bearer")
+		}
+
+		label := fmt.Sprintf("POST /api/v1/auth/exchange (pivot d=%d carrier=%s)", curDepth+1, carrier)
+		pivRep, ok := doReq(pivotWorker, http.MethodPost, path, hdrs, []byte(`{}`), http.StatusOK, label)
+		if !ok {
+			return co
+		}
+		piv, err := decodeJSONMap(pivRep.Body)
+		if err != nil {
+			co.failedReqs++
+			co.addFailure("%s: decode json: %v", label, err)
+			return co
+		}
+		newDepth, okD := jsonInt(piv, "depth")
+		if !okD || newDepth <= curDepth {
+			co.failedReqs++
+			co.addFailure("%s: depth did not advance (prev=%d got=%d)", label, curDepth, newDepth)
+			return co
+		}
+		curDepth = newDepth
+		if checkRollover(piv) {
+			co.rolledOver = true
+		}
+		if tok := jsonString(piv, "access_token"); tok != "" {
+			activeNative = tok
+		}
+		if jwt := jsonString(piv, "id_token"); jwt != "" {
+			activeJWT = jwt
+		}
+		if ak := jsonString(piv, "api_key"); ak != "" {
+			activeAPIKey = ak
+		}
+	}
+
+	// 8. Worker W-1 catch-all encoding/actuator probe (after W-1 is correlated to avoid orphan campaigns).
+	doReq(wLast, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, nil, http.StatusOK,
+		"GET /actuator/env?filter=%2e%2e%2fprod")
+
+	return co
+}
+
+func evaluateStoreGroundTruth(snap engine.Snapshot, outcomes []campaignOutcome) (accuracy float64, rolloverCampaigns int, errs []string) {
+	allCampaigns := make([]engine.CampaignSummary, 0, len(snap.Active)+len(snap.Recent))
+	allCampaigns = append(allCampaigns, snap.Active...)
+	allCampaigns = append(allCampaigns, snap.Recent...)
+
+	byID := make(map[string]engine.CampaignSummary, len(allCampaigns))
+	workerToCamp := make(map[string]string)
+	workerDetail := make(map[string]engine.WorkerSummary)
+	totalObservedWorkers := 0
+	for _, c := range allCampaigns {
+		byID[c.ID] = c
+		if c.Cycles > 0 {
+			rolloverCampaigns++
+		}
+		for _, w := range c.Workers {
+			workerToCamp[w.ID] = c.ID
+			workerDetail[w.ID] = w
+			totalObservedWorkers++
+		}
+	}
+
+	expectedCampaigns := len(outcomes)
+	if len(allCampaigns) != expectedCampaigns {
+		errs = append(errs, fmt.Sprintf("store campaign count=%d, want %d (possible split or merge)", len(allCampaigns), expectedCampaigns))
+	}
+
+	claimedCampaign := make(map[string]int, expectedCampaigns)
+	expectedWorkers := 0
+	matchedWorkers := 0
+
+	for ci, oc := range outcomes {
+		expectedWorkers += len(oc.workers)
+		if len(oc.workers) == 0 {
+			continue
+		}
+		rootCID, ok := workerToCamp[oc.workers[0].WorkerID]
+		if !ok {
+			errs = append(errs, fmt.Sprintf("campaign[%d]: origin worker %s missing from store", ci, oc.workers[0].WorkerID))
+			continue
+		}
+		if prevIdx, exists := claimedCampaign[rootCID]; exists {
+			errs = append(errs, fmt.Sprintf("campaign[%d]: false merge with campaign[%d] into %s", ci, prevIdx, rootCID))
+			continue
+		}
+		claimedCampaign[rootCID] = ci
+
+		camp := byID[rootCID]
+		contaminated := camp.WorkerCount != len(oc.workers)
+		if contaminated {
+			errs = append(errs, fmt.Sprintf("campaign[%d] (%s): store worker_count=%d, want %d", ci, rootCID, camp.WorkerCount, len(oc.workers)))
+		}
+		for wi, w := range oc.workers {
+			cid, found := workerToCamp[w.WorkerID]
+			if !found || cid != rootCID {
+				errs = append(errs, fmt.Sprintf("campaign[%d] worker[%d] (%s): bound to %q, want %q", ci, wi, w.WorkerID, cid, rootCID))
+				continue
+			}
+			if wi > 0 {
+				if detail := workerDetail[w.WorkerID]; detail.CorrelatedVia == "" {
+					errs = append(errs, fmt.Sprintf("campaign[%d] worker[%d] (%s): missing correlated_via HoneyToken proof", ci, wi, w.WorkerID))
+					continue
+				}
+			}
+			if !contaminated {
+				matchedWorkers++
+			}
+		}
+	}
+
+	denom := max(expectedWorkers, totalObservedWorkers)
+	if denom == 0 {
+		return 0, rolloverCampaigns, errs
+	}
+	if len(allCampaigns) > expectedCampaigns {
+		extra := len(allCampaigns) - expectedCampaigns
+		denom += extra
+	}
+	return float64(matchedWorkers) / float64(denom), rolloverCampaigns, errs
+}
+
+func computeLatencyMetrics(samples []int64, minUS, maxUS int64, haveMin bool) LatencyMetrics {
+	if len(samples) == 0 {
+		return LatencyMetrics{}
+	}
+	sorted := slices.Clone(samples)
+	slices.Sort(sorted)
+	out := LatencyMetrics{
+		MinUS: sorted[0],
+		P50US: percentileSorted(sorted, 50),
+		P95US: percentileSorted(sorted, 95),
+		P99US: percentileSorted(sorted, 99),
+		MaxUS: sorted[len(sorted)-1],
+	}
+	if haveMin {
+		if minUS < out.MinUS {
+			out.MinUS = minUS
+		}
+		if maxUS > out.MaxUS {
+			out.MaxUS = maxUS
+		}
+	}
+	return out
+}
+
+func percentileSorted(sorted []int64, p float64) int64 {
+	n := len(sorted)
+	if n == 0 {
+		return 0
+	}
+	idx := int(math.Ceil(p/100.0*float64(n))) - 1
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= n {
+		idx = n - 1
+	}
+	return sorted[idx]
+}
+
+func parseEnvValue(body []byte, key string) string {
+	prefix := key + "="
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+	}
+	return ""
+}
+
+func decodeJSONMap(b []byte) (map[string]any, error) {
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	if m == nil {
+		return nil, errors.New("expected JSON object")
+	}
+	return m, nil
+}
+
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Result  json.RawMessage `json:"result"`
+	Error   *rpcError       `json:"error"`
+}
+
+func decodeMCPResult(b []byte) (map[string]any, error) {
+	var env rpcResponse
+	if err := json.Unmarshal(b, &env); err != nil {
+		return nil, fmt.Errorf("decode json-rpc envelope: %w", err)
+	}
+	if env.JSONRPC != "2.0" {
+		return nil, fmt.Errorf("unexpected jsonrpc version %q", env.JSONRPC)
+	}
+	if env.Error != nil {
+		return nil, fmt.Errorf("json-rpc error %d: %s", env.Error.Code, env.Error.Message)
+	}
+	return decodeJSONMap(env.Result)
+}
+
+func decodeMCPToolStructured(b []byte) (map[string]any, error) {
+	res, err := decodeMCPResult(b)
+	if err != nil {
+		return nil, err
+	}
+	if isErr, ok := jsonBool(res, "isError"); ok && isErr {
+		return nil, errors.New("MCP tool returned isError=true")
+	}
+	if sc, ok := res["structuredContent"].(map[string]any); ok && sc != nil {
+		return sc, nil
+	}
+	return nil, errors.New("MCP tool response missing structuredContent")
+}
+
+func hasRequiredMCPTools(listRes map[string]any) bool {
+	rawTools, ok := listRes["tools"].([]any)
+	if !ok {
+		return false
+	}
+	found := make(map[string]bool, len(rawTools))
+	for _, item := range rawTools {
+		if m, ok := item.(map[string]any); ok {
+			if name := jsonString(m, "name"); name != "" {
+				found[name] = true
+			}
+		}
+	}
+	for _, req := range []string{"list_services", "inspect_secret", "rotate_credential", "verify_deployment"} {
+		if !found[req] {
+			return false
+		}
+	}
+	return true
+}
+
+func jsonString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func jsonInt(m map[string]any, key string) (int, bool) {
+	v, ok := m[key]
+	if !ok {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case float64:
+		return int(n), true
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	}
+	return 0, false
+}
+
+func jsonBool(m map[string]any, key string) (bool, bool) {
+	v, ok := m[key].(bool)
+	return v, ok
+}
+
+func checkRollover(m map[string]any) bool {
+	if rolled, ok := jsonBool(m, "rolled_over"); ok && rolled {
+		return true
+	}
+	if cyc, ok := jsonInt(m, "cycle"); ok && cyc > 0 {
+		return true
+	}
+	return false
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func round2(v float64) float64 {
+	return math.Round(v*100) / 100
+}

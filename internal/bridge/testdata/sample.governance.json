@@ -1,0 +1,28 @@
+{
+  "updatedAt": "2026-12-20T10:00:00Z",
+  "customTopLevelKey": "preserve-me",
+  "items": {
+    "VULN-01": {
+      "status": "open",
+      "owner": "development",
+      "checkedVerificationIds": ["VULN-01-CHK-FUNC"],
+      "reviewConclusion": "pending",
+      "customItemNote": "keep-this-field",
+      "updatedAt": "2026-12-20T10:00:00Z"
+    },
+    "VULN-02": {
+      "status": "open",
+      "owner": "security",
+      "checkedVerificationIds": [],
+      "reviewConclusion": "pending",
+      "updatedAt": "2026-12-20T10:00:00Z"
+    },
+    "VULN-04": {
+      "status": "open",
+      "owner": "operations",
+      "checkedVerificationIds": [],
+      "reviewConclusion": "pending",
+      "updatedAt": "2026-12-20T10:00:00Z"
+    }
+  }
+}

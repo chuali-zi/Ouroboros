@@ -1,0 +1,123 @@
+{
+  "schema": "zhuyin.defense-report.v1",
+  "generatedAt": "2026-12-20T10:15:00Z",
+  "bundleRef": {
+    "sessionId": "a1b2c3d4-e5f6-4789-9012-abcdef123456",
+    "runNumber": 1,
+    "bundlePath": "sample.bundle.json"
+  },
+  "overview": {
+    "title": "Pre-Pentest Synthetic Defense Report Fixture",
+    "targets": [
+      "https://shop.example.test",
+      "https://portal.example.test"
+    ],
+    "overallRiskLevel": "high"
+  },
+  "findings": [
+    {
+      "id": "VULN-01",
+      "title": "Reflected XSS in catalog search q parameter",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "cvss": 6.1,
+      "cwe": ["CWE-79"],
+      "vulnType": "reflected_xss",
+      "affected": {
+        "assetId": "ASSET-01",
+        "location": "https://shop.example.test/catalog/search/4?q=<payload>"
+      },
+      "owner": "development",
+      "wave": "P1_SHORT_TERM",
+      "completenessTier": "basic_structured",
+      "verificationGates": { "pocVerified": true },
+      "reproduction": {
+        "steps": [
+          "GET https://shop.example.test/catalog/search/4?q=abc%22%2C%5Bwindow.pwned%3D1%5D%3A1%2Cx%3A%22 returns unescaped reflection"
+        ]
+      },
+      "remediation": {
+        "permanentFix": {
+          "summary": "Encode JS context output",
+          "codeOrConfigDiff": {
+            "language": "php",
+            "before": "search_term: '{{q}}'",
+            "after": "search_term: json_encode($q)",
+            "explanation": "Use JSON encoding inside JS context"
+          }
+        },
+        "boundaryGuard": {
+          "summary": "Synthesized nginx snippet without source context",
+          "snippet": {
+            "language": "nginx",
+            "code": "if ($arg_q ~* \"alert\") { return 403; }"
+          }
+        }
+      },
+      "evidence": [
+        { "id": "EV-01", "kind": "http_response", "summary": "Verified XSS", "excerpt": "GET /catalog/search/4?q=abc%22..." }
+      ]
+    },
+    {
+      "id": "VULN-02",
+      "title": "Import archive directory auth_basic bypass on archive extensions",
+      "severity": "low",
+      "confidence": "probable",
+      "cwe": ["CWE-288", "CWE-552"],
+      "vulnType": "auth_bypass_config",
+      "affected": {
+        "assetId": "ASSET-02",
+        "location": "https://portal.example.test/import-files/"
+      },
+      "owner": "security",
+      "wave": "P2_LONG_TERM",
+      "completenessTier": "basic_structured",
+      "verificationGates": { "pocVerified": false },
+      "reproduction": {
+        "steps": [
+          "GET https://portal.example.test/import-files/ -> 401",
+          "GET https://portal.example.test/import-files/feed.csv.zip -> 404"
+        ]
+      },
+      "remediation": {
+        "boundaryGuard": {
+          "summary": "AI-guessed basic auth block",
+          "snippet": {
+            "language": "nginx",
+            "code": "location ^~ /import-files/ { auth_basic on; }"
+          }
+        }
+      }
+    },
+    {
+      "id": "VULN-04",
+      "title": "Verified array parameter robustness error on /shop/",
+      "severity": "low",
+      "confidence": "confirmed",
+      "cwe": ["CWE-20", "CWE-704"],
+      "vulnType": "robustness_500",
+      "affected": {
+        "assetId": "ASSET-02",
+        "location": "https://portal.example.test/shop/?rating_filter[]=1"
+      },
+      "owner": "operations",
+      "wave": "P2_LONG_TERM",
+      "completenessTier": "full_context",
+      "verificationGates": { "pocVerified": true },
+      "reproduction": {
+        "steps": [
+          "GET https://portal.example.test/shop/?rating_filter[]=1 -> 500"
+        ]
+      },
+      "remediation": {
+        "boundaryGuard": {
+          "summary": "Verified source-grounded nginx map",
+          "snippet": {
+            "language": "nginx",
+            "code": "map $args $bad_rating { default 0; \"~*rating_filter\\[\" 1; }"
+          }
+        }
+      }
+    }
+  ]
+}

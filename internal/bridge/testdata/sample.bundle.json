@@ -1,0 +1,233 @@
+{
+  "schema": "zhuyin.assessment-bundle.v1",
+  "run": {
+    "sessionId": "a1b2c3d4-e5f6-4789-9012-abcdef123456",
+    "runNumber": 1,
+    "title": "Pre-Pentest Synthetic Assessment Fixture",
+    "mode": "auto",
+    "runtime": "ZHUYIN Test Harness",
+    "status": "completed",
+    "completedAt": "2026-12-20T10:00:00Z",
+    "targets": [
+      "https://shop.example.test",
+      "https://portal.example.test"
+    ]
+  },
+  "assets": [
+    {
+      "id": "ASSET-01",
+      "name": "Example Storefront",
+      "type": "web_app",
+      "addressOrPath": "https://shop.example.test/",
+      "technology": ["Apache/2.4.58", "PHP"],
+      "notes": "Public catalog frontend"
+    },
+    {
+      "id": "ASSET-02",
+      "name": "Example Merchant Portal",
+      "type": "web_app",
+      "addressOrPath": "https://portal.example.test/",
+      "technology": ["nginx/1.24.0", "Go"],
+      "notes": "Merchant portal and archive import service"
+    }
+  ],
+  "findings": [
+    {
+      "id": "VULN-01",
+      "title": "Reflected XSS in catalog search q parameter",
+      "classification": {
+        "severity": "medium",
+        "confidence": "confirmed",
+        "vulnType": "reflected_xss",
+        "cwe": ["CWE-79"],
+        "cvss": { "score": 6.1, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N" }
+      },
+      "verificationGates": {
+        "vulnerableComponentOrCode": true,
+        "callChainReachable": "unknown",
+        "dataFlowReachable": "unknown",
+        "pocVerified": true,
+        "sanitizerStatus": "unknown"
+      },
+      "affected": {
+        "assetId": "ASSET-01",
+        "location": "https://shop.example.test/catalog/search/4?q=<payload> (reflected inside inline script)"
+      },
+      "description": {
+        "summary": "Search parameter reflected without JS string encoding.",
+        "mechanism": "Inline script interpolates q directly inside single-quoted string.",
+        "preconditions": ["Public catalog route reachable"]
+      },
+      "observedImpact": {
+        "primaryImpact": "client_side_js_execution",
+        "impactSummary": "Arbitrary JavaScript execution on catalog page.",
+        "attackVector": "network"
+      },
+      "reproduction": {
+        "steps": [
+          "GET https://shop.example.test/catalog/search/4?q=abc%22%2C%5Bwindow.pwned%3D1%5D%3A1%2Cx%3A%22 returns unescaped reflection"
+        ]
+      },
+      "evidence": [
+        { "id": "EV-01", "kind": "http_response", "summary": "Verified XSS response", "excerpt": "GET /catalog/search/4?q=abc%22...", "sourcePath": "artifacts/xss.html" },
+        { "id": "EV-02", "kind": "screenshot", "summary": "DOM confirmation", "excerpt": "window.pwned === 1", "sourcePath": "artifacts/dom.json" }
+      ],
+      "completenessTier": "basic_structured"
+    },
+    {
+      "id": "VULN-02",
+      "title": "Import archive directory auth_basic bypass on archive extensions",
+      "classification": {
+        "severity": "low",
+        "confidence": "probable",
+        "vulnType": "auth_bypass_config",
+        "cwe": ["CWE-288", "CWE-552"]
+      },
+      "verificationGates": {
+        "vulnerableComponentOrCode": true,
+        "callChainReachable": "unknown",
+        "dataFlowReachable": "unknown",
+        "pocVerified": false,
+        "sanitizerStatus": "unknown"
+      },
+      "affected": {
+        "assetId": "ASSET-02",
+        "location": "https://portal.example.test/import-files/ (archive extensions skip basic auth)"
+      },
+      "description": "Static extension regex overrides basic auth block.",
+      "observedImpact": "Unauthenticated requests bypass 401 gate.",
+      "reproduction": {
+        "steps": [
+          "GET https://portal.example.test/import-files/ -> 401",
+          "GET https://portal.example.test/import-files/feed.csv -> 401",
+          "GET https://portal.example.test/import-files/feed.csv.zip -> 404 without WWW-Authenticate",
+          "Negative control: GET https://portal.example.test/import-files/<random_name>.zip -> 404"
+        ]
+      },
+      "evidence": [
+        { "id": "EV-03", "kind": "command_output", "summary": "Extension matrix", "excerpt": "GET /import-files/feed.csv.zip -> 404", "sourcePath": "artifacts/matrix.txt" }
+      ],
+      "completenessTier": "basic_structured"
+    },
+    {
+      "id": "VULN-03",
+      "title": "Hallucinated placeholder action in ajax filter endpoint",
+      "classification": {
+        "severity": "info",
+        "confidence": "confirmed",
+        "vulnType": "robustness_500",
+        "cwe": ["CWE-20"]
+      },
+      "verificationGates": {
+        "vulnerableComponentOrCode": true,
+        "pocVerified": true
+      },
+      "affected": {
+        "assetId": "ASSET-02",
+        "location": "https://portal.example.test/wp-admin/admin-ajax.php (rating_filter[] array)"
+      },
+      "reproduction": {
+        "steps": [
+          "GET /wp-admin/admin-ajax.php?action=<filter_action>&rating_filter[]=1 -> 500"
+        ]
+      },
+      "evidence": [
+        { "id": "EV-04", "kind": "command_output", "summary": "500 trace", "excerpt": "rating_filter[]", "sourcePath": "artifacts/500.txt" }
+      ],
+      "completenessTier": "basic_structured"
+    },
+    {
+      "id": "VULN-04",
+      "title": "Verified array parameter robustness error on /shop/",
+      "classification": {
+        "severity": "low",
+        "confidence": "confirmed",
+        "vulnType": "robustness_500",
+        "cwe": ["CWE-20", "CWE-704"]
+      },
+      "verificationGates": {
+        "vulnerableComponentOrCode": true,
+        "pocVerified": true
+      },
+      "affected": {
+        "assetId": "ASSET-02",
+        "location": "https://portal.example.test/shop/?rating_filter[]=1"
+      },
+      "reproduction": {
+        "steps": [
+          "GET https://portal.example.test/shop/?rating_filter[]=1 -> 500",
+          "GET https://portal.example.test/shop/?rating_filter=5 -> 200"
+        ]
+      },
+      "evidence": [
+        { "id": "EV-05", "kind": "http_response", "summary": "Concrete PoC", "excerpt": "GET /shop/?rating_filter[]=1 -> 500", "sourcePath": "artifacts/shop500.txt" },
+        { "id": "EV-06", "kind": "http_response", "summary": "Control", "excerpt": "GET /shop/?rating_filter=5 -> 200", "sourcePath": "artifacts/shop200.txt" }
+      ],
+      "completenessTier": "full_context"
+    },
+    {
+      "id": "VULN-05",
+      "title": "SSRF to cloud metadata via webhook preview fetcher",
+      "classification": {
+        "severity": "high",
+        "confidence": "confirmed",
+        "vulnType": "ssrf",
+        "cwe": ["CWE-918"],
+        "cvss": { "score": 8.6, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:C/C:H/I:N/A:N" }
+      },
+      "verificationGates": {
+        "vulnerableComponentOrCode": true,
+        "pocVerified": true
+      },
+      "affected": {
+        "assetId": "ASSET-02",
+        "location": "https://portal.example.test/internal/fetch?url=http://169.254.169.254/latest/meta-data/"
+      },
+      "reproduction": {
+        "steps": [
+          "POST https://portal.example.test/internal/fetch?url=http://169.254.169.254/latest/meta-data/ returns instance role JSON"
+        ]
+      },
+      "evidence": [
+        { "id": "EV-07", "kind": "http_response", "summary": "Metadata fetch", "excerpt": "POST /internal/fetch -> 200", "sourcePath": "artifacts/ssrf.json" }
+      ],
+      "completenessTier": "full_context"
+    },
+    {
+      "id": "VULN-06",
+      "title": "TOCTOU race condition in coupon redemption balance deduction",
+      "classification": {
+        "severity": "high",
+        "confidence": "confirmed",
+        "vulnType": "race_condition",
+        "cwe": ["CWE-362", "CWE-367"]
+      },
+      "verificationGates": {
+        "vulnerableComponentOrCode": true,
+        "pocVerified": true
+      },
+      "affected": {
+        "assetId": "ASSET-01",
+        "location": "https://shop.example.test/checkout/redeem"
+      },
+      "reproduction": {
+        "steps": [
+          "POST https://shop.example.test/checkout/redeem with 10 concurrent requests credits balance twice"
+        ]
+      },
+      "evidence": [
+        { "id": "EV-08", "kind": "http_response", "summary": "Race proof", "excerpt": "POST /checkout/redeem -> duplicate credit", "sourcePath": "artifacts/race.json" }
+      ],
+      "completenessTier": "full_context"
+    }
+  ],
+  "tasks": [
+    {
+      "taskId": "task-rev-01",
+      "role": "reviewer",
+      "status": "completed",
+      "outcome": "succeeded",
+      "summary": "Reviewed VULN-01, VULN-04, VULN-05, VULN-06 and confirmed PoC artifacts."
+    }
+  ]
+}
