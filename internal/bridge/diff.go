@@ -1,12 +1,16 @@
 package bridge
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+	"unicode/utf8"
 )
 
 // FindingChange describes a semantic difference on a finding present in both defense plans.
@@ -280,4 +284,121 @@ func shortHex(h string) string {
 		return "<none>"
 	}
 	return h
+}
+
+// WriteRetireGovernance generates or non-destructively merges a Zhuying
+// governance.json file at outPath marking all rep.FindingsRemoved entries as
+// "fixed" with retirement metadata. Existing top-level keys and per-item custom
+// fields (such as owner, checkedVerificationIds, ouroborosTelemetry) are
+// preserved verbatim; existing symlink targets are rejected and writes are
+// atomic (0644).
+func WriteRetireGovernance(rep *DiffReport, outPath string, now time.Time) (int, error) {
+	if rep == nil {
+		return 0, errors.New("diff report is nil")
+	}
+	dest := strings.TrimSpace(outPath)
+	if dest == "" {
+		return 0, errors.New("retire governance output path is required")
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	} else {
+		now = now.UTC()
+	}
+	ts := now.Format(time.RFC3339)
+
+	var govDoc map[string]any
+	info, err := os.Lstat(dest)
+	switch {
+	case err == nil:
+		if info.Mode()&os.ModeSymlink != 0 {
+			return 0, fmt.Errorf("governance path %q must not be a symlink", dest)
+		}
+		if !info.Mode().IsRegular() {
+			return 0, fmt.Errorf("governance path %q must be a regular file", dest)
+		}
+		raw, rerr := readNoSymlinkFileBounded(dest, MaxIngestBytes)
+		if rerr != nil {
+			return 0, fmt.Errorf("read existing governance %q: %w", dest, rerr)
+		}
+		if !utf8.Valid(raw) {
+			return 0, fmt.Errorf("existing governance %q is not valid UTF-8", dest)
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) == 0 || trimmed[0] != '{' {
+			return 0, fmt.Errorf("existing governance %q must be a JSON object", dest)
+		}
+		if uerr := json.Unmarshal(trimmed, &govDoc); uerr != nil {
+			return 0, fmt.Errorf("parse existing governance %q: %w", dest, uerr)
+		}
+		if govDoc == nil {
+			return 0, fmt.Errorf("existing governance %q decoded to null", dest)
+		}
+	case errors.Is(err, os.ErrNotExist):
+		if dir := filepath.Dir(dest); dir != "" && dir != "." {
+			if merr := os.MkdirAll(dir, 0755); merr != nil {
+				return 0, fmt.Errorf("create governance output directory %q: %w", dir, merr)
+			}
+		}
+		govDoc = map[string]any{
+			"items": map[string]any{},
+		}
+	default:
+		return 0, fmt.Errorf("stat governance path %q: %w", dest, err)
+	}
+
+	var itemsMap map[string]any
+	if existingItems, exists := govDoc["items"]; !exists || existingItems == nil {
+		itemsMap = make(map[string]any)
+		govDoc["items"] = itemsMap
+	} else {
+		m, ok := existingItems.(map[string]any)
+		if !ok {
+			return 0, fmt.Errorf("existing governance %q field \"items\" must be a JSON object", dest)
+		}
+		itemsMap = m
+	}
+
+	removed := dedupStrings(rep.FindingsRemoved)
+	slices.Sort(removed)
+	retiredIDs := make([]string, 0, len(removed))
+	reason := fmt.Sprintf("resolved between defense plans %s -> %s",
+		firstNonEmpty(strings.TrimSpace(rep.OldRunID), "old"),
+		firstNonEmpty(strings.TrimSpace(rep.NewRunID), "new"))
+
+	for _, id := range removed {
+		retiredIDs = append(retiredIDs, id)
+		entry, ok := itemsMap[id].(map[string]any)
+		if !ok || entry == nil {
+			entry = map[string]any{
+				"checkedVerificationIds": []string{},
+			}
+			itemsMap[id] = entry
+		}
+		entry["status"] = "fixed"
+		entry["retiredAt"] = ts
+		entry["retiredReason"] = reason
+		entry["updatedAt"] = ts
+		rc, _ := entry["reviewConclusion"].(string)
+		if strings.TrimSpace(rc) == "" || strings.EqualFold(strings.TrimSpace(rc), "pending") {
+			entry["reviewConclusion"] = "fixed"
+		}
+	}
+
+	govDoc["updatedAt"] = ts
+	govDoc["autoRetire"] = map[string]any{
+		"generatedAt":       ts,
+		"oldRunId":          rep.OldRunID,
+		"newRunId":          rep.NewRunID,
+		"retiredFindingIds": retiredIDs,
+	}
+
+	data, err := marshalJSONPretty(govDoc)
+	if err != nil {
+		return 0, fmt.Errorf("marshal retire governance JSON: %w", err)
+	}
+	if err := atomicWriteFile(dest, data, 0644); err != nil {
+		return 0, fmt.Errorf("write retire governance %q: %w", dest, err)
+	}
+	return len(retiredIDs), nil
 }

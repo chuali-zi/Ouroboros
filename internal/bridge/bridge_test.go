@@ -573,3 +573,493 @@ func TestFeedbackNativeOCSFGovernanceAndCircuitBreaker(t *testing.T) {
 		t.Fatalf("expected alert_only_circuit_open state, got %q", burstSum.FindingUpdates["VULN-01"].DynamicShieldState)
 	}
 }
+
+func TestGovernanceAutoRetireAndBackwardsCompat(t *testing.T) {
+	raw, err := LoadSources(
+		filepath.Join("testdata", "sample.bundle.json"),
+		filepath.Join("testdata", "sample.defense-report.json"),
+		"",
+	)
+	if err != nil {
+		t.Fatalf("LoadSources: %v", err)
+	}
+	fixedNow := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+
+	// 1. Backwards compatibility: no governance vs sample.governance.json (all open, no TTL/expiresAt)
+	// must produce byte-identical artifacts with zero retired findings.
+	baseRes, err := Compile(raw, CompileOptions{Now: fixedNow})
+	if err != nil {
+		t.Fatalf("Compile without governance: %v", err)
+	}
+	openGovRes, err := Compile(raw, CompileOptions{
+		GovernancePath: filepath.Join("testdata", "sample.governance.json"),
+		Now:            fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Compile with open governance: %v", err)
+	}
+	if len(openGovRes.Retired) != 0 || len(openGovRes.Document.Retired) != 0 {
+		t.Fatalf("expected 0 retired findings on open governance, got %+v", openGovRes.Retired)
+	}
+	if !bytes.Equal(baseRes.ScenarioJSON, openGovRes.ScenarioJSON) {
+		t.Fatalf("scenario.json drifted when 0 findings retired")
+	}
+	if !bytes.Equal(baseRes.NginxConfig, openGovRes.NginxConfig) {
+		t.Fatalf("nginx-defense.conf drifted when 0 findings retired")
+	}
+	if !bytes.Equal(baseRes.EnvoyRoutesJSON, openGovRes.EnvoyRoutesJSON) {
+		t.Fatalf("envoy-routes.json drifted when 0 findings retired")
+	}
+	if !bytes.Equal(baseRes.DefensePlanJSON, openGovRes.DefensePlanJSON) {
+		t.Fatalf("defense-plan.json drifted when 0 findings retired")
+	}
+	if bytes.Contains(openGovRes.DefensePlanJSON, []byte(`"retired"`)) {
+		t.Fatalf("defense-plan.json must omit empty retired fields via omitempty")
+	}
+
+	// 2. Test all retirement rules: status=fixed, retired=true, expires_at, ttl_days, and open non-expired.
+	govJSON := `{
+  "updatedAt": "2026-12-30T10:00:00Z",
+  "items": {
+    "VULN-01": { "status": " FIXED ", "retiredAt": "2026-12-29T08:00:00Z", "retiredReason": "patched in PR #412" },
+    "VULN-02": { "status": "open", "retired": true },
+    "VULN-04": { "status": "open", "expires_at": "2026-12-30T12:00:00Z" },
+    "VULN-05": { "status": "open", "ttl_days": 7, "created_at": "2026-12-20T00:00:00Z" },
+    "VULN-06": { "status": "open", "ttlDays": 30, "updatedAt": "2026-12-25T00:00:00Z" }
+  }
+}`
+	govPath := filepath.Join(t.TempDir(), "gov-retire.json")
+	if err := os.WriteFile(govPath, []byte(govJSON), 0644); err != nil {
+		t.Fatalf("write gov-retire.json: %v", err)
+	}
+
+	retRes, err := Compile(raw, CompileOptions{
+		GovernancePath: govPath,
+		Now:            fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Compile with retiring governance: %v", err)
+	}
+	if len(retRes.Retired) != 4 {
+		t.Fatalf("expected 4 retired findings (VULN-01/02/04/05), got %d: %+v", len(retRes.Retired), retRes.Retired)
+	}
+	if len(retRes.Document.Findings) != 1 || retRes.Document.Findings[0].ID != "VULN-06" {
+		t.Fatalf("expected only VULN-06 active, got %+v", retRes.Document.Findings)
+	}
+	retiredStatus := make(map[string]string, len(retRes.Retired))
+	for _, r := range retRes.Retired {
+		retiredStatus[r.FindingID] = r.Status
+	}
+	if retiredStatus["VULN-01"] != "fixed" || retiredStatus["VULN-02"] != "retired" ||
+		retiredStatus["VULN-04"] != "expired" || retiredStatus["VULN-05"] != "expired" {
+		t.Fatalf("unexpected retired statuses: %+v", retiredStatus)
+	}
+
+	nginxStr := string(retRes.NginxConfig)
+	if !strings.Contains(nginxStr, "# AUTO-RETIRED by governance") {
+		t.Fatalf("expected # AUTO-RETIRED comment in nginx-defense.conf:\n%s", nginxStr)
+	}
+	for _, retiredLoc := range []string{"location ^~ /catalog/search/4", "location ^~ /import-files/", "location ^~ /shop/"} {
+		if strings.Contains(nginxStr, retiredLoc) {
+			t.Fatalf("retired route %q must not appear in nginx-defense.conf", retiredLoc)
+		}
+	}
+	if len(retRes.CompiledWorld.CustomLures()) != 0 {
+		t.Fatalf("expected 0 custom_lures after retiring all shadow_divert findings, got %d", len(retRes.CompiledWorld.CustomLures()))
+	}
+
+	var plan DefensePlan
+	if err := json.Unmarshal(retRes.DefensePlanJSON, &plan); err != nil {
+		t.Fatalf("unmarshal defense-plan.json: %v", err)
+	}
+	if plan.TriageSummary.Retired != 4 || plan.TriageSummary.Accepted != 1 || plan.TriageSummary.Quarantined != 1 || plan.TriageSummary.TotalFindings != 6 {
+		t.Fatalf("unexpected TriageSummary: %+v", plan.TriageSummary)
+	}
+	if plan.TriageSummary.VirtualPatch != 0 || plan.TriageSummary.ShadowDivert != 0 || plan.TriageSummary.CodeFixMandatory != 1 {
+		t.Fatalf("unexpected active action counts in TriageSummary: %+v", plan.TriageSummary)
+	}
+
+	// 3. Retiring ALL active findings (using resolved / verified_fixed) MUST NOT trigger -strict
+	// and MUST still compile a valid 4-service scenario.json.
+	genRaw, err := LoadSources("", "", filepath.Join("testdata", "sample.generic.json"))
+	if err != nil {
+		t.Fatalf("LoadSources generic: %v", err)
+	}
+	allRetireRes, err := Compile(genRaw, CompileOptions{
+		Strict: true,
+		Now:    fixedNow,
+		Governance: &GovernanceDoc{
+			Items: map[string]GovernanceItem{
+				"GEN-01": {Status: "verified_fixed"},
+				"GEN-02": {Status: "resolved"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("Compile -strict with all findings retired must succeed, got %v", err)
+	}
+	if len(allRetireRes.Retired) != 2 || len(allRetireRes.Document.Findings) != 0 {
+		t.Fatalf("expected 2 retired and 0 active findings, got retired=%d active=%d", len(allRetireRes.Retired), len(allRetireRes.Document.Findings))
+	}
+	if len(allRetireRes.CompiledWorld.Services()) < 4 {
+		t.Fatalf("expected >=4 fallback services when all findings retired, got %d", len(allRetireRes.CompiledWorld.Services()))
+	}
+	if bytes.Contains(allRetireRes.DefensePlanJSON, []byte(`"findings": null`)) {
+		t.Fatalf("empty active findings must serialize as [] not null")
+	}
+
+	// 4. Security & validation error cases: symlink, bad timestamp, negative TTL, non-object JSON.
+	symPath := filepath.Join(t.TempDir(), "gov-link.json")
+	if err := os.Symlink(govPath, symPath); err != nil {
+		t.Fatalf("create symlink: %v", err)
+	}
+	if _, err := LoadGovernanceFile(symPath); err == nil {
+		t.Fatal("LoadGovernanceFile must reject symlink")
+	}
+	if _, err := ParseGovernanceBytes([]byte(`{"items":{"F1":{"expiresAt":"not-a-timestamp"}}}`)); err == nil {
+		t.Fatal("ParseGovernanceBytes must reject invalid expiresAt")
+	}
+	if _, err := ParseGovernanceBytes([]byte(`{"items":{"F1":{"ttlDays":-1}}}`)); err == nil {
+		t.Fatal("ParseGovernanceBytes must reject negative ttlDays")
+	}
+	if _, err := ParseGovernanceBytes([]byte(`[]`)); err == nil {
+		t.Fatal("ParseGovernanceBytes must reject non-object JSON")
+	}
+}
+
+func TestWriteRetireGovernanceNonDestructiveMerge(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 30, 12, 30, 0, 0, time.UTC)
+
+	// Compile old plan (bundle + generic) vs new plan (bundle only) so GEN-01 and GEN-02 are removed.
+	oldRaw, err := LoadSources(
+		filepath.Join("testdata", "sample.bundle.json"),
+		"",
+		filepath.Join("testdata", "sample.generic.json"),
+	)
+	if err != nil {
+		t.Fatalf("LoadSources old: %v", err)
+	}
+	newRaw, err := LoadSources(filepath.Join("testdata", "sample.bundle.json"), "", "")
+	if err != nil {
+		t.Fatalf("LoadSources new: %v", err)
+	}
+	oldRes, err := Compile(oldRaw, CompileOptions{Now: fixedNow})
+	if err != nil {
+		t.Fatalf("Compile old: %v", err)
+	}
+	newRes, err := Compile(newRaw, CompileOptions{Now: fixedNow})
+	if err != nil {
+		t.Fatalf("Compile new: %v", err)
+	}
+	oldDir, newDir := t.TempDir(), t.TempDir()
+	if _, err := WriteArtifacts(oldRes, oldDir); err != nil {
+		t.Fatalf("WriteArtifacts old: %v", err)
+	}
+	if _, err := WriteArtifacts(newRes, newDir); err != nil {
+		t.Fatalf("WriteArtifacts new: %v", err)
+	}
+
+	rep, err := DiffPlans(oldDir, newDir)
+	if err != nil {
+		t.Fatalf("DiffPlans: %v", err)
+	}
+	if len(rep.FindingsRemoved) != 2 {
+		t.Fatalf("expected 2 removed findings (GEN-01, GEN-02), got %v", rep.FindingsRemoved)
+	}
+
+	// 1. Non-destructive merge onto existing governance file with custom keys.
+	govPath := filepath.Join(t.TempDir(), "governance.json")
+	existing := `{
+  "updatedAt": "2026-12-20T00:00:00Z",
+  "customTopLevelKey": "keep-top",
+  "items": {
+    "VULN-01": {
+      "status": "open",
+      "owner": "development",
+      "checkedVerificationIds": ["CHK-1"],
+      "reviewConclusion": "pending",
+      "ouroborosTelemetry": {"signalCount": 4}
+    },
+    "GEN-01": {
+      "status": "open",
+      "owner": "payments-team",
+      "checkedVerificationIds": ["CHK-G1"],
+      "reviewConclusion": "pending",
+      "customField": "preserve-me"
+    },
+    "GEN-02": {
+      "status": "open",
+      "owner": "edge-team",
+      "reviewConclusion": "verified_by_appsec"
+    }
+  }
+}`
+	if err := os.WriteFile(govPath, []byte(existing), 0644); err != nil {
+		t.Fatalf("write existing governance: %v", err)
+	}
+
+	n, err := WriteRetireGovernance(rep, govPath, fixedNow)
+	if err != nil {
+		t.Fatalf("WriteRetireGovernance merge: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("expected 2 retired items written, got %d", n)
+	}
+
+	rawOut, err := os.ReadFile(govPath)
+	if err != nil {
+		t.Fatalf("read merged governance: %v", err)
+	}
+	var merged map[string]any
+	if err := json.Unmarshal(rawOut, &merged); err != nil {
+		t.Fatalf("unmarshal merged governance: %v", err)
+	}
+	if merged["customTopLevelKey"] != "keep-top" {
+		t.Fatalf("customTopLevelKey lost: %v", merged["customTopLevelKey"])
+	}
+	autoRetire := merged["autoRetire"].(map[string]any)
+	ids := autoRetire["retiredFindingIds"].([]any)
+	if len(ids) != 2 || ids[0] != "GEN-01" || ids[1] != "GEN-02" {
+		t.Fatalf("unexpected autoRetire.retiredFindingIds: %v", ids)
+	}
+	items := merged["items"].(map[string]any)
+	v1 := items["VULN-01"].(map[string]any)
+	if v1["status"] != "open" || v1["ouroborosTelemetry"] == nil {
+		t.Fatalf("existing untouched item VULN-01 altered: %+v", v1)
+	}
+	g1 := items["GEN-01"].(map[string]any)
+	if g1["status"] != "fixed" || g1["owner"] != "payments-team" || g1["customField"] != "preserve-me" || g1["reviewConclusion"] != "fixed" {
+		t.Fatalf("GEN-01 merge mismatch: %+v", g1)
+	}
+	g2 := items["GEN-02"].(map[string]any)
+	if g2["status"] != "fixed" || g2["reviewConclusion"] != "verified_by_appsec" {
+		t.Fatalf("GEN-02 must preserve non-pending reviewConclusion: %+v", g2)
+	}
+
+	// Verify output file feeds straight back into Compile auto-retire.
+	recompiled, err := Compile(oldRaw, CompileOptions{GovernancePath: govPath, Now: fixedNow})
+	if err != nil {
+		t.Fatalf("Compile with generated retire governance: %v", err)
+	}
+	if len(recompiled.Retired) != 2 {
+		t.Fatalf("expected 2 auto-retired findings from merged governance, got %d", len(recompiled.Retired))
+	}
+
+	// 2. Empty FindingsRemoved must serialize retiredFindingIds as [] (never null).
+	emptyPath := filepath.Join(t.TempDir(), "sub", "empty-retire.json")
+	sameRep, err := DiffPlans(newDir, newDir)
+	if err != nil {
+		t.Fatalf("DiffPlans identical: %v", err)
+	}
+	n, err = WriteRetireGovernance(sameRep, emptyPath, fixedNow)
+	if err != nil || n != 0 {
+		t.Fatalf("WriteRetireGovernance empty: n=%d err=%v", n, err)
+	}
+	emptyBytes, err := os.ReadFile(emptyPath)
+	if err != nil {
+		t.Fatalf("read empty-retire.json: %v", err)
+	}
+	if !bytes.Contains(emptyBytes, []byte(`"retiredFindingIds": []`)) {
+		t.Fatalf("expected empty retiredFindingIds serialized as [], got:\n%s", string(emptyBytes))
+	}
+
+	// 3. Symlink destination must be rejected.
+	symDest := filepath.Join(t.TempDir(), "sym-gov.json")
+	if err := os.Symlink(govPath, symDest); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if _, err := WriteRetireGovernance(rep, symDest, fixedNow); err == nil {
+		t.Fatal("WriteRetireGovernance must reject symlink destination")
+	}
+}
+
+func TestPreflightDirAllSevenChecksAndFailures(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	raw, err := LoadSources(
+		filepath.Join("testdata", "sample.bundle.json"),
+		filepath.Join("testdata", "sample.defense-report.json"),
+		"",
+	)
+	if err != nil {
+		t.Fatalf("LoadSources: %v", err)
+	}
+	res, err := Compile(raw, CompileOptions{Now: fixedNow})
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+
+	makeCleanDir := func(t *testing.T) string {
+		t.Helper()
+		d := t.TempDir()
+		if _, err := WriteArtifacts(res, d); err != nil {
+			t.Fatalf("WriteArtifacts: %v", err)
+		}
+		return d
+	}
+
+	findCheck := func(rep *PreflightReport, name string) PreflightCheck {
+		for _, c := range rep.Checks {
+			if c.Name == name {
+				return c
+			}
+		}
+		t.Fatalf("missing check %q in report %+v", name, rep.Checks)
+		return PreflightCheck{}
+	}
+
+	// 1. Happy path without governance -> governance_optional skipped, all 7 passed.
+	cleanDir := makeCleanDir(t)
+	rep, err := PreflightDir(cleanDir, PreflightOptions{Now: fixedNow})
+	if err != nil {
+		t.Fatalf("PreflightDir clean: %v", err)
+	}
+	if !rep.Passed || len(rep.Checks) != 7 {
+		t.Fatalf("expected clean preflight PASS with 7 checks, got passed=%v len=%d errors=%v", rep.Passed, len(rep.Checks), rep.Errors)
+	}
+	govCheck := findCheck(rep, "governance_optional")
+	if !govCheck.Passed || !govCheck.Skipped {
+		t.Fatalf("expected governance_optional Passed=true Skipped=true, got %+v", govCheck)
+	}
+	if rep.WorldID == "" || rep.TokenPrefix == "" || rep.VirtualPatches == 0 || rep.ShadowDiverts == 0 {
+		t.Fatalf("expected populated preflight summary fields, got %+v", rep)
+	}
+	if txt := rep.FormatText(); !strings.Contains(txt, "Preflight PASS") || !strings.Contains(txt, "[SKIP] governance_optional") {
+		t.Fatalf("unexpected FormatText:\n%s", txt)
+	}
+
+	// 2. Happy path with open sample.governance.json -> governance_optional passes without skip.
+	repGov, err := PreflightDir(cleanDir, PreflightOptions{
+		GovernancePath: filepath.Join("testdata", "sample.governance.json"),
+		Now:            fixedNow,
+	})
+	if err != nil || !repGov.Passed {
+		t.Fatalf("PreflightDir with open governance failed: err=%v errors=%v", err, repGov.Errors)
+	}
+	if gc := findCheck(repGov, "governance_optional"); !gc.Passed || gc.Skipped {
+		t.Fatalf("expected governance_optional Passed=true Skipped=false, got %+v", gc)
+	}
+
+	// 3. Stale governance check: marking VULN-01 fixed fails governance_optional on un-recompiled dir,
+	// and PASSES once recompiled with -governance!
+	staleGovPath := filepath.Join(t.TempDir(), "retire-v1.json")
+	if err := os.WriteFile(staleGovPath, []byte(`{"items":{"VULN-01":{"status":"fixed"}}}`), 0644); err != nil {
+		t.Fatalf("write stale gov: %v", err)
+	}
+	repStale, err := PreflightDir(cleanDir, PreflightOptions{GovernancePath: staleGovPath, Now: fixedNow})
+	if err != nil {
+		t.Fatalf("PreflightDir stale: %v", err)
+	}
+	if repStale.Passed || findCheck(repStale, "governance_optional").Passed {
+		t.Fatalf("expected governance_optional to fail on stale VULN-01, got %+v", repStale)
+	}
+	recompRes, err := Compile(raw, CompileOptions{GovernancePath: staleGovPath, Now: fixedNow})
+	if err != nil {
+		t.Fatalf("recompile with governance: %v", err)
+	}
+	recompDir := t.TempDir()
+	if _, err := WriteArtifacts(recompRes, recompDir); err != nil {
+		t.Fatalf("WriteArtifacts recompiled: %v", err)
+	}
+	repFixed, err := PreflightDir(recompDir, PreflightOptions{GovernancePath: staleGovPath, Now: fixedNow})
+	if err != nil || !repFixed.Passed {
+		t.Fatalf("expected recompiled dir to pass preflight with governance, err=%v errors=%v", err, repFixed.Errors)
+	}
+
+	// 4. Artifact manifest tampering detection.
+	tamperDir := makeCleanDir(t)
+	nginxPath := filepath.Join(tamperDir, "nginx-defense.conf")
+	origNginx, _ := os.ReadFile(nginxPath)
+	_ = os.WriteFile(nginxPath, append(origNginx, []byte("\n# tampered\n")...), 0644)
+	repTamper, err := PreflightDir(tamperDir, PreflightOptions{Now: fixedNow})
+	if err != nil || repTamper.Passed || findCheck(repTamper, "artifact_manifest").Passed {
+		t.Fatalf("expected artifact_manifest failure on tampered nginx, got %+v", repTamper)
+	}
+
+	// 5. Token prefix mismatch across envoy-routes.json and optional defense-plan.json token_prefix.
+	pfxDir := makeCleanDir(t)
+	envoyPath := filepath.Join(pfxDir, "envoy-routes.json")
+	origEnvoy, _ := os.ReadFile(envoyPath)
+	mutEnvoy := bytes.ReplaceAll(origEnvoy, []byte(rep.TokenPrefix), []byte("zzz"))
+	_ = os.WriteFile(envoyPath, mutEnvoy, 0644)
+	repPfx, err := PreflightDir(pfxDir, PreflightOptions{Now: fixedNow})
+	if err != nil || repPfx.Passed || findCheck(repPfx, "token_prefix_consistency").Passed {
+		t.Fatalf("expected token_prefix_consistency failure, got %+v", repPfx)
+	}
+
+	// 6. Envoy fail-open / RE2 validation failure.
+	envoyFailDir := makeCleanDir(t)
+	badEnvoy := bytes.Replace(origEnvoy, []byte(`"failure_mode_allow": true`), []byte(`"failure_mode_allow": false`), 1)
+	_ = os.WriteFile(filepath.Join(envoyFailDir, "envoy-routes.json"), badEnvoy, 0644)
+	repEnvoy, err := PreflightDir(envoyFailDir, PreflightOptions{Now: fixedNow})
+	if err != nil || repEnvoy.Passed || findCheck(repEnvoy, "envoy_routes").Passed {
+		t.Fatalf("expected envoy_routes failure when failure_mode_allow=false, got %+v", repEnvoy)
+	}
+
+	// 7. Nginx brace imbalance + forbidden X-Ouroboros- header failure.
+	nginxFailDir := makeCleanDir(t)
+	badNginx := append(origNginx, []byte("\nproxy_set_header X-Ouroboros-Leak 1;\n{\n")...)
+	_ = os.WriteFile(filepath.Join(nginxFailDir, "nginx-defense.conf"), badNginx, 0644)
+	repNginx, err := PreflightDir(nginxFailDir, PreflightOptions{Now: fixedNow})
+	if err != nil || repNginx.Passed || findCheck(repNginx, "nginx_defense_conf").Passed {
+		t.Fatalf("expected nginx_defense_conf failure, got %+v", repNginx)
+	}
+
+	// 8. Symlink rejection for dir and inner scenario.json.
+	symDir := filepath.Join(t.TempDir(), "link-dir")
+	if err := os.Symlink(cleanDir, symDir); err != nil {
+		t.Fatalf("symlink dir: %v", err)
+	}
+	if _, err := PreflightDir(symDir, PreflightOptions{Now: fixedNow}); err == nil {
+		t.Fatal("PreflightDir must reject symlink directory")
+	}
+	symFileDir := makeCleanDir(t)
+	realScenario := filepath.Join(t.TempDir(), "real-scenario.json")
+	_ = os.WriteFile(realScenario, res.ScenarioJSON, 0644)
+	_ = os.Remove(filepath.Join(symFileDir, "scenario.json"))
+	if err := os.Symlink(realScenario, filepath.Join(symFileDir, "scenario.json")); err != nil {
+		t.Fatalf("symlink scenario: %v", err)
+	}
+	repSymFile, err := PreflightDir(symFileDir, PreflightOptions{Now: fixedNow})
+	if err != nil || repSymFile.Passed || findCheck(repSymFile, "scenario_compile").Passed {
+		t.Fatalf("expected scenario_compile to reject symlinked scenario.json, got %+v", repSymFile)
+	}
+
+	// 9. Custom PolicyValidator injection error propagates cleanly.
+	repCustomErr, err := PreflightDir(cleanDir, PreflightOptions{
+		Now: fixedNow,
+		PolicyValidator: func([]byte) (int, int, string, error) {
+			return 0, 0, "", errors.New("injected edge policy error")
+		},
+	})
+	if err != nil || repCustomErr.Passed || findCheck(repCustomErr, "defense_plan_policy").Passed {
+		t.Fatalf("expected defense_plan_policy failure on validator error, got %+v", repCustomErr)
+	}
+
+	// 10. Optional defense-plan.json token_prefix mismatch fails token_prefix_consistency.
+	planPfxDir := makeCleanDir(t)
+	planPath := filepath.Join(planPfxDir, "defense-plan.json")
+	origPlan, _ := os.ReadFile(planPath)
+	mutPlan := bytes.Replace(origPlan, []byte(`"schema_version":`), []byte(`"token_prefix": "zzz", "schema_version":`), 1)
+	_ = os.WriteFile(planPath, mutPlan, 0644)
+	repPlanPfx, err := PreflightDir(planPfxDir, PreflightOptions{Now: fixedNow})
+	if err != nil || repPlanPfx.Passed || findCheck(repPlanPfx, "token_prefix_consistency").Passed {
+		t.Fatalf("expected token_prefix_consistency failure on mismatched defense-plan token_prefix, got %+v", repPlanPfx)
+	}
+
+	// 11. Auto-discovered <dir>/governance.json runs governance_optional without explicit -governance flag.
+	autoGovDir := makeCleanDir(t)
+	sampleGovBytes, err := os.ReadFile(filepath.Join("testdata", "sample.governance.json"))
+	if err != nil {
+		t.Fatalf("read sample.governance.json: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(autoGovDir, "governance.json"), sampleGovBytes, 0644); err != nil {
+		t.Fatalf("write auto governance.json: %v", err)
+	}
+	repAutoGov, err := PreflightDir(autoGovDir, PreflightOptions{Now: fixedNow})
+	if err != nil || !repAutoGov.Passed {
+		t.Fatalf("expected auto-discovered governance.json to pass preflight, err=%v errors=%v", err, repAutoGov.Errors)
+	}
+	if gc := findCheck(repAutoGov, "governance_optional"); !gc.Passed || gc.Skipped {
+		t.Fatalf("expected auto-discovered governance_optional Passed=true Skipped=false, got %+v", gc)
+	}
+}

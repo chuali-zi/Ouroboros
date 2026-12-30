@@ -1,7 +1,8 @@
-// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v2.0
+// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v3.1
 // dynamic defense artifacts (scenario.json, nginx-defense.conf, envoy-routes.json,
-// defense-plan.json), diffs defense plans, and feeds live Ouroboros JSONL/OCSF
-// telemetry back into Zhuying governance.json.
+// defense-plan.json), diffs defense plans with auto-retire governance emission,
+// validates compiled artifacts offline via preflight, and feeds live Ouroboros
+// JSONL/OCSF telemetry back into Zhuying governance.json.
 package main
 
 import (
@@ -13,15 +14,18 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
+	"github.com/chuali-zi/Ouroboros/internal/edge"
 )
 
-const version = "v2.0.0"
+const version = "v3.1.0"
 
-const usage = `ouroboros-bridge — Ouroboros v2.0 Pre-Pentest-to-Dynamic-Defense Compiler
-  ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-out <dir>] [-strict]
-  ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-json]
+const usage = `ouroboros-bridge — Ouroboros v3.1.0 Pre-Pentest-to-Dynamic-Defense Compiler
+  ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-out <dir>] [-strict]
+  ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-retire-out <file>] [-json]
+  ouroboros-bridge preflight -dir <compiled-out> [-governance <file>] [-json]
   ouroboros-bridge feedback -log <jsonl-or-ocsf> [-governance <file>] [-plan <plan-or-dir>] [-out <dir>]
   ouroboros-bridge version
 Use a subcommand with -h for detailed flags.
@@ -46,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runCompile(args[1:], stdout, stderr)
 	case "diff":
 		return runDiff(args[1:], stdout, stderr)
+	case "preflight":
+		return runPreflight(args[1:], stdout, stderr)
 	case "feedback":
 		return runFeedback(args[1:], stdout, stderr)
 	default:
@@ -61,6 +67,7 @@ func runCompile(args []string, stdout, stderr io.Writer) int {
 	bundlePath := fs.String("bundle", "", "path to zhuyin.assessment-bundle.v1 JSON")
 	reportPath := fs.String("report", "", "path to zhuyin.defense-report.v1 JSON")
 	genericPath := fs.String("generic", "", "path to generic findings JSON array or object")
+	govPath := fs.String("governance", "", "optional path to Zhuying governance.json for auto-retire")
 	outDir := fs.String("out", "bridge-out", "output directory for compiled defense artifacts")
 	strict := fs.Bool("strict", false, "fail with exit code 3 if TruthGate quarantines any finding")
 	upstream := fs.String("upstream", "127.0.0.1:8080", "Ouroboros decoy upstream address for nginx/envoy")
@@ -84,9 +91,10 @@ func runCompile(args []string, stdout, stderr io.Writer) int {
 	}
 
 	res, err := bridge.Compile(raw, bridge.CompileOptions{
-		UpstreamAddr: *upstream,
-		OriginAddr:   *origin,
-		Strict:       *strict,
+		UpstreamAddr:   *upstream,
+		OriginAddr:     *origin,
+		GovernancePath: *govPath,
+		Strict:         *strict,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "ouroboros-bridge compile: %v\n", err)
@@ -106,10 +114,25 @@ func runCompile(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "Compiled %s (%s) · world=%s · accepted=%d downgraded=%d quarantined=%d · min-cut max_flow=%d chokes=%d\n",
-		res.RunID, res.Document.SourceEngine, res.CompiledWorld.ID(),
-		len(res.Gate.Accepted), len(res.Gate.Downgraded), len(res.Gate.Quarantined),
-		res.Cut.MaxFlow, len(res.Cut.ChokePoints))
+	if len(res.Retired) > 0 {
+		var activeAccepted, activeDowngraded int
+		for _, f := range res.Document.Findings {
+			if f.Disposition == bridge.DispositionDowngraded {
+				activeDowngraded++
+			} else {
+				activeAccepted++
+			}
+		}
+		fmt.Fprintf(stdout, "Compiled %s (%s) · world=%s · accepted=%d downgraded=%d quarantined=%d retired=%d · min-cut max_flow=%d chokes=%d\n",
+			res.RunID, res.Document.SourceEngine, res.CompiledWorld.ID(),
+			activeAccepted, activeDowngraded, len(res.Gate.Quarantined), len(res.Retired),
+			res.Cut.MaxFlow, len(res.Cut.ChokePoints))
+	} else {
+		fmt.Fprintf(stdout, "Compiled %s (%s) · world=%s · accepted=%d downgraded=%d quarantined=%d · min-cut max_flow=%d chokes=%d\n",
+			res.RunID, res.Document.SourceEngine, res.CompiledWorld.ID(),
+			len(res.Gate.Accepted), len(res.Gate.Downgraded), len(res.Gate.Quarantined),
+			res.Cut.MaxFlow, len(res.Cut.ChokePoints))
+	}
 	for _, p := range written {
 		fmt.Fprintln(stdout, "  wrote:", p)
 	}
@@ -122,6 +145,7 @@ func runDiff(args []string, stdout, stderr io.Writer) int {
 
 	oldPath := fs.String("old", "", "path to previous defense-plan.json or output directory")
 	newPath := fs.String("new", "", "path to new defense-plan.json or output directory")
+	retireOut := fs.String("retire-out", "", "optional path to write or merge auto-retire governance.json for removed findings")
 	asJSON := fs.Bool("json", false, "output diff report as JSON")
 
 	if err := fs.Parse(args); err != nil {
@@ -141,6 +165,16 @@ func runDiff(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	retiredWritten := -1
+	if strings.TrimSpace(*retireOut) != "" {
+		n, err := bridge.WriteRetireGovernance(rep, *retireOut, time.Now().UTC())
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge diff: %v\n", err)
+			return 1
+		}
+		retiredWritten = n
+	}
+
 	if *asJSON {
 		b, err := json.MarshalIndent(rep, "", "  ")
 		if err != nil {
@@ -150,6 +184,61 @@ func runDiff(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, string(b))
 	} else {
 		fmt.Fprint(stdout, rep.FormatText())
+		if retiredWritten >= 0 {
+			fmt.Fprintf(stdout, "Wrote auto-retire governance (%d retired finding(s)): %s\n", retiredWritten, *retireOut)
+		}
+	}
+	return 0
+}
+
+func runPreflight(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("preflight", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	dir := fs.String("dir", "", "path to compiled ouroboros-bridge artifact directory")
+	govPath := fs.String("governance", "", "optional path to Zhuying governance.json")
+	asJSON := fs.Bool("json", false, "output preflight report as JSON")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 || strings.TrimSpace(*dir) == "" {
+		fmt.Fprintln(stderr, "ouroboros-bridge preflight: -dir is required")
+		return 2
+	}
+
+	rep, err := bridge.PreflightDir(*dir, bridge.PreflightOptions{
+		GovernancePath: *govPath,
+		PolicyValidator: func(raw []byte) (int, int, string, error) {
+			pol, err := edge.LoadPolicyBytes(raw)
+			if err != nil {
+				return 0, 0, "", err
+			}
+			return len(pol.VirtualPatches), len(pol.ShadowDiverts), pol.TokenPrefix, nil
+		},
+		Now: time.Now().UTC(),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge preflight: %v\n", err)
+		return 1
+	}
+
+	if *asJSON {
+		b, err := json.MarshalIndent(rep, "", "  ")
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge preflight: %v\n", err)
+			return 1
+		}
+		fmt.Fprintln(stdout, string(b))
+	} else {
+		fmt.Fprint(stdout, rep.FormatText())
+	}
+
+	if !rep.Passed {
+		return 1
 	}
 	return 0
 }

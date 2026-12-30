@@ -17,7 +17,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-bridge v2.0.0") {
+	if !strings.Contains(out.String(), "ouroboros-bridge v3.1.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -55,6 +55,24 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 		}
 	}
 
+	// 3b. preflight validates dir1 via injected edge.LoadPolicyBytes (both text and -json)
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"preflight", "-dir", dir1, "-json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("preflight -json exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var preObj map[string]any
+	if err := json.Unmarshal(out.Bytes(), &preObj); err != nil {
+		t.Fatalf("preflight -json invalid JSON: %v\n%s", err, out.String())
+	}
+	if preObj["passed"] != true {
+		t.Fatalf("expected preflight passed=true, got %+v", preObj)
+	}
+	if checks, ok := preObj["checks"].([]any); !ok || len(checks) != 7 {
+		t.Fatalf("expected 7 preflight checks, got %v", preObj["checks"])
+	}
+
 	// 4. compile generic fixture (no quarantined items -> passes -strict!)
 	out.Reset()
 	errBuf.Reset()
@@ -69,19 +87,74 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 		t.Fatalf("compile generic -strict exit=%d stderr=%s", code, errBuf.String())
 	}
 
-	// 5. diff -json compares dir1 and dir2
+	// 5. diff -retire-out -json compares dir1 and dir2, keeps stdout pure JSON, and writes retire governance
 	out.Reset()
 	errBuf.Reset()
-	code = run([]string{"diff", "-old", dir1, "-new", dir2, "-json"}, &out, &errBuf)
+	retireGov := filepath.Join(t.TempDir(), "retire-governance.json")
+	code = run([]string{"diff", "-old", dir1, "-new", dir2, "-retire-out", retireGov, "-json"}, &out, &errBuf)
 	if code != 0 {
 		t.Fatalf("diff exit=%d stderr=%s", code, errBuf.String())
 	}
 	var diffObj map[string]any
 	if err := json.Unmarshal(out.Bytes(), &diffObj); err != nil {
-		t.Fatalf("diff -json invalid JSON: %v\n%s", err, out.String())
+		t.Fatalf("diff -retire-out -json must emit pure JSON on stdout: %v\n%s", err, out.String())
 	}
 	if diffObj["has_changes"] != true {
 		t.Fatalf("expected has_changes=true, got %v", diffObj["has_changes"])
+	}
+	if _, err := os.Stat(retireGov); err != nil {
+		t.Fatalf("missing retire governance output %s: %v", retireGov, err)
+	}
+
+	// 5b. preflight against dir1 with retireGov MUST FAIL (stale rules still active in dir1)
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"preflight", "-dir", dir1, "-governance", retireGov}, &out, &errBuf)
+	if code != 1 {
+		t.Fatalf("expected exit 1 for stale active rules vs retireGov, got %d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+
+	// 5c. recompile dir1 with -governance retireGov -> preflight now PASSES (exit 0)
+	out.Reset()
+	errBuf.Reset()
+	dir1Retired := t.TempDir()
+	code = run([]string{
+		"compile",
+		"-bundle", filepath.Join(testdata, "sample.bundle.json"),
+		"-report", filepath.Join(testdata, "sample.defense-report.json"),
+		"-governance", retireGov,
+		"-out", dir1Retired,
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("compile -governance exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "retired=") {
+		t.Fatalf("expected retired count in compile stdout, got %q", out.String())
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"preflight", "-dir", dir1Retired, "-governance", retireGov}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("expected exit 0 after recompiling with retireGov, got %d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+
+	// 5d. compile generic -strict with governance retiring GEN-01 MUST NOT return exit 3
+	out.Reset()
+	errBuf.Reset()
+	genGov := filepath.Join(t.TempDir(), "gen-retire.json")
+	if err := os.WriteFile(genGov, []byte(`{"items":{"GEN-01":{"status":"fixed"}}}`), 0644); err != nil {
+		t.Fatalf("write gen-retire.json: %v", err)
+	}
+	dir2Retired := t.TempDir()
+	code = run([]string{
+		"compile",
+		"-generic", filepath.Join(testdata, "sample.generic.json"),
+		"-governance", genGov,
+		"-out", dir2Retired,
+		"-strict",
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("compile -strict with retired finding must exit 0, got %d stderr=%s", code, errBuf.String())
 	}
 
 	// 6. feedback ingests native+OCSF telemetry and updates governance.json
@@ -116,6 +189,12 @@ func TestCLIErrorPaths(t *testing.T) {
 	}
 	if code := run([]string{"diff", "-old", "only-one"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 when diff misses -new, got %d", code)
+	}
+	if code := run([]string{"preflight"}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 when preflight misses -dir, got %d", code)
+	}
+	if code := run([]string{"preflight", "-dir", filepath.Join(t.TempDir(), "does-not-exist")}, &out, &errBuf); code != 1 {
+		t.Fatalf("expected exit 1 when preflight -dir does not exist, got %d", code)
 	}
 	if code := run([]string{"feedback"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 when feedback misses -log, got %d", code)

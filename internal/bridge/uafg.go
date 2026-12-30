@@ -17,10 +17,11 @@ const (
 	ActionChokePointCut    = "choke_point_cut"
 	ActionCodeFixMandatory = "code_fix_mandatory"
 
-	// Dispositions assigned by RunTruthGate.
+	// Dispositions assigned by RunTruthGate or governance auto-retire.
 	DispositionAccepted    = "accepted"
 	DispositionQuarantined = "quarantined"
 	DispositionDowngraded  = "downgraded"
+	DispositionRetired     = "retired"
 
 	// SuperSource and SuperSink are the canonical flow network terminals for Min-Cut.
 	SuperSource = "entry:internet"
@@ -37,10 +38,23 @@ type Document struct {
 	Assets        []Asset            `json:"assets"`
 	Findings      []Finding          `json:"findings"`
 	Quarantined   []Finding          `json:"quarantined,omitempty"`
+	Retired       []RetiredFinding   `json:"retired,omitempty"`
 	Edges         []Edge             `json:"edges"`
 	ChokePoints   []ChokePoint       `json:"choke_points,omitempty"`
 	Mitigations   []MitigationAction `json:"mitigations,omitempty"`
 	Audit         []TruthAudit       `json:"truth_audit,omitempty"`
+}
+
+// RetiredFinding records a finding automatically retired by governance status,
+// explicit expiration timestamp, or TTL policy during compilation.
+type RetiredFinding struct {
+	FindingID string `json:"finding_id"`
+	Title     string `json:"title,omitempty"`
+	RoutePath string `json:"route_path,omitempty"`
+	Status    string `json:"status"`
+	Reason    string `json:"reason"`
+	RetiredAt string `json:"retired_at,omitempty"`
+	ExpiresAt string `json:"expires_at,omitempty"`
 }
 
 // Asset describes a target host or service extracted from pre-pentest reports.
