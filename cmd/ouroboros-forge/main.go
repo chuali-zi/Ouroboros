@@ -1,6 +1,7 @@
-// Command ouroboros-forge compiles OpenAPI 3.x, Swagger 2.0, and plain HTTP
-// route lists offline into OpSec-clean, scene.Compile-validated Ouroboros
-// scenario.json profiles.
+// Command ouroboros-forge compiles OpenAPI 3.x, Swagger 2.0, HAR 1.2 captures,
+// HTTP access logs, and plain HTTP route lists offline into OpSec-clean,
+// scene.Compile-validated Ouroboros scenario.json profiles, and diffs compiled
+// scenarios offline.
 package main
 
 import (
@@ -18,11 +19,12 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/forge"
 )
 
-const version = "v4.0.0"
+const version = "v4.1.0"
 
-const usage = `ouroboros-forge — Ouroboros v4.0.0 Offline API-to-Scenario Compiler
-  ouroboros-forge compile -input <file|-> [-format auto|openapi|swagger|routes] [-domain ...] [-product ...] [-org ...] [-cookie-name ...] [-token-prefix ...] [-server-header ...] [-seed 0] [-deep-loop-depth 4] [-max-lures 32] [-enable-org-mesh] [-out scenario.json]
-  ouroboros-forge inspect -input <file|-> [-format auto|openapi|swagger|routes] [-json]
+const usage = `ouroboros-forge — Ouroboros v4.1.0 Offline API-to-Scenario Compiler
+  ouroboros-forge compile -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-domain ...] [-product ...] [-org ...] [-cookie-name ...] [-token-prefix ...] [-server-header ...] [-seed 0] [-deep-loop-depth 4] [-max-lures 32] [-enable-org-mesh] [-out scenario.json]
+  ouroboros-forge inspect -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-json]
+  ouroboros-forge diff -old <a.json> -new <b.json> [-json]
   ouroboros-forge version
 Use a subcommand with -h for detailed flags.
 `
@@ -58,6 +60,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runCompile(args[1:], stdin, stdout, stderr)
 	case "inspect":
 		return runInspect(args[1:], stdin, stdout, stderr)
+	case "diff":
+		return runDiff(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "ouroboros-forge: unknown command %q\n", cmd)
 		return 2
@@ -85,8 +89,8 @@ func runCompile(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("compile", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	inputPath := fs.String("input", "", "path to OpenAPI 3.x JSON, Swagger 2.0 JSON, or route list (- for stdin)")
-	format := fs.String("format", forge.FormatAuto, "input format: auto, openapi, swagger, or routes")
+	inputPath := fs.String("input", "", "path to OpenAPI 3.x, Swagger 2.0, HAR 1.2, access log, or route list (- for stdin)")
+	format := fs.String("format", forge.FormatAuto, "input format: auto, openapi, swagger, har, accesslog, or routes")
 	domain := fs.String("domain", "", "override scenario primary domain")
 	product := fs.String("product", "", "override scenario product display name")
 	org := fs.String("org", "", "override scenario organization name")
@@ -174,8 +178,8 @@ func runInspect(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 
-	inputPath := fs.String("input", "", "path to OpenAPI 3.x JSON, Swagger 2.0 JSON, or route list (- for stdin)")
-	format := fs.String("format", forge.FormatAuto, "input format: auto, openapi, swagger, or routes")
+	inputPath := fs.String("input", "", "path to OpenAPI 3.x, Swagger 2.0, HAR 1.2, access log, or route list (- for stdin)")
+	format := fs.String("format", forge.FormatAuto, "input format: auto, openapi, swagger, har, accesslog, or routes")
 	asJSON := fs.Bool("json", false, "output parsed specification summary as JSON")
 
 	if err := fs.Parse(args); err != nil {
@@ -234,6 +238,61 @@ func runInspect(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	writeInspectText(stdout, spec)
+	return 0
+}
+
+func runDiff(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("diff", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	oldPath := fs.String("old", "", "path to baseline scenario.json file")
+	newPath := fs.String("new", "", "path to updated scenario.json file")
+	asJSON := fs.Bool("json", false, "output scenario diff report as JSON")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "ouroboros-forge diff: unexpected positional arguments")
+		return 2
+	}
+	if strings.TrimSpace(*oldPath) == "" || strings.TrimSpace(*newPath) == "" {
+		fmt.Fprintln(stderr, "ouroboros-forge diff: -old and -new are required")
+		return 2
+	}
+
+	rep, err := forge.DiffScenarioFiles(*oldPath, *newPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-forge diff: %v\n", err)
+		return 2
+	}
+
+	if *asJSON {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-forge diff: encode JSON: %v\n", err)
+			return 2
+		}
+		if _, err := stdout.Write(buf.Bytes()); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-forge diff: write stdout: %v\n", err)
+			return 2
+		}
+	} else {
+		if _, err := io.WriteString(stdout, rep.FormatText()); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-forge diff: write stdout: %v\n", err)
+			return 2
+		}
+	}
+
+	if rep.HasChanges {
+		return 1
+	}
 	return 0
 }
 

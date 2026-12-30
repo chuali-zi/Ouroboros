@@ -46,7 +46,7 @@ type PreflightCheck struct {
 	Detail  string `json:"detail"`
 }
 
-// PreflightReport summarizes all 7 deterministic offline preflight checks on a
+// PreflightReport summarizes all 8 deterministic offline preflight checks on a
 // compiled defense artifact directory.
 type PreflightReport struct {
 	Dir            string           `json:"dir"`
@@ -70,7 +70,7 @@ var (
 	reNginxProxyPassOrigin    = regexp.MustCompile(`\bproxy_pass\s+https?://prod_app_origin\s*;`)
 )
 
-// PreflightDir runs all 7 deterministic offline validation gates against a
+// PreflightDir runs all 8 deterministic offline validation gates against a
 // compiled ouroboros-bridge output directory. All file reads reject symlinks
 // via Lstat and enforce strict size bounds.
 func PreflightDir(dir string, opts PreflightOptions) (*PreflightReport, error) {
@@ -98,7 +98,7 @@ func PreflightDir(dir string, opts PreflightOptions) (*PreflightReport, error) {
 
 	rep := &PreflightReport{
 		Dir:    trimmedDir,
-		Checks: make([]PreflightCheck, 0, 7),
+		Checks: make([]PreflightCheck, 0, 8),
 	}
 
 	// Read core artifact files once with symlink rejection and bounded sizes.
@@ -280,6 +280,10 @@ func PreflightDir(dir string, opts PreflightOptions) (*PreflightReport, error) {
 	// Check 7: governance_optional
 	c7 := checkGovernanceOptional(trimmedDir, opts.GovernancePath, plan, now)
 	rep.Checks = append(rep.Checks, c7)
+
+	// Check 8: federation_mesh_optional
+	c8 := checkFederationMeshOptional(trimmedDir, plan)
+	rep.Checks = append(rep.Checks, c8)
 
 	allPassed := true
 	for _, c := range rep.Checks {
@@ -583,6 +587,62 @@ func checkGovernanceOptional(dir, explicitGovPath string, plan *DefensePlan, now
 	c.Passed = true
 	c.Detail = fmt.Sprintf("governance %s valid (%d item(s)); 0 stale active findings in defense-plan.json",
 		govPath, len(gov.Items))
+	return c
+}
+
+func checkFederationMeshOptional(dir string, plan *DefensePlan) PreflightCheck {
+	c := PreflightCheck{Name: "federation_mesh_optional"}
+	meshPath := filepath.Join(dir, FederationMeshArtifactName)
+
+	declaredDigest := ""
+	if plan != nil && plan.Artifacts != nil {
+		declaredDigest = strings.TrimSpace(plan.Artifacts[FederationMeshArtifactName])
+	}
+
+	_, lstatErr := os.Lstat(meshPath)
+	if declaredDigest == "" && errors.Is(lstatErr, os.ErrNotExist) {
+		c.Passed = true
+		c.Skipped = true
+		c.Detail = "no federation-mesh.json present or declared in defense-plan.json"
+		return c
+	}
+	if lstatErr != nil {
+		c.Detail = fmt.Sprintf("stat %s: %v", FederationMeshArtifactName, lstatErr)
+		return c
+	}
+
+	raw, readErr := readNoSymlinkFileBounded(meshPath, MaxIngestBytes)
+	if readErr != nil {
+		c.Detail = fmt.Sprintf("read %s: %v", FederationMeshArtifactName, readErr)
+		return c
+	}
+
+	var errs []string
+	spec, valErr := ValidateFederationMeshBytes(raw)
+	if valErr != nil {
+		errs = append(errs, valErr.Error())
+	}
+
+	if plan == nil {
+		errs = append(errs, "cannot verify SHA-256: defense-plan.json unreadable or invalid")
+	} else if declaredDigest == "" {
+		errs = append(errs, fmt.Sprintf("%s present on disk but missing from defense-plan.json artifacts manifest", FederationMeshArtifactName))
+	} else {
+		actual := sha256Hex(raw)
+		if !strings.EqualFold(actual, declaredDigest) {
+			errs = append(errs, fmt.Sprintf("%s SHA-256 mismatch (expected %s, got %s)",
+				FederationMeshArtifactName, shortHex(declaredDigest), shortHex(actual)))
+		}
+	}
+
+	if len(errs) > 0 {
+		c.Detail = strings.Join(errs, "; ")
+		return c
+	}
+
+	c.Passed = true
+	c.Detail = fmt.Sprintf("schema=%s nodes=%d pool_size=%d sha256=%s",
+		spec.SchemaVersion, len(spec.Nodes), len(spec.Nodes), shortHex(declaredDigest))
 	return c
 }
 

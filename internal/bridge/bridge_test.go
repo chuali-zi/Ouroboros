@@ -137,7 +137,7 @@ func TestTruthGateEdgeCases(t *testing.T) {
 			{
 				ID: "TG01-XSS-HTML", Severity: "medium", Confidence: "confirmed", VulnType: "reflected_xss",
 				CWE: []string{"CWE-79"}, AssetID: "A1", Location: "https://app.example.test/search?q=<payload>",
-				Steps: []string{"GET https://app.example.test/search?q=<script>alert(1)</script> -> reflected verbatim"},
+				Steps:       []string{"GET https://app.example.test/search?q=<script>alert(1)</script> -> reflected verbatim"},
 				POCVerified: true, EvidenceCount: 2,
 			},
 			// TG-03: invalid route path with traversal ".." -> quarantine
@@ -150,28 +150,28 @@ func TestTruthGateEdgeCases(t *testing.T) {
 			{
 				ID: "TG04-DRIFT", Severity: "low", Confidence: "confirmed", VulnType: "robustness_500",
 				AssetID: "A1", Location: "https://app.example.test/wp-admin/admin-ajax.php",
-				Steps: []string{"GET https://app.example.test/shop/?rating_filter[]=1 -> 500"},
+				Steps:       []string{"GET https://app.example.test/shop/?rating_filter[]=1 -> 500"},
 				POCVerified: true, EvidenceCount: 2,
 			},
 			// TG-05: completely unverified claim -> quarantine
 			{
 				ID: "TG05-UNVER", Severity: "high", Confidence: "tentative", VulnType: "sqli",
 				AssetID: "A1", Location: "https://app.example.test/api/v1/query",
-				Steps: []string{"GET https://app.example.test/api/v1/query?k=1"},
+				Steps:       []string{"GET https://app.example.test/api/v1/query?k=1"},
 				POCVerified: false, EvidenceCount: 0,
 			},
 			// TG-05: self-certified (pocVerified=true, confirmed, but evidence=0 and no reviewer) -> downgrade to shadow_divert
 			{
 				ID: "TG05-SELFCERT", Severity: "high", Confidence: "confirmed", VulnType: "sqli",
 				CWE: []string{"CWE-89"}, AssetID: "A1", Location: "https://app.example.test/api/v1/search",
-				Steps: []string{"GET https://app.example.test/api/v1/search?q=1'"},
+				Steps:       []string{"GET https://app.example.test/api/v1/search?q=1'"},
 				POCVerified: true, EvidenceCount: 0,
 			},
 			// TG-06: weak JWT crypto -> code_fix_mandatory
 			{
 				ID: "TG06-CRYPTO", Severity: "critical", Confidence: "confirmed", VulnType: "weak_jwt",
 				CWE: []string{"CWE-347"}, AssetID: "A1", Location: "https://app.example.test/auth/verify",
-				Steps: []string{"POST https://app.example.test/auth/verify accepts alg:none"},
+				Steps:       []string{"POST https://app.example.test/auth/verify accepts alg:none"},
 				POCVerified: true, EvidenceCount: 2,
 			},
 		},
@@ -907,23 +907,27 @@ func TestPreflightDirAllSevenChecksAndFailures(t *testing.T) {
 		return PreflightCheck{}
 	}
 
-	// 1. Happy path without governance -> governance_optional skipped, all 7 passed.
+	// 1. Happy path without governance or mesh -> governance_optional & federation_mesh_optional skipped, all 8 passed.
 	cleanDir := makeCleanDir(t)
 	rep, err := PreflightDir(cleanDir, PreflightOptions{Now: fixedNow})
 	if err != nil {
 		t.Fatalf("PreflightDir clean: %v", err)
 	}
-	if !rep.Passed || len(rep.Checks) != 7 {
-		t.Fatalf("expected clean preflight PASS with 7 checks, got passed=%v len=%d errors=%v", rep.Passed, len(rep.Checks), rep.Errors)
+	if !rep.Passed || len(rep.Checks) != 8 {
+		t.Fatalf("expected clean preflight PASS with 8 checks, got passed=%v len=%d errors=%v", rep.Passed, len(rep.Checks), rep.Errors)
 	}
 	govCheck := findCheck(rep, "governance_optional")
 	if !govCheck.Passed || !govCheck.Skipped {
 		t.Fatalf("expected governance_optional Passed=true Skipped=true, got %+v", govCheck)
 	}
+	meshCheck := findCheck(rep, "federation_mesh_optional")
+	if !meshCheck.Passed || !meshCheck.Skipped {
+		t.Fatalf("expected federation_mesh_optional Passed=true Skipped=true, got %+v", meshCheck)
+	}
 	if rep.WorldID == "" || rep.TokenPrefix == "" || rep.VirtualPatches == 0 || rep.ShadowDiverts == 0 {
 		t.Fatalf("expected populated preflight summary fields, got %+v", rep)
 	}
-	if txt := rep.FormatText(); !strings.Contains(txt, "Preflight PASS") || !strings.Contains(txt, "[SKIP] governance_optional") {
+	if txt := rep.FormatText(); !strings.Contains(txt, "Preflight PASS") || !strings.Contains(txt, "[SKIP] governance_optional") || !strings.Contains(txt, "[SKIP] federation_mesh_optional") {
 		t.Fatalf("unexpected FormatText:\n%s", txt)
 	}
 
@@ -1061,5 +1065,289 @@ func TestPreflightDirAllSevenChecksAndFailures(t *testing.T) {
 	}
 	if gc := findCheck(repAutoGov, "governance_optional"); !gc.Passed || gc.Skipped {
 		t.Fatalf("expected auto-discovered governance_optional Passed=true Skipped=false, got %+v", gc)
+	}
+}
+
+func TestFederationMeshCompileWriteAndPreflight(t *testing.T) {
+	fixedNow := time.Date(2026, 12, 30, 14, 0, 0, 0, time.UTC)
+	raw, err := LoadSources(
+		filepath.Join("testdata", "sample.bundle.json"),
+		filepath.Join("testdata", "sample.defense-report.json"),
+		"",
+	)
+	if err != nil {
+		t.Fatalf("LoadSources: %v", err)
+	}
+
+	findCheck := func(rep *PreflightReport, name string) PreflightCheck {
+		for _, c := range rep.Checks {
+			if c.Name == name {
+				return c
+			}
+		}
+		t.Fatalf("missing check %q in report", name)
+		return PreflightCheck{}
+	}
+
+	// 1. Multi-node compile emits deterministic 5th artifact federation-mesh.json and passes all 8 preflight checks.
+	nodes := []string{"edge-us-1", "edge-eu-1", "edge-ap-1"}
+	res1, err := Compile(raw, CompileOptions{
+		UpstreamAddr: "127.0.0.1:8080",
+		OriginAddr:   "127.0.0.1:9000",
+		Nodes:        nodes,
+		Now:          fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Compile multi-node: %v", err)
+	}
+	res2, err := Compile(raw, CompileOptions{
+		UpstreamAddr: "127.0.0.1:8080",
+		OriginAddr:   "127.0.0.1:9000",
+		Nodes:        nodes,
+		Now:          fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Compile multi-node repeat: %v", err)
+	}
+	if !bytes.Equal(res1.FederationMeshJSON, res2.FederationMeshJSON) {
+		t.Fatal("federation-mesh.json is not deterministic across runs")
+	}
+	if len(res1.FederationMeshJSON) == 0 {
+		t.Fatal("expected non-empty FederationMeshJSON")
+	}
+	if res1.ManifestSHA256[FederationMeshArtifactName] != sha256Hex(res1.FederationMeshJSON) {
+		t.Fatalf("ManifestSHA256 mismatch for %s", FederationMeshArtifactName)
+	}
+
+	var mesh FederationMeshSpec
+	if err := json.Unmarshal(res1.FederationMeshJSON, &mesh); err != nil {
+		t.Fatalf("unmarshal federation-mesh.json: %v", err)
+	}
+	if mesh.SchemaVersion != MeshSchemaVersion || len(mesh.Nodes) != 3 {
+		t.Fatalf("unexpected mesh spec: %+v", mesh)
+	}
+	wantPool := "http://127.0.0.1:8080,http://127.0.0.1:8081,http://127.0.0.1:8082"
+	if mesh.EdgeDecoyPool != wantPool {
+		t.Fatalf("edge_decoy_pool=%q, want %q", mesh.EdgeDecoyPool, wantPool)
+	}
+	// Verify full mesh (each node has 2 peers and zero self-loops) and zero real secret bytes.
+	for _, n := range mesh.Nodes {
+		if len(n.FedPeers) != 2 {
+			t.Fatalf("node %s expected 2 peers, got %v", n.NodeID, n.FedPeers)
+		}
+		for _, p := range n.FedPeers {
+			if p == n.FedIngestURL {
+				t.Fatalf("node %s has self-loop peer %q", n.NodeID, p)
+			}
+		}
+	}
+	if mesh.SharedKeyManifest.KeyFileMode != "0600" || mesh.SharedKeyManifest.MinKeyBytes != 32 || mesh.SharedKeyManifest.MaxKeyBytes != 128 {
+		t.Fatalf("unexpected shared_key_manifest: %+v", mesh.SharedKeyManifest)
+	}
+	var rawMeshObj map[string]any
+	if err := json.Unmarshal(res1.FederationMeshJSON, &rawMeshObj); err != nil {
+		t.Fatal(err)
+	}
+	kmObj := rawMeshObj["shared_key_manifest"].(map[string]any)
+	for badKey := range forbiddenManifestSecretKeys {
+		if _, exists := kmObj[badKey]; exists {
+			t.Fatalf("shared_key_manifest must never emit secret key field %q", badKey)
+		}
+	}
+
+	// Verify WriteArtifacts atomically emits 5 files and PreflightDir passes all 8 checks.
+	makeMeshDir := func(t *testing.T) string {
+		t.Helper()
+		d := t.TempDir()
+		written, err := WriteArtifacts(res1, d)
+		if err != nil {
+			t.Fatalf("WriteArtifacts: %v", err)
+		}
+		if len(written) != 5 {
+			t.Fatalf("expected 5 written artifacts, got %d: %v", len(written), written)
+		}
+		return d
+	}
+
+	meshDir := makeMeshDir(t)
+	rep, err := PreflightDir(meshDir, PreflightOptions{Now: fixedNow})
+	if err != nil || !rep.Passed || len(rep.Checks) != 8 {
+		t.Fatalf("expected 8-check preflight PASS on multi-node dir, err=%v passed=%v len=%d errors=%v",
+			err, rep.Passed, len(rep.Checks), rep.Errors)
+	}
+	mc := findCheck(rep, "federation_mesh_optional")
+	if !mc.Passed || mc.Skipped {
+		t.Fatalf("expected federation_mesh_optional Passed=true Skipped=false, got %+v", mc)
+	}
+
+	// 2. Single-node mesh emits non-null [] fed_peers, and 16-node mesh succeeds with overlapping decoy base port 8444.
+	soloRes, err := Compile(raw, CompileOptions{Nodes: []string{"solo.node_01"}, Now: fixedNow})
+	if err != nil {
+		t.Fatalf("Compile solo mesh: %v", err)
+	}
+	if !bytes.Contains(soloRes.FederationMeshJSON, []byte(`"fed_peers": []`)) {
+		t.Fatalf("solo mesh fed_peers must serialize as [] not null:\n%s", string(soloRes.FederationMeshJSON))
+	}
+	sixteen := make([]string, MaxMeshNodes)
+	for i := range sixteen {
+		sixteen[i] = fmt.Sprintf("node-%02d", i+1)
+	}
+	res16, err := Compile(raw, CompileOptions{
+		UpstreamAddr: "127.0.0.1:8444", // intentionally collides with defaultFedBasePort to verify auto-shift
+		Nodes:        sixteen,
+		Now:          fixedNow,
+	})
+	if err != nil {
+		t.Fatalf("Compile 16-node mesh on port 8444: %v", err)
+	}
+	dir16 := t.TempDir()
+	if _, err := WriteArtifacts(res16, dir16); err != nil {
+		t.Fatal(err)
+	}
+	if rep16, err := PreflightDir(dir16, PreflightOptions{Now: fixedNow}); err != nil || !rep16.Passed {
+		t.Fatalf("16-node mesh preflight failed: err=%v errors=%v", err, rep16.Errors)
+	}
+
+	// 3. Compile / ParseMeshNodes rejection cases: duplicates, >16, invalid chars, OpSec terms.
+	if _, err := ParseMeshNodes("a,,b"); err == nil {
+		t.Fatal("expected error for empty entry in -nodes")
+	}
+	seventeen := append(append([]string(nil), sixteen...), "node-17")
+	badNodeSets := [][]string{
+		{"edge-1", "edge-1"},
+		seventeen,
+		{"Edge-Upper"},
+		{"-leading-dash"},
+		{"bad/slash"},
+		{strings.Repeat("a", 65)},
+		{"helios-node"},
+		{"hl_sid-node"},
+		{"hlia-node"},
+		{"ouroboros-1"},
+		{"hlk-edge"},
+	}
+	for i, ns := range badNodeSets {
+		if _, err := Compile(raw, CompileOptions{Nodes: ns, Now: fixedNow}); err == nil {
+			t.Errorf("badNodeSets[%d] (%v): expected Compile error, got nil", i, ns)
+		}
+	}
+
+	// Helper to write a mutated federation-mesh.json AND update defense-plan.json digest so Check #8
+	// specifically isolates structural mesh validation failures (not only Check #3 SHA mismatch).
+	writeMutatedMesh := func(t *testing.T, mutate func(m *FederationMeshSpec)) string {
+		t.Helper()
+		d := makeMeshDir(t)
+		var copySpec FederationMeshSpec
+		if err := json.Unmarshal(res1.FederationMeshJSON, &copySpec); err != nil {
+			t.Fatal(err)
+		}
+		mutate(&copySpec)
+		mutBytes, err := marshalJSONPretty(copySpec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, FederationMeshArtifactName), mutBytes, 0644); err != nil {
+			t.Fatal(err)
+		}
+		var planObj DefensePlan
+		if err := json.Unmarshal(res1.DefensePlanJSON, &planObj); err != nil {
+			t.Fatal(err)
+		}
+		planObj.Artifacts[FederationMeshArtifactName] = sha256Hex(mutBytes)
+		planBytes, err := marshalJSONPretty(planObj)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, "defense-plan.json"), planBytes, 0644); err != nil {
+			t.Fatal(err)
+		}
+		return d
+	}
+
+	// 4. Preflight failure cases for Check #8 federation_mesh_optional.
+	// 4a. Self-loop peer.
+	selfLoopDir := writeMutatedMesh(t, func(m *FederationMeshSpec) {
+		m.Nodes[0].FedPeers = append(m.Nodes[0].FedPeers, m.Nodes[0].FedIngestURL)
+	})
+	if r, err := PreflightDir(selfLoopDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject self-loop peer, got %+v", r)
+	}
+
+	// 4b. Duplicate node ID.
+	dupNodeDir := writeMutatedMesh(t, func(m *FederationMeshSpec) {
+		m.Nodes[1].NodeID = m.Nodes[0].NodeID
+	})
+	if r, err := PreflightDir(dupNodeDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject duplicate node_id, got %+v", r)
+	}
+
+	// 4c. Duplicate listen port.
+	dupPortDir := writeMutatedMesh(t, func(m *FederationMeshSpec) {
+		m.Nodes[1].DecoyListen = m.Nodes[0].DecoyListen
+	})
+	if r, err := PreflightDir(dupPortDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject duplicate listen port, got %+v", r)
+	}
+
+	// 4d. Open peer graph (unknown peer URL).
+	unknownPeerDir := writeMutatedMesh(t, func(m *FederationMeshSpec) {
+		m.Nodes[0].FedPeers = append(m.Nodes[0].FedPeers, "http://127.0.0.1:9999/federation/ingest")
+	})
+	if r, err := PreflightDir(unknownPeerDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject unknown peer URL, got %+v", r)
+	}
+
+	// 4e. Missing peer link (broken full mesh).
+	missingPeerDir := writeMutatedMesh(t, func(m *FederationMeshSpec) {
+		m.Nodes[0].FedPeers = m.Nodes[0].FedPeers[:1]
+	})
+	if r, err := PreflightDir(missingPeerDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject incomplete peer mesh, got %+v", r)
+	}
+
+	// 4f. Mismatched edge_decoy_pool.
+	badPoolDir := writeMutatedMesh(t, func(m *FederationMeshSpec) {
+		m.EdgeDecoyPool = "http://127.0.0.1:8080"
+	})
+	if r, err := PreflightDir(badPoolDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject mismatched edge_decoy_pool, got %+v", r)
+	}
+
+	// 4g. Tampered federation-mesh.json (SHA-256 mismatch with defense-plan.json).
+	tamperDir := makeMeshDir(t)
+	if err := os.WriteFile(filepath.Join(tamperDir, FederationMeshArtifactName), append(res1.FederationMeshJSON, '\n'), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := PreflightDir(tamperDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed || findCheck(r, "artifact_manifest").Passed {
+		t.Fatalf("expected preflight SHA-256 failure on tampered federation-mesh.json, got %+v", r)
+	}
+
+	// 4h. Embedded secret field inside shared_key_manifest must fail.
+	secretMeshDir := makeMeshDir(t)
+	secretMesh := bytes.Replace(res1.FederationMeshJSON, []byte(`"algorithm":`), []byte(`"shared_key": "leaked-raw-secret-0123456789abcdef", "algorithm":`), 1)
+	if err := os.WriteFile(filepath.Join(secretMeshDir, FederationMeshArtifactName), secretMesh, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := PreflightDir(secretMeshDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject embedded secret field, got %+v", r)
+	}
+
+	// 4i. Symlinked federation-mesh.json must fail.
+	symDir := makeMeshDir(t)
+	realMesh := filepath.Join(t.TempDir(), "real-mesh.json")
+	_ = os.WriteFile(realMesh, res1.FederationMeshJSON, 0644)
+	_ = os.Remove(filepath.Join(symDir, FederationMeshArtifactName))
+	if err := os.Symlink(realMesh, filepath.Join(symDir, FederationMeshArtifactName)); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := PreflightDir(symDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to reject symlinked federation-mesh.json, got %+v", r)
+	}
+
+	// 4j. Declared in defense-plan.json but missing on disk must fail.
+	missingDir := makeMeshDir(t)
+	_ = os.Remove(filepath.Join(missingDir, FederationMeshArtifactName))
+	if r, err := PreflightDir(missingDir, PreflightOptions{Now: fixedNow}); err != nil || r.Passed || findCheck(r, "federation_mesh_optional").Passed {
+		t.Fatalf("expected federation_mesh_optional to fail when declared file is missing, got %+v", r)
 	}
 }

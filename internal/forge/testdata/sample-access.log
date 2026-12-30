@@ -1,0 +1,14 @@
+# Solaris Grid multi-format HTTP access log fixture (Common, Combined, Nginx, Envoy)
+198.51.100.10 - - [30/Dec/2026:10:01:01 +0000] "GET /api/v2/admin/users?token=LOG_SECRET_QUERY_1111 HTTP/1.1" 200 1842
+198.51.100.11 - ops [30/Dec/2026:10:01:02 +0000] "POST /api/v2/backup/snapshots/7712 HTTP/1.1" 202 256 "https://console.solaris-grid.internal/" "curl/8.5.0"
+api.solaris-grid.internal 198.51.100.12 - - [30/Dec/2026:10:01:03 +0000] "GET /api/v2/vault/keys/550e8400-e29b-41d4-a716-446655440000 HTTP/1.1" 200 512 "-" "Go-http-client/1.1"
+api.solaris-grid.internal 198.51.100.12 - - [30/Dec/2026:10:01:04 +0000] "GET /api/v2/vault/keys/660e8400-e29b-41d4-a716-446655440099 HTTP/1.1" 200 512 "-" "Go-http-client/1.1"
+198.51.100.13 - - [30/Dec/2026:10:01:05 +0000] "GET /api/v2/config/flags HTTP/1.1" 200 320 "-" "Mozilla/5.0" host="api.solaris-grid.internal"
+198.51.100.14 - - [30/Dec/2026:10:01:06 +0000] "POST /api/v2/export/ledger?api_key=LOG_SECRET_QUERY_1111 HTTP/1.1" 200 940 "-" "curl/8.5.0" host=edge.solaris-grid.internal
+[2026-12-30T10:01:07.125Z] "GET /api/v2/telemetry/spans/0123456789abcdef0123456789abcdef HTTP/2" 200 - 0 412 8 6 "198.51.100.15" "envoy-probe/1.30" "req-1001" "api.solaris-grid.internal:443" "10.0.2.10:8080"
+[2026-12-30T10:01:08.250Z] "GET /api/v1/s3/archives/2026 HTTP/2" 200 - 0 1024 9 7 "198.51.100.15" "envoy-probe/1.30" "req-1002" "edge.solaris-grid.internal:443" "10.0.2.11:8080"
+[2026-12-30T10:01:09.300Z] "PUT /api/v2/billing/invoices/40412 HTTP/2" 200 - 0 128 5 4 "198.51.100.16" "python-requests/2.31" "req-1003" "api.solaris-grid.internal:443" "10.0.2.10:8080"
+198.51.100.17 - - [30/Dec/2026:10:01:10 +0000] "GET /api/v2/meters/readings HTTP/1.1" 200 2048 "-" "Mozilla/5.0" host="api.solaris-grid.internal"
+198.51.100.18 - - [30/Dec/2026:10:01:11 +0000] "GET /robots.txt HTTP/1.1" 200 64 "-" "curl/8.5.0"
+198.51.100.18 - - [30/Dec/2026:10:01:12 +0000] "GET / HTTP/1.1" 200 512 "-" "curl/8.5.0"
+198.51.100.18 - - [30/Dec/2026:10:01:13 +0000] "POST /api/v1/auth/login HTTP/1.1" 200 128 "-" "curl/8.5.0"

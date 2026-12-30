@@ -17,7 +17,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-bridge v4.0.0") {
+	if !strings.Contains(out.String(), "ouroboros-bridge v4.1.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -54,6 +54,9 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 			t.Fatalf("missing compiled artifact %s: %v", fname, err)
 		}
 	}
+	if _, err := os.Stat(filepath.Join(dir1, "federation-mesh.json")); !os.IsNotExist(err) {
+		t.Fatalf("single-node compile must not emit federation-mesh.json, stat err=%v", err)
+	}
 
 	// 3b. preflight validates dir1 via injected edge.LoadPolicyBytes (both text and -json)
 	out.Reset()
@@ -69,8 +72,8 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if preObj["passed"] != true {
 		t.Fatalf("expected preflight passed=true, got %+v", preObj)
 	}
-	if checks, ok := preObj["checks"].([]any); !ok || len(checks) != 7 {
-		t.Fatalf("expected 7 preflight checks, got %v", preObj["checks"])
+	if checks, ok := preObj["checks"].([]any); !ok || len(checks) != 8 {
+		t.Fatalf("expected 8 preflight checks, got %v", preObj["checks"])
 	}
 
 	// 4. compile generic fixture (no quarantined items -> passes -strict!)
@@ -177,15 +180,66 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(fbDir, "feedback-summary.md")); err != nil {
 		t.Fatalf("missing feedback-summary.md: %v", err)
 	}
+
+	// 7. compile -nodes emits 5th artifact federation-mesh.json and passes all 8 preflight checks without skipping mesh.
+	out.Reset()
+	errBuf.Reset()
+	meshDir := t.TempDir()
+	code = run([]string{
+		"compile",
+		"-bundle", filepath.Join(testdata, "sample.bundle.json"),
+		"-report", filepath.Join(testdata, "sample.defense-report.json"),
+		"-nodes", "edge-us-1,edge-eu-1,edge-ap-1",
+		"-out", meshDir,
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("compile -nodes exit=%d stderr=%s", code, errBuf.String())
+	}
+	for _, fname := range []string{"scenario.json", "nginx-defense.conf", "envoy-routes.json", "defense-plan.json", "federation-mesh.json"} {
+		if _, err := os.Stat(filepath.Join(meshDir, fname)); err != nil {
+			t.Fatalf("missing multi-node artifact %s: %v", fname, err)
+		}
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"preflight", "-dir", meshDir, "-json"}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("preflight multi-node exit=%d stdout=%s stderr=%s", code, out.String(), errBuf.String())
+	}
+	var meshPre map[string]any
+	if err := json.Unmarshal(out.Bytes(), &meshPre); err != nil {
+		t.Fatalf("preflight multi-node JSON decode: %v", err)
+	}
+	if meshPre["passed"] != true {
+		t.Fatalf("expected multi-node preflight passed=true, got %+v", meshPre)
+	}
+	checks, _ := meshPre["checks"].([]any)
+	if len(checks) != 8 {
+		t.Fatalf("expected 8 preflight checks on multi-node dir, got %d", len(checks))
+	}
+	meshCheck, _ := checks[7].(map[string]any)
+	if meshCheck["name"] != "federation_mesh_optional" || meshCheck["passed"] != true || meshCheck["skipped"] == true {
+		t.Fatalf("unexpected federation_mesh_optional check: %+v", meshCheck)
+	}
 }
 
 func TestCLIErrorPaths(t *testing.T) {
+	testdata := filepath.Join("..", "..", "internal", "bridge", "testdata")
 	var out, errBuf bytes.Buffer
 	if code := run([]string{"unknown-cmd"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 on unknown command, got %d", code)
 	}
 	if code := run([]string{"compile"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 when compile has no sources, got %d", code)
+	}
+	if code := run([]string{"compile", "-generic", filepath.Join(testdata, "sample.generic.json"), "-nodes", "node-a,node-a"}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for duplicate -nodes, got %d", code)
+	}
+	if code := run([]string{"compile", "-generic", filepath.Join(testdata, "sample.generic.json"), "-nodes", "helios-node"}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for OpSec-tainted -nodes, got %d", code)
+	}
+	if code := run([]string{"compile", "-generic", filepath.Join(testdata, "sample.generic.json"), "-nodes", "BadUpper"}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit 2 for invalid -nodes syntax, got %d", code)
 	}
 	if code := run([]string{"diff", "-old", "only-one"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit 2 when diff misses -new, got %d", code)

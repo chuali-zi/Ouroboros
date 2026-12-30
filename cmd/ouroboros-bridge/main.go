@@ -1,8 +1,9 @@
-// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v4.0
+// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v4.1
 // dynamic defense artifacts (scenario.json, nginx-defense.conf, envoy-routes.json,
-// defense-plan.json), diffs defense plans with auto-retire governance emission,
-// validates compiled artifacts offline via preflight, and feeds live Ouroboros
-// JSONL/OCSF telemetry back into Zhuying governance.json.
+// defense-plan.json, and optional federation-mesh.json), diffs defense plans with
+// auto-retire governance emission, validates compiled artifacts offline via
+// preflight, and feeds live Ouroboros JSONL/OCSF telemetry back into Zhuying
+// governance.json.
 package main
 
 import (
@@ -20,10 +21,10 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 )
 
-const version = "v4.0.0"
+const version = "v4.1.0"
 
-const usage = `ouroboros-bridge — Ouroboros v4.0.0 Pre-Pentest-to-Dynamic-Defense Compiler
-  ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-out <dir>] [-strict]
+const usage = `ouroboros-bridge — Ouroboros v4.1.0 Pre-Pentest-to-Dynamic-Defense Compiler
+  ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-nodes <comma-list>] [-out <dir>] [-strict]
   ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-retire-out <file>] [-json]
   ouroboros-bridge preflight -dir <compiled-out> [-governance <file>] [-json]
   ouroboros-bridge feedback -log <jsonl-or-ocsf> [-governance <file>] [-plan <plan-or-dir>] [-out <dir>]
@@ -68,6 +69,7 @@ func runCompile(args []string, stdout, stderr io.Writer) int {
 	reportPath := fs.String("report", "", "path to zhuyin.defense-report.v1 JSON")
 	genericPath := fs.String("generic", "", "path to generic findings JSON array or object")
 	govPath := fs.String("governance", "", "optional path to Zhuying governance.json for auto-retire")
+	nodesRaw := fs.String("nodes", "", "optional comma-separated node IDs to emit federation-mesh.json (max 16)")
 	outDir := fs.String("out", "bridge-out", "output directory for compiled defense artifacts")
 	strict := fs.Bool("strict", false, "fail with exit code 3 if TruthGate quarantines any finding")
 	upstream := fs.String("upstream", "127.0.0.1:8080", "Ouroboros decoy upstream address for nginx/envoy")
@@ -84,6 +86,12 @@ func runCompile(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
+	nodes, err := bridge.ParseMeshNodes(*nodesRaw)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge compile: invalid -nodes: %v\n", err)
+		return 2
+	}
+
 	raw, err := bridge.LoadSources(*bundlePath, *reportPath, *genericPath)
 	if err != nil {
 		fmt.Fprintf(stderr, "ouroboros-bridge compile: %v\n", err)
@@ -94,6 +102,7 @@ func runCompile(args []string, stdout, stderr io.Writer) int {
 		UpstreamAddr:   *upstream,
 		OriginAddr:     *origin,
 		GovernancePath: *govPath,
+		Nodes:          nodes,
 		Strict:         *strict,
 	})
 	if err != nil {

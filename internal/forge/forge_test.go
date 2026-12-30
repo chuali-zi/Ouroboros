@@ -72,6 +72,24 @@ func TestParseAndCompileAllFixtures(t *testing.T) {
 			wantSkipped:   []string{"/", "/api/v1/auth/exchange", "/api/v1/namespaces/prod/secrets", "/graphql", "/latest/meta-data", "/login", "/robots.txt"},
 			wantLookupHit: "/api/v2/shipments/SHP-777",
 		},
+		{
+			file:          "sample.har",
+			wantFormat:    FormatHAR,
+			wantMinLures:  8,
+			wantDomain:    "api.meridian-fin.internal",
+			wantMinHosts:  2,
+			wantSkipped:   []string{"/graphql", "/login", "/robots.txt"},
+			wantLookupHit: "/api/v2/vault/secrets/sec-arbitrary",
+		},
+		{
+			file:          "sample-access.log",
+			wantFormat:    FormatAccessLog,
+			wantMinLures:  8,
+			wantDomain:    "api.solaris-grid.internal",
+			wantMinHosts:  2,
+			wantSkipped:   []string{"/", "/api/v1/auth/login", "/robots.txt"},
+			wantLookupHit: "/api/v2/vault/keys/key-arbitrary",
+		},
 	}
 
 	for _, tc := range cases {
@@ -641,5 +659,322 @@ func TestForgedScenarioServesLiveSiteLures(t *testing.T) {
 	}
 	if tok, _ := payload2["token"].(string); tok == "" {
 		t.Fatalf("expected prefix-matched vault lure to mint HoneyToken, got %v", payload2)
+	}
+}
+
+func TestParseHARSecretStrippingAndNormalization(t *testing.T) {
+	raw := loadFixture(t, "sample.har")
+	spec, err := ParseHAR(raw)
+	if err != nil {
+		t.Fatalf("ParseHAR: %v", err)
+	}
+	if spec.Format != FormatHAR || spec.SpecVersion != "1.2" {
+		t.Fatalf("unexpected HAR metadata: format=%q version=%q", spec.Format, spec.SpecVersion)
+	}
+
+	// Verify ALL 5 sensitive auth header types were inferred from header names alone.
+	schemeNames := make([]string, len(spec.AuthSchemes))
+	for i, s := range spec.AuthSchemes {
+		schemeNames[i] = s.Name
+	}
+	for _, want := range []string{"authorization", "cookie", "proxy-authorization", "x-api-key", "x-auth-token"} {
+		if !slices.Contains(schemeNames, want) {
+			t.Fatalf("expected AuthScheme %q in %v", want, schemeNames)
+		}
+	}
+
+	// Verify ZERO secret values from query params, headers, or postData entered Spec or ScenarioJSON.
+	specJSON, err := json.Marshal(spec)
+	if err != nil {
+		t.Fatalf("marshal spec: %v", err)
+	}
+	res, err := Compile(spec, ForgeOptions{})
+	if err != nil {
+		t.Fatalf("Compile HAR: %v", err)
+	}
+	canaries := []string{
+		"HAR_SECRET_BEARER_9999",
+		"HAR_SECRET_COOKIE_8888",
+		"HAR_SECRET_APIKEY_7777",
+		"HAR_SECRET_AUTHTOK_6666",
+		"HAR_SECRET_PROXY_5555",
+		"HAR_SECRET_QUERY_4444",
+		"HAR_SECRET_POSTDATA_3333",
+		"mfn_sess",
+		"format=csv",
+	}
+	for _, secret := range canaries {
+		if bytes.Contains(specJSON, []byte(secret)) {
+			t.Fatalf("HAR secret %q leaked into Spec JSON:\n%s", secret, string(specJSON))
+		}
+		if bytes.Contains(res.ScenarioJSON, []byte(secret)) {
+			t.Fatalf("HAR secret %q leaked into ScenarioJSON:\n%s", secret, string(res.ScenarioJSON))
+		}
+	}
+
+	// Verify dynamic path normalization (numeric, UUID, >=16 hex) AND preservation of v1/v2/s3.
+	byKey := make(map[string]Endpoint, len(spec.Endpoints))
+	for _, ep := range spec.Endpoints {
+		byKey[ep.Method+" "+ep.Path] = ep
+	}
+	for _, wantKey := range []string{
+		"GET /api/v2/accounts/{id}/balance",
+		"GET /api/v2/vault/secrets/{id}",
+		"GET /api/v2/audit/traces/{id}",
+		"GET /api/v2/ledger/entries/{id}",
+		"GET /api/v2/iam/roles/{id}",
+		"GET /api/v1/s3/buckets/invoices",
+	} {
+		if _, ok := byKey[wantKey]; !ok {
+			t.Fatalf("expected normalized endpoint %q in %+v", wantKey, byKey)
+		}
+	}
+	// Accounts route appeared twice (once with Cookie, once without) -> Auth must merge to true.
+	if !byKey["GET /api/v2/accounts/{id}/balance"].Auth {
+		t.Fatal("expected merged Auth=true on GET /api/v2/accounts/{id}/balance")
+	}
+	if byKey["GET /api/v1/s3/buckets/invoices"].Auth {
+		t.Fatal("expected Auth=false on unauthenticated GET /api/v1/s3/buckets/invoices")
+	}
+
+	// Verify URL userinfo secrets are never retained either.
+	userinfoHAR := []byte(`{"log":{"version":"1.2","entries":[{"request":{"method":"GET","url":"https://svc:SUPER_USERINFO_PASS@api.vault.internal/api/v2/items/99?k=QUERY_SECRET","headers":[{"name":"Authorization","value":"Bearer HDR_SECRET"}]}}]}}`)
+	uSpec, err := ParseHAR(userinfoHAR)
+	if err != nil {
+		t.Fatalf("ParseHAR userinfo: %v", err)
+	}
+	uBytes, _ := json.Marshal(uSpec)
+	for _, secret := range []string{"SUPER_USERINFO_PASS", "QUERY_SECRET", "HDR_SECRET"} {
+		if bytes.Contains(uBytes, []byte(secret)) {
+			t.Fatalf("secret %q leaked from HAR userinfo/query/header: %s", secret, string(uBytes))
+		}
+	}
+	if len(uSpec.Hosts) != 1 || uSpec.Hosts[0] != "api.vault.internal" {
+		t.Fatalf("unexpected hosts from userinfo URL: %v", uSpec.Hosts)
+	}
+}
+
+func TestNormalizeDynamicPathLexicalCases(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"/", "/"},
+		{"/api/v1/s3/buckets/v2/items", "/api/v1/s3/buckets/v2/items"},
+		{"/api/v2/users/0/profile", "/api/v2/users/{id}/profile"},
+		{"/api/v2/users/987654321", "/api/v2/users/{id}"},
+		{"/api/v2/docs/550e8400-e29b-41d4-a716-446655440000", "/api/v2/docs/{id}"},
+		{"/api/v2/docs/550E8400-E29B-41D4-A716-446655440000/rev", "/api/v2/docs/{id}/rev"},
+		{"/api/v2/objs/0123456789abcdef", "/api/v2/objs/{id}"},
+		{"/api/v2/objs/0123456789ABCDEF01234567", "/api/v2/objs/{id}"},
+		{"/api/v2/short/0123456789abcde", "/api/v2/short/0123456789abcde"},
+		{"/api/v2/short/deadbeef", "/api/v2/short/deadbeef"},
+		{"/api/v2/mixed/v1/123/s3/550e8400-e29b-41d4-a716-446655440000/abcdef0123456789", "/api/v2/mixed/v1/{id}/s3/{id}/{id}"},
+	}
+	for _, tc := range cases {
+		if got := normalizeDynamicPath(tc.in); got != tc.want {
+			t.Errorf("normalizeDynamicPath(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestParseAccessLogFormatsAndFrequencyTruncation(t *testing.T) {
+	raw := loadFixture(t, "sample-access.log")
+	spec, err := ParseAccessLog(raw)
+	if err != nil {
+		t.Fatalf("ParseAccessLog: %v", err)
+	}
+	if spec.Format != FormatAccessLog {
+		t.Fatalf("format=%q, want %q", spec.Format, FormatAccessLog)
+	}
+	specJSON, _ := json.Marshal(spec)
+	if bytes.Contains(specJSON, []byte("LOG_SECRET_QUERY_1111")) {
+		t.Fatalf("query secret leaked into accesslog Spec: %s", string(specJSON))
+	}
+	if len(spec.Hosts) != 2 || spec.Hosts[0] != "api.solaris-grid.internal" || spec.Hosts[1] != "edge.solaris-grid.internal" {
+		t.Fatalf("unexpected accesslog hosts: %v", spec.Hosts)
+	}
+
+	paths := make(map[string]bool, len(spec.Endpoints))
+	for _, ep := range spec.Endpoints {
+		paths[ep.Method+" "+ep.Path] = true
+	}
+	for _, want := range []string{
+		"GET /api/v2/admin/users",
+		"POST /api/v2/backup/snapshots/{id}",
+		"GET /api/v2/vault/keys/{id}",
+		"GET /api/v2/config/flags",
+		"POST /api/v2/export/ledger",
+		"GET /api/v2/telemetry/spans/{id}",
+		"GET /api/v1/s3/archives/{id}",
+		"PUT /api/v2/billing/invoices/{id}",
+		"GET /api/v2/meters/readings",
+	} {
+		if !paths[want] {
+			t.Fatalf("missing parsed accesslog endpoint %q in %v", want, paths)
+		}
+	}
+
+	// Verify quoted User-Agent cannot spoof host=.
+	spoofLog := []byte(`198.51.100.1 - - [30/Dec/2026:10:00:00 +0000] "GET /api/v2/health HTTP/1.1" 200 10 "-" "Mozilla/5.0 host=evil.attacker.example"`)
+	spoofSpec, err := ParseAccessLog(spoofLog)
+	if err != nil {
+		t.Fatalf("ParseAccessLog spoof: %v", err)
+	}
+	if len(spoofSpec.Hosts) != 0 {
+		t.Fatalf("User-Agent must not spoof host=, got %v", spoofSpec.Hosts)
+	}
+
+	// Verify frequency-based truncation at MaxEndpoints (512): emit 600 unique routes where
+	// routes 100..611 (512 routes) have 3 hits each, while routes 000..099 have 1 hit each.
+	// Only the 512 high-frequency routes must survive, sorted canonically!
+	var buf strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&buf, "198.51.100.1 - - [30/Dec/2026:10:00:00 +0000] \"GET /api/v2/low/route-%03d HTTP/1.1\" 200 10\n", i)
+	}
+	for i := 0; i < MaxEndpoints; i++ {
+		for hit := 0; hit < 3; hit++ {
+			fmt.Fprintf(&buf, "198.51.100.2 - - [30/Dec/2026:10:00:01 +0000] \"GET /api/v2/hot/route-%03d HTTP/1.1\" 200 10\n", i)
+		}
+	}
+	capped, err := ParseAccessLog([]byte(buf.String()))
+	if err != nil {
+		t.Fatalf("ParseAccessLog capped: %v", err)
+	}
+	if len(capped.Endpoints) != MaxEndpoints {
+		t.Fatalf("expected %d endpoints after frequency cap, got %d", MaxEndpoints, len(capped.Endpoints))
+	}
+	for i, ep := range capped.Endpoints {
+		if !strings.HasPrefix(ep.Path, "/api/v2/hot/") {
+			t.Fatalf("low-frequency route survived truncation at %d: %+v", i, ep)
+		}
+		if i > 0 && capped.Endpoints[i-1].Path >= ep.Path {
+			t.Fatalf("capped endpoints not canonically sorted at %d", i)
+		}
+	}
+}
+
+func TestScenarioDiffAndFileGuards(t *testing.T) {
+	spec1, err := ParseAuto(loadFixture(t, "sample.har"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseRes, err := Compile(spec1, ForgeOptions{
+		Domain:        "api.meridian-fin.internal",
+		Product:       "Meridian Fin API",
+		Org:           "Meridian Financial",
+		TokenPrefix:   "mfn",
+		Seed:          10101,
+		DeepLoopDepth: 4,
+		MaxLures:      8,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Identical scenarios -> HasChanges=false, BytesDelta=0.
+	same, err := DiffScenarios(baseRes.ScenarioJSON, baseRes.ScenarioJSON)
+	if err != nil {
+		t.Fatalf("DiffScenarios identical: %v", err)
+	}
+	if same.HasChanges || same.BytesDelta != 0 || same.OldWorldID != same.NewWorldID {
+		t.Fatalf("expected identical diff, got %+v", same)
+	}
+	if !strings.Contains(same.FormatText(), "No semantic changes detected") {
+		t.Fatalf("unexpected identical FormatText:\n%s", same.FormatText())
+	}
+
+	// 2. Modified scenario: metadata, service add/remove/change, custom lure add/remove/change, OrgMesh hosts.
+	var modProf scene.Profile
+	if err := json.Unmarshal(baseRes.ScenarioJSON, &modProf); err != nil {
+		t.Fatal(err)
+	}
+	modProf.Product = "Meridian Fin v2"
+	modProf.TokenPrefix = "mfn2"
+	modProf.CookieName = "mfn2_sid"
+	modProf.DeepLoopDepth = 6
+	modProf.Hosts = append(modProf.Hosts[:1], "vault.meridian-fin.internal")
+	// Mutate first service, drop last service, add a new service.
+	modProf.Services[0].Port = 9999
+	removedSvc := modProf.Services[len(modProf.Services)-1].Slug
+	modProf.Services = append(modProf.Services[:len(modProf.Services)-1], scene.ServiceSpec{
+		Slug:    "settlement-bus",
+		Name:    "Settlement Bus",
+		Owner:   "settlement-eng",
+		Port:    9450,
+		Summary: "Coordinates inter-bank settlement batch queues.",
+	})
+	// Mutate first lure, drop last lure, add a new lure.
+	modProf.CustomLures[0].Category = "custom_audit"
+	removedLure := modProf.CustomLures[len(modProf.CustomLures)-1].Path
+	modProf.CustomLures = append(modProf.CustomLures[:len(modProf.CustomLures)-1], scene.CustomLure{
+		Path:         "/api/v2/settlement/keys",
+		ContentType:  "application/json; charset=utf-8",
+		BodyTemplate: `{"status":"ok","token":"{{TOKEN}}"}`,
+		IssueToken:   true,
+		Category:     "credential_lure",
+	})
+	modJSON, err := marshalJSONPretty(modProf)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tmpDir := t.TempDir()
+	oldFile := filepath.Join(tmpDir, "old.json")
+	newFile := filepath.Join(tmpDir, "new.json")
+	if err := os.WriteFile(oldFile, baseRes.ScenarioJSON, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newFile, modJSON, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	diff, err := DiffScenarioFiles(oldFile, newFile)
+	if err != nil {
+		t.Fatalf("DiffScenarioFiles: %v", err)
+	}
+	if !diff.HasChanges {
+		t.Fatal("expected HasChanges=true on modified scenario")
+	}
+	if diff.OldBytes != len(baseRes.ScenarioJSON) || diff.NewBytes != len(modJSON) || diff.BytesDelta != len(modJSON)-len(baseRes.ScenarioJSON) {
+		t.Fatalf("unexpected byte counts: %+v", diff)
+	}
+	if !slices.Contains(diff.ServicesAdded, "settlement-bus") || !slices.Contains(diff.ServicesRemoved, removedSvc) || len(diff.ServicesChanged) != 1 {
+		t.Fatalf("unexpected service diff: added=%v removed=%v changed=%+v", diff.ServicesAdded, diff.ServicesRemoved, diff.ServicesChanged)
+	}
+	if !slices.Contains(diff.LuresAdded, "/api/v2/settlement/keys") || !slices.Contains(diff.LuresRemoved, removedLure) || len(diff.LuresChanged) != 1 {
+		t.Fatalf("unexpected lure diff: added=%v removed=%v changed=%+v", diff.LuresAdded, diff.LuresRemoved, diff.LuresChanged)
+	}
+	if !slices.Contains(diff.HostsAdded, "vault.meridian-fin.internal") || !slices.Contains(diff.HostsRemoved, "partner.meridian-fin.internal") {
+		t.Fatalf("unexpected host diff: added=%v removed=%v", diff.HostsAdded, diff.HostsRemoved)
+	}
+	txt := diff.FormatText()
+	for _, want := range []string{"Scenario Diff:", "Metadata product", "Services added", "Custom lures added", "Hosts added"} {
+		if !strings.Contains(txt, want) {
+			t.Fatalf("FormatText missing %q:\n%s", want, txt)
+		}
+	}
+
+	// 3. Security guards: symlink rejection, oversized (>32 KiB) rejection, invalid scenario rejection.
+	symPath := filepath.Join(tmpDir, "sym.json")
+	if err := os.Symlink(oldFile, symPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DiffScenarioFiles(symPath, newFile); err == nil {
+		t.Fatal("DiffScenarioFiles must reject symlink input")
+	}
+	bigFile := filepath.Join(tmpDir, "big.json")
+	if err := os.WriteFile(bigFile, bytes.Repeat([]byte(" "), scene.MaxConfigBytes+10), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DiffScenarioFiles(oldFile, bigFile); err == nil {
+		t.Fatal("DiffScenarioFiles must reject file exceeding scene.MaxConfigBytes")
+	}
+	badFile := filepath.Join(tmpDir, "bad.json")
+	if err := os.WriteFile(badFile, []byte(`{"version":"bad"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DiffScenarioFiles(oldFile, badFile); err == nil {
+		t.Fatal("DiffScenarioFiles must reject scenario failing scene.Compile")
 	}
 }

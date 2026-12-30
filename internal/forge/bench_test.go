@@ -70,3 +70,23 @@ func BenchmarkForgeCompileRoutes(b *testing.B) {
 	}
 	_ = sink
 }
+
+func BenchmarkForgeCompileHAR(b *testing.B) {
+	raw := loadBenchFixture(b, "sample.har")
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink *CompileResult
+	for i := 0; i < b.N; i++ {
+		spec, err := ParseHAR(raw)
+		if err != nil {
+			b.Fatal(err)
+		}
+		res, err := Compile(spec, ForgeOptions{})
+		if err != nil {
+			b.Fatal(err)
+		}
+		sink = res
+	}
+	_ = sink
+}

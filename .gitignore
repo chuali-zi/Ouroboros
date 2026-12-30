@@ -8,6 +8,7 @@
 *.exe
 *.key
 *.log
+!internal/forge/testdata/sample-access.log
 .env
 .env.*
 .DS_Store

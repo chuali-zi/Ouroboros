@@ -33,23 +33,25 @@ type CompileOptions struct {
 	StickyGeoPath  string         // Nginx dynamic sticky IP geo include path
 	GovernancePath string         // Optional path to Zhuying governance.json for auto-retire
 	Governance     *GovernanceDoc // Optional pre-parsed governance document (takes precedence over GovernancePath)
+	Nodes          []string       // Optional multi-node federation mesh node IDs (empty = 4-artifact output)
 	Strict         bool           // Fail Compile if TruthGate quarantined any finding
 	Now            time.Time
 }
 
 // EmitResult holds all compiled UAFG, Min-Cut, and multi-target defense artifacts in memory.
 type EmitResult struct {
-	RunID           string
-	Document        Document
-	Gate            GateResult
-	Cut             CutResult
-	Retired         []RetiredFinding
-	ScenarioJSON    []byte
-	CompiledWorld   *scene.World
-	NginxConfig     []byte
-	EnvoyRoutesJSON []byte
-	DefensePlanJSON []byte
-	ManifestSHA256  map[string]string
+	RunID              string
+	Document           Document
+	Gate               GateResult
+	Cut                CutResult
+	Retired            []RetiredFinding
+	ScenarioJSON       []byte
+	CompiledWorld      *scene.World
+	NginxConfig        []byte
+	EnvoyRoutesJSON    []byte
+	DefensePlanJSON    []byte
+	FederationMeshJSON []byte
+	ManifestSHA256     map[string]string
 }
 
 // TriageSummary summarizes counts across TruthGate dispositions and TG-06 action classes.
@@ -290,11 +292,24 @@ func Compile(raw *RawAssessment, opts CompileOptions) (*EmitResult, error) {
 		return nil, fmt.Errorf("marshal envoy-routes.json: %w", err)
 	}
 
+	// 3b. Optional 5th artifact: federation-mesh.json when CompileOptions.Nodes is non-empty.
+	var meshBytes []byte
+	if len(opts.Nodes) > 0 {
+		var meshErr error
+		_, meshBytes, meshErr = BuildFederationMesh(doc, world, opts)
+		if meshErr != nil {
+			return nil, fmt.Errorf("build %s: %w", FederationMeshArtifactName, meshErr)
+		}
+	}
+
 	// 4. Build defense-plan.json (UAFG IR + Min-Cut + triage counts + L1-L4 SOAR + circuit breaker).
 	manifest := map[string]string{
 		"scenario.json":      sha256Hex(scenarioBytes),
 		"nginx-defense.conf": sha256Hex(nginxBytes),
 		"envoy-routes.json":  sha256Hex(envoyBytes),
+	}
+	if len(meshBytes) > 0 {
+		manifest[FederationMeshArtifactName] = sha256Hex(meshBytes)
 	}
 	plan := DefensePlan{
 		SchemaVersion: "defense-plan-v1.0",
@@ -324,24 +339,28 @@ func Compile(raw *RawAssessment, opts CompileOptions) (*EmitResult, error) {
 		"envoy-routes.json":  manifest["envoy-routes.json"],
 		"defense-plan.json":  sha256Hex(planBytes),
 	}
+	if len(meshBytes) > 0 {
+		fullManifest[FederationMeshArtifactName] = manifest[FederationMeshArtifactName]
+	}
 
 	return &EmitResult{
-		RunID:           doc.RunID,
-		Document:        doc,
-		Gate:            gate,
-		Cut:             cut,
-		Retired:         retired,
-		ScenarioJSON:    scenarioBytes,
-		CompiledWorld:   world,
-		NginxConfig:     nginxBytes,
-		EnvoyRoutesJSON: envoyBytes,
-		DefensePlanJSON: planBytes,
-		ManifestSHA256:  fullManifest,
+		RunID:              doc.RunID,
+		Document:           doc,
+		Gate:               gate,
+		Cut:                cut,
+		Retired:            retired,
+		ScenarioJSON:       scenarioBytes,
+		CompiledWorld:      world,
+		NginxConfig:        nginxBytes,
+		EnvoyRoutesJSON:    envoyBytes,
+		DefensePlanJSON:    planBytes,
+		FederationMeshJSON: meshBytes,
+		ManifestSHA256:     fullManifest,
 	}, nil
 }
 
 // WriteArtifacts atomically writes scenario.json, nginx-defense.conf, envoy-routes.json,
-// and defense-plan.json into outDir and returns their paths.
+// defense-plan.json, and (when present) federation-mesh.json into outDir and returns their paths.
 func WriteArtifacts(res *EmitResult, outDir string) ([]string, error) {
 	if res == nil {
 		return nil, errors.New("emit result is nil")
@@ -361,6 +380,12 @@ func WriteArtifacts(res *EmitResult, outDir string) ([]string, error) {
 		{name: "nginx-defense.conf", data: res.NginxConfig},
 		{name: "envoy-routes.json", data: res.EnvoyRoutesJSON},
 		{name: "defense-plan.json", data: res.DefensePlanJSON},
+	}
+	if len(res.FederationMeshJSON) > 0 {
+		files = append(files, struct {
+			name string
+			data []byte
+		}{name: FederationMeshArtifactName, data: res.FederationMeshJSON})
 	}
 
 	written := make([]string, 0, len(files))
