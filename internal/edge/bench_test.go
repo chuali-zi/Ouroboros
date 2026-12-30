@@ -1,0 +1,170 @@
+package edge
+
+import (
+	"bytes"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func newBenchEdgePolicy(b *testing.B) *Policy {
+	b.Helper()
+	pol, err := LoadPolicyBytes([]byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "bench-edge-plan",
+		"token_prefix": "hlk",
+		"allowlist": ["10.0.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/api/v2/orders","param":"filter","exploit_pattern":"(?i)(union\\s+select|or\\s+1=1)"},
+				{"finding_id":"VP-2","disposition":"accepted","action_class":"virtual_patch","route_path":"/api/v2/users","param":"q","exploit_pattern":"(?i)<script"},
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/debug/config","vuln_type":"secret_leak"}
+			]
+		}
+	}`))
+	if err != nil {
+		b.Fatal(err)
+	}
+	return pol
+}
+
+func newBenchMemProxy(b *testing.B, pol *Policy) *Proxy {
+	b.Helper()
+	okBody := []byte(`{"ok":true}`)
+	memRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusOK,
+			Status:        "200 OK",
+			Proto:         "HTTP/1.1",
+			ProtoMajor:    1,
+			ProtoMinor:    1,
+			Header:        http.Header{"Content-Type": {"application/json"}},
+			Body:          io.NopCloser(bytes.NewReader(okBody)),
+			ContentLength: int64(len(okBody)),
+			Request:       r,
+		}, nil
+	})
+	p, err := NewProxy(ProxyConfig{
+		OriginURL:       "http://origin.internal:9000",
+		DecoyURL:        "http://decoy.internal:8080",
+		Policy:          pol,
+		Mode:            ModeEnforce,
+		TrustProxy:      true,
+		OriginTransport: memRT,
+		DecoyTransport:  memRT,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	return p
+}
+
+func BenchmarkEdgePolicyMatch(b *testing.B) {
+	pol := newBenchEdgePolicy(b)
+	req := httptest.NewRequest(http.MethodGet, "/api/v2/orders?filter=1+UNION+SELECT+password", nil)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink bool
+	for i := 0; i < b.N; i++ {
+		matched := false
+		for _, rule := range pol.VirtualPatches {
+			if rule.MatchesRequest(req) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			b.Fatal("expected virtual_patch match")
+		}
+		sink = matched
+	}
+	_ = sink
+}
+
+func BenchmarkEdgeProxyPassThrough(b *testing.B) {
+	pol := newBenchEdgePolicy(b)
+	proxy := newBenchMemProxy(b, pol)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v2/orders?filter=books", nil)
+		req.Header.Set("X-Forwarded-For", "198.51.100.10")
+		proxy.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("status=%d", rec.Code)
+		}
+	}
+}
+
+func BenchmarkEdgeProxyVirtualPatch(b *testing.B) {
+	pol := newBenchEdgePolicy(b)
+	proxy := newBenchMemProxy(b, pol)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v2/orders?filter=1+UNION+SELECT+1", nil)
+		req.Header.Set("X-Forwarded-For", "198.51.100.20")
+		proxy.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			b.Fatalf("status=%d", rec.Code)
+		}
+	}
+}
+
+func BenchmarkEdgeBreakerAllowDivert(b *testing.B) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	br := NewBreaker(DefaultMaxDivertIPs, DefaultBreakerWindow, func() time.Time { return now })
+	ips := make([]string, 32)
+	for i := range ips {
+		ips[i] = fmt.Sprintf("198.51.100.%d", i+1)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink bool
+	for i := 0; i < b.N; i++ {
+		if !br.AllowDivert(ips[i&31]) {
+			b.Fatal("expected AllowDivert=true within capacity")
+		}
+		sink = true
+	}
+	_ = sink
+}
+
+func BenchmarkEdgeRenderMetrics(b *testing.B) {
+	st := Stats{
+		Mode:              ModeEnforce,
+		TotalRequests:     123456,
+		OriginForwarded:   120000,
+		ShadowDiverted:    2500,
+		VirtualPatched:    900,
+		AllowlistBypassed: 56,
+		FailOpenFallbacks: 3,
+		DecoyErrors:       1,
+		BreakerOpen:       false,
+		DivertedUniqueIPs: 14,
+		SSEConnected:      true,
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink []byte
+	for i := 0; i < b.N; i++ {
+		sink = RenderMetrics(st)
+	}
+	_ = sink
+}

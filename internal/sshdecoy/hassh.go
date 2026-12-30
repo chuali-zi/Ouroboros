@@ -118,8 +118,8 @@ func ComputeHASSH(kexInitPayload []byte) (hash string, raw string, err error) {
 		}
 		field := kexInitPayload[offset : offset+int(fieldLen)]
 		for _, b := range field {
-			if b < 0x20 || b > 0x7e {
-				return "", "", fmt.Errorf("%w: non-printable byte 0x%02x in name-list %d", ErrInvalidKexInit, b, i)
+			if b < 0x20 || b > 0x7e || b == ';' {
+				return "", "", fmt.Errorf("%w: invalid byte 0x%02x in name-list %d", ErrInvalidKexInit, b, i)
 			}
 		}
 		lists[i] = string(field)

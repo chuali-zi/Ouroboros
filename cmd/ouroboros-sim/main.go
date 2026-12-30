@@ -20,7 +20,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v3.0.0"
+const version = "v3.1.0"
 
 const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark & Regression Harness
   ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-json] [-target <http://...>]

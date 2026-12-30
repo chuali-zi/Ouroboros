@@ -19,7 +19,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, nil, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-forge v3.0.0") {
+	if !strings.Contains(out.String(), "ouroboros-forge v3.1.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 

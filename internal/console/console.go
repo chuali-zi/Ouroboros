@@ -65,6 +65,7 @@ func Document(target, build string) ([]byte, error) {
 type Console struct {
 	store     *engine.Store
 	hash      [32]byte
+	build     string
 	html      []byte
 	policy    string
 	keepalive atomic.Int64
@@ -83,6 +84,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	c := &Console{
 		store:  s,
 		hash:   sha256.Sum256([]byte("Bearer " + key)),
+		build:  build,
 		html:   b,
 		policy: csp,
 	}
@@ -281,6 +283,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(c.html)
 	case "/control/verdicts/stream":
 		c.handleVerdictStream(w, r)
+	case "/control/metrics":
+		c.handleMetrics(w, r)
 	case "/control/snapshot", "/control/signals", "/control/verdict", "/control/export/stix21":
 		if !c.authorize(w, r) {
 			return

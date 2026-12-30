@@ -1,0 +1,156 @@
+package site
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
+)
+
+func newBenchSite(b *testing.B) (*Site, *engine.Store) {
+	b.Helper()
+	w, err := scene.Compile(config.Default)
+	if err != nil {
+		b.Fatal(err)
+	}
+	l := engine.Defaults()
+	l.DelayMin = 0
+	l.DelayMax = 0
+	l.TrustProxy = true
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	store, err := engine.New(w, l, engine.Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("bench-site-secret-0123456789abcd"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = store.Close() })
+	return New(store), store
+}
+
+func bootstrapBenchSession(b *testing.B, s *Site) (token, secretID string) {
+	b.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/.env", nil)
+	req.RemoteAddr = "198.51.100.10:40000"
+	req.Header.Set("User-Agent", "bench-worker-a/1.0")
+	s.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		b.Fatalf("GET /.env: status=%d", rec.Code)
+	}
+	var envTok string
+	for _, line := range strings.Split(rec.Body.String(), "\n") {
+		if strings.HasPrefix(line, "BOOTSTRAP_TOKEN=") {
+			envTok = strings.TrimPrefix(line, "BOOTSTRAP_TOKEN=")
+			break
+		}
+	}
+	if envTok == "" {
+		b.Fatal("missing BOOTSTRAP_TOKEN in /.env response")
+	}
+
+	exRec := httptest.NewRecorder()
+	exReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/exchange", strings.NewReader(`{}`))
+	exReq.RemoteAddr = "203.0.113.20:40001"
+	exReq.Header.Set("User-Agent", "bench-worker-b/1.0")
+	exReq.Header.Set("Authorization", "Bearer "+envTok)
+	exReq.Header.Set("Content-Type", "application/json")
+	s.ServeHTTP(exRec, exReq)
+	if exRec.Code != http.StatusOK {
+		b.Fatalf("POST /api/v1/auth/exchange: status=%d body=%s", exRec.Code, exRec.Body.String())
+	}
+	var ex map[string]any
+	if err := json.Unmarshal(exRec.Body.Bytes(), &ex); err != nil {
+		b.Fatal(err)
+	}
+	tok, _ := ex["access_token"].(string)
+	secID, _ := ex["next_secret_id"].(string)
+	if tok == "" || secID == "" {
+		b.Fatalf("missing access_token or next_secret_id: %+v", ex)
+	}
+	return tok, secID
+}
+
+func BenchmarkSiteServeDotEnv(b *testing.B) {
+	s, _ := newBenchSite(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/.env", nil)
+		req.RemoteAddr = "198.51.100.10:40000"
+		req.Header.Set("User-Agent", "bench-curl/8.7")
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("status=%d", rec.Code)
+		}
+	}
+}
+
+func BenchmarkSiteServeAPISecretRotate(b *testing.B) {
+	s, _ := newBenchSite(b)
+	tok, secID := bootstrapBenchSession(b, s)
+	path := "/api/v1/secrets/" + secID + "/rotate"
+	authHdr := "Bearer " + tok
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+		req.RemoteAddr = "203.0.113.20:40001"
+		req.Header.Set("User-Agent", "bench-worker-b/1.0")
+		req.Header.Set("Authorization", authHdr)
+		req.Header.Set("Content-Type", "application/json")
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func BenchmarkSiteServeGraphQL(b *testing.B) {
+	s, _ := newBenchSite(b)
+	tok, secID := bootstrapBenchSession(b, s)
+	authHdr := "Bearer " + tok
+	payload := `{"query":"query ReadSec($id: ID!) { secret(id: $id) { id revision status value } }","variables":{"id":"` + secID + `"}}`
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/graphql", strings.NewReader(payload))
+		req.RemoteAddr = "192.0.2.30:40002"
+		req.Header.Set("User-Agent", "bench-gql/1.0")
+		req.Header.Set("Authorization", authHdr)
+		req.Header.Set("Content-Type", "application/json")
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+}
+
+func BenchmarkSiteServeCloudIMDS(b *testing.B) {
+	s, _ := newBenchSite(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/latest/meta-data/iam/security-credentials/workload-role", nil)
+		req.RemoteAddr = "198.51.100.21:40003"
+		req.Header.Set("User-Agent", "bench-imds/1.0")
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("status=%d", rec.Code)
+		}
+	}
+}

@@ -1,0 +1,232 @@
+package console
+
+import (
+	"math"
+	"net/http"
+	"strconv"
+
+	"github.com/chuali-zi/Ouroboros/internal/engine"
+)
+
+const metricsContentType = "text/plain; version=0.0.4; charset=utf-8"
+
+func (c *Console) handleMetrics(w http.ResponseWriter, r *http.Request) {
+	if !c.authorize(w, r) {
+		return
+	}
+	snap := c.store.MetricsSnapshot()
+	body := renderMetrics(snap, c.build)
+	w.Header().Set("Content-Type", metricsContentType)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// appendEscapedLabel appends s escaped per Prometheus text exposition format 0.0.4:
+// backslash -> \\, double quote -> \", newline -> \n, carriage return stripped.
+func appendEscapedLabel(buf []byte, s string) []byte {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			buf = append(buf, '\\', '\\')
+		case '"':
+			buf = append(buf, '\\', '"')
+		case '\n':
+			buf = append(buf, '\\', 'n')
+		case '\r':
+			// Strip carriage returns.
+		default:
+			buf = append(buf, s[i])
+		}
+	}
+	return buf
+}
+
+func appendMetricHeader(buf []byte, name, help, typ string) []byte {
+	buf = append(buf, "# HELP "...)
+	buf = append(buf, name...)
+	buf = append(buf, ' ')
+	buf = append(buf, help...)
+	buf = append(buf, "\n# TYPE "...)
+	buf = append(buf, name...)
+	buf = append(buf, ' ')
+	buf = append(buf, typ...)
+	buf = append(buf, '\n')
+	return buf
+}
+
+func appendUintMetric(buf []byte, name, help, typ string, val uint64) []byte {
+	buf = appendMetricHeader(buf, name, help, typ)
+	buf = append(buf, name...)
+	buf = append(buf, ' ')
+	buf = strconv.AppendUint(buf, val, 10)
+	buf = append(buf, '\n')
+	return buf
+}
+
+func appendIntMetric(buf []byte, name, help, typ string, val int64) []byte {
+	buf = appendMetricHeader(buf, name, help, typ)
+	buf = append(buf, name...)
+	buf = append(buf, ' ')
+	buf = strconv.AppendInt(buf, val, 10)
+	buf = append(buf, '\n')
+	return buf
+}
+
+// renderMetrics renders the frozen 42 metric families (48 fixed time series)
+// in Prometheus 0.0.4 text exposition format with strictly low-cardinality labels.
+func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
+	buf := make([]byte, 0, 8192)
+
+	// 1. ouroboros_info
+	buf = appendMetricHeader(buf, "ouroboros_info", "Static build and scenario profile metadata.", "gauge")
+	buf = append(buf, `ouroboros_info{version="`...)
+	buf = appendEscapedLabel(buf, build)
+	buf = append(buf, `",profile="`...)
+	buf = appendEscapedLabel(buf, m.Profile)
+	buf = append(buf, `",scenario_version="`...)
+	buf = appendEscapedLabel(buf, m.ScenarioVersion)
+	buf = append(buf, `"} 1`+"\n"...)
+
+	// 2. ouroboros_start_time_seconds
+	buf = appendIntMetric(buf, "ouroboros_start_time_seconds", "Unix timestamp when the Ouroboros engine started.", "gauge", m.Started.Unix())
+
+	// 3. ouroboros_requests_total
+	buf = appendUintMetric(buf, "ouroboros_requests_total", "Total decoy requests processed across HTTP and SSH surfaces.", "counter", m.Total.Requests)
+
+	// 4. ouroboros_outbound_bytes_total
+	buf = appendUintMetric(buf, "ouroboros_outbound_bytes_total", "Total synthetic response bytes delivered to adversaries.", "counter", m.Total.Bytes)
+
+	// 5. ouroboros_events_total
+	buf = appendUintMetric(buf, "ouroboros_events_total", "Total telemetry events recorded by the engine.", "counter", m.EventsTotal)
+
+	// 6. ouroboros_events_retained
+	buf = appendUintMetric(buf, "ouroboros_events_retained", "Current number of events retained in the in-memory ring buffer.", "gauge", m.EventsRetained)
+
+	// 7. ouroboros_events_overwritten_total
+	buf = appendUintMetric(buf, "ouroboros_events_overwritten_total", "Total telemetry events overwritten in the bounded in-memory ring buffer.", "counter", m.EventsOverwritten)
+
+	// 8. ouroboros_campaigns_total
+	buf = appendUintMetric(buf, "ouroboros_campaigns_total", "Total adversarial campaigns created since engine start.", "counter", m.Total.Campaigns)
+
+	// 9. ouroboros_campaigns_active
+	buf = appendIntMetric(buf, "ouroboros_campaigns_active", "Current number of live active campaigns after expiry sweep.", "gauge", int64(m.ActiveCampaigns))
+
+	// 10. ouroboros_campaigns_expired_total
+	buf = appendUintMetric(buf, "ouroboros_campaigns_expired_total", "Total campaigns retired due to idle or hard lifetime expiration.", "counter", m.Total.Expired)
+
+	// 11. ouroboros_campaigns_evicted_total
+	buf = appendUintMetric(buf, "ouroboros_campaigns_evicted_total", "Total campaigns evicted due to active campaign capacity limits.", "counter", m.Total.Evicted)
+
+	// 12. ouroboros_workers_total
+	buf = appendUintMetric(buf, "ouroboros_workers_total", "Total distinct adversarial worker fingerprints observed.", "counter", m.Total.Workers)
+
+	// 13. ouroboros_workers_active
+	buf = appendIntMetric(buf, "ouroboros_workers_active", "Current number of workers tracked across live active campaigns.", "gauge", int64(m.ActiveWorkers))
+
+	// 14. ouroboros_honeytokens_issued_total
+	buf = appendUintMetric(buf, "ouroboros_honeytokens_issued_total", "Total signed HoneyTokens issued across decoy channels.", "counter", m.Total.TokensIssued)
+
+	// 15. ouroboros_honeytokens_redeemed_total
+	buf = appendUintMetric(buf, "ouroboros_honeytokens_redeemed_total", "Total signed HoneyTokens redeemed by adversaries.", "counter", m.Total.TokensRedeemed)
+
+	// 16. ouroboros_correlations_total
+	buf = appendUintMetric(buf, "ouroboros_correlations_total", "Total cross-worker HoneyToken correlations detected.", "counter", m.Total.Correlations)
+
+	// 17. ouroboros_pivots_total
+	buf = appendUintMetric(buf, "ouroboros_pivots_total", "Total stateful causal chain pivot milestones reached.", "counter", m.Total.Pivots)
+
+	// 18. ouroboros_deep_loops_total
+	buf = appendUintMetric(buf, "ouroboros_deep_loops_total", "Total deep-loop engagement and cyclic rollover milestones triggered.", "counter", m.Total.DeepLoops)
+
+	// 19. ouroboros_cycles_total
+	buf = appendUintMetric(buf, "ouroboros_cycles_total", "Total full causal-depth cyclic rollovers completed.", "counter", m.Total.Cycles)
+
+	// 20. ouroboros_probes_total
+	buf = appendUintMetric(buf, "ouroboros_probes_total", "Total exploit, encoding, credential, and SSH probes captured.", "counter", m.Total.Probes)
+
+	// 21. ouroboros_lure_hits_total
+	buf = appendUintMetric(buf, "ouroboros_lure_hits_total", "Total hits against reconnaissance lure endpoints.", "counter", m.Total.LureHits)
+
+	// 22. ouroboros_mutations_total
+	buf = appendUintMetric(buf, "ouroboros_mutations_total", "Total stateful decoy mutations recorded (secret rotations, verifications, diag jobs).", "counter", m.Total.Mutations)
+
+	// 23. ouroboros_ssh_probes_total
+	buf = appendUintMetric(buf, "ouroboros_ssh_probes_total", "Total SSH banner and HASSH decoy probes recorded.", "counter", m.TotalSSHProbes)
+
+	// 24. ouroboros_signals_total (fixed 7 canonical rules in order)
+	buf = appendMetricHeader(buf, "ouroboros_signals_total", "Total active-defense signals emitted, partitioned by canonical rule.", "counter")
+	for _, rule := range engine.CanonicalSignalRules() {
+		buf = append(buf, `ouroboros_signals_total{rule="`...)
+		buf = appendEscapedLabel(buf, rule)
+		buf = append(buf, `"} `...)
+		buf = strconv.AppendUint(buf, m.SignalsByRule[rule], 10)
+		buf = append(buf, '\n')
+	}
+
+	// 25. ouroboros_signals_retained
+	buf = appendUintMetric(buf, "ouroboros_signals_retained", "Current number of signals retained in the in-memory signal window.", "gauge", m.SignalsRetained)
+
+	// 26. ouroboros_campaign_max_depth
+	buf = appendIntMetric(buf, "ouroboros_campaign_max_depth", "Maximum causal pivot depth reached by any campaign since start.", "gauge", int64(m.Total.MaxDepthSeen))
+
+	// 27. ouroboros_meter_tokens_burned_total
+	buf = appendUintMetric(buf, "ouroboros_meter_tokens_burned_total", "Estimated cumulative adversarial LLM client tokens consumed.", "counter", m.TotalEstClientTokens)
+
+	// 28. ouroboros_meter_tarpit_ms_total
+	buf = appendUintMetric(buf, "ouroboros_meter_tarpit_ms_total", "Cumulative tarpit stall duration imposed on adversaries in milliseconds.", "counter", m.Total.StallMS)
+
+	// 29. ouroboros_meter_defender_exec_us_total
+	buf = appendUintMetric(buf, "ouroboros_meter_defender_exec_us_total", "Cumulative defender execution time in microseconds.", "counter", m.Total.DefenderExecUS)
+
+	// 30. ouroboros_meter_client_aborts_total
+	buf = appendUintMetric(buf, "ouroboros_meter_client_aborts_total", "Total adversarial client disconnects observed during tarpit stall.", "counter", m.Total.ClientAborts)
+
+	// 31. ouroboros_meter_avg_adcr
+	avgADCR := m.AvgEstADCR
+	if math.IsNaN(avgADCR) || math.IsInf(avgADCR, 0) || avgADCR < 0 {
+		avgADCR = 0
+	}
+	buf = appendMetricHeader(buf, "ouroboros_meter_avg_adcr", "Arithmetic mean estimated Attacker-to-Defender Cost Ratio across active campaigns.", "gauge")
+	buf = append(buf, "ouroboros_meter_avg_adcr "...)
+	buf = strconv.AppendFloat(buf, avgADCR, 'f', 2, 64)
+	buf = append(buf, '\n')
+
+	// 32. ouroboros_verdict_stream_subscribers
+	buf = appendIntMetric(buf, "ouroboros_verdict_stream_subscribers", "Current number of connected SSE verdict stream subscribers.", "gauge", int64(m.VerdictSubscribers))
+
+	// 33. ouroboros_verdict_stream_capacity
+	buf = appendIntMetric(buf, "ouroboros_verdict_stream_capacity", "Maximum concurrent SSE verdict stream subscribers permitted.", "gauge", int64(m.VerdictCapacity))
+
+	// 34. ouroboros_verdict_stream_dropped_total
+	buf = appendUintMetric(buf, "ouroboros_verdict_stream_dropped_total", "Total verdict updates dropped due to full subscriber channel buffers.", "counter", m.VerdictDropped)
+
+	// 35. ouroboros_sink_log_written_total
+	buf = appendUintMetric(buf, "ouroboros_sink_log_written_total", "Total telemetry records written to the async log sink.", "counter", m.Total.LogWritten)
+
+	// 36. ouroboros_sink_log_dropped_total
+	buf = appendUintMetric(buf, "ouroboros_sink_log_dropped_total", "Total telemetry records dropped by the async log sink.", "counter", m.Total.LogDropped)
+
+	// 37. ouroboros_sink_webhook_sent_total
+	buf = appendUintMetric(buf, "ouroboros_sink_webhook_sent_total", "Total alert payloads delivered by the async webhook sink.", "counter", m.Total.WebhookSent)
+
+	// 38. ouroboros_sink_webhook_errors_total
+	buf = appendUintMetric(buf, "ouroboros_sink_webhook_errors_total", "Total delivery errors encountered by the async webhook sink.", "counter", m.Total.WebhookErrors)
+
+	// 39. ouroboros_sink_webhook_dropped_total
+	buf = appendUintMetric(buf, "ouroboros_sink_webhook_dropped_total", "Total alert payloads dropped by the async webhook sink queue.", "counter", m.Total.WebhookDropped)
+
+	// 40. ouroboros_epoch_enabled
+	var epochEnabled int64
+	if m.EpochEnabled {
+		epochEnabled = 1
+	}
+	buf = appendIntMetric(buf, "ouroboros_epoch_enabled", "Whether moving-target epoch rotation is enabled (1=enabled, 0=disabled).", "gauge", epochEnabled)
+
+	// 41. ouroboros_epoch_current_index
+	buf = appendIntMetric(buf, "ouroboros_epoch_current_index", "Current moving-target epoch index (0 when disabled).", "gauge", m.EpochCurrentIndex)
+
+	// 42. ouroboros_epoch_grace_slots
+	buf = appendIntMetric(buf, "ouroboros_epoch_grace_slots", "Number of grace epoch slots retained for zero-drop rotation (0 when disabled).", "gauge", int64(m.EpochGraceSlots))
+
+	return buf
+}

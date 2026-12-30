@@ -249,6 +249,9 @@ func TestReadPacketAndComputeHASSHBoundsAndMalformed(t *testing.T) {
 		{"non_printable_control_byte", buildKexInitPayload(
 			"curve25519\x00evil", "", "aes128-ctr", "", "hmac-sha2-256", "", "none",
 		)},
+		{"semicolon_delimiter_injection", buildKexInitPayload(
+			"curve25519-sha256;injected", "ssh-ed25519", "aes128-ctr", "aes128-ctr", "hmac-sha2-256", "hmac-sha2-256", "none",
+		)},
 		{"only_6_lists", buildKexInitPayload("kex", "hk", "enc", "enc", "mac", "mac")},
 	}
 	for _, tc := range badKexCases {

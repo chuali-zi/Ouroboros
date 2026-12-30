@@ -224,7 +224,7 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		sigRules := make([]string, 0, len(tx.pending))
 		outSignals = make([]Signal, 0, len(tx.pending))
 		for _, ps := range tx.pending {
-			sig := s.appendSignalLocked(Signal{
+			sig := s.recordSignalLocked(Signal{
 				EventSeq:     eventSeq,
 				At:           endAt,
 				CampaignID:   campaignID,
@@ -269,6 +269,8 @@ func (s *Store) RecordSSHProbe(probe SSHProbe) (Outcome, error) {
 		s.total.Probes += uint64(tx.probesAdded)
 		s.total.DefenderExecUS += execUS
 		s.total.StallMS += uint64(stallMS)
+		s.totalEstClientTokens += stepEstTokens
+		s.totalSSHProbes++
 
 		if len(outCorrelatedIPs) > 0 {
 			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))

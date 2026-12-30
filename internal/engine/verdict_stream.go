@@ -103,6 +103,21 @@ func (s *Store) CloseVerdictStreams() {
 	}
 }
 
+// VerdictSubscriberCount returns the current number of active live Verdict
+// subscribers, acquiring only verdictHub.mu.
+func (s *Store) VerdictSubscriberCount() int {
+	h := &s.verdictHub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs)
+}
+
+// VerdictDroppedCount returns the strictly monotonic count of Verdict updates
+// dropped due to full subscriber channel buffers.
+func (s *Store) VerdictDroppedCount() uint64 {
+	return s.verdictDropped.Load()
+}
+
 // publishVerdicts fans out verdict snapshots to all live subscribers without
 // blocking. Slow subscribers drop the newest verdict when their buffer is full.
 // Must ONLY be called outside Store.mu and Campaign.serial.
@@ -121,6 +136,7 @@ func (s *Store) publishVerdicts(verdicts []Verdict) {
 			select {
 			case sub <- cloneVerdict(v):
 			default:
+				s.verdictDropped.Add(1)
 			}
 		}
 	}

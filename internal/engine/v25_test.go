@@ -257,7 +257,151 @@ func TestCampaignMeterVHostsAndRecordSSHProbe(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logBuf.String(), `"v3.0.0"`) || !strings.Contains(logBuf.String(), `"ssh_decoy"`) {
-		t.Fatalf("OCSF output missing v3.0.0 or ssh_decoy: %s", logBuf.String())
+	if !strings.Contains(logBuf.String(), `"v3.1.0"`) || !strings.Contains(logBuf.String(), `"ssh_decoy"`) {
+		t.Fatalf("OCSF output missing v3.1.0 or ssh_decoy: %s", logBuf.String())
 	}
 }
+
+func TestMetricsSnapshotMonotonicityAndConcurrency(t *testing.T) {
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	var clockMu sync.Mutex
+	clock := func() time.Time {
+		clockMu.Lock()
+		defer clockMu.Unlock()
+		return now
+	}
+	advance := func(d time.Duration) {
+		clockMu.Lock()
+		now = now.Add(d)
+		clockMu.Unlock()
+	}
+
+	l := Defaults()
+	l.Events = 64
+	l.IdleSeconds = 60
+	l.LifetimeSeconds = 300
+	l.EpochInterval = 5 * time.Minute
+	l.EpochGrace = 2
+	store, err := New(testWorld(t), l, Options{
+		Clock:            clock,
+		InstanceSecret:   []byte("metrics-snap-secret-0123456789ab"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// Fresh store must expose all 7 canonical signal rules at 0 and finite 0 AvgEstADCR.
+	m0 := store.MetricsSnapshot()
+	if m0.ActiveCampaigns != 0 || m0.ActiveWorkers != 0 || m0.AvgEstADCR != 0 || m0.VerdictCapacity != MaxVerdictSubscribers {
+		t.Fatalf("unexpected initial metrics snapshot: %+v", m0)
+	}
+	if !m0.EpochEnabled || m0.EpochGraceSlots != 2 || m0.EpochCurrentIndex <= 0 {
+		t.Fatalf("expected enabled epoch metrics: %+v", m0)
+	}
+	for _, rule := range CanonicalSignalRules() {
+		if v, ok := m0.SignalsByRule[rule]; !ok || v != 0 {
+			t.Fatalf("expected rule %q initialized to 0, got (%d, %v)", rule, v, ok)
+		}
+	}
+
+	// Subscribe one reader without draining to exercise VerdictSubscriberCount & VerdictDroppedCount.
+	_, unsub, ok := store.SubscribeVerdicts()
+	if !ok {
+		t.Fatal("SubscribeVerdicts failed")
+	}
+	if got := store.VerdictSubscriberCount(); got != 1 {
+		t.Fatalf("VerdictSubscriberCount=%d, want 1", got)
+	}
+
+	// Mint token & cross-worker redeem + SSH probe + overflow verdict buffer (>64 events with signals).
+	var rawTok string
+	_, err = store.Execute(RequestMeta{IP: "198.51.100.1", UserAgent: "w1", Method: "GET", Path: "/.env"}, func(tx *Tx) ActionResult {
+		tx.MarkReconLure("/.env")
+		rawTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return ActionResult{Status: 200, RouteKind: "recon_env", Body: bytes.Repeat([]byte("a"), 256)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.Execute(RequestMeta{IP: "203.0.113.2", UserAgent: "w2", Method: "POST", Path: "/api/v1/auth/exchange", PresentedToken: rawTok}, func(tx *Tx) ActionResult {
+		tx.AdvanceDepth("auth_exchange", "svc-1")
+		return ActionResult{Status: 200, RouteKind: "auth_exchange", Body: bytes.Repeat([]byte("b"), 256)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < VerdictSubscriberBufSize+10; i++ {
+		if _, err := store.RecordSSHProbe(SSHProbe{
+			IP:           "198.51.100.1",
+			ClientBanner: "SSH-2.0-OpenSSH_9.6",
+			HASSH:        "ec7378c1a92f5a8dde7e8b7a1ddf33d1",
+			BytesRead:    128,
+			StallMS:      5,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m1 := store.MetricsSnapshot()
+	if m1.TotalSSHProbes != uint64(VerdictSubscriberBufSize+10) {
+		t.Fatalf("TotalSSHProbes=%d, want %d", m1.TotalSSHProbes, VerdictSubscriberBufSize+10)
+	}
+	if m1.TotalEstClientTokens == 0 || m1.AvgEstADCR <= 0 {
+		t.Fatalf("expected positive tokens and AvgEstADCR: tokens=%d adcr=%v", m1.TotalEstClientTokens, m1.AvgEstADCR)
+	}
+	if m1.VerdictSubscribers != 1 || m1.VerdictDropped == 0 || m1.VerdictDropped != store.VerdictDroppedCount() {
+		t.Fatalf("unexpected verdict stream metrics: subs=%d dropped=%d direct=%d", m1.VerdictSubscribers, m1.VerdictDropped, store.VerdictDroppedCount())
+	}
+	if m1.EventsOverwritten == 0 || m1.EventsRetained != 64 || m1.EventsTotal != m1.EventsRetained+m1.EventsOverwritten {
+		t.Fatalf("unexpected event ring metrics: total=%d retained=%d overwritten=%d", m1.EventsTotal, m1.EventsRetained, m1.EventsOverwritten)
+	}
+	if m1.SignalsByRule[SignalReconLureHit] != 1 || m1.SignalsByRule[SignalHoneyTokenIssued] != 1 ||
+		m1.SignalsByRule[SignalHoneyTokenRedeemed] != 1 || m1.SignalsByRule[SignalMultiWorkerCorrelate] != 1 ||
+		m1.SignalsByRule[SignalStatefulChainPivot] != 1 || m1.SignalsByRule[SignalExploitProbeCaptured] < 1 {
+		t.Fatalf("unexpected SignalsByRule: %+v", m1.SignalsByRule)
+	}
+	if m1.ActiveCampaigns != 1 || m1.ActiveWorkers < 2 {
+		t.Fatalf("expected 1 active campaign and >=2 active workers, got camp=%d workers=%d", m1.ActiveCampaigns, m1.ActiveWorkers)
+	}
+
+	// Expire all campaigns -> active gauges drop to 0, monotonic counters NEVER decrease!
+	unsub()
+	advance(120 * time.Second)
+	m2 := store.MetricsSnapshot()
+	if m2.ActiveCampaigns != 0 || m2.ActiveWorkers != 0 || m2.AvgEstADCR != 0 || m2.VerdictSubscribers != 0 {
+		t.Fatalf("expected 0 active gauges after expiry & unsub: %+v", m2)
+	}
+	if m2.Total.Expired != 1 || m2.TotalEstClientTokens != m1.TotalEstClientTokens || m2.TotalSSHProbes != m1.TotalSSHProbes || m2.VerdictDropped != m1.VerdictDropped {
+		t.Fatalf("monotonic counters regressed after expiry: m1=%+v m2=%+v", m1, m2)
+	}
+
+	// Race stress: concurrent Execute + RecordSSHProbe + Subscribe/Unsub + MetricsSnapshot.
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				switch id % 3 {
+				case 0:
+					_, _ = store.Execute(RequestMeta{IP: "198.51.100.77", UserAgent: "race-http", Method: "GET", Path: "/.env"}, func(tx *Tx) ActionResult {
+						tx.MarkReconLure("/.env")
+						return ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+					})
+				case 1:
+					_, _ = store.RecordSSHProbe(SSHProbe{IP: "198.51.100.77", ClientBanner: "SSH-2.0-Race", BytesRead: 64, StallMS: 1})
+				case 2:
+					_, u, subOK := store.SubscribeVerdicts()
+					_ = store.MetricsSnapshot()
+					if subOK {
+						u()
+					}
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+

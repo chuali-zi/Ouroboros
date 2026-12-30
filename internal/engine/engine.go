@@ -374,18 +374,22 @@ type Store struct {
 	webhookSent    atomic.Uint64
 	webhookErrors  atomic.Uint64
 	webhookDropped atomic.Uint64
+	verdictDropped atomic.Uint64
 	closeOnce      sync.Once
 
-	mu       sync.Mutex
-	idNonce  uint64
-	live     map[string]*campaign
-	byCookie map[string]string
-	byWorker map[string]string
-	recent   []CampaignSummary
-	events   []Event
-	seq      uint64
-	marks    signalWindow
-	total    Counters
+	mu                   sync.Mutex
+	idNonce              uint64
+	live                 map[string]*campaign
+	byCookie             map[string]string
+	byWorker             map[string]string
+	recent               []CampaignSummary
+	events               []Event
+	seq                  uint64
+	marks                signalWindow
+	total                Counters
+	totalEstClientTokens uint64
+	totalSSHProbes       uint64
+	signalsByRule        map[string]uint64
 }
 
 func New(w *scene.World, l Limits, opts Options) (*Store, error) {
@@ -422,19 +426,20 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		}
 	}
 	s := &Store{
-		w:           w,
-		limits:      l,
-		now:         clock,
-		customClock: customClock,
-		started:     clock(),
-		signingKey:  scene.DeriveSigningKey(w.Seed(), secret),
-		detSeed:     append([]byte(nil), secret...),
-		detIDs:      opts.DeterministicIDs,
-		verdictHub:  verdictHub{subs: make(map[uint64]chan Verdict)},
-		live:        make(map[string]*campaign),
-		byCookie:    make(map[string]string),
-		byWorker:    make(map[string]string),
-		events:      make([]Event, l.Events),
+		w:             w,
+		limits:        l,
+		now:           clock,
+		customClock:   customClock,
+		started:       clock(),
+		signingKey:    scene.DeriveSigningKey(w.Seed(), secret),
+		detSeed:       append([]byte(nil), secret...),
+		detIDs:        opts.DeterministicIDs,
+		verdictHub:    verdictHub{subs: make(map[uint64]chan Verdict)},
+		live:          make(map[string]*campaign),
+		byCookie:      make(map[string]string),
+		byWorker:      make(map[string]string),
+		events:        make([]Event, l.Events),
+		signalsByRule: newSignalsByRuleMap(),
 	}
 	s.initEpochWindow()
 	if opts.LogWriter != nil {
@@ -1359,7 +1364,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		sigRules := make([]string, 0, len(tx.pending))
 		outSignals = make([]Signal, 0, len(tx.pending))
 		for _, ps := range tx.pending {
-			sig := s.appendSignalLocked(Signal{
+			sig := s.recordSignalLocked(Signal{
 				EventSeq:     eventSeq,
 				At:           endAt,
 				CampaignID:   campaignID,
@@ -1432,6 +1437,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.LureHits += uint64(tx.reconHits)
 		s.total.Mutations += uint64(tx.mutationsAdded)
 		s.total.DefenderExecUS += execUS
+		s.totalEstClientTokens += stepEstTokens
 
 		if len(outSignals) > 0 && len(outCorrelatedIPs) > 0 {
 			outVerdicts = make([]Verdict, 0, len(outCorrelatedIPs))

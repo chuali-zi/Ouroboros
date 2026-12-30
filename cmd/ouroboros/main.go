@@ -27,7 +27,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 )
 
-const version = "v3.0.0"
+const version = "v3.1.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
   ouroboros serve [-listen 127.0.0.1:8080] [-console 127.0.0.1:8081] [-ssh-listen ""]

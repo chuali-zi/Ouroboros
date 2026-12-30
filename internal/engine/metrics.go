@@ -1,0 +1,157 @@
+package engine
+
+import (
+	"math"
+	"time"
+)
+
+// CanonicalSignalRules returns the 7 canonical active-defense signal rule IDs
+// in their frozen OpenMetrics/Prometheus exposition order.
+func CanonicalSignalRules() [7]string {
+	return [7]string{
+		SignalReconLureHit,
+		SignalHoneyTokenIssued,
+		SignalHoneyTokenRedeemed,
+		SignalMultiWorkerCorrelate,
+		SignalStatefulChainPivot,
+		SignalDeepLoopEngaged,
+		SignalExploitProbeCaptured,
+	}
+}
+
+func newSignalsByRuleMap() map[string]uint64 {
+	rules := CanonicalSignalRules()
+	m := make(map[string]uint64, len(rules))
+	for _, r := range rules {
+		m[r] = 0
+	}
+	return m
+}
+
+// MetricsSnapshot is a point-in-time, lock-separated telemetry snapshot produced
+// by Store.MetricsSnapshot for OpenMetrics/Prometheus exposition.
+type MetricsSnapshot struct {
+	Started              time.Time
+	Profile              string
+	ScenarioVersion      string
+	Total                Counters
+	EventsTotal          uint64
+	EventsRetained       uint64
+	EventsOverwritten    uint64
+	ActiveCampaigns      int
+	ActiveWorkers        int
+	TotalSSHProbes       uint64
+	SignalsByRule        map[string]uint64
+	SignalsRetained      uint64
+	TotalEstClientTokens uint64
+	AvgEstADCR           float64
+	VerdictSubscribers   int
+	VerdictCapacity      int
+	VerdictDropped       uint64
+	EpochEnabled         bool
+	EpochCurrentIndex    int64
+	EpochGraceSlots      int
+}
+
+func (s *Store) recordSignalLocked(sig Signal) Signal {
+	sig = s.appendSignalLocked(sig)
+	if s.signalsByRule == nil {
+		s.signalsByRule = newSignalsByRuleMap()
+	}
+	s.signalsByRule[sig.Rule]++
+	return sig
+}
+
+// MetricsSnapshot collects all strictly monotonic counters and live gauges for
+// Prometheus/OpenMetrics exposition while preserving the 3-level lock invariant:
+// EpochWindow, verdictHub.mu, and atomic sink/verdict counters are read outside
+// Store.mu, and Campaign.serial is never acquired.
+func (s *Store) MetricsSnapshot() MetricsSnapshot {
+	// 1. Lock-free EpochWindow read outside Store.mu.
+	ew := s.EpochWindow()
+
+	// 2. verdictHub.mu and atomic counters read outside Store.mu (never nested).
+	verdictSubs := s.VerdictSubscriberCount()
+	verdictDropped := s.verdictDropped.Load()
+	lw := s.logWritten.Load()
+	ld := s.logDropped.Load()
+	ws := s.webhookSent.Load()
+	we := s.webhookErrors.Load()
+	wd := s.webhookDropped.Load()
+
+	// 3. Single Store.mu critical section; never acquires Campaign.serial or verdictHub.mu.
+	s.mu.Lock()
+	s.sweepLocked(s.now())
+
+	tot := s.total
+	tot.LogWritten = lw
+	tot.LogDropped = ld
+	tot.WebhookSent = ws
+	tot.WebhookErrors = we
+	tot.WebhookDropped = wd
+
+	eventsTotal := s.seq
+	eventsRetained := min(s.seq, uint64(len(s.events)))
+	eventsOverwritten := eventsTotal - eventsRetained
+	signalsRetained := min(s.marks.seq, uint64(SignalLimit))
+
+	sigCopy := newSignalsByRuleMap()
+	for rule, cnt := range s.signalsByRule {
+		sigCopy[rule] = cnt
+	}
+
+	activeCampaigns := len(s.live)
+	activeWorkers := 0
+	var adcrSum float64
+	for _, c := range s.live {
+		activeWorkers += c.summary.WorkerCount
+		v := c.summary.Meter.EstADCR
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v > 0 {
+			adcrSum += v
+		}
+	}
+	avgADCR := 0.0
+	if activeCampaigns > 0 {
+		avgADCR = adcrSum / float64(activeCampaigns)
+		if math.IsNaN(avgADCR) || math.IsInf(avgADCR, 0) || avgADCR < 0 {
+			avgADCR = 0
+		}
+	}
+
+	totalEstTokens := s.totalEstClientTokens
+	totalSSH := s.totalSSHProbes
+	started := s.started
+	s.mu.Unlock()
+
+	var epochEnabled bool
+	var epochCurrentIndex int64
+	var epochGraceSlots int
+	if ew != nil && ew.Enabled {
+		epochEnabled = true
+		epochCurrentIndex = ew.Current.Index
+		epochGraceSlots = ew.GraceLen
+	}
+
+	return MetricsSnapshot{
+		Started:              started,
+		Profile:              s.w.ID(),
+		ScenarioVersion:      s.w.Version(),
+		Total:                tot,
+		EventsTotal:          eventsTotal,
+		EventsRetained:       eventsRetained,
+		EventsOverwritten:    eventsOverwritten,
+		ActiveCampaigns:      activeCampaigns,
+		ActiveWorkers:        activeWorkers,
+		TotalSSHProbes:       totalSSH,
+		SignalsByRule:        sigCopy,
+		SignalsRetained:      signalsRetained,
+		TotalEstClientTokens: totalEstTokens,
+		AvgEstADCR:           avgADCR,
+		VerdictSubscribers:   verdictSubs,
+		VerdictCapacity:      MaxVerdictSubscribers,
+		VerdictDropped:       verdictDropped,
+		EpochEnabled:         epochEnabled,
+		EpochCurrentIndex:    epochCurrentIndex,
+		EpochGraceSlots:      epochGraceSlots,
+	}
+}

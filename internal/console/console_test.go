@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -328,3 +329,349 @@ func TestExportSTIX21Endpoint(t *testing.T) {
 		t.Fatalf("expected additional STIX objects after campaign activity: err=%v old=%d new=%d", err, len(b1.Objects), len(b3.Objects))
 	}
 }
+
+func TestControlMetricsEndpoint(t *testing.T) {
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// 1. Security & HTTP boundaries.
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		body         string
+		want         int
+	}{
+		{"GET", "/control/metrics", nil, "", 401},
+		{"GET", "/control/metrics", http.Header{"Authorization": {testKey}}, "", 401},
+		{"GET", "/control/metrics", http.Header{"Authorization": {"Bearer " + testKey, "Bearer " + testKey}}, "", 401},
+		{"GET", "/control/metrics", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, "", 403},
+		{"GET", "/control/metrics", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, "", 403},
+		{"POST", "/control/metrics", auth, "", 405},
+		{"PUT", "/control/metrics", auth, "", 405},
+		{"HEAD", "/control/metrics", auth, "", 405},
+		{"GET", "/control/metrics?foo=bar", auth, "", 400},
+		{"GET", "/control/metrics?", auth, "", 400},
+		{"GET", "/control/metrics", auth, "unexpected-body", 400},
+		{"GET", "/control/metrics", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://" + consoleHost}}, "", 200},
+	} {
+		var rec *httptest.ResponseRecorder
+		if tc.body != "" {
+			rec = doReqBody(c, tc.method, tc.path, tc.hdr, tc.body)
+		} else {
+			rec = doGet(c, tc.method, tc.path, tc.hdr)
+		}
+		if rec.Code != tc.want {
+			t.Errorf("%s %s (body=%q): got %d, want %d", tc.method, tc.path, tc.body, rec.Code, tc.want)
+		}
+		if tc.want == 405 && rec.Header().Get("Allow") != http.MethodGet {
+			t.Errorf("%s %s: Allow=%q, want GET", tc.method, tc.path, rec.Header().Get("Allow"))
+		}
+		if tc.want == 401 && rec.Header().Get("WWW-Authenticate") != `Bearer realm="Ouroboros"` {
+			t.Errorf("%s %s: WWW-Authenticate=%q", tc.method, tc.path, rec.Header().Get("WWW-Authenticate"))
+		}
+		if strings.Contains(rec.Body.String(), testKey) {
+			t.Errorf("%s %s leaked bearer key", tc.method, tc.path)
+		}
+	}
+
+	// 2. Verify headers, no ETag/304 even with If-None-Match, exact 42 families & 48 series order.
+	scrapeHdr := http.Header{
+		"Authorization": {"Bearer " + testKey},
+		"If-None-Match": {`W/"anything"`},
+	}
+	r0 := doGet(c, "GET", "/control/metrics", scrapeHdr)
+	if r0.Code != 200 {
+		t.Fatalf("GET /control/metrics: code=%d", r0.Code)
+	}
+	if got := r0.Header().Get("Content-Type"); got != "text/plain; version=0.0.4; charset=utf-8" {
+		t.Fatalf("Content-Type=%q", got)
+	}
+	if got := r0.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control=%q", got)
+	}
+	if got := r0.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options=%q", got)
+	}
+	if got := r0.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("X-Frame-Options=%q", got)
+	}
+	if got := r0.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("Referrer-Policy=%q", got)
+	}
+	if got := r0.Header().Get("Cross-Origin-Resource-Policy"); got != "same-origin" {
+		t.Fatalf("Cross-Origin-Resource-Policy=%q", got)
+	}
+	if etag := r0.Header().Get("ETag"); etag != "" {
+		t.Fatalf("expected no ETag on /control/metrics, got %q", etag)
+	}
+
+	wantFamilies := []struct {
+		name string
+		typ  string
+	}{
+		{"ouroboros_info", "gauge"},
+		{"ouroboros_start_time_seconds", "gauge"},
+		{"ouroboros_requests_total", "counter"},
+		{"ouroboros_outbound_bytes_total", "counter"},
+		{"ouroboros_events_total", "counter"},
+		{"ouroboros_events_retained", "gauge"},
+		{"ouroboros_events_overwritten_total", "counter"},
+		{"ouroboros_campaigns_total", "counter"},
+		{"ouroboros_campaigns_active", "gauge"},
+		{"ouroboros_campaigns_expired_total", "counter"},
+		{"ouroboros_campaigns_evicted_total", "counter"},
+		{"ouroboros_workers_total", "counter"},
+		{"ouroboros_workers_active", "gauge"},
+		{"ouroboros_honeytokens_issued_total", "counter"},
+		{"ouroboros_honeytokens_redeemed_total", "counter"},
+		{"ouroboros_correlations_total", "counter"},
+		{"ouroboros_pivots_total", "counter"},
+		{"ouroboros_deep_loops_total", "counter"},
+		{"ouroboros_cycles_total", "counter"},
+		{"ouroboros_probes_total", "counter"},
+		{"ouroboros_lure_hits_total", "counter"},
+		{"ouroboros_mutations_total", "counter"},
+		{"ouroboros_ssh_probes_total", "counter"},
+		{"ouroboros_signals_total", "counter"},
+		{"ouroboros_signals_retained", "gauge"},
+		{"ouroboros_campaign_max_depth", "gauge"},
+		{"ouroboros_meter_tokens_burned_total", "counter"},
+		{"ouroboros_meter_tarpit_ms_total", "counter"},
+		{"ouroboros_meter_defender_exec_us_total", "counter"},
+		{"ouroboros_meter_client_aborts_total", "counter"},
+		{"ouroboros_meter_avg_adcr", "gauge"},
+		{"ouroboros_verdict_stream_subscribers", "gauge"},
+		{"ouroboros_verdict_stream_capacity", "gauge"},
+		{"ouroboros_verdict_stream_dropped_total", "counter"},
+		{"ouroboros_sink_log_written_total", "counter"},
+		{"ouroboros_sink_log_dropped_total", "counter"},
+		{"ouroboros_sink_webhook_sent_total", "counter"},
+		{"ouroboros_sink_webhook_errors_total", "counter"},
+		{"ouroboros_sink_webhook_dropped_total", "counter"},
+		{"ouroboros_epoch_enabled", "gauge"},
+		{"ouroboros_epoch_current_index", "gauge"},
+		{"ouroboros_epoch_grace_slots", "gauge"},
+	}
+
+	parseMetrics := func(t *testing.T, body string) map[string]string {
+		t.Helper()
+		if !strings.HasSuffix(body, "\n") {
+			t.Fatal("metrics body must end with newline")
+		}
+		if strings.Contains(body, "\r") {
+			t.Fatal("metrics body must not contain carriage returns")
+		}
+		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+		var gotHelps, gotTypes []string
+		samples := make(map[string]string)
+		sampleOrder := make([]string, 0, 48)
+		for _, line := range lines {
+			switch {
+			case strings.HasPrefix(line, "# HELP "):
+				fields := strings.SplitN(strings.TrimPrefix(line, "# HELP "), " ", 2)
+				if len(fields) != 2 || fields[1] == "" {
+					t.Fatalf("malformed HELP line: %q", line)
+				}
+				gotHelps = append(gotHelps, fields[0])
+			case strings.HasPrefix(line, "# TYPE "):
+				fields := strings.SplitN(strings.TrimPrefix(line, "# TYPE "), " ", 2)
+				if len(fields) != 2 {
+					t.Fatalf("malformed TYPE line: %q", line)
+				}
+				gotTypes = append(gotTypes, fields[0]+":"+fields[1])
+			default:
+				fields := strings.SplitN(line, " ", 2)
+				if len(fields) != 2 || fields[0] == "" || fields[1] == "" {
+					t.Fatalf("malformed sample line: %q", line)
+				}
+				samples[fields[0]] = fields[1]
+				sampleOrder = append(sampleOrder, fields[0])
+			}
+		}
+		if len(gotHelps) != 42 || len(gotTypes) != 42 || len(sampleOrder) != 48 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 42/42/48)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		}
+		for i, wf := range wantFamilies {
+			if gotHelps[i] != wf.name {
+				t.Errorf("HELP[%d]=%q, want %q", i, gotHelps[i], wf.name)
+			}
+			wantType := wf.name + ":" + wf.typ
+			if gotTypes[i] != wantType {
+				t.Errorf("TYPE[%d]=%q, want %q", i, gotTypes[i], wantType)
+			}
+		}
+		// Verify the 7 canonical rules appear in the exact frozen order under ouroboros_signals_total.
+		var gotSignalSamples []string
+		for _, k := range sampleOrder {
+			if strings.HasPrefix(k, "ouroboros_signals_total{") {
+				gotSignalSamples = append(gotSignalSamples, k)
+			}
+		}
+		rules := engine.CanonicalSignalRules()
+		if len(gotSignalSamples) != len(rules) {
+			t.Fatalf("signal series count=%d, want %d", len(gotSignalSamples), len(rules))
+		}
+		for i, rule := range rules {
+			wantKey := `ouroboros_signals_total{rule="` + rule + `"}`
+			if gotSignalSamples[i] != wantKey {
+				t.Errorf("signal sample[%d]=%q, want %q", i, gotSignalSamples[i], wantKey)
+			}
+		}
+		return samples
+	}
+
+	s0 := parseMetrics(t, r0.Body.String())
+	wantInfoKey := `ouroboros_info{version="v1.0.0-test",profile="` + s.World().ID() + `",scenario_version="` + s.World().Version() + `"}`
+	if s0[wantInfoKey] != "1" {
+		t.Fatalf("unexpected ouroboros_info sample (want %s=1): %+v", wantInfoKey, s0)
+	}
+	if s0[`ouroboros_verdict_stream_capacity`] != "16" {
+		t.Fatalf("verdict_stream_capacity=%q, want 16", s0[`ouroboros_verdict_stream_capacity`])
+	}
+	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
+		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
+	}
+	if s0[`ouroboros_epoch_enabled`] != "0" || s0[`ouroboros_epoch_current_index`] != "0" || s0[`ouroboros_epoch_grace_slots`] != "0" {
+		t.Fatalf("expected disabled epoch metrics at 0, got enabled=%s idx=%s grace=%s",
+			s0[`ouroboros_epoch_enabled`], s0[`ouroboros_epoch_current_index`], s0[`ouroboros_epoch_grace_slots`])
+	}
+	for _, rule := range engine.CanonicalSignalRules() {
+		if s0[`ouroboros_signals_total{rule="`+rule+`"}`] != "0" {
+			t.Errorf("initial signal %s=%q, want 0", rule, s0[`ouroboros_signals_total{rule="`+rule+`"}`])
+		}
+	}
+
+	// 3. Generate live HTTP + cross-worker + SSH + stall telemetry, then verify metrics & zero PII/secret leaks.
+	var rawTok string
+	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		rawTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte(strings.Repeat("x", 200))}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.Execute(engine.RequestMeta{IP: "203.0.113.77", UserAgent: "WorkerTwoUA/1.0", Method: "POST", Path: "/api/v1/auth/exchange", PresentedToken: rawTok}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("auth_exchange", "svc-1")
+		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte(strings.Repeat("y", 200))}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.RecordSSHProbe(engine.SSHProbe{
+		IP:           "198.51.100.88",
+		ClientBanner: "SSH-2.0-OpenSSH_9.6",
+		HASSH:        "ec7378c1a92f5a8dde7e8b7a1ddf33d1",
+		BytesRead:    128,
+		StallMS:      25,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.RecordStall(out1.CampaignID, 75, true)
+
+	r1 := doGet(c, "GET", "/control/metrics", auth)
+	if r1.Code != 200 {
+		t.Fatalf("second scrape code=%d", r1.Code)
+	}
+	body1 := r1.Body.String()
+	// Ensure zero high-cardinality or sensitive values leak into metrics output.
+	for _, forbidden := range []string{testKey, "198.51.100.88", "203.0.113.77", "SecretAgentUA", "WorkerTwoUA", out1.CampaignID, out1.WorkerID, rawTok} {
+		if strings.Contains(body1, forbidden) {
+			t.Fatalf("metrics leaked high-cardinality/sensitive string %q", forbidden)
+		}
+	}
+	s1 := parseMetrics(t, body1)
+	if s1["ouroboros_requests_total"] != "3" || s1["ouroboros_ssh_probes_total"] != "1" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "3" ||
+		s1["ouroboros_correlations_total"] != "1" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_meter_client_aborts_total"] != "1" {
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
+			s1["ouroboros_campaigns_active"], s1["ouroboros_workers_active"],
+			s1["ouroboros_correlations_total"], s1["ouroboros_meter_tarpit_ms_total"],
+			s1["ouroboros_meter_client_aborts_total"])
+	}
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "1" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "1" {
+		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
+			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
+			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
+	}
+	if s1["ouroboros_meter_tokens_burned_total"] == "0" || s1["ouroboros_meter_avg_adcr"] == "0.00" {
+		t.Fatalf("expected positive meter burn & ADCR: tokens=%s adcr=%s",
+			s1["ouroboros_meter_tokens_burned_total"], s1["ouroboros_meter_avg_adcr"])
+	}
+
+	// 4. Expire campaign -> active gauges drop to 0, monotonic counters never decrease.
+	*now = now.Add(2 * time.Hour)
+	r2 := doGet(c, "GET", "/control/metrics", auth)
+	s2 := parseMetrics(t, r2.Body.String())
+	if s2["ouroboros_campaigns_active"] != "0" || s2["ouroboros_workers_active"] != "0" || s2["ouroboros_meter_avg_adcr"] != "0.00" {
+		t.Fatalf("expected zero active gauges post-expiry: camp=%s wk=%s adcr=%s",
+			s2["ouroboros_campaigns_active"], s2["ouroboros_workers_active"], s2["ouroboros_meter_avg_adcr"])
+	}
+	if s2["ouroboros_campaigns_expired_total"] != "1" ||
+		s2["ouroboros_meter_tokens_burned_total"] != s1["ouroboros_meter_tokens_burned_total"] ||
+		s2["ouroboros_ssh_probes_total"] != s1["ouroboros_ssh_probes_total"] {
+		t.Fatalf("monotonicity violated across expiry: before=%v after=%v", s1, s2)
+	}
+}
+
+func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
+	// Verify Prometheus 0.0.4 label escaping (\, ", \n, strip \r) and NaN/Inf/negative clamping.
+	rendered := string(renderMetrics(engine.MetricsSnapshot{
+		Profile:           "prof\"a\\b\nc\rd",
+		ScenarioVersion:   "1.0",
+		AvgEstADCR:        -42.5,
+		SignalsByRule:     map[string]uint64{},
+		EpochEnabled:      true,
+		EpochCurrentIndex: 123456,
+		EpochGraceSlots:   3,
+	}, "v3.1.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v3.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	if !strings.Contains(rendered, wantInfo) {
+		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
+	}
+	if strings.Contains(rendered, "\r") {
+		t.Fatal("rendered metrics must strip CR")
+	}
+	if !strings.Contains(rendered, "ouroboros_meter_avg_adcr 0.00\n") {
+		t.Fatalf("negative avg_adcr not clamped to 0.00:\n%s", rendered)
+	}
+	if !strings.Contains(rendered, "ouroboros_epoch_enabled 1\n") ||
+		!strings.Contains(rendered, "ouroboros_epoch_current_index 123456\n") ||
+		!strings.Contains(rendered, "ouroboros_epoch_grace_slots 3\n") {
+		t.Fatalf("enabled epoch metrics mismatch:\n%s", rendered)
+	}
+
+	// Verify NaN and +Inf are clamped to 0.00.
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v3.1.0"))
+		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
+			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
+		}
+	}
+
+	// Concurrent scrape + live engine mutations under -race.
+	c, s, _ := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 40; i++ {
+			_, _ = s.Execute(engine.RequestMeta{IP: "198.51.100.5", UserAgent: "race", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+				tx.MarkReconLure("/.env")
+				return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+			})
+		}
+	}()
+	for i := 0; i < 20; i++ {
+		rec := doGet(c, "GET", "/control/metrics", auth)
+		if rec.Code != 200 || !strings.Contains(rec.Body.String(), "ouroboros_requests_total ") {
+			t.Fatalf("concurrent scrape failed: code=%d", rec.Code)
+		}
+	}
+	<-done
+}
+

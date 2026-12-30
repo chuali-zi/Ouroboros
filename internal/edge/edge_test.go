@@ -49,7 +49,7 @@ func newTestDecoyAndConsole(t *testing.T) (*engine.Store, *httptest.Server, *htt
 	decoySrv := httptest.NewServer(site.New(store))
 	t.Cleanup(decoySrv.Close)
 
-	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v3.0.0-test")
+	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v3.1.0-test")
 	if err != nil {
 		t.Fatalf("console.New: %v", err)
 	}
@@ -1695,3 +1695,228 @@ func TestRealConsoleSSESubscriberIntegration(t *testing.T) {
 		t.Fatal("expected SSEConnected == false after stopSSE")
 	}
 }
+
+func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
+	if Version != "v3.1.0" {
+		t.Fatalf("Version=%q, want v3.1.0", Version)
+	}
+
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("origin-ok"))
+	}))
+	defer originSrv.Close()
+
+	// Dead decoy server to exercise DecoyErrors + FailOpenFallbacks.
+	deadDecoy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	deadDecoyURL := deadDecoy.URL
+	deadDecoy.Close()
+
+	pol, err := LoadPolicyBytes([]byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"allowlist": ["10.0.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/vp","param":"q","exploit_pattern":"(?i)evil"},
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/sd","vuln_type":"secret_leak"}
+			]
+		}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	breaker := NewBreaker(1, DefaultBreakerWindow, nil)
+	proxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   deadDecoyURL,
+		Policy:     pol,
+		Breaker:    breaker,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := NewAdminHandler(proxy)
+
+	// 1. Boundary checks on /edge/metrics.
+	for _, tc := range []struct {
+		method string
+		target string
+		body   string
+		want   int
+	}{
+		{http.MethodPost, "/edge/metrics", "", http.StatusMethodNotAllowed},
+		{http.MethodPut, "/edge/metrics", "", http.StatusMethodNotAllowed},
+		{http.MethodHead, "/edge/metrics", "", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/edge/metrics?foo=1", "", http.StatusBadRequest},
+		{http.MethodGet, "/edge/metrics?", "", http.StatusBadRequest},
+		{http.MethodGet, "/edge/metrics", "body", http.StatusBadRequest},
+		{http.MethodGet, "/edge/unknown", "", http.StatusNotFound},
+	} {
+		var bodyReader io.Reader
+		if tc.body != "" {
+			bodyReader = strings.NewReader(tc.body)
+		}
+		rec := httptest.NewRecorder()
+		admin.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, bodyReader))
+		if rec.Code != tc.want {
+			t.Errorf("%s %s (body=%q): got %d, want %d", tc.method, tc.target, tc.body, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusMethodNotAllowed && rec.Header().Get("Allow") != http.MethodGet {
+			t.Errorf("%s %s: Allow=%q, want GET", tc.method, tc.target, rec.Header().Get("Allow"))
+		}
+	}
+
+	// 2. Drive traffic covering all counters: allowlist bypass, virtual patch, shadow divert (dead decoy -> decoy_errors + fail_open), breaker trip -> fail_open, benign -> origin.
+	doProxy := func(path, ip string) {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Forwarded-For", ip)
+		proxy.ServeHTTP(rec, req)
+	}
+	doProxy("/benign", "198.51.100.1")       // origin_forwarded
+	doProxy("/vp?q=evil", "10.0.0.5")        // allowlist_bypassed + origin_forwarded
+	doProxy("/vp?q=evil", "198.51.100.2")    // virtual_patched
+	doProxy("/sd", "198.51.100.3")           // shadow_diverted (admits IP #1) -> dead decoy -> decoy_errors + fail_open + origin_forwarded
+	doProxy("/sd", "198.51.100.4")           // breaker trips (max=1) -> breaker_open=1, fail_open + origin_forwarded
+
+	// 3. Scrape /edge/stats and /edge/metrics and assert 1:1 parity and exact 11-family Prometheus 0.0.4 format.
+	statsRec := httptest.NewRecorder()
+	admin.ServeHTTP(statsRec, httptest.NewRequest(http.MethodGet, "/edge/stats", nil))
+	if statsRec.Code != http.StatusOK {
+		t.Fatalf("/edge/stats code=%d", statsRec.Code)
+	}
+	var st Stats
+	if err := json.Unmarshal(statsRec.Body.Bytes(), &st); err != nil {
+		t.Fatalf("decode stats: %v", err)
+	}
+
+	metRec := httptest.NewRecorder()
+	admin.ServeHTTP(metRec, httptest.NewRequest(http.MethodGet, "/edge/metrics", nil))
+	if metRec.Code != http.StatusOK {
+		t.Fatalf("/edge/metrics code=%d", metRec.Code)
+	}
+	if got := metRec.Header().Get("Content-Type"); got != MetricsContentType {
+		t.Fatalf("Content-Type=%q, want %q", got, MetricsContentType)
+	}
+	if got := metRec.Header().Get("Cache-Control"); got != "private, no-store" {
+		t.Fatalf("Cache-Control=%q", got)
+	}
+	if got := metRec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("X-Content-Type-Options=%q", got)
+	}
+	if got := metRec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("X-Frame-Options=%q", got)
+	}
+	if got := metRec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Fatalf("Referrer-Policy=%q", got)
+	}
+	if etag := metRec.Header().Get("ETag"); etag != "" {
+		t.Fatalf("expected no ETag on /edge/metrics, got %q", etag)
+	}
+
+	body := metRec.Body.String()
+	if !strings.HasSuffix(body, "\n") || strings.Contains(body, "\r") {
+		t.Fatalf("invalid line endings in edge metrics: %q", body)
+	}
+
+	wantFamilies := []struct {
+		name string
+		typ  string
+	}{
+		{"ouroboros_edge_info", "gauge"},
+		{"ouroboros_edge_requests_total", "counter"},
+		{"ouroboros_edge_origin_forwarded_total", "counter"},
+		{"ouroboros_edge_shadow_diverted_total", "counter"},
+		{"ouroboros_edge_virtual_patched_total", "counter"},
+		{"ouroboros_edge_allowlist_bypassed_total", "counter"},
+		{"ouroboros_edge_fail_open_fallbacks_total", "counter"},
+		{"ouroboros_edge_decoy_errors_total", "counter"},
+		{"ouroboros_edge_breaker_open", "gauge"},
+		{"ouroboros_edge_diverted_unique_ips", "gauge"},
+		{"ouroboros_edge_sse_connected", "gauge"},
+	}
+
+	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
+	var gotHelps, gotTypes []string
+	samples := make(map[string]string)
+	sampleCount := 0
+	for _, line := range lines {
+		switch {
+		case strings.HasPrefix(line, "# HELP "):
+			fields := strings.SplitN(strings.TrimPrefix(line, "# HELP "), " ", 2)
+			gotHelps = append(gotHelps, fields[0])
+		case strings.HasPrefix(line, "# TYPE "):
+			fields := strings.SplitN(strings.TrimPrefix(line, "# TYPE "), " ", 2)
+			gotTypes = append(gotTypes, fields[0]+":"+fields[1])
+		default:
+			fields := strings.SplitN(line, " ", 2)
+			if len(fields) != 2 {
+				t.Fatalf("malformed metric line: %q", line)
+			}
+			samples[fields[0]] = fields[1]
+			sampleCount++
+		}
+	}
+	if len(gotHelps) != 11 || len(gotTypes) != 11 || sampleCount != 11 {
+		t.Fatalf("unexpected family/sample counts: helps=%d types=%d samples=%d (want 11/11/11)", len(gotHelps), len(gotTypes), sampleCount)
+	}
+	for i, wf := range wantFamilies {
+		if gotHelps[i] != wf.name || gotTypes[i] != wf.name+":"+wf.typ {
+			t.Errorf("family[%d]: help=%q type=%q, want %s:%s", i, gotHelps[i], gotTypes[i], wf.name, wf.typ)
+		}
+	}
+
+	wantSamples := map[string]string{
+		`ouroboros_edge_info{version="v3.1.0",mode="enforce"}`: "1",
+		"ouroboros_edge_requests_total":                        fmt.Sprintf("%d", st.TotalRequests),
+		"ouroboros_edge_origin_forwarded_total":                fmt.Sprintf("%d", st.OriginForwarded),
+		"ouroboros_edge_shadow_diverted_total":                 fmt.Sprintf("%d", st.ShadowDiverted),
+		"ouroboros_edge_virtual_patched_total":                 fmt.Sprintf("%d", st.VirtualPatched),
+		"ouroboros_edge_allowlist_bypassed_total":              fmt.Sprintf("%d", st.AllowlistBypassed),
+		"ouroboros_edge_fail_open_fallbacks_total":             fmt.Sprintf("%d", st.FailOpenFallbacks),
+		"ouroboros_edge_decoy_errors_total":                    fmt.Sprintf("%d", st.DecoyErrors),
+		"ouroboros_edge_breaker_open":                          "1",
+		"ouroboros_edge_diverted_unique_ips":                   fmt.Sprintf("%d", st.DivertedUniqueIPs),
+		"ouroboros_edge_sse_connected":                         "0",
+	}
+	for k, want := range wantSamples {
+		if samples[k] != want {
+			t.Errorf("metric %s=%q, want %q (stats=%+v)", k, samples[k], want, st)
+		}
+	}
+	if !st.BreakerOpen || st.DecoyErrors != 1 || st.FailOpenFallbacks != 2 || st.TotalRequests != 5 {
+		t.Fatalf("unexpected exercised stats: %+v", st)
+	}
+
+	// 4. Verify alert-only mode and SSEConnected=true rendering via RenderMetrics.
+	alertRendered := string(RenderMetrics(Stats{Mode: ModeAlertOnly, SSEConnected: true}))
+	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v3.1.0",mode="alert-only"} 1`+"\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_sse_connected 1\n") {
+		t.Fatalf("unexpected alert-only/SSE render:\n%s", alertRendered)
+	}
+
+	// 5. Concurrent scrape + proxy traffic under -race.
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				if id%2 == 0 {
+					doProxy("/benign", "198.51.100.10")
+				} else {
+					r := httptest.NewRecorder()
+					admin.ServeHTTP(r, httptest.NewRequest(http.MethodGet, "/edge/metrics", nil))
+					if r.Code != http.StatusOK {
+						t.Errorf("concurrent /edge/metrics code=%d", r.Code)
+					}
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+

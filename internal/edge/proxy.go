@@ -431,9 +431,10 @@ func (p *Proxy) Stats() Stats {
 	}
 }
 
-// NewAdminHandler returns the loopback-only HTTP handler serving GET /edge/stats.
-// It enforces method=GET (405 Allow: GET), rejects query parameters (400),
-// returns 404 for unknown paths, and sets Cache-Control: private, no-store.
+// NewAdminHandler returns the loopback-only HTTP handler serving GET /edge/stats
+// and GET /edge/metrics. It enforces method=GET (405 Allow: GET), rejects query
+// parameters and request bodies (400), returns 404 for unknown paths, and sets
+// Cache-Control: private, no-store.
 func NewAdminHandler(p *Proxy) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -442,7 +443,7 @@ func NewAdminHandler(p *Proxy) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "private, no-store")
 
-		if r.URL.Path != "/edge/stats" {
+		if r.URL.Path != "/edge/stats" && r.URL.Path != "/edge/metrics" {
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}
@@ -456,8 +457,17 @@ func NewAdminHandler(p *Proxy) http.Handler {
 			return
 		}
 
+		st := p.Stats()
+		if r.URL.Path == "/edge/metrics" {
+			body := RenderMetrics(st)
+			h.Set("Content-Type", MetricsContentType)
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(body)
+			return
+		}
+
 		h.Set("Content-Type", "application/json; charset=utf-8")
-		_ = json.NewEncoder(w).Encode(p.Stats())
+		_ = json.NewEncoder(w).Encode(st)
 	})
 }
 
