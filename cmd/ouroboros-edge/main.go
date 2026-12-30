@@ -1,4 +1,4 @@
-// Command ouroboros-edge runs the Ouroboros v3.2.0 pure-Go Fail-Open L1-L4
+// Command ouroboros-edge runs the Ouroboros v3.3.0 pure-Go Fail-Open L1-L4
 // Shadow-Diversion and Virtual-Patching Reverse Proxy.
 package main
 
@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -22,7 +23,7 @@ import (
 
 const version = edge.Version
 
-const usage = `ouroboros-edge — Ouroboros v3.2.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
+const usage = `ouroboros-edge — Ouroboros v3.3.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
   ouroboros-edge serve -origin <url> -decoy <url> [-listen 127.0.0.1:8000] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-admin off]
   ouroboros-edge check -plan <defense-plan.json|dir> [-allowlist <cidrs>]
   ouroboros-edge version
@@ -176,9 +177,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		return 2
 	}
 
+	trimmedPlan := strings.TrimSpace(*planPath)
 	var pol *edge.Policy
-	if strings.TrimSpace(*planPath) != "" {
-		pol, err = edge.LoadPolicyFile(*planPath)
+	if trimmedPlan != "" {
+		pol, err = edge.LoadPolicyFile(trimmedPlan)
 		if err != nil {
 			fmt.Fprintf(stderr, "ouroboros-edge serve: %v\n", err)
 			return 1
@@ -206,6 +208,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		OriginURL:          *originURL,
 		DecoyURL:           *decoyURL,
 		Policy:             pol,
+		PolicyPath:         trimmedPlan,
 		Console:            consoleClient,
 		Breaker:            breaker,
 		Mode:               *mode,
@@ -256,6 +259,12 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		defer stopSSE()
 	}
 
+	stopReload := func() {}
+	if trimmedPlan != "" {
+		stopReload = startSIGHUPReloader(ctx, proxy, trimmedPlan, stderr)
+		defer stopReload()
+	}
+
 	fmt.Fprintf(stdout, "ouroboros-edge %s · mode=%s · vp_status=%d · max_divert_ips=%d\n",
 		version, *mode, *vpStatus, *maxDivertIPs)
 	fmt.Fprintln(stdout, "Listen:", "http://"+publicLn.Addr().String()+"/")
@@ -269,14 +278,62 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stdout, "Console: %s (timeout=%s, SSE active)\n", strings.TrimSpace(*consoleURL), *verdictTimeout)
 	}
 	fmt.Fprintln(stdout, "Admin (loopback-only):", adminDisplay)
-	fmt.Fprintln(stdout, "Fail-Open edge proxy ready. SIGINT or SIGTERM to stop.")
+	if trimmedPlan != "" {
+		fmt.Fprintln(stdout, "Fail-Open edge proxy ready. SIGHUP to reload policy, SIGINT or SIGTERM to stop.")
+	} else {
+		fmt.Fprintln(stdout, "Fail-Open edge proxy ready. SIGINT or SIGTERM to stop.")
+	}
 
-	if err := server.Run(ctx, nil, endpoints...); err != nil {
-		fmt.Fprintf(stderr, "ouroboros-edge serve: %v\n", err)
+	runErr := server.Run(ctx, nil, endpoints...)
+	stopReload()
+	stopSSE()
+	if runErr != nil {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: %v\n", runErr)
 		return 1
 	}
-	stopSSE()
 	return 0
+}
+
+func startSIGHUPReloader(parent context.Context, proxy *edge.Proxy, planPath string, stderr io.Writer) func() {
+	reloadCtx, cancel := context.WithCancel(parent)
+	hupCh := make(chan os.Signal, 1)
+	signal.Notify(hupCh, syscall.SIGHUP)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-reloadCtx.Done():
+				return
+			case <-hupCh:
+				if err := proxy.ReloadPolicyFile(planPath); err != nil {
+					st := proxy.Stats()
+					fmt.Fprintf(stderr, "ouroboros-edge reload: status=error path=%q errors=%d err=%q\n",
+						planPath, st.PolicyReloadErrors, err.Error())
+					continue
+				}
+				pol := proxy.Policy()
+				st := proxy.Stats()
+				vp, sd := 0, 0
+				if pol != nil {
+					vp = len(pol.VirtualPatches)
+					sd = len(pol.ShadowDiverts)
+				}
+				fmt.Fprintf(stderr, "ouroboros-edge reload: status=ok path=%q reloads=%d virtual_patches=%d shadow_diverts=%d\n",
+					planPath, st.PolicyReloads, vp, sd)
+			}
+		}
+	}()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			signal.Stop(hupCh)
+			cancel()
+			<-done
+		})
+	}
 }
 
 func readKeyFile(path string) (string, error) {

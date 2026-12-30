@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
+	"github.com/chuali-zi/Ouroboros/internal/server"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 )
 
@@ -49,7 +51,7 @@ func newTestDecoyAndConsole(t *testing.T) (*engine.Store, *httptest.Server, *htt
 	decoySrv := httptest.NewServer(site.New(store))
 	t.Cleanup(decoySrv.Close)
 
-	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v3.2.0-test")
+	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v3.3.0-test")
 	if err != nil {
 		t.Fatalf("console.New: %v", err)
 	}
@@ -1697,8 +1699,8 @@ func TestRealConsoleSSESubscriberIntegration(t *testing.T) {
 }
 
 func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
-	if Version != "v3.2.0" {
-		t.Fatalf("Version=%q, want v3.2.0", Version)
+	if Version != "v3.3.0" {
+		t.Fatalf("Version=%q, want v3.3.0", Version)
 	}
 
 	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1712,7 +1714,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	deadDecoyURL := deadDecoy.URL
 	deadDecoy.Close()
 
-	pol, err := LoadPolicyBytes([]byte(`{
+	planJSON := `{
 		"schema_version": "defense-plan-v1.0",
 		"allowlist": ["10.0.0.0/24"],
 		"uafg": {
@@ -1721,8 +1723,14 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/sd","vuln_type":"secret_leak"}
 			]
 		}
-	}`))
+	}`
+	pol, err := LoadPolicyBytes([]byte(planJSON))
 	if err != nil {
+		t.Fatal(err)
+	}
+
+	planFile := filepath.Join(t.TempDir(), "defense-plan.json")
+	if err := os.WriteFile(planFile, []byte(planJSON), 0644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1731,6 +1739,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		OriginURL:  originSrv.URL,
 		DecoyURL:   deadDecoyURL,
 		Policy:     pol,
+		PolicyPath: planFile,
 		Breaker:    breaker,
 		Mode:       ModeEnforce,
 		TrustProxy: true,
@@ -1769,20 +1778,27 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		}
 	}
 
-	// 2. Drive traffic covering all counters: allowlist bypass, virtual patch, shadow divert (dead decoy -> decoy_errors + fail_open), breaker trip -> fail_open, benign -> origin.
+	// 2. Drive traffic + one successful reload + one failed reload covering all 13 metric families.
 	doProxy := func(path, ip string) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
 		req.Header.Set("X-Forwarded-For", ip)
 		proxy.ServeHTTP(rec, req)
 	}
-	doProxy("/benign", "198.51.100.1")       // origin_forwarded
-	doProxy("/vp?q=evil", "10.0.0.5")        // allowlist_bypassed + origin_forwarded
-	doProxy("/vp?q=evil", "198.51.100.2")    // virtual_patched
-	doProxy("/sd", "198.51.100.3")           // shadow_diverted (admits IP #1) -> dead decoy -> decoy_errors + fail_open + origin_forwarded
-	doProxy("/sd", "198.51.100.4")           // breaker trips (max=1) -> breaker_open=1, fail_open + origin_forwarded
+	doProxy("/benign", "198.51.100.1")    // origin_forwarded
+	doProxy("/vp?q=evil", "10.0.0.5")     // allowlist_bypassed + origin_forwarded
+	doProxy("/vp?q=evil", "198.51.100.2") // virtual_patched
+	doProxy("/sd", "198.51.100.3")        // shadow_diverted (admits IP #1) -> dead decoy -> decoy_errors + fail_open + origin_forwarded
+	doProxy("/sd", "198.51.100.4")        // breaker trips (max=1) -> breaker_open=1, fail_open + origin_forwarded
 
-	// 3. Scrape /edge/stats and /edge/metrics and assert 1:1 parity and exact 11-family Prometheus 0.0.4 format.
+	if err := proxy.ReloadPolicyFile(""); err != nil {
+		t.Fatalf("ReloadPolicyFile valid: %v", err)
+	}
+	if err := proxy.ReloadPolicyFile(filepath.Join(t.TempDir(), "missing-plan.json")); err == nil {
+		t.Fatal("expected ReloadPolicyFile error on missing file")
+	}
+
+	// 3. Scrape /edge/stats and /edge/metrics and assert 1:1 parity and exact 13-family Prometheus 0.0.4 format.
 	statsRec := httptest.NewRecorder()
 	admin.ServeHTTP(statsRec, httptest.NewRequest(http.MethodGet, "/edge/stats", nil))
 	if statsRec.Code != http.StatusOK {
@@ -1837,6 +1853,8 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		{"ouroboros_edge_breaker_open", "gauge"},
 		{"ouroboros_edge_diverted_unique_ips", "gauge"},
 		{"ouroboros_edge_sse_connected", "gauge"},
+		{"ouroboros_edge_policy_reloads_total", "counter"},
+		{"ouroboros_edge_policy_reload_errors_total", "counter"},
 	}
 
 	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
@@ -1860,8 +1878,8 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 			sampleCount++
 		}
 	}
-	if len(gotHelps) != 11 || len(gotTypes) != 11 || sampleCount != 11 {
-		t.Fatalf("unexpected family/sample counts: helps=%d types=%d samples=%d (want 11/11/11)", len(gotHelps), len(gotTypes), sampleCount)
+	if len(gotHelps) != 13 || len(gotTypes) != 13 || sampleCount != 13 {
+		t.Fatalf("unexpected family/sample counts: helps=%d types=%d samples=%d (want 13/13/13)", len(gotHelps), len(gotTypes), sampleCount)
 	}
 	for i, wf := range wantFamilies {
 		if gotHelps[i] != wf.name || gotTypes[i] != wf.name+":"+wf.typ {
@@ -1870,7 +1888,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	}
 
 	wantSamples := map[string]string{
-		`ouroboros_edge_info{version="v3.2.0",mode="enforce"}`: "1",
+		`ouroboros_edge_info{version="v3.3.0",mode="enforce"}`: "1",
 		"ouroboros_edge_requests_total":                        fmt.Sprintf("%d", st.TotalRequests),
 		"ouroboros_edge_origin_forwarded_total":                fmt.Sprintf("%d", st.OriginForwarded),
 		"ouroboros_edge_shadow_diverted_total":                 fmt.Sprintf("%d", st.ShadowDiverted),
@@ -1881,20 +1899,24 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		"ouroboros_edge_breaker_open":                          "1",
 		"ouroboros_edge_diverted_unique_ips":                   fmt.Sprintf("%d", st.DivertedUniqueIPs),
 		"ouroboros_edge_sse_connected":                         "0",
+		"ouroboros_edge_policy_reloads_total":                  fmt.Sprintf("%d", st.PolicyReloads),
+		"ouroboros_edge_policy_reload_errors_total":            fmt.Sprintf("%d", st.PolicyReloadErrors),
 	}
 	for k, want := range wantSamples {
 		if samples[k] != want {
 			t.Errorf("metric %s=%q, want %q (stats=%+v)", k, samples[k], want, st)
 		}
 	}
-	if !st.BreakerOpen || st.DecoyErrors != 1 || st.FailOpenFallbacks != 2 || st.TotalRequests != 5 {
+	if !st.BreakerOpen || st.DecoyErrors != 1 || st.FailOpenFallbacks != 2 || st.TotalRequests != 5 || st.PolicyReloads != 1 || st.PolicyReloadErrors != 1 || st.LastReloadUnix <= 0 {
 		t.Fatalf("unexpected exercised stats: %+v", st)
 	}
 
 	// 4. Verify alert-only mode and SSEConnected=true rendering via RenderMetrics.
-	alertRendered := string(RenderMetrics(Stats{Mode: ModeAlertOnly, SSEConnected: true}))
-	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v3.2.0",mode="alert-only"} 1`+"\n") ||
-		!strings.Contains(alertRendered, "ouroboros_edge_sse_connected 1\n") {
+	alertRendered := string(RenderMetrics(Stats{Mode: ModeAlertOnly, SSEConnected: true, PolicyReloads: 2, PolicyReloadErrors: 3}))
+	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v3.3.0",mode="alert-only"} 1`+"\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_sse_connected 1\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_policy_reloads_total 2\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_policy_reload_errors_total 3\n") {
 		t.Fatalf("unexpected alert-only/SSE render:\n%s", alertRendered)
 	}
 
@@ -1920,3 +1942,653 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	wg.Wait()
 }
 
+func TestPolicyHotReloadAtomicAndStatePreservation(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer originSrv.Close()
+
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "decoy")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer decoySrv.Close()
+
+	// Mock console verifying HoneyToken candidates & serving verdicts.
+	var (
+		muLastTok    sync.Mutex
+		lastVerified string
+	)
+	consSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testConsoleKey {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/control/verdict":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(engine.Verdict{IP: r.URL.Query().Get("ip"), Found: false, RecommendedTier: "L1"})
+		case "/control/verify-token":
+			var req struct {
+				Token string `json:"token"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			muLastTok.Lock()
+			lastVerified = req.Token
+			muLastTok.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(engine.TokenVerification{Valid: true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer consSrv.Close()
+
+	consClient, err := NewConsoleClient(consSrv.URL, testConsoleKey, 200*time.Millisecond, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer consClient.CloseIdleConnections()
+
+	// Pre-warm VerdictCache with an L4 IP; it MUST survive policy reload.
+	consClient.Cache().Set("198.51.100.250", engine.Verdict{
+		IP:              "198.51.100.250",
+		Found:           true,
+		RecommendedTier: "L4",
+		Action:          "contain",
+	})
+
+	tmpDir := t.TempDir()
+	planFile := filepath.Join(tmpDir, "defense-plan.json")
+	planV1 := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "reload-v1",
+		"token_prefix": "aa",
+		"allowlist": ["10.10.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-V1","disposition":"accepted","action_class":"virtual_patch","route_path":"/v1/block","param":"q","exploit_pattern":"(?i)evil"},
+				{"finding_id":"SD-V1","disposition":"accepted","action_class":"shadow_divert","route_path":"/v1/lure","vuln_type":"secret_leak"}
+			]
+		}
+	}`
+	if err := os.WriteFile(planFile, []byte(planV1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	polV1, err := LoadPolicyFile(planFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	baseAllow, err := ParseAllowlist([]string{"10.99.0.0/24"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	breaker := NewBreaker(10, DefaultBreakerWindow, nil)
+	proxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Policy:     polV1,
+		PolicyPath: planFile,
+		Console:    consClient,
+		Breaker:    breaker,
+		Mode:       ModeEnforce,
+		Allowlist:  baseAllow,
+		TrustProxy: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if proxy.Policy() != polV1 || proxy.PolicyPath() != planFile {
+		t.Fatalf("unexpected initial Policy/PolicyPath: pol=%p path=%q", proxy.Policy(), proxy.PolicyPath())
+	}
+
+	doReq := func(path, ip string, hdr map[string]string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("X-Forwarded-For", ip)
+		for k, v := range hdr {
+			req.Header.Set(k, v)
+		}
+		proxy.ServeHTTP(rec, req)
+		return rec
+	}
+
+	// Verify V1 enforcement & warm breaker with 1 unique IP.
+	if rec := doReq("/v1/block?q=evil", "198.51.100.1", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("v1 /v1/block expected 403, got %d", rec.Code)
+	}
+	if rec := doReq("/v2/block?q=evil", "198.51.100.1", nil); rec.Code != http.StatusOK || rec.Header().Get("X-Backend") != "prod-origin" {
+		t.Fatalf("v1 /v2/block expected origin 200, got %d", rec.Code)
+	}
+	if rec := doReq("/v1/lure", "198.51.100.2", nil); rec.Header().Get("X-Backend") != "decoy" {
+		t.Fatalf("v1 /v1/lure expected decoy, got %q", rec.Header().Get("X-Backend"))
+	}
+	if rec := doReq("/v1/block?q=evil", "10.10.0.5", nil); rec.Header().Get("X-Backend") != "prod-origin" {
+		t.Fatalf("v1 policy allowlist 10.10.0.5 should bypass to origin")
+	}
+	if rec := doReq("/v1/block?q=evil", "10.99.0.5", nil); rec.Header().Get("X-Backend") != "prod-origin" {
+		t.Fatalf("base allowlist 10.99.0.5 should bypass to origin")
+	}
+
+	// Token with prefix "aa" extracted under v1.
+	tokAA := "aa_" + strings.Repeat("a", 32)
+	if rec := doReq("/profile", "198.51.100.3", map[string]string{"Authorization": "Bearer " + tokAA}); rec.Header().Get("X-Backend") != "decoy" {
+		t.Fatalf("v1 token aa_ should divert to decoy")
+	}
+
+	// Swap defense-plan.json to V2: different virtual patch, shadow divert, allowlist, and token_prefix.
+	planV2 := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "reload-v2",
+		"token_prefix": "bb",
+		"allowlist": ["10.20.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-V2","disposition":"accepted","action_class":"virtual_patch","route_path":"/v2/block","param":"q","exploit_pattern":"(?i)evil"},
+				{"finding_id":"SD-V2","disposition":"accepted","action_class":"shadow_divert","route_path":"/v2/lure","vuln_type":"secret_leak"}
+			]
+		}
+	}`
+	if err := os.WriteFile(planFile, []byte(planV2), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := proxy.ReloadPolicyFile(""); err != nil {
+		t.Fatalf("ReloadPolicyFile(v2): %v", err)
+	}
+
+	if got := proxy.Policy(); got == nil || got.RunID != "reload-v2" || got.TokenPrefix != "bb" {
+		t.Fatalf("expected active policy reload-v2, got %+v", got)
+	}
+	st := proxy.Stats()
+	if st.PolicyReloads != 1 || st.PolicyReloadErrors != 0 || st.LastReloadUnix <= 0 {
+		t.Fatalf("unexpected reload stats after v2: %+v", st)
+	}
+
+	// V1 rules removed; V2 rules active; V1 policy allowlist replaced; baseAllowlist preserved!
+	if rec := doReq("/v1/block?q=evil", "198.51.100.1", nil); rec.Code != http.StatusOK || rec.Header().Get("X-Backend") != "prod-origin" {
+		t.Fatalf("after v2 reload, old /v1/block should pass to origin, got %d", rec.Code)
+	}
+	if rec := doReq("/v2/block?q=evil", "198.51.100.1", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("after v2 reload, new /v2/block should return 403, got %d", rec.Code)
+	}
+	if rec := doReq("/v2/lure", "198.51.100.4", nil); rec.Header().Get("X-Backend") != "decoy" {
+		t.Fatalf("after v2 reload, new /v2/lure should divert to decoy")
+	}
+	if rec := doReq("/v2/block?q=evil", "10.10.0.5", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("old policy allowlist 10.10.0.5 must NOT bypass after v2 reload, got %d", rec.Code)
+	}
+	if rec := doReq("/v2/block?q=evil", "10.20.0.5", nil); rec.Code != http.StatusOK || rec.Header().Get("X-Backend") != "prod-origin" {
+		t.Fatalf("new policy allowlist 10.20.0.5 must bypass to origin, got %d", rec.Code)
+	}
+	if rec := doReq("/v2/block?q=evil", "10.99.0.5", nil); rec.Code != http.StatusOK || rec.Header().Get("X-Backend") != "prod-origin" {
+		t.Fatalf("baseAllowlist 10.99.0.5 must remain preserved across reload, got %d", rec.Code)
+	}
+
+	// Dynamic token_prefix switched to "bb": aa_ no longer matched when policy prefix is "bb", bb_ is matched.
+	tokBB := "bb_" + strings.Repeat("b", 32)
+	if rec := doReq("/profile", "198.51.100.5", map[string]string{"Authorization": "Bearer " + tokAA}); rec.Header().Get("X-Backend") != "prod-origin" {
+		t.Fatalf("old aa_ token should not match under v2 prefix bb")
+	}
+	if rec := doReq("/profile", "198.51.100.6", map[string]string{"Authorization": "Bearer " + tokBB}); rec.Header().Get("X-Backend") != "decoy" {
+		t.Fatalf("new bb_ token should match under v2 prefix bb")
+	}
+	muLastTok.Lock()
+	gotLastTok := lastVerified
+	muLastTok.Unlock()
+	if gotLastTok != tokBB {
+		t.Fatalf("last verified token=%q, want %q", gotLastTok, tokBB)
+	}
+
+	// VerdictCache and Breaker state preserved across reload!
+	if v, ok := consClient.Cache().Get("198.51.100.250"); !ok || v.RecommendedTier != "L4" {
+		t.Fatalf("VerdictCache lost warmed entry across reload: ok=%v v=%+v", ok, v)
+	}
+	if rec := doReq("/benign", "198.51.100.250", nil); rec.Header().Get("X-Backend") != "decoy" {
+		t.Fatalf("SSE-warmed L4 IP should still divert after reload")
+	}
+	if breaker.UniqueCount() < 4 {
+		t.Fatalf("Breaker unique IP tracking reset across reload: count=%d", breaker.UniqueCount())
+	}
+
+	// Override TokenPrefix takes precedence over reloaded policy token_prefix.
+	overrideProxy, err := NewProxy(ProxyConfig{
+		OriginURL:   originSrv.URL,
+		DecoyURL:    decoySrv.URL,
+		Policy:      polV1,
+		PolicyPath:  planFile,
+		Console:     consClient,
+		Mode:        ModeEnforce,
+		TokenPrefix: "ov",
+		TrustProxy:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := overrideProxy.ReloadPolicyFile(""); err != nil {
+		t.Fatalf("overrideProxy reload: %v", err)
+	}
+	if got := overrideProxy.effectiveTokenPrefix(overrideProxy.Policy()); got != "ov" {
+		t.Fatalf("overrideTokenPrefix lost after reload: got %q, want ov", got)
+	}
+
+	// Bad policy updates (corrupt JSON, invalid regex, symlink) MUST fail, increment policy_reload_errors,
+	// and keep V2 active without interruption!
+	for _, badBody := range []string{
+		"{not-valid-json",
+		`{"schema_version":"defense-plan-v1.0","uafg":{"findings":[{"finding_id":"B","disposition":"accepted","action_class":"virtual_patch","route_path":"/x","exploit_pattern":"[unclosed"}]}}`,
+	} {
+		if err := os.WriteFile(planFile, []byte(badBody), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := proxy.ReloadPolicyFile(""); err == nil {
+			t.Fatalf("expected error reloading bad policy %q", badBody)
+		}
+	}
+	// Symlink path must also fail and increment error count.
+	symPath := filepath.Join(tmpDir, "sym-plan.json")
+	if err := os.Symlink(planFile, symPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := proxy.ReloadPolicyFile(symPath); err == nil {
+		t.Fatal("expected error reloading symlink policy")
+	}
+
+	st = proxy.Stats()
+	if st.PolicyReloads != 1 || st.PolicyReloadErrors != 3 {
+		t.Fatalf("expected reloads=1 errors=3, got %+v", st)
+	}
+	if proxy.Policy() == nil || proxy.Policy().RunID != "reload-v2" {
+		t.Fatalf("expected previous policy reload-v2 preserved after bad reloads, got %+v", proxy.Policy())
+	}
+	if rec := doReq("/v2/block?q=evil", "198.51.100.1", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("v2 virtual patch must stay active after failed reloads, got %d", rec.Code)
+	}
+
+	// Proxy without PolicyPath returns ErrNoPolicyPath and does NOT increment PolicyReloadErrors.
+	noPathProxy, err := NewProxy(ProxyConfig{
+		OriginURL: originSrv.URL,
+		DecoyURL:  decoySrv.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := noPathProxy.ReloadPolicyFile(""); !errors.Is(err, ErrNoPolicyPath) {
+		t.Fatalf("expected ErrNoPolicyPath, got %v", err)
+	}
+	if st := noPathProxy.Stats(); st.PolicyReloadErrors != 0 || st.PolicyReloads != 0 {
+		t.Fatalf("ErrNoPolicyPath must not increment counters: %+v", st)
+	}
+
+	// Explicit path works even when PolicyPath is empty.
+	if err := os.WriteFile(planFile, []byte(planV2), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := noPathProxy.ReloadPolicyFile(planFile); err != nil {
+		t.Fatalf("explicit ReloadPolicyFile failed: %v", err)
+	}
+	if noPathProxy.Policy() == nil || noPathProxy.Policy().RunID != "reload-v2" {
+		t.Fatalf("explicit reload did not activate reload-v2")
+	}
+}
+
+func TestAdminReloadEndpointAllStatuses(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer originSrv.Close()
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "decoy")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer decoySrv.Close()
+
+	// 1. 409 Conflict when PolicyPath is unset.
+	noPathProxy, err := NewProxy(ProxyConfig{
+		OriginURL: originSrv.URL,
+		DecoyURL:  decoySrv.URL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	noPathAdmin := NewAdminHandler(noPathProxy)
+	rec409 := httptest.NewRecorder()
+	noPathAdmin.ServeHTTP(rec409, httptest.NewRequest(http.MethodPost, "/edge/reload", nil))
+	if rec409.Code != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict, got %d body=%s", rec409.Code, rec409.Body.String())
+	}
+	if ct := rec409.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("409 Content-Type=%q", ct)
+	}
+	if cc := rec409.Header().Get("Cache-Control"); cc != "private, no-store" {
+		t.Fatalf("409 Cache-Control=%q", cc)
+	}
+	var errPayload map[string]any
+	if err := json.Unmarshal(rec409.Body.Bytes(), &errPayload); err != nil {
+		t.Fatalf("409 body not valid JSON: %v", err)
+	}
+	if errPayload["reloaded"] != false || errPayload["status"] != float64(http.StatusConflict) {
+		t.Fatalf("unexpected 409 JSON payload: %+v", errPayload)
+	}
+
+	// 2. Configured PolicyPath proxy.
+	tmpDir := t.TempDir()
+	planFile := filepath.Join(tmpDir, "defense-plan.json")
+	planV1 := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "admin-v1",
+		"token_prefix": "p1",
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/old-patch","param":"q","exploit_pattern":"(?i)bad"}
+			]
+		}
+	}`
+	if err := os.WriteFile(planFile, []byte(planV1), 0644); err != nil {
+		t.Fatal(err)
+	}
+	polV1, err := LoadPolicyFile(planFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Policy:     polV1,
+		PolicyPath: planFile,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := NewAdminHandler(proxy)
+
+	// 405 Method Not Allowed with Allow: POST.
+	for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete, http.MethodHead} {
+		rec := httptest.NewRecorder()
+		admin.ServeHTTP(rec, httptest.NewRequest(method, "/edge/reload", nil))
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodPost {
+			t.Fatalf("%s /edge/reload: got %d allow=%q, want 405 POST", method, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+
+	// 400 Bad Request on query, trailing '?', body, chunked body, RawPath, and absolute URI.
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+	}{
+		{"query", httptest.NewRequest(http.MethodPost, "/edge/reload?force=1", nil)},
+		{"force-query", httptest.NewRequest(http.MethodPost, "/edge/reload?", nil)},
+		{"body", httptest.NewRequest(http.MethodPost, "/edge/reload", strings.NewReader(`{"x":1}`))},
+		{"chunked-body", func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, "/edge/reload", io.NopCloser(strings.NewReader("x")))
+			r.TransferEncoding = []string{"chunked"}
+			return r
+		}()},
+		{"raw-path", func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, "/edge/reload", nil)
+			r.URL.RawPath = "/edge%2Freload"
+			return r
+		}()},
+		{"abs-uri", func() *http.Request {
+			r := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8001/edge/reload", nil)
+			return r
+		}()},
+	} {
+		rec := httptest.NewRecorder()
+		admin.ServeHTTP(rec, tc.req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("case %s: got %d, want 400", tc.name, rec.Code)
+		}
+	}
+
+	// 421 Misdirected Request under server.Wrap StrictAuthority.
+	strictAdmin := server.Wrap("127.0.0.1:8001", admin)
+	badHostReq := httptest.NewRequest(http.MethodPost, "/edge/reload", nil)
+	badHostReq.Host = "evil.invalid:8001"
+	rec421 := httptest.NewRecorder()
+	strictAdmin.ServeHTTP(rec421, badHostReq)
+	if rec421.Code != http.StatusMisdirectedRequest {
+		t.Fatalf("expected 421 Misdirected Request on mismatched Host, got %d", rec421.Code)
+	}
+
+	// 200 OK JSON ReloadResponse after updating policy file on disk.
+	planV2 := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "admin-v2",
+		"token_prefix": "p2",
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/new-patch","param":"q","exploit_pattern":"(?i)bad"},
+				{"finding_id":"VP-2","disposition":"accepted","action_class":"virtual_patch","route_path":"/new-patch-2","param":"id","exploit_pattern":"(?i)union"},
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/new-lure","vuln_type":"secret_leak"}
+			]
+		}
+	}`
+	if err := os.WriteFile(planFile, []byte(planV2), 0644); err != nil {
+		t.Fatal(err)
+	}
+	goodReq := httptest.NewRequest(http.MethodPost, "/edge/reload", nil)
+	goodReq.Host = "127.0.0.1:8001"
+	rec200 := httptest.NewRecorder()
+	strictAdmin.ServeHTTP(rec200, goodReq)
+	if rec200.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK on valid reload, got %d body=%s", rec200.Code, rec200.Body.String())
+	}
+	if rec200.Header().Get("Cache-Control") != "private, no-store" || rec200.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("unexpected 200 headers: %+v", rec200.Header())
+	}
+	var rr ReloadResponse
+	if err := json.Unmarshal(rec200.Body.Bytes(), &rr); err != nil {
+		t.Fatalf("decode ReloadResponse: %v", err)
+	}
+	if !rr.Reloaded || rr.PolicyReloads != 1 || rr.VirtualPatches != 2 || rr.ShadowDiverts != 1 || rr.TokenPrefix != "p2" || rr.LastReloadUnix <= 0 {
+		t.Fatalf("unexpected ReloadResponse: %+v", rr)
+	}
+
+	// Verify V2 now active.
+	vpRec := httptest.NewRecorder()
+	proxy.ServeHTTP(vpRec, httptest.NewRequest(http.MethodGet, "/new-patch?q=bad", nil))
+	if vpRec.Code != http.StatusForbidden {
+		t.Fatalf("expected /new-patch blocked (403) after reload, got %d", vpRec.Code)
+	}
+
+	// 400 Bad Request JSON on invalid policy file -> keeps V2 active!
+	if err := os.WriteFile(planFile, []byte(`{"schema_version":"v1","uafg":{"findings":[{"finding_id":"X","disposition":"accepted","action_class":"virtual_patch","route_path":"/x","exploit_pattern":"(unclosed"}]}}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	recBadPol := httptest.NewRecorder()
+	admin.ServeHTTP(recBadPol, httptest.NewRequest(http.MethodPost, "/edge/reload", nil))
+	if recBadPol.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 on invalid policy file, got %d body=%s", recBadPol.Code, recBadPol.Body.String())
+	}
+	if recBadPol.Header().Get("Content-Type") != "application/json; charset=utf-8" || recBadPol.Header().Get("Cache-Control") != "private, no-store" {
+		t.Fatalf("unexpected 400 bad-policy headers: %+v", recBadPol.Header())
+	}
+	var badPayload map[string]any
+	if err := json.Unmarshal(recBadPol.Body.Bytes(), &badPayload); err != nil {
+		t.Fatalf("400 bad-policy body not JSON: %v", err)
+	}
+	if badPayload["reloaded"] != false || badPayload["status"] != float64(http.StatusBadRequest) {
+		t.Fatalf("unexpected 400 bad-policy JSON: %+v", badPayload)
+	}
+
+	// Old V2 policy must remain active and stats must reflect 1 reload + 1 error.
+	vpRec2 := httptest.NewRecorder()
+	proxy.ServeHTTP(vpRec2, httptest.NewRequest(http.MethodGet, "/new-patch?q=bad", nil))
+	if vpRec2.Code != http.StatusForbidden {
+		t.Fatalf("expected V2 policy retained after 400 bad reload, got %d", vpRec2.Code)
+	}
+	if st := proxy.Stats(); st.PolicyReloads != 1 || st.PolicyReloadErrors != 1 {
+		t.Fatalf("expected reloads=1 errors=1, got %+v", st)
+	}
+}
+
+func TestProxyReloadConcurrentRace(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer originSrv.Close()
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "decoy")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer decoySrv.Close()
+
+	planAJSON := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "race-a",
+		"token_prefix": "ra",
+		"allowlist": ["10.0.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-A","disposition":"accepted","action_class":"virtual_patch","route_path":"/vp-a","param":"q","exploit_pattern":"(?i)evil"},
+				{"finding_id":"SD-A","disposition":"accepted","action_class":"shadow_divert","route_path":"/sd-a","vuln_type":"secret_leak"}
+			]
+		}
+	}`
+	planBJSON := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "race-b",
+		"token_prefix": "rb",
+		"allowlist": ["10.1.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-B","disposition":"accepted","action_class":"virtual_patch","route_path":"/vp-b","param":"q","exploit_pattern":"(?i)evil"},
+				{"finding_id":"SD-B","disposition":"accepted","action_class":"shadow_divert","route_path":"/sd-b","vuln_type":"secret_leak"}
+			]
+		}
+	}`
+
+	tmpDir := t.TempDir()
+	planFileA := filepath.Join(tmpDir, "plan-a.json")
+	planFileB := filepath.Join(tmpDir, "plan-b.json")
+	badFile := filepath.Join(tmpDir, "plan-bad.json")
+	if err := os.WriteFile(planFileA, []byte(planAJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(planFileB, []byte(planBJSON), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badFile, []byte("{corrupt"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	polA, err := LoadPolicyFile(planFileA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	polB, err := LoadPolicyFile(planFileB)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	proxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Policy:     polA,
+		PolicyPath: planFileA,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin := NewAdminHandler(proxy)
+
+	var wg sync.WaitGroup
+	// 8 concurrent traffic workers hitting ServeHTTP.
+	trafficCases := []struct {
+		path string
+		ip   string
+	}{
+		{"/benign", "198.51.100.1"},
+		{"/vp-a?q=evil", "198.51.100.2"},
+		{"/vp-b?q=evil", "198.51.100.3"},
+		{"/sd-a", "198.51.100.4"},
+		{"/sd-b", "198.51.100.5"},
+		{"/vp-a?q=evil", "10.0.0.5"},
+		{"/vp-b?q=evil", "10.1.0.5"},
+	}
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 40; i++ {
+				tc := trafficCases[(id+i)%len(trafficCases)]
+				rec := httptest.NewRecorder()
+				req := httptest.NewRequest(http.MethodGet, tc.path, nil)
+				req.Header.Set("X-Forwarded-For", tc.ip)
+				proxy.ServeHTTP(rec, req)
+				if rec.Code != http.StatusOK && rec.Code != http.StatusForbidden {
+					t.Errorf("unexpected proxy status=%d for %s", rec.Code, tc.path)
+				}
+			}
+		}(g)
+	}
+
+	// 4 concurrent reloaders exercising ReloadPolicy, ReloadPolicyFile (good & bad), and POST /edge/reload.
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 20; i++ {
+				switch (id + i) % 4 {
+				case 0:
+					if i%2 == 0 {
+						proxy.ReloadPolicy(polA)
+					} else {
+						proxy.ReloadPolicy(polB)
+					}
+				case 1:
+					if err := proxy.ReloadPolicyFile(planFileB); err != nil {
+						t.Errorf("ReloadPolicyFile(B): %v", err)
+					}
+				case 2:
+					if err := proxy.ReloadPolicyFile(badFile); err == nil {
+						t.Errorf("expected error reloading badFile")
+					}
+				case 3:
+					rec := httptest.NewRecorder()
+					admin.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/edge/reload", nil))
+					if rec.Code != http.StatusOK {
+						t.Errorf("concurrent POST /edge/reload code=%d body=%s", rec.Code, rec.Body.String())
+					}
+				}
+			}
+		}(g)
+	}
+
+	// 2 concurrent admin readers scraping /edge/stats and /edge/metrics.
+	for g := 0; g < 2; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 30; i++ {
+				path := "/edge/stats"
+				if (id+i)%2 == 1 {
+					path = "/edge/metrics"
+				}
+				rec := httptest.NewRecorder()
+				admin.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+				if rec.Code != http.StatusOK {
+					t.Errorf("concurrent GET %s code=%d", path, rec.Code)
+				}
+			}
+		}(g)
+	}
+
+	wg.Wait()
+
+	st := proxy.Stats()
+	if st.TotalRequests != 320 || st.PolicyReloads == 0 || st.PolicyReloadErrors == 0 || st.LastReloadUnix <= 0 {
+		t.Fatalf("unexpected post-race stats: %+v", st)
+	}
+	if proxy.Policy() == nil {
+		t.Fatal("active policy unexpectedly nil after concurrent reloads")
+	}
+}

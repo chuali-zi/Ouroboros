@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +32,10 @@ const (
 	maxTokenCandidateBytes  = 4096
 )
 
+// ErrNoPolicyPath is returned by ReloadPolicyFile when neither an explicit path
+// nor ProxyConfig.PolicyPath is configured on the proxy.
+var ErrNoPolicyPath = errors.New("edge proxy: no policy path configured")
+
 var reGenericNativeToken = regexp.MustCompile(`^[a-z0-9]{2,8}_[A-Za-z0-9_-]{32}$`)
 
 // ProxyConfig configures a dual-upstream Fail-Open Ouroboros Edge proxy.
@@ -38,6 +43,7 @@ type ProxyConfig struct {
 	OriginURL          string
 	DecoyURL           string
 	Policy             *Policy
+	PolicyPath         string
 	Console            *ConsoleClient
 	Breaker            *Breaker
 	Mode               string
@@ -53,40 +59,66 @@ type ProxyConfig struct {
 // Stats is a point-in-time snapshot of edge proxy counters and health flags,
 // served by GET /edge/stats on the loopback admin listener.
 type Stats struct {
-	Mode              string `json:"mode"`
-	TotalRequests     uint64 `json:"total_requests"`
-	OriginForwarded   uint64 `json:"origin_forwarded"`
-	ShadowDiverted    uint64 `json:"shadow_diverted"`
-	VirtualPatched    uint64 `json:"virtual_patched"`
-	AllowlistBypassed uint64 `json:"allowlist_bypassed"`
-	FailOpenFallbacks uint64 `json:"fail_open_fallbacks"`
-	DecoyErrors       uint64 `json:"decoy_errors"`
-	BreakerOpen       bool   `json:"breaker_open"`
-	DivertedUniqueIPs int    `json:"diverted_unique_ips"`
-	SSEConnected      bool   `json:"sse_connected"`
+	Mode               string `json:"mode"`
+	TotalRequests      uint64 `json:"total_requests"`
+	OriginForwarded    uint64 `json:"origin_forwarded"`
+	ShadowDiverted     uint64 `json:"shadow_diverted"`
+	VirtualPatched     uint64 `json:"virtual_patched"`
+	AllowlistBypassed  uint64 `json:"allowlist_bypassed"`
+	FailOpenFallbacks  uint64 `json:"fail_open_fallbacks"`
+	DecoyErrors        uint64 `json:"decoy_errors"`
+	BreakerOpen        bool   `json:"breaker_open"`
+	DivertedUniqueIPs  int    `json:"diverted_unique_ips"`
+	SSEConnected       bool   `json:"sse_connected"`
+	PolicyReloads      uint64 `json:"policy_reloads"`
+	PolicyReloadErrors uint64 `json:"policy_reload_errors"`
+	LastReloadUnix     int64  `json:"last_reload_unix"`
+}
+
+// ReloadResponse is returned as JSON by POST /edge/reload on a successful
+// zero-downtime atomic policy reload.
+type ReloadResponse struct {
+	Reloaded       bool   `json:"reloaded"`
+	PolicyReloads  uint64 `json:"policy_reloads"`
+	VirtualPatches int    `json:"virtual_patches"`
+	ShadowDiverts  int    `json:"shadow_diverts"`
+	TokenPrefix    string `json:"token_prefix"`
+	LastReloadUnix int64  `json:"last_reload_unix"`
+}
+
+type adminReloadError struct {
+	Reloaded bool   `json:"reloaded"`
+	Error    string `json:"error"`
+	Status   int    `json:"status"`
 }
 
 // Proxy implements the 4-stage Fail-Open L1-L4 Shadow-Diversion Reverse Proxy.
 type Proxy struct {
-	mode               string
-	virtualPatchStatus int
-	tokenPrefix        string
-	trustProxy         bool
+	mode                string
+	virtualPatchStatus  int
+	overrideTokenPrefix string
+	trustProxy          bool
 
-	policy      *Policy
-	allowlist   []netip.Prefix
+	policy        atomic.Pointer[Policy]
+	baseAllowlist []netip.Prefix
+	policyPath    string
+	reloadMu      sync.Mutex
+
 	console     *ConsoleClient
 	breaker     *Breaker
 	originProxy *httputil.ReverseProxy
 	decoyProxy  *httputil.ReverseProxy
 
-	totalRequests     atomic.Uint64
-	originForwarded   atomic.Uint64
-	shadowDiverted    atomic.Uint64
-	virtualPatched    atomic.Uint64
-	allowlistBypassed atomic.Uint64
-	failOpenFallbacks atomic.Uint64
-	decoyErrors       atomic.Uint64
+	totalRequests      atomic.Uint64
+	originForwarded    atomic.Uint64
+	shadowDiverted     atomic.Uint64
+	virtualPatched     atomic.Uint64
+	allowlistBypassed  atomic.Uint64
+	failOpenFallbacks  atomic.Uint64
+	decoyErrors        atomic.Uint64
+	policyReloads      atomic.Uint64
+	policyReloadErrors atomic.Uint64
+	lastReloadUnix     atomic.Int64
 }
 
 type ctxKeyClientIP struct{}
@@ -130,12 +162,9 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		return nil, fmt.Errorf("edge proxy: invalid virtual patch status %d (expected 403 or 400)", vpStatus)
 	}
 
-	tokenPrefix := strings.TrimSpace(cfg.TokenPrefix)
-	if tokenPrefix != "" && !validTokenPrefix(tokenPrefix) {
-		return nil, fmt.Errorf("edge proxy: invalid token prefix %q", tokenPrefix)
-	}
-	if tokenPrefix == "" && cfg.Policy != nil {
-		tokenPrefix = cfg.Policy.TokenPrefix
+	overrideTokenPrefix := strings.TrimSpace(cfg.TokenPrefix)
+	if overrideTokenPrefix != "" && !validTokenPrefix(overrideTokenPrefix) {
+		return nil, fmt.Errorf("edge proxy: invalid token prefix %q", overrideTokenPrefix)
 	}
 
 	breaker := cfg.Breaker
@@ -143,13 +172,10 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		breaker = NewBreaker(DefaultMaxDivertIPs, DefaultBreakerWindow, nil)
 	}
 
-	var mergedAllow []netip.Prefix
-	if cfg.Policy != nil && len(cfg.Policy.Allowlist) > 0 {
-		mergedAllow = append(mergedAllow, cfg.Policy.Allowlist...)
-	}
+	var baseAllow []netip.Prefix
 	for _, pfx := range cfg.Allowlist {
-		if !slices.Contains(mergedAllow, pfx) {
-			mergedAllow = append(mergedAllow, pfx)
+		if !slices.Contains(baseAllow, pfx) {
+			baseAllow = append(baseAllow, pfx)
 		}
 	}
 
@@ -188,14 +214,17 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 	}
 
 	p := &Proxy{
-		mode:               mode,
-		virtualPatchStatus: vpStatus,
-		tokenPrefix:        tokenPrefix,
-		trustProxy:         cfg.TrustProxy,
-		policy:             cfg.Policy,
-		allowlist:          mergedAllow,
-		console:            cfg.Console,
-		breaker:            breaker,
+		mode:                mode,
+		virtualPatchStatus:  vpStatus,
+		overrideTokenPrefix: overrideTokenPrefix,
+		trustProxy:          cfg.TrustProxy,
+		baseAllowlist:       baseAllow,
+		policyPath:          strings.TrimSpace(cfg.PolicyPath),
+		console:             cfg.Console,
+		breaker:             breaker,
+	}
+	if cfg.Policy != nil {
+		p.policy.Store(cfg.Policy)
 	}
 
 	discardLog := log.New(io.Discard, "", 0)
@@ -290,11 +319,13 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.totalRequests.Add(1)
 
+	pol := p.policy.Load()
+
 	clientIP := extractClientIP(r, p.trustProxy)
 	r = r.WithContext(context.WithValue(r.Context(), ctxKeyClientIP{}, clientIP))
 
 	// Stage 1: Allowlist bypass -> always origin.
-	if ipInPrefixes(clientIP, p.allowlist) {
+	if ipInPrefixes(clientIP, p.baseAllowlist) || pol.IsAllowlisted(clientIP) {
 		p.allowlistBypassed.Add(1)
 		p.originForwarded.Add(1)
 		p.originProxy.ServeHTTP(w, r)
@@ -302,7 +333,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Stage 2: Surgical Virtual-Patch.
-	if p.matchVirtualPatch(r) {
+	if matchVirtualPatch(pol, r) {
 		p.virtualPatched.Add(1)
 		if p.mode == ModeEnforce {
 			writeJSONError(w, p.virtualPatchStatus, "request_blocked")
@@ -329,7 +360,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 		// (b) HoneyToken candidate cross-worker verification via Console /control/verify-token.
 		if !divert && p.console != nil {
-			if cand := extractTokenCandidate(r, p.tokenPrefix); cand != "" {
+			if cand := extractTokenCandidate(r, p.effectiveTokenPrefix(pol)); cand != "" {
 				tv, ok := p.console.VerifyToken(r.Context(), cand)
 				if !ok {
 					p.failOpenFallbacks.Add(1)
@@ -340,7 +371,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// (c) Policy ShadowDiverts match (ExactHoneypot or ExploitRegex).
-		if !divert && p.matchShadowDivert(r) {
+		if !divert && matchShadowDivert(pol, r) {
 			divert = true
 		}
 
@@ -358,6 +389,76 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Stage 4: Default transparent pass-through to origin.
 	p.originForwarded.Add(1)
 	p.originProxy.ServeHTTP(w, r)
+}
+
+// Policy returns the currently active immutable Policy snapshot without locking.
+func (p *Proxy) Policy() *Policy {
+	if p == nil {
+		return nil
+	}
+	return p.policy.Load()
+}
+
+// PolicyPath returns the configured defense-plan file or directory path used by
+// ReloadPolicyFile when invoked with an empty path.
+func (p *Proxy) PolicyPath() string {
+	if p == nil {
+		return ""
+	}
+	return p.policyPath
+}
+
+// ReloadPolicy atomically activates pol for subsequent requests without blocking
+// in-flight traffic or resetting VerdictCache / Breaker state.
+func (p *Proxy) ReloadPolicy(pol *Policy) {
+	if p == nil {
+		return
+	}
+	p.policy.Store(pol)
+	p.lastReloadUnix.Store(time.Now().Unix())
+	p.policyReloads.Add(1)
+}
+
+// ReloadPolicyFile reloads, validates, and atomically swaps the active policy
+// from path (or the configured PolicyPath when path is empty). Concurrent file
+// reloads are serialized via reloadMu to prevent ABA overwrites. If loading or
+// validation fails, the existing policy remains active without interruption and
+// policy_reload_errors is incremented.
+func (p *Proxy) ReloadPolicyFile(path string) error {
+	if p == nil {
+		return ErrNoPolicyPath
+	}
+	target := strings.TrimSpace(path)
+	if target == "" {
+		target = p.policyPath
+	}
+	if target == "" {
+		return ErrNoPolicyPath
+	}
+
+	p.reloadMu.Lock()
+	defer p.reloadMu.Unlock()
+
+	pol, err := LoadPolicyFile(target)
+	if err != nil {
+		p.policyReloadErrors.Add(1)
+		return err
+	}
+	p.ReloadPolicy(pol)
+	return nil
+}
+
+func (p *Proxy) effectiveTokenPrefix(pol *Policy) string {
+	if p == nil {
+		return ""
+	}
+	if p.overrideTokenPrefix != "" {
+		return p.overrideTokenPrefix
+	}
+	if pol != nil {
+		return pol.TokenPrefix
+	}
+	return ""
 }
 
 func (p *Proxy) forwardToDecoyWithFallback(w http.ResponseWriter, r *http.Request) {
@@ -387,11 +488,11 @@ func (p *Proxy) forwardToDecoyWithFallback(w http.ResponseWriter, r *http.Reques
 	p.decoyProxy.ServeHTTP(w, decoyReq)
 }
 
-func (p *Proxy) matchVirtualPatch(r *http.Request) bool {
-	if p.policy == nil {
+func matchVirtualPatch(pol *Policy, r *http.Request) bool {
+	if pol == nil {
 		return false
 	}
-	for _, rule := range p.policy.VirtualPatches {
+	for _, rule := range pol.VirtualPatches {
 		if rule.MatchesRequest(r) {
 			return true
 		}
@@ -399,11 +500,11 @@ func (p *Proxy) matchVirtualPatch(r *http.Request) bool {
 	return false
 }
 
-func (p *Proxy) matchShadowDivert(r *http.Request) bool {
-	if p.policy == nil {
+func matchShadowDivert(pol *Policy, r *http.Request) bool {
+	if pol == nil {
 		return false
 	}
-	for _, rule := range p.policy.ShadowDiverts {
+	for _, rule := range pol.ShadowDiverts {
 		if rule.MatchesRequest(r) {
 			return true
 		}
@@ -417,23 +518,27 @@ func (p *Proxy) Stats() Stats {
 		return Stats{}
 	}
 	return Stats{
-		Mode:              p.mode,
-		TotalRequests:     p.totalRequests.Load(),
-		OriginForwarded:   p.originForwarded.Load(),
-		ShadowDiverted:    p.shadowDiverted.Load(),
-		VirtualPatched:    p.virtualPatched.Load(),
-		AllowlistBypassed: p.allowlistBypassed.Load(),
-		FailOpenFallbacks: p.failOpenFallbacks.Load(),
-		DecoyErrors:       p.decoyErrors.Load(),
-		BreakerOpen:       p.breaker.IsOpen(),
-		DivertedUniqueIPs: p.breaker.UniqueCount(),
-		SSEConnected:      p.console != nil && p.console.SSEConnected(),
+		Mode:               p.mode,
+		TotalRequests:      p.totalRequests.Load(),
+		OriginForwarded:    p.originForwarded.Load(),
+		ShadowDiverted:     p.shadowDiverted.Load(),
+		VirtualPatched:     p.virtualPatched.Load(),
+		AllowlistBypassed:  p.allowlistBypassed.Load(),
+		FailOpenFallbacks:  p.failOpenFallbacks.Load(),
+		DecoyErrors:        p.decoyErrors.Load(),
+		BreakerOpen:        p.breaker.IsOpen(),
+		DivertedUniqueIPs:  p.breaker.UniqueCount(),
+		SSEConnected:       p.console != nil && p.console.SSEConnected(),
+		PolicyReloads:      p.policyReloads.Load(),
+		PolicyReloadErrors: p.policyReloadErrors.Load(),
+		LastReloadUnix:     p.lastReloadUnix.Load(),
 	}
 }
 
-// NewAdminHandler returns the loopback-only HTTP handler serving GET /edge/stats
-// and GET /edge/metrics. It enforces method=GET (405 Allow: GET), rejects query
-// parameters and request bodies (400), returns 404 for unknown paths, and sets
+// NewAdminHandler returns the loopback-only HTTP handler serving GET /edge/stats,
+// GET /edge/metrics, and POST /edge/reload. It enforces strict HTTP methods
+// (405 with Allow), rejects query parameters, RawPath encodings, absolute URIs,
+// and request bodies (400), returns 404 for unknown paths, and sets
 // Cache-Control: private, no-store.
 func NewAdminHandler(p *Proxy) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -443,31 +548,86 @@ func NewAdminHandler(p *Proxy) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "private, no-store")
 
-		if r.URL.Path != "/edge/stats" && r.URL.Path != "/edge/metrics" {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		if r.Method != http.MethodGet {
-			h.Set("Allow", http.MethodGet)
-			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
-		}
-		if r.URL.ForceQuery || r.URL.RawQuery != "" || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
+		switch r.URL.Path {
+		case "/edge/stats", "/edge/metrics":
+			if r.Method != http.MethodGet {
+				h.Set("Allow", http.MethodGet)
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if r.URL.ForceQuery || r.URL.RawQuery != "" || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 
-		st := p.Stats()
-		if r.URL.Path == "/edge/metrics" {
-			body := RenderMetrics(st)
-			h.Set("Content-Type", MetricsContentType)
+			st := p.Stats()
+			if r.URL.Path == "/edge/metrics" {
+				body := RenderMetrics(st)
+				h.Set("Content-Type", MetricsContentType)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write(body)
+				return
+			}
+
+			h.Set("Content-Type", "application/json; charset=utf-8")
+			_ = json.NewEncoder(w).Encode(st)
+
+		case "/edge/reload":
+			if r.Method != http.MethodPost {
+				h.Set("Allow", http.MethodPost)
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if r.URL.ForceQuery || r.URL.RawQuery != "" || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
+				writeAdminReloadError(w, http.StatusBadRequest, "bad_request")
+				return
+			}
+			if r.Body != nil && r.Body != http.NoBody {
+				var probe [1]byte
+				if n, _ := r.Body.Read(probe[:]); n > 0 {
+					writeAdminReloadError(w, http.StatusBadRequest, "bad_request")
+					return
+				}
+			}
+
+			if err := p.ReloadPolicyFile(""); err != nil {
+				if errors.Is(err, ErrNoPolicyPath) {
+					writeAdminReloadError(w, http.StatusConflict, err.Error())
+					return
+				}
+				writeAdminReloadError(w, http.StatusBadRequest, err.Error())
+				return
+			}
+
+			pol := p.Policy()
+			st := p.Stats()
+			resp := ReloadResponse{
+				Reloaded:       true,
+				PolicyReloads:  st.PolicyReloads,
+				TokenPrefix:    p.effectiveTokenPrefix(pol),
+				LastReloadUnix: st.LastReloadUnix,
+			}
+			if pol != nil {
+				resp.VirtualPatches = len(pol.VirtualPatches)
+				resp.ShadowDiverts = len(pol.ShadowDiverts)
+			}
+			h.Set("Content-Type", "application/json; charset=utf-8")
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write(body)
-			return
-		}
+			_ = json.NewEncoder(w).Encode(resp)
 
-		h.Set("Content-Type", "application/json; charset=utf-8")
-		_ = json.NewEncoder(w).Encode(st)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+
+func writeAdminReloadError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(adminReloadError{
+		Reloaded: false,
+		Error:    msg,
+		Status:   status,
 	})
 }
 

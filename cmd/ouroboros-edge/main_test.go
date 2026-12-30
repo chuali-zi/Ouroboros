@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,7 +49,7 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v3.2.0") {
+	if !strings.Contains(out.String(), "ouroboros-edge v3.3.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -102,7 +103,7 @@ func TestCheckSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check dir exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v3.2.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
+	if !strings.Contains(out.String(), "ouroboros-edge v3.3.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
 		t.Fatalf("unexpected check output: %q", out.String())
 	}
 
@@ -347,23 +348,33 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		t.Fatalf("admin metrics status=%d ct=%q", mResp.StatusCode, mResp.Header.Get("Content-Type"))
 	}
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v3.2.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v3.3.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_requests_total 3\n") ||
-		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") {
+		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") ||
+		!strings.Contains(mText, "ouroboros_edge_policy_reloads_total 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_policy_reload_errors_total 0\n") {
 		t.Fatalf("unexpected live admin metrics:\n%s", mText)
 	}
 
 	// 7. StrictAuthority check on admin listener (mismatched Host -> 421 Misdirected Request).
-	for _, targetURL := range []string{adminURL, metricsURL} {
-		badHostReq, _ := http.NewRequest("GET", targetURL, nil)
+	reloadURL := strings.TrimSuffix(adminURL, "/edge/stats") + "/edge/reload"
+	for _, tc := range []struct {
+		method string
+		url    string
+	}{
+		{http.MethodGet, adminURL},
+		{http.MethodGet, metricsURL},
+		{http.MethodPost, reloadURL},
+	} {
+		badHostReq, _ := http.NewRequest(tc.method, tc.url, nil)
 		badHostReq.Host = "evil.invalid:8001"
 		badResp, err := http.DefaultClient.Do(badHostReq)
 		if err != nil {
-			t.Fatalf("bad host admin request (%s): %v", targetURL, err)
+			t.Fatalf("bad host admin request (%s %s): %v", tc.method, tc.url, err)
 		}
 		_ = badResp.Body.Close()
 		if badResp.StatusCode != http.StatusMisdirectedRequest {
-			t.Fatalf("expected 421 Misdirected Request on mismatched admin Host (%s), got %d", targetURL, badResp.StatusCode)
+			t.Fatalf("expected 421 Misdirected Request on mismatched admin Host (%s %s), got %d", tc.method, tc.url, badResp.StatusCode)
 		}
 	}
 
@@ -376,5 +387,389 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("ouroboros-edge serve did not shut down cleanly within 5s")
+	}
+}
+
+func TestServeHotReloadHTTPAndSIGHUP(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"origin":true}`))
+	}))
+	defer originSrv.Close()
+
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "decoy")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer decoySrv.Close()
+
+	tmpDir := t.TempDir()
+	planPath := filepath.Join(tmpDir, "defense-plan.json")
+	planV1 := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "cli-hot-v1",
+		"token_prefix": "h1",
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/v1/block","param":"q","exploit_pattern":"(?i)evil"}
+			]
+		}
+	}`
+	if err := os.WriteFile(planPath, []byte(planV1), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	outBuf := &syncBuffer{}
+	errBuf := &syncBuffer{}
+	doneCh := make(chan int, 1)
+
+	go func() {
+		doneCh <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-origin", originSrv.URL,
+			"-decoy", decoySrv.URL,
+			"-plan", planPath,
+			"-allowlist", "10.99.0.0/24",
+			"-mode", "enforce",
+			"-trust-proxy",
+			"-admin", "127.0.0.1:0",
+		}, outBuf, errBuf)
+	}()
+
+	var listenURL, adminURL string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := outBuf.String()
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "Listen: ") {
+				listenURL = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "Listen: ")), "/")
+			}
+			if strings.HasPrefix(line, "Admin (loopback-only): ") {
+				adminURL = strings.TrimSpace(strings.TrimPrefix(line, "Admin (loopback-only): "))
+			}
+		}
+		if listenURL != "" && adminURL != "" && strings.Contains(text, "Fail-Open edge proxy ready") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if listenURL == "" || adminURL == "" {
+		cancel()
+		t.Fatalf("serve did not become ready: out=%q err=%q", outBuf.String(), errBuf.String())
+	}
+
+	adminBase := strings.TrimSuffix(adminURL, "/edge/stats")
+	reloadURL := adminBase + "/edge/reload"
+	metricsURL := adminBase + "/edge/metrics"
+
+	// Dedicated keep-alive client to confirm active connections stay healthy across reloads.
+	keepAliveClient := &http.Client{
+		Transport: &http.Transport{
+			MaxIdleConns:        4,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     30 * time.Second,
+		},
+	}
+	defer keepAliveClient.CloseIdleConnections()
+
+	doProxy := func(path string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, listenURL+path, nil)
+		req.Header.Set("X-Forwarded-For", "198.51.100.10")
+		resp, err := keepAliveClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	// 1. Initial V1 blocks /v1/block and allows /v2/block.
+	if resp := doProxy("/v1/block?q=evil"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("v1 /v1/block expected 403, got %d", resp.StatusCode)
+	}
+	if resp := doProxy("/v2/block?q=evil"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("v1 /v2/block expected 200, got %d", resp.StatusCode)
+	}
+
+	// 2. Method / query / body / StrictAuthority boundary checks on live POST /edge/reload.
+	getReload, err := http.Get(reloadURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = getReload.Body.Close()
+	if getReload.StatusCode != http.StatusMethodNotAllowed || getReload.Header.Get("Allow") != http.MethodPost {
+		t.Fatalf("GET /edge/reload expected 405 Allow: POST, got %d allow=%q", getReload.StatusCode, getReload.Header.Get("Allow"))
+	}
+
+	qReload, err := http.Post(reloadURL+"?x=1", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = qReload.Body.Close()
+	if qReload.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST /edge/reload?x=1 expected 400, got %d", qReload.StatusCode)
+	}
+
+	bodyReload, err := http.Post(reloadURL, "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = bodyReload.Body.Close()
+	if bodyReload.StatusCode != http.StatusBadRequest {
+		t.Fatalf("POST /edge/reload with body expected 400, got %d", bodyReload.StatusCode)
+	}
+
+	// 3. Atomic HTTP POST /edge/reload to V2.
+	planV2 := `{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "cli-hot-v2",
+		"token_prefix": "h2",
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-2","disposition":"accepted","action_class":"virtual_patch","route_path":"/v2/block","param":"q","exploit_pattern":"(?i)evil"},
+				{"finding_id":"SD-2","disposition":"accepted","action_class":"shadow_divert","route_path":"/v2/lure","vuln_type":"secret_leak"}
+			]
+		}
+	}`
+	if err := os.WriteFile(planPath, []byte(planV2), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	postReq, _ := http.NewRequest(http.MethodPost, reloadURL, nil)
+	postResp, err := http.DefaultClient.Do(postReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postBody, _ := io.ReadAll(postResp.Body)
+	_ = postResp.Body.Close()
+	if postResp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /edge/reload expected 200, got %d body=%s", postResp.StatusCode, string(postBody))
+	}
+	var rr edge.ReloadResponse
+	if err := json.Unmarshal(postBody, &rr); err != nil {
+		t.Fatalf("decode ReloadResponse: %v", err)
+	}
+	if !rr.Reloaded || rr.PolicyReloads != 1 || rr.VirtualPatches != 1 || rr.ShadowDiverts != 1 || rr.TokenPrefix != "h2" || rr.LastReloadUnix <= 0 {
+		t.Fatalf("unexpected ReloadResponse: %+v", rr)
+	}
+
+	// Traffic immediately reflects V2 over the same keep-alive client.
+	if resp := doProxy("/v1/block?q=evil"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("v2 /v1/block expected 200, got %d", resp.StatusCode)
+	}
+	if resp := doProxy("/v2/block?q=evil"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("v2 /v2/block expected 403, got %d", resp.StatusCode)
+	}
+	if resp := doProxy("/v2/lure"); resp.Header.Get("X-Backend") != "decoy" {
+		t.Fatalf("v2 /v2/lure expected decoy, got %q", resp.Header.Get("X-Backend"))
+	}
+
+	// 4. Corrupt policy on disk + POST /edge/reload -> 400 JSON, V2 preserved.
+	if err := os.WriteFile(planPath, []byte("{corrupt-json"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	badPostReq, _ := http.NewRequest(http.MethodPost, reloadURL, nil)
+	badPostResp, err := http.DefaultClient.Do(badPostReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badBody, _ := io.ReadAll(badPostResp.Body)
+	_ = badPostResp.Body.Close()
+	if badPostResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 on corrupt policy reload, got %d body=%s", badPostResp.StatusCode, string(badBody))
+	}
+	if resp := doProxy("/v2/block?q=evil"); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("v2 must stay active after failed HTTP reload, got %d", resp.StatusCode)
+	}
+
+	// 5. Real SIGHUP hot reload (valid V3, then invalid policy) on POSIX systems.
+	fetchStats := func() edge.Stats {
+		t.Helper()
+		resp, err := http.Get(adminURL)
+		if err != nil {
+			t.Fatalf("GET /edge/stats: %v", err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		var st edge.Stats
+		if err := json.Unmarshal(b, &st); err != nil {
+			t.Fatalf("decode stats: %v", err)
+		}
+		return st
+	}
+
+	if runtime.GOOS != "windows" {
+		selfProc, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			t.Fatalf("os.FindProcess: %v", err)
+		}
+
+		planV3 := `{
+			"schema_version": "defense-plan-v1.0",
+			"run_id": "cli-hot-v3",
+			"token_prefix": "h3",
+			"uafg": {
+				"findings": [
+					{"finding_id":"VP-3","disposition":"accepted","action_class":"virtual_patch","route_path":"/v3/sighup","param":"q","exploit_pattern":"(?i)evil"}
+				]
+			}
+		}`
+		if err := os.WriteFile(planPath, []byte(planV3), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := selfProc.Signal(syscall.SIGHUP); err != nil {
+			t.Fatalf("send SIGHUP (valid): %v", err)
+		}
+
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if st := fetchStats(); st.PolicyReloads >= 2 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if st := fetchStats(); st.PolicyReloads != 2 || st.PolicyReloadErrors != 1 {
+			t.Fatalf("expected PolicyReloads=2 PolicyReloadErrors=1 after SIGHUP, got %+v", st)
+		}
+		if resp := doProxy("/v3/sighup?q=evil"); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("v3 /v3/sighup expected 403 after SIGHUP reload, got %d", resp.StatusCode)
+		}
+		if resp := doProxy("/v2/block?q=evil"); resp.StatusCode != http.StatusOK {
+			t.Fatalf("v3 /v2/block expected 200 after SIGHUP reload, got %d", resp.StatusCode)
+		}
+		if !strings.Contains(errBuf.String(), "ouroboros-edge reload: status=ok") || !strings.Contains(errBuf.String(), "reloads=2") {
+			t.Fatalf("expected structured SIGHUP ok log in stderr, got: %q", errBuf.String())
+		}
+
+		// Corrupt file + SIGHUP -> error logged, PolicyReloadErrors increments, V3 stays active!
+		if err := os.WriteFile(planPath, []byte(`{"schema_version":"v1","uafg":{"findings":[{"finding_id":"E","disposition":"accepted","action_class":"virtual_patch","route_path":"/x","exploit_pattern":"[bad"}]}}`), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := selfProc.Signal(syscall.SIGHUP); err != nil {
+			t.Fatalf("send SIGHUP (invalid): %v", err)
+		}
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if st := fetchStats(); st.PolicyReloadErrors >= 2 {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if st := fetchStats(); st.PolicyReloads != 2 || st.PolicyReloadErrors != 2 {
+			t.Fatalf("expected PolicyReloads=2 PolicyReloadErrors=2 after invalid SIGHUP, got %+v", st)
+		}
+		if resp := doProxy("/v3/sighup?q=evil"); resp.StatusCode != http.StatusForbidden {
+			t.Fatalf("v3 must stay active after failed SIGHUP reload, got %d", resp.StatusCode)
+		}
+		if !strings.Contains(errBuf.String(), "ouroboros-edge reload: status=error") {
+			t.Fatalf("expected structured SIGHUP error log in stderr, got: %q", errBuf.String())
+		}
+	}
+
+	// 6. Verify /edge/metrics reflects exact reload & reload_error totals.
+	mResp, err := http.Get(metricsURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mBody, _ := io.ReadAll(mResp.Body)
+	_ = mResp.Body.Close()
+	mText := string(mBody)
+	if runtime.GOOS != "windows" {
+		if !strings.Contains(mText, "ouroboros_edge_policy_reloads_total 2\n") ||
+			!strings.Contains(mText, "ouroboros_edge_policy_reload_errors_total 2\n") {
+			t.Fatalf("unexpected live metrics after HTTP+SIGHUP reloads:\n%s", mText)
+		}
+	}
+
+	// 7. Clean shutdown via context cancellation (SIGHUP did NOT terminate server!).
+	cancel()
+	select {
+	case code := <-doneCh:
+		if code != 0 {
+			t.Fatalf("expected exit 0 after hot-reload test, got %d (stderr=%s)", code, errBuf.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ouroboros-edge serve did not shut down cleanly after SIGHUP test")
+	}
+}
+
+func TestServeReloadNoPlanConflict409(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer originSrv.Close()
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer decoySrv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	outBuf := &syncBuffer{}
+	errBuf := &syncBuffer{}
+	doneCh := make(chan int, 1)
+
+	go func() {
+		doneCh <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-origin", originSrv.URL,
+			"-decoy", decoySrv.URL,
+			"-admin", "127.0.0.1:0",
+		}, outBuf, errBuf)
+	}()
+
+	var adminURL string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := outBuf.String()
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "Admin (loopback-only): ") {
+				adminURL = strings.TrimSpace(strings.TrimPrefix(line, "Admin (loopback-only): "))
+			}
+		}
+		if adminURL != "" && strings.Contains(text, "Fail-Open edge proxy ready") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if adminURL == "" {
+		cancel()
+		t.Fatalf("serve without -plan did not become ready: out=%q err=%q", outBuf.String(), errBuf.String())
+	}
+
+	reloadURL := strings.TrimSuffix(adminURL, "/edge/stats") + "/edge/reload"
+	req, _ := http.NewRequest(http.MethodPost, reloadURL, nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		cancel()
+		t.Fatalf("expected 409 Conflict when -plan is unset, got %d body=%s", resp.StatusCode, string(body))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(body, &payload); err != nil || payload["reloaded"] != false {
+		cancel()
+		t.Fatalf("unexpected 409 JSON body: %s (err=%v)", string(body), err)
+	}
+
+	cancel()
+	select {
+	case code := <-doneCh:
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%s)", code, errBuf.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve without -plan did not shut down cleanly")
 	}
 }

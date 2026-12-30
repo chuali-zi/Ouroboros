@@ -63,10 +63,10 @@ func boolToGauge(b bool) int64 {
 	return 0
 }
 
-// RenderMetrics renders a single point-in-time Proxy Stats snapshot as the 11
+// RenderMetrics renders a single point-in-time Proxy Stats snapshot as the 13
 // frozen Prometheus 0.0.4 edge metric families.
 func RenderMetrics(st Stats) []byte {
-	buf := make([]byte, 0, 2048)
+	buf := make([]byte, 0, 3072)
 
 	// 1. ouroboros_edge_info
 	buf = appendEdgeMetricHeader(buf, "ouroboros_edge_info", "Static build version and enforcement mode of ouroboros-edge.", "gauge")
@@ -105,6 +105,12 @@ func RenderMetrics(st Stats) []byte {
 
 	// 11. ouroboros_edge_sse_connected
 	buf = appendEdgeIntMetric(buf, "ouroboros_edge_sse_connected", "Whether the real-time Console SSE verdict stream is currently connected (1=connected, 0=disconnected).", "gauge", boolToGauge(st.SSEConnected))
+
+	// 12. ouroboros_edge_policy_reloads_total
+	buf = appendEdgeUintMetric(buf, "ouroboros_edge_policy_reloads_total", "Total successful atomic policy hot reloads applied by the edge proxy.", "counter", st.PolicyReloads)
+
+	// 13. ouroboros_edge_policy_reload_errors_total
+	buf = appendEdgeUintMetric(buf, "ouroboros_edge_policy_reload_errors_total", "Total failed policy hot-reload attempts (previous policy preserved).", "counter", st.PolicyReloadErrors)
 
 	return buf
 }

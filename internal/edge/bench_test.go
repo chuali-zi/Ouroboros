@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 )
@@ -147,17 +148,20 @@ func BenchmarkEdgeBreakerAllowDivert(b *testing.B) {
 
 func BenchmarkEdgeRenderMetrics(b *testing.B) {
 	st := Stats{
-		Mode:              ModeEnforce,
-		TotalRequests:     123456,
-		OriginForwarded:   120000,
-		ShadowDiverted:    2500,
-		VirtualPatched:    900,
-		AllowlistBypassed: 56,
-		FailOpenFallbacks: 3,
-		DecoyErrors:       1,
-		BreakerOpen:       false,
-		DivertedUniqueIPs: 14,
-		SSEConnected:      true,
+		Mode:               ModeEnforce,
+		TotalRequests:      123456,
+		OriginForwarded:    120000,
+		ShadowDiverted:     2500,
+		VirtualPatched:     900,
+		AllowlistBypassed:  56,
+		FailOpenFallbacks:  3,
+		DecoyErrors:        1,
+		BreakerOpen:        false,
+		DivertedUniqueIPs:  14,
+		SSEConnected:       true,
+		PolicyReloads:      4,
+		PolicyReloadErrors: 1,
+		LastReloadUnix:     1767090000,
 	}
 
 	b.ReportAllocs()
@@ -167,4 +171,64 @@ func BenchmarkEdgeRenderMetrics(b *testing.B) {
 		sink = RenderMetrics(st)
 	}
 	_ = sink
+}
+
+func BenchmarkEdgeProxyReloadConcurrent(b *testing.B) {
+	polA := newBenchEdgePolicy(b)
+	polB, err := LoadPolicyBytes([]byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "bench-edge-plan-b",
+		"token_prefix": "hlk",
+		"allowlist": ["10.0.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/api/v2/orders","param":"filter","exploit_pattern":"(?i)(union\\s+select|or\\s+1=1)"},
+				{"finding_id":"VP-3","disposition":"accepted","action_class":"virtual_patch","route_path":"/api/v2/admin","param":"cmd","exploit_pattern":"(?i);\\s*id"},
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/debug/config","vuln_type":"secret_leak"}
+			]
+		}
+	}`))
+	if err != nil {
+		b.Fatal(err)
+	}
+	proxy := newBenchMemProxy(b, polA)
+
+	stopReload := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		toggle := false
+		for {
+			select {
+			case <-stopReload:
+				return
+			default:
+				if toggle {
+					proxy.ReloadPolicy(polA)
+				} else {
+					proxy.ReloadPolicy(polB)
+				}
+				toggle = !toggle
+			}
+		}
+	}()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.RunParallel(func(pb *testing.PB) {
+		for pb.Next() {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/v2/orders?filter=books", nil)
+			req.Header.Set("X-Forwarded-For", "198.51.100.10")
+			proxy.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				b.Errorf("status=%d", rec.Code)
+				return
+			}
+		}
+	})
+	b.StopTimer()
+	close(stopReload)
+	wg.Wait()
 }
