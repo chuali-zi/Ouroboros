@@ -172,3 +172,18 @@ func BenchmarkSiteAIGateway(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSiteWSParseFrame(b *testing.B) {
+	mask := [4]byte{0x37, 0xFA, 0x21, 0x3D}
+	payload := []byte(`{"type":"subscribe","channel":"vault.events","depth":1,"node":"node-edge-01","seq":42}`)
+	raw := encodeClientWSFrame(true, 0, wsOpcodeText, true, mask, payload)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		fr, consumed, err := ParseWSFrame(raw)
+		if err != nil || consumed != len(raw) || len(fr.Payload) != len(payload) {
+			b.Fatalf("ParseWSFrame failed: err=%v consumed=%d len=%d", err, consumed, len(fr.Payload))
+		}
+	}
+}

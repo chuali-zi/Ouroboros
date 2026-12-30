@@ -1,7 +1,9 @@
 package site
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -152,3 +154,66 @@ func FuzzAIGatewayRequest(f *testing.F) {
 	})
 }
 
+func FuzzWSFrameParser(f *testing.F) {
+	mask := [4]byte{0x12, 0x34, 0x56, 0x78}
+	f.Add([]byte{})
+	f.Add([]byte{0x81})
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeText, true, mask, []byte(`{"ping":1}`)))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeText, false, [4]byte{}, []byte(`{"type":"session_ready"}`)))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeBinary, true, mask, bytes.Repeat([]byte("A"), 200)))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeBinary, true, mask, bytes.Repeat([]byte("B"), MaxWSFrameBytes)))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeBinary, true, mask, bytes.Repeat([]byte("C"), MaxWSFrameBytes+1)))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodePing, true, mask, []byte("ping")))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodePong, true, mask, []byte("pong")))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeClose, true, mask, []byte{0x03, 0xE8}))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeClose, true, mask, nil))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeClose, true, mask, []byte{0x03}))
+	f.Add(encodeClientWSFrame(false, 0, wsOpcodeText, true, mask, []byte("frag1")))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodeCont, true, mask, []byte("frag2")))
+	f.Add(encodeClientWSFrame(false, 0, wsOpcodePing, true, mask, []byte("bad")))
+	f.Add(encodeClientWSFrame(true, 0, wsOpcodePing, true, mask, bytes.Repeat([]byte("P"), 126)))
+	f.Add(encodeClientWSFrame(true, 0x04, wsOpcodeText, true, mask, []byte("rsv")))
+	f.Add(encodeClientWSFrame(true, 0, 0x03, true, mask, []byte("res")))
+	f.Add([]byte{0x81, 0xFF, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+	f.Add([]byte{0x81, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 1, 2, 3, 4, 5, 6, 7, 8, 9})
+
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		orig := append([]byte(nil), raw...)
+		fr, consumed, err := ParseWSFrame(raw)
+		if !bytes.Equal(raw, orig) {
+			t.Fatal("ParseWSFrame mutated caller input slice")
+		}
+		if err != nil {
+			if consumed != 0 {
+				t.Fatalf("ParseWSFrame returned err=%v with non-zero consumed=%d", err, consumed)
+			}
+			if !errors.Is(err, ErrWSFrameIncomplete) && !errors.Is(err, ErrWSFrameTooLarge) && !errors.Is(err, ErrWSProtocol) {
+				t.Fatalf("ParseWSFrame returned unexpected error: %v", err)
+			}
+			return
+		}
+		if consumed < 2 || consumed > len(raw) {
+			t.Fatalf("invalid consumed=%d for len(raw)=%d", consumed, len(raw))
+		}
+		if len(fr.Payload) > MaxWSFrameBytes {
+			t.Fatalf("payload length %d exceeded MaxWSFrameBytes=%d", len(fr.Payload), MaxWSFrameBytes)
+		}
+		if fr.RSV != 0 || !isValidWSOpcode(fr.Opcode) {
+			t.Fatalf("invalid header accepted: rsv=%d opcode=0x%x", fr.RSV, fr.Opcode)
+		}
+		if isWSControlOpcode(fr.Opcode) && (!fr.Fin || len(fr.Payload) > 125) {
+			t.Fatalf("invalid control frame accepted: fin=%v len=%d", fr.Fin, len(fr.Payload))
+		}
+		if fr.Opcode == wsOpcodeClose && len(fr.Payload) == 1 {
+			t.Fatal("1-byte close frame accepted")
+		}
+		// Streaming reader must agree identically on valid frames.
+		streamFr, streamErr := readWSFrame(bytes.NewReader(raw[:consumed]), false)
+		if streamErr != nil {
+			t.Fatalf("readWSFrame disagreed with ParseWSFrame: %v", streamErr)
+		}
+		if streamFr.Fin != fr.Fin || streamFr.Opcode != fr.Opcode || streamFr.Masked != fr.Masked || !bytes.Equal(streamFr.Payload, fr.Payload) {
+			t.Fatalf("readWSFrame mismatch: got %+v, want %+v", streamFr, fr)
+		}
+	})
+}

@@ -6,6 +6,7 @@
 package site
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
+	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
 const (
@@ -29,11 +31,19 @@ const (
 )
 
 type Site struct {
-	store *engine.Store
+	store        *engine.Store
+	ja4Extractor func(context.Context) string
 }
 
 func New(store *engine.Store) *Site {
 	return &Site{store: store}
+}
+
+// WithJA4Extractor configures an optional extractor that retrieves the TLS JA4
+// fingerprint from the incoming request context.
+func (s *Site) WithJA4Extractor(fn func(context.Context) string) *Site {
+	s.ja4Extractor = fn
+	return s
 }
 
 type parsedBody struct {
@@ -243,64 +253,36 @@ func jsonResult(status int, routeKind, resourceID string, payload any) engine.Ac
 	}
 }
 
-func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	world := s.store.World()
-	if r.URL.Path == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-		w.Header().Set("Server", world.ServerHeader())
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-
-	ew := s.store.EpochWindow()
-	pb := readAndParseBody(r)
-	ip := extractClientIP(r, s.store.Limits().TrustProxy)
-	tok := extractToken(r, pb, ew)
-	ck := extractCookie(r, world.CookieName())
-	normPath := normalizeRoutePath(r.URL.Path)
-	apiRel, routeLag, apiMatched := ew.MatchAPIRoute(normPath)
-
-	meta := engine.RequestMeta{
-		IP:             ip,
-		UserAgent:      r.UserAgent(),
-		Host:           r.Host,
-		Method:         r.Method,
-		Path:           r.URL.Path,
-		Query:          r.URL.RawQuery,
-		PayloadSample:  pb.raw,
-		Cookie:         ck,
-		PresentedToken: tok,
-		RouteEpochLag:  routeLag,
-	}
-
-	outcome, err := s.store.Execute(meta, func(tx *engine.Tx) engine.ActionResult {
-		return s.dispatch(tx, r, normPath, apiRel, apiMatched, pb, ck)
-	})
-	if err != nil {
-		w.Header().Set("Server", world.ServerHeader())
-		w.Header().Set("Content-Type", "application/json; charset=utf-8")
-		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte(`{"error":"service_unavailable"}` + "\n"))
-		return
-	}
-
+func (s *Site) applyTarpit(ctx context.Context, outcome engine.Outcome) bool {
 	// Apply two-stage tarpit jitter outside all Store and Campaign locks,
 	// cancelling cleanly if the client disconnects and updating CampaignMeter.
 	delay := s.store.TarpitDelayForDepth(outcome.Depth)
-	if delay > 0 {
-		stallStart := time.Now()
-		timer := time.NewTimer(delay)
-		select {
-		case <-timer.C:
-			elapsedMS := max(delay.Milliseconds(), time.Since(stallStart).Milliseconds())
-			s.store.RecordStall(outcome.CampaignID, uint64(max(int64(1), elapsedMS)), false)
-		case <-r.Context().Done():
-			timer.Stop()
-			elapsedMS := max(int64(0), time.Since(stallStart).Milliseconds())
-			s.store.RecordStall(outcome.CampaignID, uint64(elapsedMS), true)
-			return
-		}
+	if delay <= 0 {
+		return true
 	}
+	stallStart := time.Now()
+	timer := time.NewTimer(delay)
+	select {
+	case <-timer.C:
+		elapsedMS := max(delay.Milliseconds(), time.Since(stallStart).Milliseconds())
+		s.store.RecordStall(outcome.CampaignID, uint64(max(int64(1), elapsedMS)), false)
+		return true
+	case <-ctx.Done():
+		timer.Stop()
+		elapsedMS := max(int64(0), time.Since(stallStart).Milliseconds())
+		s.store.RecordStall(outcome.CampaignID, uint64(elapsedMS), true)
+		return false
+	}
+}
 
+func writeServiceUnavailable(w http.ResponseWriter, world *scene.World) {
+	w.Header().Set("Server", world.ServerHeader())
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	_, _ = w.Write([]byte(`{"error":"service_unavailable"}` + "\n"))
+}
+
+func writeActionResponse(w http.ResponseWriter, r *http.Request, world *scene.World, normPath string, outcome engine.Outcome) {
 	h := w.Header()
 	h.Set("Server", world.ServerHeader())
 	h.Set("X-Request-Id", requestID(outcome.CampaignID, outcome.EventSeq, normPath))
@@ -330,6 +312,63 @@ func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodHead && len(outcome.Action.Body) > 0 {
 		_, _ = w.Write(outcome.Action.Body)
 	}
+}
+
+func (s *Site) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	world := s.store.World()
+	if r.URL.Path == "/favicon.ico" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		w.Header().Set("Server", world.ServerHeader())
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	ew := s.store.EpochWindow()
+	pb := readAndParseBody(r)
+	ip := extractClientIP(r, s.store.Limits().TrustProxy)
+	tok := extractToken(r, pb, ew)
+	ck := extractCookie(r, world.CookieName())
+	normPath := normalizeRoutePath(r.URL.Path)
+	apiRel, routeLag, apiMatched := ew.MatchAPIRoute(normPath)
+
+	var ja4 string
+	if s.ja4Extractor != nil {
+		ja4 = s.ja4Extractor(r.Context())
+	} else {
+		ja4 = tlsfp.JA4FromContext(r.Context())
+	}
+
+	meta := engine.RequestMeta{
+		IP:             ip,
+		UserAgent:      r.UserAgent(),
+		Host:           r.Host,
+		Method:         r.Method,
+		Path:           r.URL.Path,
+		Query:          r.URL.RawQuery,
+		PayloadSample:  pb.raw,
+		Cookie:         ck,
+		PresentedToken: tok,
+		JA4:            ja4,
+		RouteEpochLag:  routeLag,
+	}
+
+	if isWSRoute(normPath, apiRel, apiMatched) {
+		s.serveWebSocket(w, r, meta, normPath)
+		return
+	}
+
+	outcome, err := s.store.Execute(meta, func(tx *engine.Tx) engine.ActionResult {
+		return s.dispatch(tx, r, normPath, apiRel, apiMatched, pb, ck)
+	})
+	if err != nil {
+		writeServiceUnavailable(w, world)
+		return
+	}
+
+	if !s.applyTarpit(r.Context(), outcome) {
+		return
+	}
+
+	writeActionResponse(w, r, world, normPath, outcome)
 }
 
 func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string, apiMatched bool, pb parsedBody, ck string) engine.ActionResult {
