@@ -1,8 +1,8 @@
-# Ouroboros v3.3.0 离线 OpenAPI / Swagger 场景编译器指南（`ouroboros-forge`）
+# Ouroboros v4.0.0 离线 OpenAPI / Swagger 场景编译器指南（`ouroboros-forge`）
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面协议诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面协议诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档为 **Ouroboros v3.3.0**（始于 v3.0.0）离线 API 规格场景编译器 **`ouroboros-forge`**（`internal/forge` + `cmd/ouroboros-forge`，统一版本 **`v3.3.0`**）提供完整的技术规范与操作手册。该工具可将任意企业现有的 **OpenAPI 3.x JSON**、**Swagger 2.0 JSON** 或**纯文本路由清单**在本地确定性编译为高度贴合目标业务域、满足 OpSec 零泄露且经 `scene.Compile()` 与 `safejson` 强校验的 `scenario.json`，实现分钟级定制拟真业务诱捕面。
+本文档为 **Ouroboros v4.0.0**（始于 v3.0.0）离线 API 规格场景编译器 **`ouroboros-forge`**（`internal/forge` + `cmd/ouroboros-forge`，统一版本 **`v4.0.0`**）提供完整的技术规范与操作手册。该工具可将任意企业现有的 **OpenAPI 3.x JSON**、**Swagger 2.0 JSON** 或**纯文本路由清单**在本地确定性编译为高度贴合目标业务域、满足 OpSec 零泄露且经 `scene.Compile()` 与 `safejson` 强校验的 `scenario.json`，实现分钟级定制拟真业务诱捕面。
 
 ---
 
@@ -10,12 +10,12 @@
 
 ### 1.1 与 `ouroboros-bridge` 的职责分工
 
-Ouroboros v3.3.0 在离线策略生成侧提供两枚互补的零依赖编译工具（全部 5 枚二进制版本统一为 `v3.3.0`）：
+Ouroboros v4.0.0 在离线策略生成侧提供两枚互补的零依赖编译工具（全部 5 枚二进制版本统一为 `v4.0.0`）：
 
 | 编译器组件 | 输入源 | 核心算法 | 典型产物与适用场景 |
 | :--- | :--- | :--- | :--- |
-| **`ouroboros-bridge`** (`v3.3.0`) | 内网授权预渗透报告（`zhuyin.assessment-bundle.v1` / `defense-report.v1` / 通用发现 JSON，`<= 16 MiB`）与治理文件 | 6 规则 `TruthGate` + `UAFG v1.0` + Auto-Retire + 纯 Go Edmonds-Karp 最小割 + 7 项 `preflight` | 输出 4 类联防产物（`scenario.json`、`nginx-defense.conf`、`envoy-routes.json`、`defense-plan.json`），用于漏洞发现后的紧急动态免疫与治理闭环 |
-| **`ouroboros-forge`** (`v3.3.0`) | 业务方既有 API 契约（OpenAPI 3.x JSON、Swagger 2.0 JSON、纯文本路由清单，`<= 4 MiB`） | `ParseAuto` 多格式摄入 + 保留路由防冲突 + `{param}` 规范化 + 高价值路由优先级排序 + `safejson` 裁剪编译 | 输出单份 OpSec 洁净的 **`scenario.json`**（`<= 32 KiB`），无需先执行渗透测试即可为任意内部业务系统快速克隆高仿真诱捕面 |
+| **`ouroboros-bridge`** (`v4.0.0`) | 内网授权预渗透报告（`zhuyin.assessment-bundle.v1` / `defense-report.v1` / 通用发现 JSON，`<= 16 MiB`）与治理文件 | 6 规则 `TruthGate` + `UAFG v1.0` + Auto-Retire + 纯 Go Edmonds-Karp 最小割 + 7 项 `preflight` | 输出 4 类联防产物（`scenario.json`、`nginx-defense.conf`、`envoy-routes.json`、`defense-plan.json`），用于漏洞发现后的紧急动态免疫与治理闭环 |
+| **`ouroboros-forge`** (`v4.0.0`) | 业务方既有 API 契约（OpenAPI 3.x JSON、Swagger 2.0 JSON、纯文本路由清单，`<= 4 MiB`） | `ParseAuto` 多格式摄入 + 保留路由防冲突 + `{param}` 规范化 + 高价值路由优先级排序 + `safejson` 裁剪编译 | 输出单份 OpSec 洁净的 **`scenario.json`**（`<= 32 KiB`），无需先执行渗透测试即可为任意内部业务系统快速克隆高仿真诱捕面 |
 
 两枚编译器均严守 Ouroboros 全局安全不变量：**Go 1.22 纯标准库**（`go.mod` 零第三方依赖、零 CGO）、**零 `os/exec`**、**零运行时 LLM**、**零外部网络请求**。
 
@@ -62,7 +62,7 @@ flowchart LR
 ### 1.3 离线零依赖构建
 
 ```bash
-# 本地构建 ouroboros-forge v3.3.0（要求 Go 1.22+，零外部依赖）
+# 本地构建 ouroboros-forge v4.0.0（要求 Go 1.22+，零外部依赖）
 go build -trimpath -o ouroboros-forge ./cmd/ouroboros-forge
 
 # 生产静态构建（零 CGO）
@@ -70,7 +70,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 
 # 验证版本输出
 ./ouroboros-forge version
-# 输出：ouroboros-forge v3.3.0 <go-version> <os>/<arch>
+# 输出：ouroboros-forge v4.0.0 <go-version> <os>/<arch>
 ```
 
 ---
@@ -163,11 +163,11 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 
 ## 4. `ouroboros-forge` 完整 CLI 参考与退出码契约
 
-`cmd/ouroboros-forge`（`v3.3.0`）仅使用标准库 `flag.FlagSet`，提供 3 个子命令：
+`cmd/ouroboros-forge`（`v4.0.0`）仅使用标准库 `flag.FlagSet`，提供 3 个子命令：
 
 | 子命令 | 用途 | 完整语法 |
 | :--- | :--- | :--- |
-| `version` | 输出版本（`v3.3.0`）、Go 版本与目标平台 | `ouroboros-forge version` |
+| `version` | 输出版本（`v4.0.0`）、Go 版本与目标平台 | `ouroboros-forge version` |
 | `inspect` | 解析并审查输入 API 规格的摘要、认证方案与端点统计（不写出场景文件） | `ouroboros-forge inspect -input <file\|-> [-format auto\|openapi\|swagger\|routes] [-json]` |
 | `compile` | 将 API 规格编译为通过 `scene.Compile()` 强检的 `scenario.json` | `ouroboros-forge compile -input <file\|-> [options]` |
 
@@ -244,12 +244,13 @@ cat internal/forge/testdata/sample-routes.txt \
   -epoch-grace 2 \
   -log-format ocsf
 
-# 2) 全栈多协议 + 云元数据/K8s + Redis/PG + UDP DNS + Git/S3 迷宫回归验证（确认自定义场景 100% 通过门禁）
+# 2) 全栈 10 项专项回归验证（确认自定义场景 100% 通过门禁，含 AI 网关/RAG 与双节点联邦）
 ./ouroboros-sim \
   -scenario ./ledger-scenario.json \
   -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
   -mcp=true -graphql=true -diag=true -cloud=true \
-  -redis=true -pg=true -dns=true -labyrinth=true -json
+  -redis=true -pg=true -dns=true -labyrinth=true \
+  -ai-gateway=true -federation=true -json
 
 # 3) 启动高仿真业务克隆诱捕节点
 ./ouroboros serve \
@@ -264,7 +265,7 @@ cat internal/forge/testdata/sample-routes.txt \
 
 ### 5.3 模糊测试与微基准回归
 
-`internal/forge/fuzz_test.go` 内置原生 Go 模糊测试目标 **`FuzzForgeParseAuto`**（全仓 13 个 `func Fuzz*` 目标之一），`internal/forge/bench_test.go` 内置 3 项微基准（v3.3.0 实测 `BenchmarkForgeCompileOpenAPI3`: `927.5 µs/op`、`BenchmarkForgeCompileRoutes`: `532.5 µs/op`，详见 [量化性能基准报告](benchmarks.md)）：
+`internal/forge/fuzz_test.go` 内置原生 Go 模糊测试目标 **`FuzzForgeParseAuto`**（全仓 **16 个** `func Fuzz*` 目标之一），`internal/forge/bench_test.go` 内置 3 项微基准（v4.0.0 实测 `BenchmarkForgeCompileOpenAPI3`: `1.07 ms/op`、`BenchmarkForgeCompileRoutes`: `556.24 µs/op`，详见 [量化性能基准报告](benchmarks.md)）：
 
 ```bash
 go test -race -count=1 ./internal/forge/... ./cmd/ouroboros-forge/...
@@ -276,10 +277,11 @@ go test -fuzz=FuzzForgeParseAuto -fuzztime=5s ./internal/forge
 
 ## 6. 相关文档
 
+- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与离线 ATT&CK 取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - 外带 UDP DNS 金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
 - Fail-Open L1–L4 影子分流边缘代理详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
 - 预渗透报告到 4 目标防御产物编译器详见 [Bridge 与 Sim 指南](bridge.md)。
-- `custom_lures[]` 渲染规则、云元数据/K8s/Git/S3 保留路由与 OpSec 净化详见 [欺骗面与因果循环设计](deception-design.md)。
+- `custom_lures[]` 渲染规则、云元数据/K8s/Git/S3/AI 网关保留路由与 OpSec 净化详见 [欺骗面与因果循环设计](deception-design.md)。
 - 完整构建与生产部署清单详见 [构建与生产部署指南](deployment.md)。
-- 10 包 35 项微基准与 `ouroboros-sim v3.3.0` 实测详见 [量化性能基准报告](benchmarks.md)。
+- **12 包 39 项微基准**与 `ouroboros-sim v4.0.0` 实测详见 [量化性能基准报告](benchmarks.md)。
 - 4 MiB 摄入边界与安全不变量详见 [安全边界与合规](../SECURITY.md)。

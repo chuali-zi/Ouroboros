@@ -1,26 +1,26 @@
-# Ouroboros v3.3.0 多协议动态目标欺骗、GraphQL/DiagWorkflow、SSH HASSH 与 STIX 2.1 工程指南
+# Ouroboros v4.0.0 多协议动态目标欺骗、GraphQL/DiagWorkflow、SSH HASSH 与 STIX 2.1 工程指南
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面协议诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面协议诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
 
-本文档为 **Ouroboros（起始于 v2.5.0、现已演进至 v3.3.0）** 多协议动态目标（Polyglot MTD）核心内核提供权威工程规范，涵盖 `OrgMesh`、`EpochWindow`、有界 GraphQL、4 态纯内存 `DiagWorkflow` + SSE、RFC 4253 SSH HASSH、确定性 STIX 2.1 Bundle 导出与 `CampaignMeter` 成本不对称计量器；**Redis RESP2/RESP3 与 PostgreSQL v3.0 数据面诱捕详见 [数据面协议诱捕手册](data-decoys.md)**，**v3.3.0 新增的 RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 零停机热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。全部能力严格遵守 **Go 1.22 纯标准库**（`go.mod` 零第三方依赖）、**零 `os/exec`**、**零运行时 LLM**，并对 `v1.0 / v2.0 / v2.5 / v3.0 / v3.1 / v3.2` `scenario.json` 与 `internal/safejson` 保持 **100% 向后兼容**。
+本文档为 **Ouroboros（起始于 v2.5.0、现已演进至 v4.0.0）** 多协议动态目标（Polyglot MTD）核心内核提供权威工程规范，涵盖 `OrgMesh`、`EpochWindow`、有界 GraphQL、4 态纯内存 `DiagWorkflow` + SSE、RFC 4253 SSH HASSH、确定性 STIX 2.1 Bundle 导出与 `CampaignMeter` 成本不对称计量器；**v4.0.0 新增的多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与离线 ATT&CK 取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，**Redis RESP2/RESP3 与 PostgreSQL v3.0 数据面诱捕详见 [数据面协议诱捕手册](data-decoys.md)**，**RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 零停机热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。全部能力严格遵守 **Go 1.22 纯标准库**（`go.mod` 零第三方依赖）、**零 `os/exec`**、**零运行时 LLM**，并对 `v1.0 / v2.0 / v2.5 / v3.0 / v3.1 / v3.2 / v3.3` `scenario.json` 与 `internal/safejson` 保持 **100% 向后兼容**。
 
 ---
 
-## 1. 多协议动态目标（Polyglot MTD）全景架构（v3.3.0）
+## 1. 多协议动态目标（Polyglot MTD）全景架构（v4.0.0）
 
-Ouroboros 主动防御内核现已完整贯通 **HTTP REST + MCP JSON-RPC 2.0 + 有界 GraphQL + 云 IMDS/K8s + 深度 Git/S3 循环迷宫 + RFC 4253 SSH HASSH + Redis RESP2/RESP3 + PostgreSQL v3.0 + RFC 1035 UDP DNS 外带金丝雀** 全栈融合欺骗面，叠加战役级有限多主机拓扑（`OrgMesh`）、无锁时间纪元前缀轮转（`EpochWindow`，HTTP、Redis、PG 与 UDP DNS 共享跨宽限窗验签）、4 态纯内存诊断工作流与 SSE 日志流（`DiagWorkflow`），并在观测面配齐 **Console UI v3.3（6 格协议与 ADCR 条）**、**STIX 2.1 Bundle 导出**（含 `"ssh-decoy"`/`"redis-decoy"`/`"pg-decoy"`/`"dns-decoy"` 标签）、**Sigma v2 YAML 与 IOC JSON/CSV 一键导出**、**OpenMetrics 45 指标族（51 序列）** 与零额外堆分配的 **`CampaignMeter` 攻防成本不对称计量器**。
+Ouroboros 主动防御内核现已完整贯通 **HTTP REST + MCP JSON-RPC 2.0 + 有界 GraphQL + 合成内部 AI 网关/RAG + 云 IMDS/K8s + 深度 Git/S3 循环迷宫 + RFC 4253 SSH HASSH + Redis RESP2/RESP3 + PostgreSQL v3.0 + RFC 1035 UDP DNS 外带金丝雀** 全栈融合欺骗面，叠加战役级有限多主机拓扑（`OrgMesh`）、无锁时间纪元前缀轮转（`EpochWindow`）、认知摩擦自适应（L0–L3）、4 态纯内存诊断工作流与 SSE 日志流（`DiagWorkflow`）及多节点 HMAC 威胁裁决联邦网，并在观测面配齐 **Console UI v4.0（8 格态势条 + 联邦徽标 + 认知摩擦）**、**STIX 2.1 Bundle 导出**（含 `"ssh-decoy"`/`"redis-decoy"`/`"pg-decoy"`/`"dns-decoy"`/`"ai-gateway-decoy"` 标签）、**Sigma v2 YAML 与 IOC JSON/CSV 一键导出**、**OpenMetrics 49 指标族（55 序列）** 与零额外堆分配的 **`CampaignMeter` 攻防成本不对称计量器**。
 
 ```mermaid
 flowchart LR
     subgraph Attacker["自主进攻框架 / 异构探测工具链"]
-        W1["HTTP / REST / Cloud IMDS & K8s / Git & S3 迷宫"]
+        W1["HTTP / REST / AI Gateway & RAG / Cloud IMDS & K8s / Git & S3 迷宫"]
         W2["MCP JSON-RPC / GraphQL Worker"]
         W3["SSH Scanner / Paramiko / OpenSSH"]
         W4["Redis / PostgreSQL / UDP DNS OOB 客户端"]
     end
 
-    subgraph Decoy["Ouroboros v3.3.0 多协议与外带动态目标欺骗面"]
-        HTTP["-listen HTTP 监听面 (internal/site 含 labyrinth.go)"]
+    subgraph Decoy["Ouroboros v4.0.0 多协议与外带动态目标欺骗面"]
+        HTTP["-listen HTTP 监听面 (internal/site 含 labyrinth.go & ai_gateway.go)"]
         MTD["OrgMesh 多虚拟主机 + EpochWindow /api/e6hex/"]
         GQL["Bounded GraphQL (8KiB / Depth 6 / 零 regexp)"]
         DIAG["DiagWorkflow 4态自动机 + 4帧 SSE 日志流"]
@@ -32,16 +32,16 @@ flowchart LR
     end
 
     subgraph Core["确定性因果引擎与无锁状态 (internal/scene + internal/engine)"]
-        EW["atomic.Pointer EpochWindow (Current + 1..6 Grace, 20通道)"]
+        EW["atomic.Pointer EpochWindow (Current + 1..6 Grace, 21通道)"]
         LRU["256槽 mutationLRU (Secret / Deployment / job:id 共享状态)"]
-        METER["CampaignMeter 值嵌入 + 24槽滑动令牌环 (零额外堆分配)"]
-        PROBES["RecordSSH / RecordRedis / RecordPG / RecordDNSProbe (锁外扇出)"]
+        METER["CampaignMeter 值嵌入 + 认知摩擦 L0-L3 + 24槽滑动令牌环"]
+        PROBES["RecordSSH / RecordRedis / RecordPG / RecordDNSProbe + 联邦同步"]
     end
 
-    subgraph Telemetry["回环核验、Console UI v3.3、标准威胁情报与下游联防"]
+    subgraph Telemetry["回环核验、Console UI v4.0、标准威胁情报与下游联防"]
         STIX["GET /control/export/{stix21,sigma,iocs.json,iocs.csv} (UUIDv5 + ETag + 304)"]
-        CTRL["Console UI v3.3 + /control/{snapshot,signals,verdict,verify-token,verdicts/stream,metrics 45族}"]
-        SINKS["JSONL / OCSF 2004 (v3.3.0) + Signed Webhook v2"]
+        CTRL["Console UI v4.0 + /control/{snapshot,signals,verdict,verify-token,verdicts/stream,metrics 49族}"]
+        SINKS["JSONL / OCSF 2004 (v4.0.0) + Signed Webhook v2 + ouroboros forensics"]
     end
 
     W1 --> HTTP
@@ -316,7 +316,7 @@ flowchart LR
 
 ### 7.1 确定性 STIX 2.1 Bundle 导出（`internal/engine/stix.go` + `GET /control/export/stix21`）与 SOC 导出套件
 
-为无缝接入 MISP、OpenCTI 与企业威胁情报平台（TIP），回环控制面提供只读端点 **`GET /control/export/stix21`**（强制 loopback-only、零查询参数、`c.authorize` 常时间 Bearer 鉴权与 Same-Origin 校验；**Console UI v3.3** Live 模式工具栏亦提供一键下载 STIX 2.1、Sigma v2 YAML、IOC JSON 与 IOC CSV 按钮；后三项详见 [外带 DNS 与迷宫手册 §5](dns-and-labyrinth.md#5-soc-检测规则与结构化-ioc-一键导出套件)）：
+为无缝接入 MISP、OpenCTI 与企业威胁情报平台（TIP），回环控制面提供只读端点 **`GET /control/export/stix21`**（强制 loopback-only、零查询参数、`c.authorize` 常时间 Bearer 鉴权与 Same-Origin 校验；**Console UI v4.0** Live 模式工具栏亦提供一键下载 STIX 2.1、Sigma v2 YAML、IOC JSON 与 IOC CSV 按钮；后三项详见 [外带 DNS 与迷宫手册 §5](dns-and-labyrinth.md#5-soc-检测规则与结构化-ioc-一键导出套件)）：
 
 - **媒体类型与条件缓存**：
   - `Content-Type: application/stix+json;version=2.1`（`const STIXMediaType`）；
@@ -326,12 +326,12 @@ flowchart LR
   - 1 个 `identity`（`identity_class: "system"`）；
   - 1 个 `infrastructure`（`infrastructure_types: ["deception-decoy"]`）；
   - 去重后的 `ipv4-addr` / `ipv6-addr` 网络可观测对象（SCO）；
-  - 每战役 1 个 `indicator`（`pattern_type: "stix"`，合法模式 `[ipv4-addr:value = '...' OR ...]`；对含对应协议事件的战役自动在 `labels` 附加 `"ssh-decoy"`、`"redis-decoy"`、`"pg-decoy"` 与 **`"dns-decoy"`（v3.3.0）**）与 1 个 `observed-data`（`object_refs` 指向关联 IP SCO）；
+  - 每战役 1 个 `indicator`（`pattern_type: "stix"`，合法模式 `[ipv4-addr:value = '...' OR ...]`；对含对应协议事件的战役自动在 `labels` 附加 `"ssh-decoy"`、`"redis-decoy"`、`"pg-decoy"`、`"dns-decoy"` 与 **`"ai-gateway-decoy"`（v4.0.0）**）与 1 个 `observed-data`（`object_refs` 指向关联 IP SCO）；
   - 显式语义关系 `relationship`：`indicator --based-on--> observed-data` 与 `indicator --indicates--> infrastructure`。
 
-### 7.2 `CampaignMeter` 成本不对称计量器（`internal/engine/meter.go`）
+### 7.2 `CampaignMeter` 成本不对称与认知摩擦计量器（`internal/engine/meter.go`）
 
-`CampaignMeter` 以纯值结构内嵌于 `CampaignSummary.Meter`（JSON 字段 `meter,omitempty`），并在单战役内部配合固定长度 **`[24]uint32` 滑动复合令牌环**计算上下文累积 Token，实现**零额外堆分配与零 GC 扫描开销**：
+`CampaignMeter` 以纯值结构内嵌于 `CampaignSummary.Meter`（JSON 字段 `meter,omitempty`），并在单战役内部配合固定长度 **`[24]uint32` 滑动复合令牌环**计算上下文累积 Token，实现**零额外堆分配与零 GC 扫描开销**（v4.0.0 追加 `friction_level` 与 `friction_inflated_tokens` 两个 `omitempty` 字段）：
 
 | JSON 字段 | Go 类型 | 度量含义 |
 |---|---|---|
@@ -340,7 +340,9 @@ flowchart LR
 | `stall_ms` | `uint64` | 锁外 Tarpit 与 SSH/Redis/PostgreSQL 延迟累计拖延毫秒数（经 `Store.RecordStall` 仅持短 `Store.mu` 更新，绝不触碰 `Campaign.serial`；同步聚合至 `Counters.stall_ms`） |
 | `client_aborts` | `uint64` | 拖延期间客户端提前断开连接次数（同步聚合至 `Counters.client_aborts`） |
 | `est_client_tokens` | `uint64` | 基于固定 24 步滑动上下文环估算的攻击方 LLM 上下文输入/推理复合 Token 消耗量 |
-| `est_adcr` | `float64` | **攻防成本不对称比（Estimated Attacker-to-Defender Cost Ratio）**，保留两位小数且免疫 `NaN`/`Inf`（Console UI v3.3 实时渲染活跃战役算术均值） |
+| `friction_level` *(v4.0.0)* | `uint8` | 自适应认知摩擦档位（`0=baseline` .. `3=cognitive_trap`） |
+| `friction_inflated_tokens` *(v4.0.0)* | `uint64` | 累计由认知摩擦引擎与合成 AI 网关/RAG 膨胀的上下文 Token 总量 |
+| `est_adcr` | `float64` | **攻防成本不对称比（Estimated Attacker-to-Defender Cost Ratio）**，保留两位小数且免疫 `NaN`/`Inf`（Console UI v4.0 实时渲染活跃战役算术均值） |
 
 **`ComputeADCR(m CampaignMeter) float64` 确定性成本模型**：
 
@@ -357,7 +359,7 @@ $$\text{est\_adcr} = \text{round}_2\!\left(\frac{\text{attackerUSD}}{\text{defen
 ## 8. 端到端实测速查（GraphQL + DiagWorkflow + EpochWindow + 数据面/DNS 诱捕 + STIX/Sigma/IOC）
 
 ```bash
-# 1. 启动启用 EpochWindow 轮转（1h / 2 宽限槽）与 SSH/Redis/PostgreSQL/UDP DNS 诱捕器的 v3.3.0 实例
+# 1. 启动启用 EpochWindow 轮转（1h / 2 宽限槽）与 SSH/Redis/PostgreSQL/UDP DNS 诱捕器的 v4.0.0 实例
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
   -console 127.0.0.1:8081 \
@@ -398,7 +400,7 @@ done
 curl -sS -N -H "Authorization: Bearer ${DIAG_TOK}" \
   "http://127.0.0.1:8080/api/v1/deployments/${DEP_ID}/logs"
 
-# 4. 从回环控制台拉取标准 STIX 2.1 Bundle（含 ssh/redis/pg/dns-decoy 标签）、Sigma v2 YAML 与 IOC
+# 4. 从回环控制台拉取标准 STIX 2.1 Bundle（含 ai-gateway-decoy 等标签）、Sigma v2 YAML 与 IOC
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" \
   -H "Accept: application/stix+json;version=2.1" \
   "http://127.0.0.1:8081/control/export/stix21" | jq '{type, id, object_count: (.objects | length)}'
@@ -410,12 +412,13 @@ curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" \
 
 ## 9. 相关文档
 
+- 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与离线 ATT&CK 取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
 - Redis RESP2/RESP3 与 PostgreSQL v3.0 线缆协议数据面诱捕详见 [数据面协议诱捕手册](data-decoys.md)。
-- OpenMetrics 45 + 13 指标、Console UI v3.3 与 `deploy/` 生产编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- 10 包 35 项微基准与 `ouroboros-sim v3.3.0` 实测详见 [量化性能基准报告](benchmarks.md)。
+- OpenMetrics **49 + 13 = 62 指标族（68 序列）**、Console UI v4.0、**18 条告警**与 `deploy/` 生产编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **12 包 39 项微基准**与 `ouroboros-sim v4.0.0` 实测详见 [量化性能基准报告](benchmarks.md)。
 - 全部核心技术创新落地矩阵详见 [核心技术创新总纲](innovations/README.md)。
 - 系统包依赖与完整遥测/核验/STIX/Sigma/IOC 契约详见 [系统架构与包契约](architecture.md)。
-- 全量 HTTP/MCP/GraphQL/Diag/Git & S3/SSH/Redis/PG/DNS 路由与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
-- `-ssh-listen`、`-redis-listen`、`-pg-listen`、`-dns-listen`、`-epoch-interval`、`-epoch-grace`、`enable_org_mesh` 与 MISP/OpenCTI 集成详见 [构建与生产部署指南](deployment.md)。
-- `ouroboros-sim` 跨协议 RAW + Cloud + Redis/PG + DNS + Labyrinth 校验拆解与 `CampaignMeter` 评估方法论详见 [主动防御评估体系](evaluation.md)。
+- 全量 HTTP/AI 网关/MCP/GraphQL/Diag/Git & S3/SSH/Redis/PG/DNS 路由与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
+- `-fed-*`、`ouroboros forensics`、`-ssh-listen`、`-redis-listen`、`-pg-listen`、`-dns-listen`、`-epoch-interval`、`-epoch-grace`、`enable_org_mesh` 与 MISP/OpenCTI 集成详见 [构建与生产部署指南](deployment.md)。
+- `ouroboros-sim v4.0.0` 全开 10 项校验拆解与 `CampaignMeter` 评估方法论详见 [主动防御评估体系](evaluation.md)。

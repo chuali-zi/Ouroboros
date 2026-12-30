@@ -1,19 +1,19 @@
-# Ouroboros v3.3.0 外带 DNS 金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出权威手册
+# Ouroboros v4.0.0 外带 DNS 金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出权威手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [数据面协议诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [数据面协议诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v3.3.0** 四大新增核心能力的权威工程手册，全部条款逐字核对自仓库 Go 1.22 零依赖源码：
+本文档是 **Ouroboros v4.0.0**（始于 v3.3.0）四大核心外带诱捕、循环迷宫、零停机边缘热重载与在线 SOC 导出能力的权威工程手册，全部条款逐字核对自仓库 Go 1.22 零依赖源码（v4.0.0 新增的多节点 HMAC 联邦裁决网、认知摩擦与合成 AI 网关/RAG 及离线 ATT&CK 取证详见 **[联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**）：
 
 1. **纯 Go RFC 1035 UDP DNS 外带金丝雀诱饵（`internal/dnsdecoy/`）**：零 `internal/engine` / `regexp` / `os/exec` 依赖架构、严苛反放大边界、栈上零分配压缩指针防环、Base64url 原大小写保留提取、全记录类型确定性合成、`ChannelDNS = 18` 与 `-dns-listen`；
 2. **深度 Git 侦察与循环 S3 XML 对象存储迷宫（`internal/site/labyrinth.go`）**：6 条深度 `/.git/*` 路由（与既有 `/.git/config` `ChannelGit = 2` 严格区分，签发 `ChannelGitCommit = 20`）、`/s3/<bucket>` `ListBucketResult` v2 跨 `max_depth` 循环翻页永不 `429`，以及 `/s3/<bucket>/<key>` 4 类高仿真工件内嵌 `ChannelObjectStore = 19` 与 `<tok>.oast.<domain>` 金丝雀域名；
-3. **`ouroboros-edge v3.3.0` 零停机原子策略热重载（`internal/edge/{proxy,metrics}.go`, `cmd/ouroboros-edge/main.go`）**：`atomic.Pointer[Policy]` 热路径无锁、`reloadMu` 防 ABA、坏策略保留旧策略在线、独立 `SIGHUP` + 回环 `POST /edge/reload` 全状态码（`200`/`400`/`405`/`409`/`421`）与 `#12`/`#13` Edge 指标；
-4. **SOC 检测规则与结构化 IOC 一键导出套件（`internal/engine/soc_export.go`, `internal/console/`）**：`GET /control/export/sigma`（纯 Go Sigma v2 YAML）、`GET /control/export/iocs.json`、`GET /control/export/iocs.csv`（含 OWASP CSV 公式注入防护与弱 `ETag`/`304`）及 **Console UI v3.3** 六格协议与 ADCR 态势条。
+3. **`ouroboros-edge v4.0.0` 零停机原子策略热重载（`internal/edge/{proxy,metrics}.go`, `cmd/ouroboros-edge/main.go`）**：`atomic.Pointer[Policy]` 热路径无锁、`reloadMu` 防 ABA、坏策略保留旧策略在线、独立 `SIGHUP` + 回环 `POST /edge/reload` 全状态码（`200`/`400`/`405`/`409`/`421`）与 `#12`/`#13` Edge 指标；
+4. **SOC 检测规则与结构化 IOC 一键导出套件（`internal/engine/soc_export.go`, `internal/console/`）**：`GET /control/export/sigma`（纯 Go Sigma v2 YAML，v4.0.0 纳入 `ai_gateway*`）、`GET /control/export/iocs.json`、`GET /control/export/iocs.csv`（含 OWASP CSV 公式注入防护与弱 `ETag`/`304`）及 **Console UI v4.0** 八格态势条。
 
 ---
 
 ## 1. 端到端闭环架构总览
 
-从 HTTP 侦察面、深度 Git 与循环 S3 迷宫投放 `OOB_TELEMETRY_HOST` / `<tok>.oast.<domain>` 金丝雀域名，到 UDP DNS 外带回连触发跨协议 `L4`/`contain` 裁决、SSE 毫秒级推送至支持原子热重载的 `ouroboros-edge v3.3.0`，最终在 Console UI v3.3 一键导出 Sigma v2 规则与 IOC JSON/CSV，全链路构成完整的“诱捕 → 外带归因 → 零停机边缘遏制 → SOC 规则沉淀”闭环：
+从 HTTP 侦察面、深度 Git 与循环 S3 迷宫投放 `OOB_TELEMETRY_HOST` / `<tok>.oast.<domain>` 金丝雀域名，到 UDP DNS 外带回连触发跨协议 `L4`/`contain` 裁决、SSE 毫秒级推送至支持原子热重载的 `ouroboros-edge v4.0.0` 与多节点 HMAC 联邦网，最终在 Console UI v4.0 一键导出 Sigma v2 规则与 IOC JSON/CSV，全链路构成完整的“诱捕 → 外带归因 → 零停机边缘与跨节点遏制 → SOC 规则沉淀”闭环：
 
 ```mermaid
 flowchart LR
@@ -30,14 +30,14 @@ flowchart LR
     end
 
     subgraph Core["3. 因果引擎与回环观测台 (internal/engine + internal/console)"]
-        ENG["RecordDNSProbe (dns-client/exfilLabel -> L4/contain 锁外扇出)"]
+        ENG["RecordDNSProbe (dns-client/exfilLabel -> L4/contain 锁外扇出 + 联邦同步)"]
         EXP["SOC 导出 (/control/export/sigma, iocs.json, iocs.csv, stix21)"]
-        MET["OpenMetrics (/control/metrics 45族51序列) + Console UI v3.3 (6格协议条)"]
+        MET["OpenMetrics (/control/metrics 49族55序列) + Console UI v4.0 (8格态势条)"]
         ENG --> EXP
         ENG --> MET
     end
 
-    subgraph Edge["4. 零停机热重载边缘代理 (ouroboros-edge v3.3.0)"]
+    subgraph Edge["4. 零停机热重载边缘代理 (ouroboros-edge v4.0.0)"]
         PRX["Proxy 热路径无锁 atomic.Pointer (ServeHTTP 单次 Load 复用4阶段)"]
         RLD["双触发重载 (SIGHUP + POST /edge/reload, reloadMu 防ABA, 坏策略保活)"]
         EMET["回环管理面 (/edge/stats + /edge/metrics 13族13序列)"]
@@ -51,7 +51,7 @@ flowchart LR
     DNSSRV -->|"OnProbe (先于 WriteTo) + VerifyToken / MintToken"| ENG
     DNSSRV -.->|"TXT 签发 ChannelDNS=18 回兑 HTTP"| Recon
     ENG -->|"SSE /control/verdicts/stream (L4 实时预热)"| PRX
-    EXP -->|"Sigma v2 / IOC JSON & CSV / Prometheus 16告警"| SOC["SOC / SIEM / SOAR"]
+    EXP -->|"Sigma v2 / IOC JSON & CSV / Prometheus 18告警"| SOC["SOC / SIEM / SOAR"]
     PRX -->|"L3/L4 静默影子分流"| Recon
 ```
 
@@ -128,7 +128,7 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 
 ## 3. 深度 Git 侦察与循环 S3 XML 对象存储迷宫（`internal/site/labyrinth.go`）
 
-在 `internal/site/site.go` 的请求分发管线中，`C3 (handleLabyrinth)` 紧接 `C2 (handleCloudOrK8s)` 之后、`D (CustomLures)` 之前执行；既有的 `/.git/config` 保持在 `A` 段不变（继续使用 `ChannelGit = 2`, `"git"`），确保 100% 向后兼容。
+在 `internal/site/site.go` 的请求分发管线中，`C3 (handleLabyrinth)` 紧接 `C2 (handleCloudOrK8s)` 之后、`C4 (handleAIGateway)` 与 `D (CustomLures)` 之前执行；既有的 `/.git/config` 保持在 `A` 段不变（继续使用 `ChannelGit = 2`, `"git"`），确保 100% 向后兼容。
 
 ### 3.1 深度 Git 侦察（6 条 `/.git/*` 路由 + `ChannelGitCommit = 20`）
 
@@ -144,11 +144,11 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 | `/.git/COMMIT_EDITMSG` | **`ChannelGitCommit = 20`** (`"git-commit-msg"`) | 仿真变更提交说明，内嵌 `Service`、`Temporary Exchange Token`、`OOB Telemetry Host: <commitTok>.oast.<domain>` 与当前动态挂载点 `<ActiveAPIMount>/auth/exchange`。 |
 
 > [!NOTE]
-> **通道编号防冲突设计**：`internal/scene/token.go` 保留既有 `ChannelGit uint8 = 2`（`"git"`，服务 `/.git/config`），新增 `ChannelDNS = 18`（`"dns"`）、`ChannelObjectStore = 19`（`"object_store"`）与 `ChannelGitCommit = 20`（`"git_commit"`），使全仓 HoneyToken 通道严格扩充至 **20 个（`1..20`）**且完全向后兼容 `v1.0..v3.2`。
+> **通道编号防冲突设计**：`internal/scene/token.go` 保留既有 `ChannelGit uint8 = 2`（`"git"`，服务 `/.git/config`），涵盖 `ChannelDNS = 18`（`"dns"`）、`ChannelObjectStore = 19`（`"object_store"`）、`ChannelGitCommit = 20`（`"git_commit"`）及 v4.0.0 新增 `ChannelAIGateway = 21`（`"ai_gateway"`），使全仓 HoneyToken 通道扩充至 **21 个（`1..21`）**且 100% 向后兼容 `v1.0..v3.3`。
 
 ### 3.2 循环 S3 XML 迷宫（`/s3/<bucket>` 与 `/s3/<bucket>/<key>`）
 
-`GET /.env` 长期暴露 `BACKUP_BUCKET=s3://<brandSlug>-vault-prod-01`。v3.3.0 为其配套完整的纯内存 S3 ListObjectsV2 XML 与高价值工件下载迷宫（仅放行 `GET`/`HEAD`，非读方法返回 `405` 标准 S3 XML `MethodNotAllowed` + `Allow: GET, HEAD`）：
+`GET /.env` 长期暴露 `BACKUP_BUCKET=s3://<brandSlug>-vault-prod-01`。Ouroboros 为其配套完整的纯内存 S3 ListObjectsV2 XML 与高价值工件下载迷宫（仅放行 `GET`/`HEAD`，非读方法返回 `405` 标准 S3 XML `MethodNotAllowed` + `Allow: GET, HEAD`）：
 
 1. **输入硬化与零反射防护**：
    - `hasRawPathTraversal` 检查 `URL.Path`、`URL.RawPath` 与 `RequestURI` 路径段，拦截 `..`、`%2e`、`%5c`、`\`、`%00` 与 `\x00`，命中即返回不反射输入的 `400` S3 XML `InvalidArgument`（`labyrinth_s3_invalid_path`）；
@@ -170,16 +170,16 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 
 ---
 
-## 4. `ouroboros-edge v3.3.0` 零停机原子策略热重载
+## 4. `ouroboros-edge` 零停机原子策略热重载
 
 在高频演进的预渗透治理闭环中，每当 `ouroboros-bridge compile -governance` 或 `diff -retire-out` 产出新版 `defense-plan.json`，运维团队无需重启 `ouroboros-edge` 进程或中断生产长连接即可瞬间切换虚拟补丁与影子分流策略。
 
 ### 4.1 `atomic.Pointer[Policy]` 热路径无锁与防 ABA 架构
 
-`internal/edge/proxy.go` 在 v3.3.0 中对 `Proxy` 结构体进行了严格的状态与快照解耦：
+`internal/edge/proxy.go` 对 `Proxy` 结构体实施了严格的状态与快照解耦：
 
-- **不可变快照指针与单一加载点**：`Proxy.policy` 升级为 `atomic.Pointer[Policy]`，并与启动期静态配置 `baseAllowlist []netip.Prefix`（CLI `-allowlist`）、`overrideTokenPrefix string`（CLI `-token-prefix`）和 `policyPath string`（`ProxyConfig.PolicyPath`）彻底分离。
-- **单请求跨 4 阶段快照一致性**：`ServeHTTP` 入口仅执行一次无锁 `pol := p.policy.Load()`，随后 Stage 1（`ipInPrefixes(clientIP, p.baseAllowlist) || pol.IsAllowlisted(clientIP)`）、Stage 2（`matchVirtualPatch(pol, r)`）与 Stage 3（`p.effectiveTokenPrefix(pol)` + `matchShadowDivert(pol, r)`）全程复用该同一 `*Policy` 指针。热路径**零互斥锁竞争**（`BenchmarkEdgeProxyReloadConcurrent-4` 并发重载下实测 `21,210 ns/op`，与静态透传 `21,212 ns/op` 持平）。
+- **不可变快照指针与单一加载点**：`Proxy.policy` 使用 `atomic.Pointer[Policy]`，并与启动期静态配置 `baseAllowlist []netip.Prefix`（CLI `-allowlist`）、`overrideTokenPrefix string`（CLI `-token-prefix`）和 `policyPath string`（`ProxyConfig.PolicyPath`）彻底分离。
+- **单请求跨 4 阶段快照一致性**：`ServeHTTP` 入口仅执行一次无锁 `pol := p.policy.Load()`，随后 Stage 1（`ipInPrefixes(clientIP, p.baseAllowlist) || pol.IsAllowlisted(clientIP)`）、Stage 2（`matchVirtualPatch(pol, r)`）与 Stage 3（`p.effectiveTokenPrefix(pol)` + `matchShadowDivert(pol, r)`）全程复用该同一 `*Policy` 指针。热路径**零互斥锁竞争**（v4.0.0 `BenchmarkEdgeProxyReloadConcurrent-4` 并发重载下实测 `25.04 µs/op`）。
 - **`reloadMu` 串行化与坏策略零中断保活**：`(*Proxy).ReloadPolicyFile(path string) error` 使用独立 `reloadMu sync.Mutex` 串行化磁盘读取与 `LoadPolicyFile` 校验，彻底消除并发重载引起的 ABA 乱序覆盖。若新策略文件缺失、为符号链接、超 `8 MiB`、JSON 非法或 RE2 正则编译失败，函数递增 `policyReloadErrors` 并直接返回错误，**旧 `*Policy` 继续在线生效零抖动**；校验通过则调用 `ReloadPolicy(pol)` 原子执行 `p.policy.Store(pol)`、更新 `lastReloadUnix` 并递增 `policyReloads`。
 - **热态状态全保留**：重载仅替换规则快照，**绝不重置** `VerdictCache`、`Breaker` 300s 滑动窗口计数及 Console SSE 长连接。
 
@@ -202,9 +202,9 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 | **`409 Conflict`** | 启动时未配置 `-plan`（`ProxyConfig.PolicyPath == ""` 返回 `ErrNoPolicyPath`） | JSON `{"reloaded":false,"error":"edge proxy: no policy path configured","status":409}` |
 | **`421 Misdirected Request`** | `StrictAuthority: true` 检测到 `Host` 头与回环监听地址不匹配 | 由 `internal/server` 在进入 Handler 前拦截，阻断 DNS Rebinding |
 
-### 4.3 Edge 新增指标与告警（`#12` / `#13`）
+### 4.3 Edge 指标与告警（`#12` / `#13`）
 
-`GET /edge/stats` 追加 `policy_reloads`、`policy_reload_errors`、`last_reload_unix` 三个字段；`GET /edge/metrics`（`internal/edge/metrics.go`）在 `#1..#11` 末尾追加 2 项同源计数器，总计 **13 指标族 / 13 条固定时间序列**（预分配 `3072 B`，`RenderMetrics` 仅 **`1 alloc/op`**）：
+`GET /edge/stats` 暴露 `policy_reloads`、`policy_reload_errors`、`last_reload_unix` 三个字段；`GET /edge/metrics`（`internal/edge/metrics.go`）按冻结顺序输出 **13 指标族 / 13 条固定时间序列**（预分配 `3072 B`，`RenderMetrics` 仅 **`1 alloc/op`**）：
 
 - `#12` `ouroboros_edge_policy_reloads_total`（`counter`）：成功执行的原子策略热重载总次数；
 - `#13` `ouroboros_edge_policy_reload_errors_total`（`counter`）：失败的热重载尝试总次数（旧策略仍在线），配套 `deploy/prometheus/alerts.yml` `critical` 告警 **`OuroborosEdgePolicyReloadFailed`**。
@@ -213,7 +213,7 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 
 ## 5. SOC 检测规则与结构化 IOC 一键导出套件
 
-`internal/engine/soc_export.go` 与 `internal/console/console.go` 将运行期捕获的跨协议攻击证据转化为可直接导入 SIEM、EDR、防火墙与 SOAR 的确定性标准格式，全部导出端点均严守 **回环独占 + `StrictAuthority: true` + 仅 `GET` + 零查询参数 + 恒定时间 Bearer 鉴权 + Same-Origin + 弱 `ETag`/`304 Not Modified`** 安全契约。
+`internal/engine/soc_export.go` 与 `internal/console/console.go` 将运行期捕获的跨协议攻击证据转化为可直接导入 SIEM、EDR、防火墙与 SOAR 的确定性标准格式，全部导出端点均严守 **回环独占 + `StrictAuthority: true` + 仅 `GET` + 零查询参数 + 恒定时间 Bearer 鉴权 + Same-Origin + 弱 `ETag`/`304 Not Modified`** 安全契约（离线日志取证导出详见 `ouroboros forensics`）。
 
 ### 5.1 三个回环导出端点契约总览
 
@@ -228,28 +228,28 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 零第三方 YAML 库依赖，全部不可信遥测字段经 `yamlQuote` 严格双引号转义（转义 `\`、`"`、`\n`、`\r`、`\t` 与控制字符 `\x00..\x1f`/`\x7f`），彻底免疫 YAML 键/锚点/换行注入；每条规则使用专属 RFC 4122 UUIDv5 命名空间（`7c9e6679-7425-40de-944b-e07fc1f90ae7`）派生确定性 `id`：
 
 1. **规则 1（`level: critical`）**：`Ouroboros HoneyToken Credential Replay or OOB Canary Trigger`（`attack.credential_access`, `attack.t1552`, `attack.t1078`）—— 匹配场景 `<tokenPrefix>_`、`ak_<tokenPrefix>_`（在 `cs-uri-query` / `c-authorization`）及 `.oast.<domain>` DNS 外带查询；
-2. **规则 2（`level: high`）**：`Ouroboros Deception Recon and Labyrinth Surface Probing`（`attack.reconnaissance`, `attack.discovery`, `attack.t1595`）—— 覆盖基线侦察/迷宫路径（`/.env`, `/.git/config`, `/.git/HEAD`, `/.git/logs/HEAD`, `/.git/COMMIT_EDITMSG`, `/latest/meta-data/iam/security-credentials`, `/s3/`, `/mcp`, `/graphql`）并动态并入快照中已观测的 `recon_*`/`labyrinth_*`/`cloud_meta_*`/`k8s_*` 路径（上限 32 条）；
+2. **规则 2（`level: high`）**：`Ouroboros Deception Recon and Labyrinth Surface Probing`（`attack.reconnaissance`, `attack.discovery`, `attack.t1595`）—— 覆盖基线侦察/迷宫路径并动态并入快照中已观测的 `recon_*`/`labyrinth_*`/`cloud_meta_*`/`k8s_*`/**`ai_gateway*`** 路径（上限 32 条）；
 3. **规则 3（`level: critical`）**：`Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, or DNS Decoys`（`attack.lateral_movement`, `attack.exfiltration`, `attack.t1021`, `attack.t1048`）—— 覆盖 `ssh_decoy`/`redis_decoy`/`pg_decoy`/`dns_decoy` 路由、已捕获的 32 位小写十六进制 SSH `hassh`（上限 32 个）及 `.oast.<domain>`；
 4. **规则 4（`status: test`, `level: high` 或 `critical`）**：`Ouroboros Active-Defense Observed Adversary Source IPs`（`attack.command_and_control`, `attack.initial_access`）—— 当存在活跃/近期战役源 IP 时自动生成防火墙 `src_ip` 规则（上限 64 个 IP）。
 
 ### 5.3 结构化 IOC（`ouroboros-ioc-v1`）与 OWASP CSV 公式注入防护
 
-- **标准化 5 类 IOC（`IOCRecord`）**：`ipv4`、`ipv6`、`hassh`、`honeytoken_id`、`dns_canary`，按 `(type, value, campaign_id)` 字典序确定性输出，每条包含 `campaign_id`、`severity`、`confidence`、`recommended_tier`、`action`、`first_seen`、`last_seen`、`count`、`protocols`、`labels` 共 12 项字段。
+- **标准化 5 类 IOC（`IOCRecord`）**：`ipv4`、`ipv6`、`hassh`、`honeytoken_id`、`dns_canary`，按 `(type, value, campaign_id)` 字典序确定性输出，每条包含 `campaign_id`、`severity`、`confidence`、`recommended_tier`、`action`、`first_seen`、`last_seen`、`count`、`protocols`（含 `ai_gateway`）、`labels` 共 12 项字段。
 - **OWASP CSV 公式注入防护（`neutralizeCSVFormula`）**：导出 `/control/export/iocs.csv` 时，对每个字符串单元格检查首字符；凡以 `=`、`+`、`-`、`@`、`\t` 或 `\r` 开头的值自动前置单引号 `'`，防止 SOC 分析师使用 Excel / LibreOffice 打开 IOC 表格时触发 DDE/公式命令执行。
 
-### 5.4 Console UI v3.3 实时态势与一键导出交互
+### 5.4 Console UI v4.0 实时态势与一键导出交互
 
-`internal/console/{page.html,app.js,style.css}` 升级至 **`OUROBOROS v3.3`**，继续严守 `script-src 'sha256-...'` 严格 CSP、零外链 CDN、零内联事件处理器，并新增：
+`internal/console/{page.html,app.js,style.css}` 升级至 **`OUROBOROS v4.0`**，继续严守 `script-src 'sha256-...'` 严格 CSP、零外链 CDN、零内联事件处理器，并提供：
 
-- **6 格跨协议与 ADCR 态势条（`#protoStrip`）**：同屏实时展示 `HTTP / Labyrinth`、`SSH / HASSH 诱饵`、`Redis RESP2/RESP3`、`PostgreSQL v3.0`、**`DNS OOB Canary`** 及 **`活跃战役平均 ADCR`** 6 枚卡片；
-- **顶栏一键导出按钮组**：在实时模式下解锁 `导出快照`、`导出 STIX 2.1`、**`Sigma YAML`**、**`IOC JSON`**、**`IOC CSV`** 与 `OpenMetrics` 预览抽屉（45 族 / 51 序列），全程通过 `fetch` `Authorization: Bearer` 请求头下载，密钥永不入 URL。
+- **8 格跨协议 / AI 网关 / 联邦 / ADCR 态势条（`#protoStrip`）**：同屏实时展示 `HTTP / Labyrinth`、`AI Gateway / RAG`（含认知摩擦膨胀 Token）、`SSH / HASSH 诱饵`、`Redis RESP2/RESP3`、`PostgreSQL v3.0`、`DNS OOB Canary`、`联邦裁决同步` 及 `活跃战役平均 ADCR` 8 枚卡片；
+- **顶栏一键导出按钮组**：在实时模式下解锁 `导出快照`、`导出 STIX 2.1`、`Sigma YAML`、`IOC JSON`、`IOC CSV` 与 `OpenMetrics` 预览抽屉（**49 族 / 55 序列**），全程通过 `fetch` `Authorization: Bearer` 请求头下载，密钥永不入 URL。
 
 ---
 
 ## 6. 快速实操与验证命令
 
 ```bash
-# 1. 启动启用 UDP DNS 外带金丝雀与全栈协议诱捕的 Ouroboros v3.3.0
+# 1. 启动启用 UDP DNS 外带金丝雀与全栈协议诱捕的 Ouroboros v4.0.0
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
   -ssh-listen 127.0.0.1:2222 \
@@ -271,7 +271,7 @@ NEXT=$(printf '%s' "$S3_XML" | sed -n 's:.*<NextContinuationToken>\(.*\)</NextCo
 curl -sS "http://127.0.0.1:8080/s3/helios-vault-prod-01?continuation-token=${NEXT}"
 curl -sS http://127.0.0.1:8080/s3/helios-vault-prod-01/terraform.tfstate | jq '{version, serial, outputs}'
 
-# 4. 触发 ouroboros-edge v3.3.0 零停机原子策略热重载（两种方式二选一）
+# 4. 触发 ouroboros-edge v4.0.0 零停机原子策略热重载（两种方式二选一）
 curl -sS -X POST http://127.0.0.1:8001/edge/reload | jq .
 kill -HUP "$(pgrep -f 'ouroboros-edge serve')"
 
@@ -280,9 +280,10 @@ curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" http://127.0.0.1:8081/control
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" http://127.0.0.1:8081/control/export/iocs.json | jq '{schema_version, total}'
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" http://127.0.0.1:8081/control/export/iocs.csv | head -n 5
 
-# 6. 运行 v3.3.0 全栈并发仿真、DNS/迷宫 Fuzz 与微基准
+# 6. 运行 v4.0.0 全栈 10 项专项仿真、DNS/迷宫 Fuzz 与微基准
 go run ./cmd/ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -dns=true -labyrinth=true -json
+  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true \
+  -dns=true -labyrinth=true -ai-gateway=true -federation=true -json
 go test -run='^$' -fuzz=FuzzDNSWirePacket        -fuzztime=5s ./internal/dnsdecoy
 go test -run='^$' -fuzz=FuzzS3ContinuationCursor -fuzztime=5s ./internal/site
 go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/dnsdecoy ./internal/edge

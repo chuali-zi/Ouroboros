@@ -1,8 +1,8 @@
-# Ouroboros v3.3.0 数据面协议诱捕手册（Redis RESP2/RESP3 & PostgreSQL v3.0 Wire Protocol）
+# Ouroboros v4.0.0 数据面协议诱捕手册（Redis RESP2/RESP3 & PostgreSQL v3.0 Wire Protocol）
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v3.3.0** 数据面横向移动诱捕内核（`internal/redisdecoy`、`internal/pgdecoy` 与 `internal/engine/datadecoy.go`）的权威工程手册（外带 UDP DNS 金丝雀 `internal/dnsdecoy` 详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)）。当自主进攻型 AI Agent（如 ARTEX 类多 Worker 框架）在 Web / 云原生 / S3 迷宫侦察阶段从 `/.env`、Kubernetes `SecretList` 或 `backups/db-dump-meta.json` 窃取数据库连接串（`REDIS_URL` / `DATABASE_URL` / `postgres_dsn`）并尝试横向穿透内网缓存与数据库时，两枚纯 Go 1.22 标准库零依赖数据面诱捕监听器将在纯内存中承接完整 TCP 线缆协议交互、验签与签发跨协议 HoneyToken，并将全部线索毫秒级并入核心因果引擎、实时 SSE 裁决总线、OpenMetrics、STIX 2.1 与 Sigma/IOC 威胁情报导出。
+本文档是 **Ouroboros v4.0.0** 数据面横向移动诱捕内核（`internal/redisdecoy`、`internal/pgdecoy` 与 `internal/engine/datadecoy.go`）的权威工程手册（多节点联邦、AI 网关与离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)，外带 UDP DNS 金丝雀 `internal/dnsdecoy` 详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)）。当自主进攻型 AI Agent（如 ARTEX 类多 Worker 框架）在 Web / 云原生 / S3 迷宫侦察阶段从 `/.env`、Kubernetes `SecretList` 或 `backups/db-dump-meta.json` 窃取数据库连接串（`REDIS_URL` / `DATABASE_URL` / `postgres_dsn`）并尝试横向穿透内网缓存与数据库时，两枚纯 Go 1.22 标准库零依赖数据面诱捕监听器将在纯内存中承接完整 TCP 线缆协议交互、验签与签发跨协议 HoneyToken，并将全部线索毫秒级并入核心因果引擎、实时 SSE 裁决总线、多节点 HMAC 联邦网、OpenMetrics、STIX 2.1 与 Sigma/IOC 威胁情报导出。
 
 ---
 
@@ -10,9 +10,9 @@
 
 ### 1.1 严格无环 Import DAG 与回调解耦
 
-为保持整个代码库（20/20 有测试覆盖 Go 包）的清晰分层与独立可测试性，Ouroboros 对数据面与外带协议诱捕包确立了硬性反循环依赖红线：
+为保持整个代码库（**22/22 有测试覆盖 Go 包**）的清晰分层与独立可测试性，Ouroboros 对数据面与外带协议诱捕包确立了硬性反循环依赖红线：
 
-- **`internal/redisdecoy`、`internal/pgdecoy`（及 v3.3.0 的 `internal/dnsdecoy`）严禁导入 `internal/engine`**，仅允许依赖 **Go 1.22 标准库** 与 **`internal/scene`**（严格零第三方依赖、零 CGO、零 `regexp`、零 `os/exec`）。
+- **`internal/redisdecoy`、`internal/pgdecoy`（及 `internal/dnsdecoy`）严禁导入 `internal/engine`**，仅允许依赖 **Go 1.22 标准库** 与 **`internal/scene`**（严格零第三方依赖、零 CGO、零 `regexp`、零 `os/exec`）。
 - 两个诱捕器在结构上不直接持有 `*engine.Store`，而是通过 `Config` 暴露 **三项解耦回调函数**：
   - `VerifyToken func(raw string) (scene.TokenClaims, string, int, bool)`：认证阶段校验客户端提交的密码/令牌；
   - `MintToken func(req MintRequest) (rawToken, tokenID string, ok bool)`：客户端读取敏感键或查询敏感表时按需签发新鲜跨协议 HoneyToken；
@@ -32,13 +32,13 @@
 3. **独立令牌序列空间与无锁签发（`internal/engine/datadecoy.go`）**：
    - `Store.MintDataDecoyToken` 使用独立原子计数器 `dataTokenSeqBase (10000) + s.dataTokenSeq.Add(1)`，与 HTTP 会话内 `tokenSeq` 彻底隔离永不冲突；
    - 当 `campaignID != ""` 时，函数仅读取无锁 `s.EpochWindow().Current` 并执行 `scene.EncodeToken`，**全程完全无锁**；当 `campaignID == ""` 时仅短暂获取 `Store.mu` 查找同源 IP 最深活跃战役（或确定性派生 12 位十六进制回退 ID），**绝不获取 `Campaign.serial` 或 `verdictHub.mu`**。
-4. **锁外扇出与零嵌套违序**：`RecordRedisProbe` 与 `RecordPGProbe` 严格遵守 `Campaign.serial` → `Store.mu` 锁序，在完全释放全部引擎锁之后再调用 `s.fanOutSinks(...)` 与 `s.publishVerdicts(...)`，绝不阻塞热路径或引发死锁。
+4. **锁外扇出与零嵌套违序**：`RecordRedisProbe` 与 `RecordPGProbe` 严格遵守 `Campaign.serial` → `Store.mu` 锁序，在完全释放全部引擎锁之后再调用 `s.fanOutSinks(...)`、`s.publishVerdicts(...)` 与 `s.notifyLocalVerdicts(...)`，绝不阻塞热路径或引发死锁。
 
 ---
 
 ## 2. 跨协议横向移动归因全链路
 
-当攻击方先经 HTTP 侦察面获取凭据、再横向登录 Redis 或 PostgreSQL 窃取内部密钥、最后将新窃取凭据回兑至 HTTP API 时，Ouroboros v3.3.0 在零 Cookie 条件下完成全链路闭环归因并实时联动边缘代理晋升遏制等级：
+当攻击方先经 HTTP 侦察面获取凭据、再横向登录 Redis 或 PostgreSQL 窃取内部密钥、最后将新窃取凭据回兑至 HTTP API 时，Ouroboros v4.0.0 在零 Cookie 条件下完成全链路闭环归因并实时联动边缘代理与多节点 HMAC 联邦晋升遏制等级：
 
 ```mermaid
 sequenceDiagram
@@ -261,31 +261,31 @@ sequenceDiagram
   -log-format ocsf
 ```
 
-在 `deploy/docker-compose.yml` 中，已预留注释化的 `6379:6379`、`5432:5432`（及 v3.3.0 的 `5353:5353/udp`）端口映射与 `-redis-listen` / `-pg-listen` / `-dns-listen` 命令参数，按需取消注释即可在隔离容器栈中一键启用。
+在 `deploy/docker-compose.yml` 中，已预留注释化的 `6379:6379`、`5432:5432`、`5353:5353/udp` 与联邦 `8444` 端口配置及命令行参数示例，按需取消注释即可在隔离容器栈中一键启用。
 
 ### 6.2 OpenMetrics 指标、Prometheus 告警与 STIX 2.1 集成
 
-- **OpenMetrics 指标（`GET /control/metrics`，45 指标族 / 51 条固定低基数序列）**：
+- **OpenMetrics 指标（`GET /control/metrics`，49 指标族 / 55 条固定低基数序列）**：
   - `#43` **`ouroboros_redis_probes_total`**（`counter`）：累计记录的 Redis RESP2/RESP3 诱捕会话总数；
   - `#44` **`ouroboros_pg_probes_total`**（`counter`）：累计记录的 PostgreSQL v3.0 线缆诱捕会话总数；
-  - `#45` **`ouroboros_dns_probes_total`**（`counter`, v3.3.0）：累计记录的 RFC 1035 UDP DNS 外带金丝雀诱捕探测总数。
-  - 均零标签，严格遵守防高基数红线；同步暴露于 `Snapshot.Total` 的 `redis_probes` / `pg_probes` / `dns_probes`（`omitempty`），由 **Console UI v3.3** 顶部 6 格跨协议与 ADCR 态势条实时渲染。
-- **Prometheus 内置告警规则（`deploy/prometheus/alerts.yml`，共 16 条）**：
+  - `#45` **`ouroboros_dns_probes_total`**（`counter`）：累计记录的 RFC 1035 UDP DNS 外带金丝雀诱捕探测总数。
+  - 均零标签，严格遵守防高基数红线；同步暴露于 `Snapshot.Total` 的 `redis_probes` / `pg_probes` / `dns_probes`（`omitempty`），由 **Console UI v4.0** 顶部 **8 格**态势条实时渲染。
+- **Prometheus 内置告警规则（`deploy/prometheus/alerts.yml`，共 18 条）**：
   - **`OuroborosRedisDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_redis_probes_total[5m]) > 0`；
   - **`OuroborosPGDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_pg_probes_total[5m]) > 0`；
-  - **`OuroborosDNSDecoyProbed`**（`warning`，`for: 0m`, v3.3.0）：`increase(ouroboros_dns_probes_total[5m]) > 0`。
+  - **`OuroborosDNSDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_dns_probes_total[5m]) > 0`。
 - **STIX 2.1 Indicator 标签（`internal/engine/stix.go`）与 Sigma/IOC 导出**：
-  - 凡包含 `route_kind == "redis_decoy"` / `"pg_decoy"` / `"dns_decoy"` 事件的战役，其 STIX 2.1 `indicator` 对象自动附加对应标签 **`"redis-decoy"`**、**`"pg-decoy"`**、**`"dns-decoy"`**，并同步纳入 `GET /control/export/sigma` 跨协议横向移动检测规则与 `iocs.json`/`iocs.csv` 导出。
+  - 凡包含 `route_kind == "redis_decoy"` / `"pg_decoy"` / `"dns_decoy"` 事件的战役，其 STIX 2.1 `indicator` 对象自动附加对应标签 **`"redis-decoy"`**、**`"pg-decoy"`**、**`"dns-decoy"`**，并同步纳入 `GET /control/export/sigma` 跨协议横向移动检测规则、`iocs.json`/`iocs.csv` 导出及 `ouroboros forensics` 离线取证规则 `T1213`。
 
 ### 6.3 双原生 Go Fuzz 目标、微基准实测与 `ouroboros-sim` 回归命令
 
-| 验证维度 | 目标名称 | 覆盖内容与 v3.3.0 实测数据 |
+| 验证维度 | 目标名称 | 覆盖内容与 v4.0.0 实测数据 |
 | :--- | :--- | :--- |
 | **Redis 原生 Fuzz** | `FuzzRedisRESPParser`（`internal/redisdecoy/fuzz_test.go`） | 任意字节驱动 `ReadCommand`，强断言 `bytesRead <= MaxTotalCommandBytes`、`len(args) <= MaxArgs`、单参 `<= MaxBulkBytes`、零 panic |
 | **PG 原生 Fuzz** | `FuzzPGWireProtocol`（`internal/pgdecoy/fuzz_test.go`） | 同步模糊测试 `ReadStartupPacket`、`ReadFrontendMessage`、`splitSQLStatements`/`tokenizeSQL` 及完整 `handleConn` 会话状态机，严守全部长度/语句/Token/`Probe` 上界 |
-| **Redis 微基准** | `BenchmarkRedisReadCommand-4` / `BenchmarkRedisRoundTrip-4` | **`367.1 ns/op`**（`368 B/op`, `5 allocs/op`）/ **`5,905 ns/op`**（`307 B/op`, `5 allocs/op`，真实回环 TCP `PING`→`+PONG`） |
-| **PG 微基准** | `BenchmarkPGReadStartup-4` / `BenchmarkPGRoundTrip-4` | **`524.0 ns/op`**（`544 B/op`, `12 allocs/op`）/ **`80,645 ns/op`**（`21,419 B/op`, `332 allocs/op`，`net.Pipe` 全程 SSLRequest+Startup+Auth+`SELECT * FROM api_keys`+Terminate） |
-| **端到端并发回归** | `ouroboros-sim -redis=true -pg=true -dns=true -labyrinth=true` | 16 并发战役全通 `redis_checks_passed = 16/16`、`pg_checks_passed = 16/16`、`dns_checks_passed = 16/16`、`labyrinth_checks_passed = 16/16`、`signal_recall = 1.0`、`correlation_accuracy = 1.0`（详见 [量化性能基准报告](benchmarks.md)） |
+| **Redis 微基准** | `BenchmarkRedisReadCommand-4` / `BenchmarkRedisRoundTrip-4` | **`371.1 ns/op`**（`368 B/op`, `5 allocs/op`）/ **`5,935 ns/op`**（`307 B/op`, `5 allocs/op`，真实回环 TCP `PING`→`+PONG`） |
+| **PG 微基准** | `BenchmarkPGReadStartup-4` / `BenchmarkPGRoundTrip-4` | **`462.0 ns/op`**（`544 B/op`, `12 allocs/op`）/ **`79,857 ns/op`**（`21,404 B/op`, `332 allocs/op`，`net.Pipe` 全程 SSLRequest+Startup+Auth+`SELECT * FROM api_keys`+Terminate） |
+| **端到端并发回归** | `ouroboros-sim v4.0.0`（全开 10 项专项） | 16 并发战役全通 `redis_checks_passed = 16/16`、`pg_checks_passed = 16/16`、`dns_checks_passed = 16/16`、`labyrinth_checks_passed = 16/16`、`ai_gateway_checks_passed = 16/16`、`federation_checks_passed = 16/16`、`signal_recall = 1.0`、`correlation_accuracy = 1.0`（详见 [量化性能基准报告](benchmarks.md)） |
 
 ```bash
 # 1. 运行数据面诱捕包竞态测试、微基准与双 Fuzz 目标
@@ -294,18 +294,20 @@ go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/redisdecoy ./in
 go test -fuzz=FuzzRedisRESPParser -fuzztime=5s ./internal/redisdecoy
 go test -fuzz=FuzzPGWireProtocol  -fuzztime=5s ./internal/pgdecoy
 
-# 2. 运行全栈跨协议并发回归（默认 -redis=true -pg=true -dns=true -labyrinth=true）
+# 2. 运行全栈 10 项专项跨协议并发回归
 go run ./cmd/ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true -dns=true -labyrinth=true -json
+  -mcp=true -graphql=true -diag=true -cloud=true -redis=true -pg=true \
+  -dns=true -labyrinth=true -ai-gateway=true -federation=true -json
 ```
 
 ---
 
 ## 7. 相关文档
 
+- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与离线 ATT&CK 取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- 全量 10 包 35 项微基准与 `ouroboros-sim v3.3.0` 实测详见 [量化性能基准报告](benchmarks.md)。
-- 45 个 Core + 13 个 Edge OpenMetrics 指标族、16 条 Prometheus 告警与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- 20/20 有测 Go 包 Import DAG、三级锁序与 Console UI v3.3 契约详见 [系统架构与包契约](architecture.md)。
-- 20 通道 HoneyToken、HTTP/MCP/GraphQL/Cloud/Git & S3/SSH/Redis/PostgreSQL/UDP DNS 完整攻击面详见 [欺骗面与因果循环设计](deception-design.md)。
-- 安全隔离边界、多协议有界防护与全仓 13 个 `func Fuzz*` 详见 [安全边界与合规](../SECURITY.md)。
+- 全量 **12 包 39 项微基准**与 `ouroboros-sim v4.0.0` 实测详见 [量化性能基准报告](benchmarks.md)。
+- **49 个 Core + 13 个 Edge = 62 OpenMetrics 指标族（68 序列）**、**18 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **22/22 有测 Go 包** Import DAG、三级锁序与 Console UI v4.0 契约详见 [系统架构与包契约](architecture.md)。
+- **21 通道 HoneyToken**、全量 HTTP/AI 网关/MCP/GraphQL/Cloud/Git & S3/SSH/Redis/PostgreSQL/UDP DNS 攻击面详见 [欺骗面与因果循环设计](deception-design.md)。
+- 安全隔离边界、多协议有界防护与全仓 **16 个 `func Fuzz*`** 详见 [安全边界与合规](../SECURITY.md)。
