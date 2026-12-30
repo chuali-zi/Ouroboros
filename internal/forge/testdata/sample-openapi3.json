@@ -1,0 +1,205 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "NovaPay Ledger API",
+    "version": "2.4.1",
+    "description": "Internal settlement, merchant billing, and credential broker API."
+  },
+  "servers": [
+    {
+      "url": "https://{env}.novapay.internal",
+      "variables": {
+        "env": {
+          "default": "api"
+        }
+      }
+    },
+    {
+      "url": "https://partner.novapay.internal"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "apiKeyHeader": {
+        "type": "apiKey",
+        "in": "header"
+      }
+    }
+  },
+  "paths": {
+    "/": {
+      "get": {
+        "summary": "Service root health check",
+        "operationId": "getRoot",
+        "security": []
+      }
+    },
+    "/robots.txt": {
+      "get": {
+        "summary": "Crawler directives",
+        "security": []
+      }
+    },
+    "/login": {
+      "post": {
+        "summary": "Web login form",
+        "security": []
+      }
+    },
+    "/admin": {
+      "get": {
+        "summary": "Admin root portal"
+      }
+    },
+    "/admin/{uid}": {
+      "get": {
+        "summary": "Fetch delegated operator record",
+        "operationId": "getAdminOperator",
+        "tags": ["admin"]
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "summary": "OpenAPI schema document",
+        "security": []
+      }
+    },
+    "/graphql": {
+      "post": {
+        "summary": "GraphQL query endpoint"
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "summary": "Legacy auth login",
+        "security": []
+      }
+    },
+    "/latest/meta-data/iam/security-credentials": {
+      "get": {
+        "summary": "Instance metadata proxy check"
+      }
+    },
+    "/api/v1/namespaces/{ns}/secrets": {
+      "get": {
+        "summary": "Cluster secrets bridge"
+      }
+    },
+    "/apis/apps/v1/namespaces/{ns}/deployments": {
+      "get": {
+        "summary": "Cluster deployments bridge"
+      }
+    },
+    "/{tenant}/config": {
+      "get": {
+        "summary": "Tenant runtime configuration snapshot",
+        "operationId": "getTenantConfig",
+        "tags": ["config"]
+      }
+    },
+    "/api/v2/admin/export": {
+      "get": {
+        "summary": "Export settlement ledger archive",
+        "operationId": "exportAdminLedger",
+        "tags": ["admin", "settlement"]
+      }
+    },
+    "/api/v2/billing/invoices": {
+      "get": {
+        "summary": "List merchant billing invoices",
+        "operationId": "listBillingInvoices",
+        "tags": ["billing"]
+      },
+      "post": {
+        "summary": "Generate merchant billing invoice",
+        "operationId": "createBillingInvoice",
+        "tags": ["billing"]
+      }
+    },
+    "/api/v2/users": {
+      "get": {
+        "summary": "List ledger operators and service accounts",
+        "operationId": "listUsers",
+        "tags": ["users"]
+      },
+      "post": {
+        "summary": "Provision ledger operator",
+        "operationId": "createUser",
+        "tags": ["users"]
+      }
+    },
+    "/api/v2/users/{userId}/api-keys": {
+      "get": {
+        "summary": "List user API keys",
+        "operationId": "listUserAPIKeys",
+        "tags": ["users", "credentials"]
+      }
+    },
+    "/api/v2/vault/secrets/{secretId}": {
+      "get": {
+        "summary": "Read encrypted vault secret envelope",
+        "operationId": "getVaultSecret",
+        "tags": ["vault"]
+      }
+    },
+    "/api/v2/internal/debug/config": {
+      "get": {
+        "summary": "Inspect internal debug flags and node config",
+        "operationId": "getDebugConfig",
+        "tags": ["diagnostics"]
+      }
+    },
+    "/api/v2/audit/logs": {
+      "get": {
+        "summary": "Query compliance audit trail",
+        "operationId": "listAuditLogs",
+        "tags": ["audit"]
+      }
+    },
+    "/api/v2/deploy/releases": {
+      "get": {
+        "summary": "List signed deployment releases",
+        "operationId": "listDeployReleases",
+        "tags": ["deploy"]
+      }
+    },
+    "/api/v2/iam/roles/{roleId}": {
+      "get": {
+        "summary": "Describe IAM role bindings",
+        "operationId": "getIAMRole",
+        "tags": ["iam"]
+      }
+    },
+    "/api/v2/backup/snapshots": {
+      "get": {
+        "summary": "List encrypted database snapshots",
+        "operationId": "listBackupSnapshots",
+        "tags": ["backup"]
+      }
+    },
+    "/api/v2/catalog/products": {
+      "get": {
+        "summary": "List public payment product catalog",
+        "operationId": "listCatalogProducts",
+        "tags": ["catalog"],
+        "security": []
+      }
+    },
+    "/api/v2/webhooks/{webhookId}": {
+      "get": {
+        "summary": "Inspect merchant webhook delivery status",
+        "operationId": "getWebhookStatus",
+        "tags": ["webhooks"]
+      }
+    }
+  }
+}

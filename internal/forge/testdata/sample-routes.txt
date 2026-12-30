@@ -1,0 +1,20 @@
+# Cobalt Logistics API route table
+# Mix of full URLs, METHOD /path, bare paths, :param, {param}, and reserved paths
+
+https://api.cobalt-ship.internal/api/v2/admin/export
+GET https://edge.cobalt-ship.internal/api/v2/users/:user_id # operator profile
+POST /api/v2/users/:user_id/tokens
+GET /api/v2/vault/keys/{key_id}
+GET /api/v2/billing/statements
+/api/v2/shipments/:id
+GET /:tenant/config/features
+GET /api/v2/warehouses/status
+
+# Reserved Ouroboros routes (must be skipped)
+GET /
+GET /login
+GET /robots.txt
+POST /graphql
+GET /api/v1/auth/exchange
+GET /latest/meta-data/
+GET /api/v1/namespaces/prod/secrets

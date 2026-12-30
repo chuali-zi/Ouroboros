@@ -1,0 +1,90 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "Kestrel Warehouse API",
+    "version": "1.9.0",
+    "description": "Inventory control, fulfillment orders, and warehouse device provisioning."
+  },
+  "host": "wms.kestrel-ops.internal:8443",
+  "basePath": "/v2",
+  "security": [
+    {
+      "api_key": []
+    }
+  ],
+  "securityDefinitions": {
+    "api_key": {
+      "type": "apiKey",
+      "in": "header"
+    },
+    "basic_auth": {
+      "type": "basic"
+    }
+  },
+  "paths": {
+    "/admin/users": {
+      "get": {
+        "summary": "List warehouse administrators",
+        "operationId": "listAdminUsers",
+        "tags": ["admin"]
+      }
+    },
+    "/secrets/{id}": {
+      "get": {
+        "summary": "Fetch scanner signing secret",
+        "operationId": "getScannerSecret",
+        "tags": ["secrets"]
+      }
+    },
+    "/export/inventory": {
+      "post": {
+        "summary": "Trigger full warehouse inventory export",
+        "operationId": "exportInventory",
+        "tags": ["inventory"]
+      }
+    },
+    "/config/webhooks": {
+      "get": {
+        "summary": "Read webhook signing configuration",
+        "operationId": "getWebhookConfig",
+        "tags": ["config"]
+      }
+    },
+    "/tokens/rotate": {
+      "post": {
+        "summary": "Rotate handheld device bearer tokens",
+        "operationId": "rotateDeviceTokens",
+        "tags": ["tokens"]
+      }
+    },
+    "/orders/{order_id}": {
+      "get": {
+        "summary": "Retrieve fulfillment order details",
+        "operationId": "getOrder",
+        "tags": ["orders"]
+      }
+    },
+    "/warehouses/{env}/stock": {
+      "get": {
+        "summary": "Inspect stock ledger for warehouse environment",
+        "operationId": "getWarehouseStock",
+        "tags": ["warehouses"]
+      }
+    },
+    "/items": {
+      "get": {
+        "summary": "Browse public SKU catalog",
+        "operationId": "listItems",
+        "tags": ["catalog"],
+        "security": []
+      }
+    },
+    "/shipments/{id}": {
+      "get": {
+        "summary": "Track outbound shipment",
+        "operationId": "getShipment",
+        "tags": ["shipments"]
+      }
+    }
+  }
+}
