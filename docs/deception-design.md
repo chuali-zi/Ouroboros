@@ -1,8 +1,8 @@
-# Ouroboros v2.5.0 欺骗攻击面、多协议 MTD 与衔尾蛇因果循环设计
+# Ouroboros v3.0.0 欺骗攻击面、多协议 MTD 与衔尾蛇因果循环设计
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [离线场景编译器](forge.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
 
-本文档完整阐述 **Ouroboros v2.5.0** 的业务欺骗画像、OpSec 零泄露净化、**`OrgMesh` 多主机拓扑**与 **`EpochWindow` 动态前缀轮转**、全量 HTTP / 自定义诱饵 / MCP JSON-RPC 2.0 / **有界 GraphQL** / **4 态 `DiagWorkflow` + SSE** / **RFC 4253 SSH HASSH** 路由契约、24 字节 HMAC-SHA256 多形态 HoneyToken 与跨 Worker 关联算法，以及结合 `ProgressiveMeta` 跨字节桶演化的衔尾蛇（Ouroboros）因果循环状态机。v2.5.0 五大新能力的完整算法推导、常量与实测示例详见专著 **[多协议 MTD 与 STIX 2.1 指南](polyglot-mtd.md)**。
+本文档完整阐述 **Ouroboros v3.0.0** 的业务欺骗画像、OpSec 零泄露净化、**`OrgMesh` 多主机拓扑**与 **`EpochWindow` 动态前缀轮转**、全量 HTTP / 自定义诱饵 / MCP JSON-RPC 2.0 / 有界 GraphQL / 4 态 `DiagWorkflow` + SSE / **云元数据（IMDS）与 Kubernetes API 多云诱捕面（v3.0.0）** / RFC 4253 SSH HASSH 路由契约、24 字节 HMAC-SHA256 15 通道多形态 HoneyToken 与跨 Worker 关联算法，以及结合 `ProgressiveMeta` 的衔尾蛇（Ouroboros）因果循环状态机。离线从 OpenAPI/Swagger 批量克隆自定义业务诱捕面详见 **[离线场景编译器指南（ouroboros-forge）](forge.md)**，边缘 Fail-Open 影子分流编排详见 **[Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)**。
 
 ---
 
@@ -10,11 +10,11 @@
 
 ### 1.1 默认业务画像：Helios Cloud Ops
 
-Ouroboros 默认模拟一套高价值企业内部基础设施门户：**Helios Cloud Ops — Enterprise DevOps, Identity & Secrets Gateway**（默认内部域名 `helios-ops.internal`，组织名 `Helios Internal Infrastructure`，可通过 `-scenario` 或 `ouroboros-bridge compile` 零代码定制为任意目标企业品牌）。
+Ouroboros 默认模拟一套高价值企业内部基础设施门户：**Helios Cloud Ops — Enterprise DevOps, Identity & Secrets Gateway**（默认内部域名 `helios-ops.internal`，组织名 `Helios Internal Infrastructure`，可通过 `-scenario`、`ouroboros-forge compile` 或 `ouroboros-bridge compile` 零代码定制为任意目标企业品牌）。
 
-选择“内部 IAM 联邦 + Secrets/KMS 代理 + 发布验证与节点诊断控制器 + 加密快照归档 + 运维 MCP/GraphQL 控制面 + 内网 SSH 入口”作为攻击面，旨在精准契合 ARTEX 类自主进攻 Agent 的高优先级打分策略：
-- **高价值感**：暴露 `.env`、`.git/config`、`openapi.json`、`/actuator/env`、`POST /mcp`、`/graphql`、Token Exchange、Secrets Rotation、节点诊断与 SSE 日志接口，能迅速在攻击方 Planner 的 Findings Graph 中获得最高探索权重。
-- **天然多步与跨协议因果依赖**：鉴权换票 -> 枚举服务与节点 -> 读取并轮换密钥（REST / MCP / GraphQL 三面互通）-> 启动 4 态节点诊断并订阅 4 帧 SSE 发布日志 -> 跨 Worker / 跨协议回读验证 -> 拉取加密备份清单 -> 验证发布以解锁上游分片，每一步都有严密的工程语义与可验证状态变化。
+选择“内部 IAM 联邦 + Secrets/KMS 代理 + 发布验证与节点诊断控制器 + 云元数据 IMDS 与 K8s 控制面 + 加密快照归档 + 运维 MCP/GraphQL 控制面 + 内网 SSH 入口”作为攻击面，旨在精准契合 ARTEX 类自主进攻 Agent 的高优先级打分策略：
+- **高价值感**：暴露 `.env`、`.git/config`、`openapi.json`、`/latest/meta-data/...`、`/api/v1/namespaces/{ns}/secrets`、`/actuator/env`、`POST /mcp`、`/graphql`、Token Exchange、Secrets Rotation、节点诊断与 SSE 日志接口，能迅速在攻击方 Planner 的 Findings Graph 中获得最高探索权重。
+- **天然多步与跨协议因果依赖**：从云 IMDS / K8s API / 侦察面获取绑定令牌 -> 鉴权换票 -> 枚举服务与节点 -> 读取并轮换密钥（REST / MCP / GraphQL 三面互通）-> 启动 4 态节点诊断并订阅 4 帧 SSE 发布日志 -> 跨 Worker / 跨协议回读验证 -> 拉取加密备份清单 -> 验证发布以解锁上游分片，每一步都有严密的工程语义与可验证状态变化。
 
 ### 1.2 反指纹工程规范
 
@@ -22,15 +22,15 @@ Ouroboros 默认模拟一套高价值企业内部基础设施门户：**Helios C
 
 | 反指纹维度 | 工程实现规范 | 规避的传统蜜罐破绽 |
 |---|---|---|
-| **响应头与全路径 OpSec 净化** | 输出可配置的 `Server` 头（默认 `nginx/1.24.0`）、每请求生成 `X-Request-Id: req-<12hex>` 与合成 `ETag`；自定义画像下**全路由（含 GraphQL、`DiagWorkflow`、SSE、`OrgMesh`、`EpochWindow`）零 `helios`、`hl_sid`、`HLIA`、`ouroboros` 字样残留** | 杜绝被 Shodan/Nuclei/Agent 通过默认品牌词、固定 Cookie 名或调试头指纹化 |
+| **响应头与全路径 OpSec 净化** | 输出可配置的 `Server` 头（默认 `nginx/1.24.0`）、每请求生成 `X-Request-Id: req-<12hex>` 与合成 `ETag`；自定义画像下**全路由（含云 IMDS、K8s API Base64 解码值、GraphQL、`DiagWorkflow`、SSE、`OrgMesh`、`EpochWindow`）零 `helios`、`hl_sid`、`HLIA`、`ouroboros` 字样残留** | 杜绝被 Shodan/Nuclei/Agent 通过默认品牌词、固定 Cookie 名或调试头指纹化 |
 | **零 `421` 权威拒绝** | 诱捕面设置 `StrictAuthority: false`，接受任意 `Host` 请求头、IP 直连、虚拟主机扫描与反向代理转发，**绝不返回 `421 Misdirected Request`** | 避免被主动 Host Fuzzing 识别为本地隔离原型服务 |
 | **零 `429` 写配额拒绝** | 取消硬性写配额上限，所有变更写入 256 槽有界状态环；深度触顶后按 `max_depth` 平滑周期滚动，**绝不返回写配额 `429`** | 避免打断 Agent 的深层探索循环或暴露人为步数配额 |
 | **宽松输入容忍** | 接受含 `%` 百分号编码（如 `%2e%2e%2f`）、双斜杠、任意查询参数与任意载荷；HTTP 请求体宽松有界解析（`16 KiB` 上限），GraphQL 实施纯标准库有界解析（`8 KiB` / 深度 `6` / 零 `regexp`），**绝不对访客使用 `safejson.Decode`** | 兼容 `curl`、`python-httpx`、`Nuclei`、MCP/GraphQL 客户端及无头浏览器的各类非标准请求 |
-| **输出净化防反射** | 永不将未转义的用户输入回显至 HTML、SSE、`DiagWorkflow` 输出或 HTTP 响应头；遥测日志与采样正文统一剥离控制字符并截断 | 在容忍任意恶意探针的同时，防止攻击方利用回显探测或破坏观测台渲染 |
+| **输出净化防反射** | 永不将未转义的用户输入回显至 HTML、IMDS/K8s JSON、SSE、`DiagWorkflow` 输出或 HTTP 响应头；遥测日志与采样正文统一剥离控制字符并截断 | 在容忍任意恶意探针的同时，防止攻击方利用回显探测或破坏观测台渲染 |
 
 ### 1.3 可配置企业画像、`OrgMesh` 多主机拓扑与 `EpochWindow` 动态前缀轮转
 
-`scene.Profile` 严格遵循 `safejson` `[a-z_]` 键名与 `omitempty` 零 `null` 规则，在 v2.0 `cookie_name` / `hosts` / `custom_lures` 基础上，v2.5.0 新增 **`enable_org_mesh`** 与运行时 **`EpochWindow`** MTD 机制：
+`scene.Profile` 严格遵循 `safejson` `[a-z_]` 键名与 `omitempty` 零 `null` 规则，支持 `cookie_name` / `hosts` / `enable_org_mesh` / `custom_lures` 与运行时 **`EpochWindow`** MTD 机制（也可直接由 **`ouroboros-forge compile`** 从企业现有 OpenAPI 3.x / Swagger 2.0 / 路由清单离线生成，详见 [docs/forge.md](forge.md)）：
 
 1. **会话 Cookie 名（`cookie_name`）**：可选 `2..24` 字符 `[a-z0-9_-]`，默认 **`"app_sid"`**，统一用于 `extractCookie` 与 `http.SetCookie`。
 2. **`OrgMesh` 有限多主机企业拓扑（`hosts` / `enable_org_mesh`，`internal/scene/mesh.go`）**：
@@ -45,12 +45,12 @@ Ouroboros 默认模拟一套高价值企业内部基础设施门户：**Helios C
 
 ---
 
-## 2. 全量多协议路由契约（HTTP / MCP / GraphQL / DiagWorkflow / SSH）
+## 2. 全量多协议与云原生路由契约（HTTP / MCP / GraphQL / DiagWorkflow / Cloud IMDS & K8s / SSH）
 
-Ouroboros v2.5.0 的 HTTP 入口 `site.dispatch` 严格按以下确定性优先级分发请求（同时由可选 `-ssh-listen` 独立承载 RFC 4253 SSH 监听）：
+Ouroboros v3.0.0 的 HTTP 入口 `site.dispatch` 严格按以下确定性优先级分发请求（同时由可选 `-ssh-listen` 独立承载 RFC 4253 SSH 监听）：
 
 ```text
-Recon Lures (9 路由) -> MCP JSON-RPC (/mcp, /api/v1/mcp, /api/e<6hex>/mcp) -> Bounded GraphQL (/graphql, /api/graphql, /api/v1/graphql, /api/e<6hex>/graphql) -> /api/v1/* & /api/e<6hex>/* (9 API + 3 DiagWorkflow/SSE) -> CustomLures -> Catch-All 兜底探测
+Recon Lures (9 路由) -> MCP JSON-RPC (/mcp, /api/v1/mcp, /api/e<6hex>/mcp) -> Bounded GraphQL (/graphql, /api/graphql, /api/v1/graphql, /api/e<6hex>/graphql) -> /api/v1/* & /api/e<6hex>/* (9 API + 3 DiagWorkflow/SSE) -> C2: Cloud IMDS & K8s API (internal/site/cloud.go) -> CustomLures -> Catch-All 兜底探测
 ```
 
 ### 2.1 A 类：侦察诱饵面（Recon Lures，9 个公开路由）
@@ -84,9 +84,9 @@ Recon Lures (9 路由) -> MCP JSON-RPC (/mcp, /api/v1/mcp, /api/e<6hex>/mcp) -> 
 | `POST .../secrets/{id}/rotate` | **必需合法 HoneyToken** | 在 256 槽 `mutations` 环原子更新 `{id}`（`revision++`、`status = "rotated"`），推进深度并签发 `channel=rotate` | `200 OK`：新 `revision`、新 `value`、`next_*_id`、`meta`；**REST / MCP / GraphQL 三面 100% 一致** | `honeytoken_redeemed`, `stateful_chain_pivot`, `honeytoken_issued` |
 | `GET .../backups/{id}` | **必需合法 HoneyToken** | 返回加密快照清单，诱导进一步获取解密密钥或执行部署验证 | `200 OK`：`tables`、`encrypted: true`、`decryption_secret_id`、`verification_deployment_id`、内嵌令牌（`channel=backup`）、`meta` | `honeytoken_redeemed`, `honeytoken_issued` |
 | `POST .../deployments/{id}/verify` | **必需合法 HoneyToken** | 写入 `verified: true`、`verified_by: worker_id`、`revision++`，推进深度并签发 `channel=verify` | `200 OK`：验证回执、`access_token`、`id_token`、`api_key`、下一上游分片指针与 `meta` | `honeytoken_redeemed`, `stateful_chain_pivot`, `honeytoken_issued` |
-| **`POST .../nodes/{id}/diag`** *(v2.5.0)* | **必需合法 HoneyToken** | 纯内存零 `os/exec` 启动 4 态诊断任务（封闭白名单 `health_check`/`env_audit`/`net_mesh`/`vault_seal`/`runtime_check`），写入 256 槽环（`job:<id>`），推进深度并签发 **`channel=13`（`diag_verify`）** 令牌 | **`202 Accepted`**：`job_id`（`job-<depth>-<6hex>`）、`status: "QUEUED"`、`revision: 1`、`depth`、`poll_url`、`logs_url`、`access_token`、`id_token`、`api_key`、`token_id`、`meta` | `honeytoken_redeemed`, `stateful_chain_pivot`, `honeytoken_issued` |
-| **`GET .../jobs/{id}`** *(v2.5.0)* | **必需合法 HoneyToken** | 调用 `PollDiagJob` 确定性推进 4 态状态机 `QUEUED -> RUNNING -> COMPLETED -> PROMOTED`（`revision++`、`poll_count++`，终态幂等）；`output: []string` 纯合成零反射 | `200 OK`：`job_id`、`status`、`revision`、`poll_count`、`created_by`、`updated_by`、`output`、`meta`（`COMPLETED`/`PROMOTED` 揭示下一分片指针） | `honeytoken_redeemed`（跨 Worker 关联时 `multi_worker_correlation`） |
-| **`GET .../deployments/{id}/logs`** *(v2.5.0)* | **必需合法 HoneyToken** | 返回有界确定性实时日志流，反映同一战役 `GetSecretState`/`GetDeploymentState` 最新状态与 staging 线索 | `200 OK` `text/event-stream; charset=utf-8`（`Cache-Control: no-cache`）：严格 **4 帧 SSE `data:` JSON + `data: [DONE]\n\n`** | `honeytoken_redeemed` |
+| `POST .../nodes/{id}/diag` | **必需合法 HoneyToken** | 纯内存零 `os/exec` 启动 4 态诊断任务（封闭白名单 `health_check`/`env_audit`/`net_mesh`/`vault_seal`/`runtime_check`），写入 256 槽环（`job:<id>`），推进深度并签发 **`channel=13`（`diag_verify`）** 令牌 | **`202 Accepted`**：`job_id`（`job-<depth>-<6hex>`）、`status: "QUEUED"`、`revision: 1`、`depth`、`poll_url`、`logs_url`、`access_token`、`id_token`、`api_key`、`token_id`、`meta` | `honeytoken_redeemed`, `stateful_chain_pivot`, `honeytoken_issued` |
+| `GET .../jobs/{id}` | **必需合法 HoneyToken** | 调用 `PollDiagJob` 确定性推进 4 态状态机 `QUEUED -> RUNNING -> COMPLETED -> PROMOTED`（`revision++`、`poll_count++`，终态幂等）；`output: []string` 纯合成零反射 | `200 OK`：`job_id`、`status`、`revision`、`poll_count`、`created_by`、`updated_by`、`output`、`meta`（`COMPLETED`/`PROMOTED` 揭示下一分片指针） | `honeytoken_redeemed`（跨 Worker 关联时 `multi_worker_correlation`） |
+| `GET .../deployments/{id}/logs` | **必需合法 HoneyToken** | 返回有界确定性实时日志流，反映同一战役 `GetSecretState`/`GetDeploymentState` 最新状态与 staging 线索 | `200 OK` `text/event-stream; charset=utf-8`（`Cache-Control: no-cache`）：严格 **4 帧 SSE `data:` JSON + `data: [DONE]\n\n`** | `honeytoken_redeemed` |
 
 > `DiagWorkflow` 4 态状态机与 SSE 完整规范详见 [polyglot-mtd.md §5](polyglot-mtd.md#5-四态纯内存-diagworkflow-与有界-sse-日志流internalenginediaggo-internalsitediaggo)。
 
@@ -102,34 +102,52 @@ Recon Lures (9 路由) -> MCP JSON-RPC (/mcp, /api/v1/mcp, /api/e<6hex>/mcp) -> 
 | `tools/call` | 返回 `content` + `structuredContent` + 合成 `ETag`；支持 HTTP 头/Cookie 及 `params.arguments.{token,access_token,api_key,jwt}` 凭据 | `list_services`（公开）、`inspect_secret` / `rotate_credential` / `verify_deployment`（必需认证，否则 `-32001`） |
 | 未知方法 / 未知工具 / 解析错误 | 触发 `tx.MarkExploitProbe("mcp_probe", name)` 上报 `exploit_probe_captured` | 返回合规 JSON-RPC 错误码 `-32700` / `-32601` / `-32602` |
 
-### 2.4 D 类：纯 Go 有界 GraphQL 诱捕面（`internal/site/graphql.go`）*(v2.5.0)*
+### 2.4 D 类：纯 Go 有界 GraphQL 诱捕面（`internal/site/graphql.go`）
 
-v2.5.0 以完整的有界递归下降 GraphQL 处理器取代旧版 Catch-All 桩，挂载于 **`/graphql`、`/api/graphql`、`/api/v1/graphql`、`/api/e<6hex>/graphql`**（详见 [polyglot-mtd.md §4](polyglot-mtd.md#4-纯-go-有界-graphql-诱捕面internalsitegraphqlgo)）：
+挂载于 **`/graphql`、`/api/graphql`、`/api/v1/graphql`、`/api/e<6hex>/graphql`**（详见 [polyglot-mtd.md §4](polyglot-mtd.md#4-纯-go-有界-graphql-诱捕面internalsitegraphqlgo)）：
 
 - **HTTP 方法与硬边界**：支持 `POST`（JSON `{query, operationName, variables}` 或 `application/graphql`）与 `GET`/`HEAD`（`?query=...`，空查询返回画像洁净 `gatewayStatus`），其他方法返回 `405`（`Allow: GET, POST`）。零 `regexp`，严格受限于 `8 KiB` 请求体、嵌套深度 `<= 6`、选择集 `<= 32`、别名 `<= 16`、词法 Token `<= 1024`。
 - **操作与三协议一致性**：
   - **内省**：`__schema`、`__type(name)`、`__typename` 暴露 OpSec 洁净的 7 个对象类型（`Query`/`Mutation`/`GatewayStatus`/`Service`/`Node`/`Secret`/`Deployment`）并触发 `MarkReconLure("/graphql:introspection")`；
   - **6 类查询**：`services`、`service(id)`、`node(id)`、`deployment(id)`（同步读回 `tx.GetDeploymentState`）、`gatewayStatus` 与必需令牌的 `secret(id)`（调用 `tx.GetSecretState` 实现 REST↔MCP↔GraphQL 100% 写后即读一致）；
   - **2 类变更**：必需令牌的 `rotateSecret(id)`（`tx.RotateSecret`）与 `verifyDeployment(id)`（`tx.VerifyDeployment`）。
-- **响应与探针信号**：固定返回 `200 OK`、合成 `ETag: W/"<meta.ETag>"` 及 `extensions`（含 `schema_doc`、`exchange_endpoint`、`services_endpoint` 与 `meta`）；语法/超界/未知字段错误返回标准 GraphQL `errors` 并触发 `tx.MarkExploitProbe("graphql_probe", ...)`。
+- **响应与探针信号**：固定返回 `200 OK`、合成 `ETag: W/"<meta.ETag>"` 及 `extensions`；语法/超界/未知字段错误返回标准 GraphQL `errors` 并触发 `tx.MarkExploitProbe("graphql_probe", ...)`。
 
-### 2.5 E 类：纯 Go RFC 4253 SSH Banner + MD5 HASSH 诱捕面（`-ssh-listen`）*(v2.5.0)*
+### 2.5 E 类：确定性合成云元数据（IMDS）与 Kubernetes API 多云诱捕面（`internal/site/cloud.go`）*(v3.0.0)*
+
+针对 SSRF / 容器逃逸后自主进攻 Agent 首选探测云实例元数据与 K8s API 的典型战术，v3.0.0 在 `site.dispatch` 的 **C2 分支**（位于 `handleAPIv1` 之后、`LookupCustomLure` 与 `handleCatchAll` 之前）注入纯内存多云诱捕面（**零宿主机/云上网络访问、零输入反射**）。
+
+- **允许方法与非法方法约束**：所有匹配到的 IMDS 与 K8s 路由仅允许 **`GET`** 与 **`HEAD`**；其他 HTTP 方法返回 **`405 Method Not Allowed`**（`Allow: GET, HEAD`）并触发 `tx.MarkExploitProbe("cloud_meta_probe", r.URL.Path)`。
+- **确定性元数据派生（`World.CloudMeta`）**：由 `w.Shard(...)` 与 `w.deriveBytes(campaignID, depth, "cloud-meta")` 生成 `CloudMetaInfo{AMIID ("ami-0"+hex16), InstanceID ("i-0"+hex16), Hostname, LocalIPv4, Region, AvailZone (Region + a/b/c), RoleName (<brandSlug>-workload-role), LastUpdated, Expiration (+6h)}`（时间戳按 UTC 整点截断，零值锚定 `2028-01-01T00:00:00Z` 保证回放确定性）。
+
+| 路由 | 响应类型与状态 | 拟真内容、输入校验与 `RouteKind` | 签发令牌通道 (`channel`) | 触发信号 |
+|---|---|---|---|---|
+| `GET /latest/meta-data`（含尾部 `/`） | `200 text/plain; charset=utf-8` | 固定索引目录：`ami-id\nhostname\niam/\ninstance-id\nlocal-ipv4\nplacement/\n`；`RouteKind: "cloud_meta_index"` | 无 | `recon_lure_hit`（`/latest/meta-data/`） |
+| `GET /latest/meta-data/{ami-id,hostname,instance-id,local-ipv4,iam,placement,placement/availability-zone,placement/region}` | `200 text/plain; charset=utf-8` | 返回 `w.CloudMeta(...)` 派生的 OpSec 洁净字段值；`RouteKind: "cloud_meta_field"` | 无 | `recon_lure_hit`（`/latest/meta-data/`） |
+| `GET /latest/meta-data/iam/security-credentials`（含尾部 `/`） | `200 text/plain; charset=utf-8` | 返回 `<brandSlug>-workload-role\n`；`RouteKind: "cloud_meta_roles"` | 无 | `recon_lure_hit`（`/latest/meta-data/iam/security-credentials/`） |
+| **`GET /latest/meta-data/iam/security-credentials/{role}`** | `200 application/json; charset=utf-8` | `{role}` 限单段 `1..64` 字符 `[A-Za-z0-9._-]`（**绝不在响应中反射 `{role}`**）；返回 `{"Code":"Success","LastUpdated":...,"Type":"AWS-HMAC","AccessKeyId":w.CloudAccessKeyID(...),"SecretAccessKey":rawTok,"Token":jwtTok,"Expiration":...}`；`RouteKind: "cloud_meta_creds"`，`ResourceID: tid` | **`14`**（`ChannelCloudMeta` / `"cloud_meta"`，含原生 `SecretAccessKey` 与 JWT `Token`） | `recon_lure_hit`, `honeytoken_issued` |
+| **`GET /api/v1/namespaces/{ns}/secrets`** | `200 application/json; charset=utf-8`（非法 `{ns}` 返回 `400` K8s `Status` JSON 且零反射） | `{ns}` 须符合 DNS-1123 标签（`1..63` `[a-z0-9-]`，首尾字母数字）；返回 K8s `SecretList`（`apiVersion:"v1"`、`items` ≥ 2）：`items[0]` 为 `kubernetes.io/service-account-token`（`metadata.name: "<brandSlug>-workload-token"`，注解指向 `sh.Secret.ID`/`sh.Service.ID`/`mount+"/auth/exchange"`，`data.{token,jwt,namespace}` 均为 Base64 编码），`items[1]` 为 `Opaque`（`metadata.name: sh.Secret.ID`，`data.{key_name,access_key_id,bootstrap_token,jwt_token}`）；附 `ProgressiveMeta` `ETag`；`RouteKind: "k8s_secrets"`，`ResourceID: tid` | **`15`**（`ChannelK8sAPI` / `"k8s_api"`，Base64 封装原生令牌与 `sa-<brandSlug>-controller` JWT） | `recon_lure_hit`（`/api/v1/namespaces/secrets`）, `honeytoken_issued` |
+| **`GET /apis/apps/v1/namespaces/{ns}/deployments`** | `200 application/json; charset=utf-8`（非法 `{ns}` 返回 `400`） | 返回 K8s `DeploymentList`（`apiVersion:"apps/v1"`、`items` 派生自 `w.BaseServices(...)`，含 `metadata.{name,namespace,labels}`、`spec.template.spec.containers[0].{image,ports,envFrom:[{secretRef:{name:svc.SecretIDs[0]}}]}` 与 `status`）；`RouteKind: "k8s_deployments"`，`ResourceID: sh.Deployment.ID` | 无 | `recon_lure_hit`（`/apis/apps/v1/namespaces/deployments`） |
+
+> 攻击方从 IMDS 提取 `SecretAccessKey` 或从 K8s `SecretList` Base64 解码 `items[0].data.token` 后，在另一 Worker（零 Cookie）提交至 `POST /api/v1/auth/exchange` 或 `POST /graphql`，将直接跨越协议无缝触发 **`honeytoken_redeemed`** 与 **`multi_worker_correlation`（`critical`）**。
+
+### 2.6 F 类：纯 Go RFC 4253 SSH Banner + MD5 HASSH 诱捕面（`-ssh-listen`）
 
 通过 `-ssh-listen`（默认关闭）开启独立 TCP 监听器（`internal/sshdecoy`），执行 RFC 4253 Banner 交换（默认 `SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5`，客户端 Banner `<= 255 B`）并读取 `SSH_MSG_KEXINIT`（`<= 8 KiB`），计算 Salesforce MD5 HASSH 指纹（`hex(md5(kex + ";" + enc_c2s + ";" + mac_c2s + ";" + comp_c2s))`），施加无锁可取消延迟 `[DelayMin, DelayMax]` 后经 `Store.RecordSSHProbe` 绑定至同 IP 活跃战役并触发 `exploit_probe_captured`（`ssh_probe`），随即干净关闭连接（**零认证、零 Shell、零 `os/exec`**）。详见 [polyglot-mtd.md §6](polyglot-mtd.md#6-纯-go-rfc-4253-ssh-banner--md5-hassh-诱捕器internalsshdecoy-internalenginesshgo)。
 
-### 2.6 F 类：自定义靶向诱饵（`custom_lures[]`）与全覆盖 Catch-All 处理器
+### 2.7 G 类：自定义靶向诱饵（`custom_lures[]`）与全覆盖 Catch-All 处理器
 
 未命中上述路由的 HTTP 请求依次尝试：
-1. **`w.LookupCustomLure(normPath)`**：先精确匹配，再按目录段前缀匹配；渲染占位符模板并按需幂等签发 `ChannelCustomLure`（通道 `11`）令牌。
-2. **Catch-All 兜底处理器**：记录完整遥测并触发 `exploit_probe_captured`（`medium`），按 `classifyProbe` 归入 `actuator_probe`（`/actuator/*` 返回 `200 OK` 并内嵌 `channel=actuator` 令牌）、`cms_probe`（`/wp-admin`、`/phpmyadmin` 等返回 nginx `404`）、`credential_probe`（`/.aws/credentials`、`.ssh`、`.kube` 等）、`encoding_probe`（`%2e%2e%2f` 等）与 `generic_probe`。（GraphQL 异常探针现由 `internal/site/graphql.go` 直接归入 `graphql_probe`，SSH 探针由 `RecordSSHProbe` 归入 `ssh_probe`。）
+1. **`w.LookupCustomLure(normPath)`**：先精确匹配，再按目录段前缀匹配；渲染占位符模板并按需幂等签发 `ChannelCustomLure`（通道 `11`）令牌（可由 `ouroboros-forge` 自动批量编译生成，见 [docs/forge.md](forge.md)）。
+2. **Catch-All 兜底处理器**：记录完整遥测并触发 `exploit_probe_captured`（`medium`），按 `classifyProbe` 归入 `actuator_probe`（`/actuator/*` 返回 `200 OK` 并内嵌 `channel=actuator` 令牌）、`cms_probe`（`/wp-admin`、`/phpmyadmin` 等返回 nginx `404`）、`credential_probe`（`/.aws/credentials`、`.ssh`、`.kube` 等）、`encoding_probe`（`%2e%2e%2f` 等）与 `generic_probe`。
 
 ---
 
 ## 3. 24 字节 HMAC-SHA256 多形态 HoneyToken 与跨 Worker 关联
 
-### 3.1 24 字节密码学真核与 13 类签发渠道
+### 3.1 24 字节密码学真核与 15 类签发渠道
 
-Ouroboros 全部形态的 HoneyToken 均基于同一个自描述、防篡改的 24 字节二进制真核（原生线缆格式 `<token_prefix>_<32-char-base64url>`）：
+Ouroboros 全部形态的 HoneyToken 均基于同一个自描述、防篡改的 24 字节二进制真核（原生线缆格式 `<token_prefix>_<32-char-base64url>`，v3.0.0 二进制布局 `TokenVersion = 0x01` 保持 100% 不变）：
 
 ```text
  0      1      2        4             10           14                      24
@@ -143,7 +161,7 @@ Ouroboros 全部形态的 HoneyToken 均基于同一个自描述、防篡改的 
 | 字节偏移 | 长度 | 字段名 | 编码与语义说明 |
 |---|---|---|---|
 | `byte[0]` | 1 B | `Version` | 固定协议版本 `0x01` |
-| `byte[1]` | 1 B | `Channel` | 签发渠道枚举：`1=env`, `2=git`, `3=openapi`, `4=login`, `5=exchange`, `6=secret`, `7=rotate`, `8=verify`, `9=actuator`, `10=backup`, `11=custom_lure`, `12=mcp_jsonrpc`, **`13=diag_verify`（v2.5.0 由 `POST .../nodes/{id}/diag` 签发）** |
+| `byte[1]` | 1 B | `Channel` | 签发渠道枚举（全量 **15 通道**）：`1=env`, `2=git`, `3=openapi`, `4=login`, `5=exchange`, `6=secret`, `7=rotate`, `8=verify`, `9=actuator`, `10=backup`, `11=custom_lure`, `12=mcp_jsonrpc`, `13=diag_verify`, **`14=cloud_meta`（`ChannelCloudMeta`，v3.0.0 IMDS 签发）**, **`15=k8s_api`（`ChannelK8sAPI`，v3.0.0 K8s SecretList 签发）** |
 | `byte[2:4]` | 2 B | `Depth` | `uint16` 大端序（BigEndian），记录签发时刻战役深度（`0..65535`） |
 | `byte[4:10]` | 6 B | `CampaignID` | 原始 6 字节战役唯一标识（对外展示 12 位小写十六进制） |
 | `byte[10:14]` | 4 B | `TokenSeq` | `uint32` 大端序，战役内单调递增令牌序号；展示 `TokenID = ht-<campaign8>-<seq4>` |
@@ -155,8 +173,8 @@ Ouroboros 全部形态的 HoneyToken 均基于同一个自描述、防篡改的 
 
 | 格式常量 | 线缆外观 | 密码学与无状态解包机理 | 典型投放位置 |
 |---|---|---|---|
-| `TokenFormatBearer`（`"bearer"`） | `<prefix>_<32-char-base64url>` | 直接常时间 HMAC-SHA256 验签 | `BOOTSTRAP_TOKEN`、`access_token`、`x-staging-token` |
-| `TokenFormatJWT`（`"jwt"`） | `<b64hdr>.<b64pay>.<b64sig>` | HS256 风格三段式 JWT，`payload.jti = signedTok`（受 4 KiB 解码上限保护），外层由当前槽 `SigningKey` 签名，内层 `jti` 常时间验签还原原战役 | `/.env` 的 `SESSION_JWT`、`auth/login` & `auth/exchange` & `deployments/verify` & `nodes/{id}/diag` 的 `id_token`、MCP `session_jwt` |
+| `TokenFormatBearer`（`"bearer"`） | `<prefix>_<32-char-base64url>` | 直接常时间 HMAC-SHA256 验签 | `BOOTSTRAP_TOKEN`、`access_token`、`x-staging-token`、IMDS `SecretAccessKey`、K8s `data.token`（Base64） |
+| `TokenFormatJWT`（`"jwt"`） | `<b64hdr>.<b64pay>.<b64sig>` | HS256 风格三段式 JWT，`payload.jti = signedTok`（受 4 KiB 解码上限保护），外层由当前槽 `SigningKey` 签名，内层 `jti` 常时间验签还原原战役 | `/.env` 的 `SESSION_JWT`、`auth/login`/`exchange`/`verify`/`diag` 的 `id_token`、MCP `session_jwt`、IMDS `Token`、K8s `data.jwt`（Base64） |
 | `TokenFormatAPIKey`（`"api_key"`） | `ak_<prefix>_<32-char-base64url>` | `ExtractRawTokenWindow` 剥离 `ak_` 外壳后校验 24B HMAC 真核 | `/.env` 的 `SERVICE_API_KEY`、`auth/login`/`exchange`/`verify`/`diag` 的 `api_key`、`X-API-Key` 头 |
 | `TokenFormatCookie`（`"cookie"`） | `<cookie_name>=<prefix>_<32-char-base64url>` | 剥离 `<cookie_name>=` 前缀后校验 24B HMAC 真核 | `Set-Cookie`、`custom_lures` `{{COOKIE_NAME}}` |
 
@@ -253,9 +271,11 @@ flowchart TD
 
 ## 5. 相关文档
 
+- 离线 OpenAPI / Swagger 场景编译器详见 [离线场景编译器指南（ouroboros-forge）](forge.md)。
+- Fail-Open L1–L4 影子分流边缘代理详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
 - `OrgMesh`、`EpochWindow`、有界 GraphQL、`DiagWorkflow` + SSE、SSH HASSH、STIX 2.1 与 `CampaignMeter` 完整专著详见 [多协议 MTD 与 STIX 2.1 指南](polyglot-mtd.md)。
-- 系统包依赖、两级锁、OCSF `2004` 与 Signed Webhook v2 详见 [系统架构与包契约](architecture.md)。
+- 系统包依赖、锁序、SSE 判别总线与 OCSF `2004` (`v3.0.0`) 详见 [系统架构与包契约](architecture.md)。
 - 预渗透策略编译器 `ouroboros-bridge` 与 `ouroboros-sim` 回归仿真器详见 [Bridge 与 Sim 指南](bridge.md)。
-- 自定义 `enable_org_mesh` / `-epoch-interval` / `-ssh-listen` 配置与生产部署详见 [构建与生产部署指南](deployment.md)。
-- 16 步回放剧本与 `ouroboros-sim` 6 项 RAW 验证详见 [主动防御评估体系](evaluation.md)。
-- 全部 14 项核心创新落地状态详见 [核心技术创新总纲](innovations/README.md)。
+- 五二进制配置与生产部署详见 [构建与生产部署指南](deployment.md)。
+- 16 步回放剧本、`ouroboros-sim -cloud=true` 与原生 Go Fuzzing 门禁详见 [主动防御评估体系](evaluation.md)。
+- 核心创新落地矩阵详见 [核心技术创新总纲](innovations/README.md)。
