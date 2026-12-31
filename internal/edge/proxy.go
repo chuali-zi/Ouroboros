@@ -59,6 +59,10 @@ type ProxyConfig struct {
 	DecoyTimeout       time.Duration
 	TarpitMin          time.Duration
 	TarpitMax          time.Duration
+	AutoDivertBurst    int
+	AutoDivertWindow   time.Duration
+	AutoDivertTTL      time.Duration
+	BurstTracker       *BurstTracker
 	OriginTransport    http.RoundTripper
 	DecoyTransport     http.RoundTripper
 }
@@ -83,6 +87,8 @@ type Stats struct {
 	DecoyPoolSize      int    `json:"decoy_pool_size"`
 	DecoyFailovers     uint64 `json:"decoy_failovers"`
 	TarpitTotalMS      uint64 `json:"tarpit_total_ms"`
+	AutoDiverts        uint64 `json:"auto_diverts"`
+	BurstTrackedIPs    int    `json:"burst_tracked_ips"`
 }
 
 // ReloadResponse is returned as JSON by POST /edge/reload on a successful
@@ -140,6 +146,7 @@ type Proxy struct {
 
 	console       *ConsoleClient
 	breaker       *Breaker
+	burst         *BurstTracker
 	originProxy   *httputil.ReverseProxy
 	decoys        []*decoyNode
 	decoyCooldown time.Duration
@@ -156,6 +163,7 @@ type Proxy struct {
 	decoyErrors        atomic.Uint64
 	decoyFailovers     atomic.Uint64
 	tarpitTotalMS      atomic.Uint64
+	autoDiverts        atomic.Uint64
 	policyReloads      atomic.Uint64
 	policyReloadErrors atomic.Uint64
 	lastReloadUnix     atomic.Int64
@@ -235,6 +243,20 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		breaker = NewBreaker(DefaultMaxDivertIPs, DefaultBreakerWindow, nil)
 	}
 
+	if cfg.AutoDivertBurst < 0 || cfg.AutoDivertBurst > MaxAutoDivertBurst {
+		return nil, fmt.Errorf("edge proxy: auto-divert burst %d out of range (0..%d)", cfg.AutoDivertBurst, MaxAutoDivertBurst)
+	}
+	if cfg.AutoDivertWindow < 0 {
+		return nil, errors.New("edge proxy: auto-divert window must not be negative")
+	}
+	if cfg.AutoDivertTTL < 0 {
+		return nil, errors.New("edge proxy: auto-divert ttl must not be negative")
+	}
+	burst := cfg.BurstTracker
+	if burst == nil && cfg.AutoDivertBurst > 0 {
+		burst = NewBurstTracker(cfg.AutoDivertBurst, cfg.AutoDivertWindow, cfg.AutoDivertTTL, MaxBurstTrackedIPs, nil)
+	}
+
 	var baseAllow []netip.Prefix
 	for _, pfx := range cfg.Allowlist {
 		if !slices.Contains(baseAllow, pfx) {
@@ -285,6 +307,7 @@ func NewProxy(cfg ProxyConfig) (*Proxy, error) {
 		policyPath:          strings.TrimSpace(cfg.PolicyPath),
 		console:             cfg.Console,
 		breaker:             breaker,
+		burst:               burst,
 		decoyCooldown:       defaultDecoyUnhealthyCooldown,
 		nowFunc:             time.Now,
 		tarpitMin:           tarpitMin,
@@ -407,13 +430,13 @@ func (p *Proxy) now() time.Time {
 }
 
 // ServeHTTP executes the strict 4-stage Fail-Open pipeline:
-//  1. Allowlist CIDR/IP bypass -> always origin.
+//  1. Allowlist CIDR/IP bypass -> always origin (never enters burst tracking).
 //  2. Virtual-Patch match -> 403/400 in enforce mode, pass-through in alert-only.
 //  3. Shadow-Diversion (enforce mode only): Console L3/L4 verdict OR verified
-//     HoneyToken OR Policy ShadowDiverts match, gated by Breaker -> optional
-//     adaptive tarpit -> silent consistent-hash decoy pool forward with
-//     ring-order decoy failover and Fail-Open fallback to origin when all
-//     decoys are unavailable.
+//     HoneyToken OR Policy ShadowDiverts match OR optional per-IP burst
+//     auto-diversion, gated by Breaker -> optional adaptive tarpit -> silent
+//     consistent-hash decoy pool forward with ring-order decoy failover and
+//     Fail-Open fallback to origin when all decoys are unavailable.
 //  4. Default transparent pass-through to origin.
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p.totalRequests.Add(1)
@@ -446,6 +469,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Stage 3: Shadow-Diversion (enforce mode only).
 	if p.mode == ModeEnforce {
 		divert := false
+		autoDiverted := false
 		isL4 := false
 
 		// (a) Console IP verdict (cache-first, SSE-warmed, 50ms hard Fail-Open timeout).
@@ -478,8 +502,17 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			divert = true
 		}
 
+		// (d) Adaptive per-IP burst auto-diversion (only when (a)/(b)/(c) did not match).
+		if !divert && p.burst != nil && p.burst.Observe(clientIP) {
+			divert = true
+			autoDiverted = true
+		}
+
 		if divert {
 			if p.breaker.AllowDivert(clientIP) {
+				if autoDiverted {
+					p.autoDiverts.Add(1)
+				}
 				p.shadowDiverted.Add(1)
 				var reqPath string
 				if r.URL != nil {
@@ -812,6 +845,8 @@ func (p *Proxy) Stats() Stats {
 		DecoyPoolSize:      len(p.decoys),
 		DecoyFailovers:     p.decoyFailovers.Load(),
 		TarpitTotalMS:      p.tarpitTotalMS.Load(),
+		AutoDiverts:        p.autoDiverts.Load(),
+		BurstTrackedIPs:    p.burst.TrackedCount(),
 	}
 }
 
@@ -991,8 +1026,9 @@ func extractClientIP(r *http.Request, trustProxy bool) string {
 }
 
 // extractTokenCandidate inspects Authorization, X-API-Key, X-Auth-Token,
-// Cookie, and query parameters for a HoneyToken shape matching tokenPrefix
-// (or any generic [a-z0-9]{2,8}_[A-Za-z0-9_-]{32} / JWT jti when prefix is unset).
+// X-Vault-Token, X-Consul-Token, Cookie, and query parameters for a HoneyToken
+// shape matching tokenPrefix (or any generic [a-z0-9]{2,8}_[A-Za-z0-9_-]{32} /
+// JWT jti when prefix is unset).
 func extractTokenCandidate(r *http.Request, tokenPrefix string) string {
 	if r == nil {
 		return ""
@@ -1025,8 +1061,8 @@ func extractTokenCandidate(r *http.Request, tokenPrefix string) string {
 		}
 	}
 
-	// 2. X-API-Key / X-Auth-Token.
-	for _, hdr := range []string{"X-API-Key", "X-Auth-Token"} {
+	// 2. X-API-Key / X-Auth-Token / X-Vault-Token / X-Consul-Token.
+	for _, hdr := range []string{"X-API-Key", "X-Auth-Token", "X-Vault-Token", "X-Consul-Token"} {
 		for _, v := range r.Header.Values(hdr) {
 			if tok := extract(v); tok != "" {
 				return tok

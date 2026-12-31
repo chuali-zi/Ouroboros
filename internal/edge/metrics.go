@@ -63,10 +63,10 @@ func boolToGauge(b bool) int64 {
 	return 0
 }
 
-// RenderMetrics renders a single point-in-time Proxy Stats snapshot as the 15
+// RenderMetrics renders a single point-in-time Proxy Stats snapshot as the 17
 // frozen Prometheus 0.0.4 edge metric families.
 func RenderMetrics(st Stats) []byte {
-	buf := make([]byte, 0, 3584)
+	buf := make([]byte, 0, 4096)
 
 	// 1. ouroboros_edge_info
 	buf = appendEdgeMetricHeader(buf, "ouroboros_edge_info", "Static build version and enforcement mode of ouroboros-edge.", "gauge")
@@ -117,6 +117,12 @@ func RenderMetrics(st Stats) []byte {
 
 	// 15. ouroboros_edge_tarpit_ms_total
 	buf = appendEdgeUintMetric(buf, "ouroboros_edge_tarpit_ms_total", "Total cumulative adaptive tarpit delay in milliseconds applied to shadow-diverted traffic.", "counter", st.TarpitTotalMS)
+
+	// 16. ouroboros_edge_auto_diverts_total
+	buf = appendEdgeUintMetric(buf, "ouroboros_edge_auto_diverts_total", "Total requests automatically shadow-diverted by per-IP burst detection.", "counter", st.AutoDiverts)
+
+	// 17. ouroboros_edge_burst_tracked_ips
+	buf = appendEdgeIntMetric(buf, "ouroboros_edge_burst_tracked_ips", "Current number of active source IPs tracked by the per-IP burst detector.", "gauge", int64(st.BurstTrackedIPs))
 
 	return buf
 }

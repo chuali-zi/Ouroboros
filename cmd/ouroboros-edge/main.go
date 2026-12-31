@@ -1,4 +1,4 @@
-// Command ouroboros-edge runs the Ouroboros v5.1.0 pure-Go Fail-Open L1-L4
+// Command ouroboros-edge runs the Ouroboros v5.2.0 pure-Go Fail-Open L1-L4
 // Shadow-Diversion and Virtual-Patching Reverse Proxy.
 package main
 
@@ -27,8 +27,8 @@ import (
 
 const version = edge.Version
 
-const usage = `ouroboros-edge — Ouroboros v5.1.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
-  ouroboros-edge serve -origin <url> -decoy <url[,url...]> [-listen 127.0.0.1:8000] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-tarpit-min 0s] [-tarpit-max 0s] [-admin off]
+const usage = `ouroboros-edge — Ouroboros v5.2.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
+  ouroboros-edge serve -origin <url> -decoy <url[,url...]> [-listen 127.0.0.1:8000] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-tarpit-min 0s] [-tarpit-max 0s] [-auto-divert-burst 0] [-auto-divert-window 10s] [-auto-divert-ttl 60s] [-admin off]
   ouroboros-edge check -plan <defense-plan.json|dir> [-allowlist <cidrs>]
   ouroboros-edge version
 Use a subcommand with -h for detailed flags.
@@ -137,6 +137,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	verdictTimeout := fs.Duration("verdict-timeout", edge.DefaultVerdictTimeout, "hard Fail-Open timeout for Console verdict/token RPCs (1ms..5s)")
 	tarpitMin := fs.Duration("tarpit-min", 0, "minimum adaptive tarpit delay for shadow-diverted traffic (0..5s, 0 disables)")
 	tarpitMax := fs.Duration("tarpit-max", 0, "maximum adaptive tarpit delay for shadow-diverted traffic (0..5s, >= -tarpit-min)")
+	autoDivertBurst := fs.Int("auto-divert-burst", edge.DefaultAutoDivertBurst, "per-IP sliding-window request burst threshold for automatic shadow-diversion (0..10000, 0 disables)")
+	autoDivertWindow := fs.Duration("auto-divert-window", edge.DefaultAutoDivertWindow, "sliding window duration for per-IP burst auto-diversion (1s..5m)")
+	autoDivertTTL := fs.Duration("auto-divert-ttl", edge.DefaultAutoDivertTTL, "latch duration for auto-diverted IPs after burst trigger (1s..1h)")
 	trustProxy := fs.Bool("trust-proxy", false, "trust incoming X-Forwarded-For / X-Real-IP headers")
 	adminAddr := fs.String("admin", "off", "loopback-only admin stats address (e.g. 127.0.0.1:8001) or off")
 
@@ -196,6 +199,18 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	if *tarpitMin > effTarpitMax {
 		fmt.Fprintln(stderr, "ouroboros-edge serve: -tarpit-min must not exceed -tarpit-max")
+		return 2
+	}
+	if *autoDivertBurst < 0 || *autoDivertBurst > edge.MaxAutoDivertBurst {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: -auto-divert-burst must be between 0 and %d\n", edge.MaxAutoDivertBurst)
+		return 2
+	}
+	if *autoDivertWindow < edge.MinAutoDivertWindow || *autoDivertWindow > edge.MaxAutoDivertWindow {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: -auto-divert-window must be between %s and %s\n", edge.MinAutoDivertWindow, edge.MaxAutoDivertWindow)
+		return 2
+	}
+	if *autoDivertTTL < edge.MinAutoDivertTTL || *autoDivertTTL > edge.MaxAutoDivertTTL {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: -auto-divert-ttl must be between %s and %s\n", edge.MinAutoDivertTTL, edge.MaxAutoDivertTTL)
 		return 2
 	}
 	if strings.TrimSpace(*consoleURL) != "" && strings.TrimSpace(*keyFile) == "" {
@@ -288,6 +303,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		TrustProxy:         *trustProxy,
 		TarpitMin:          *tarpitMin,
 		TarpitMax:          effTarpitMax,
+		AutoDivertBurst:    *autoDivertBurst,
+		AutoDivertWindow:   *autoDivertWindow,
+		AutoDivertTTL:      *autoDivertTTL,
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "ouroboros-edge serve: %v\n", err)
@@ -377,6 +395,10 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 	if effTarpitMax > 0 {
 		fmt.Fprintf(stdout, "Tarpit: %s..%s (shadow-diverted only)\n", *tarpitMin, effTarpitMax)
+	}
+	if *autoDivertBurst > 0 {
+		fmt.Fprintf(stdout, "Auto-Divert Burst: threshold=%d window=%s ttl=%s (max_ips=%d)\n",
+			*autoDivertBurst, *autoDivertWindow, *autoDivertTTL, edge.MaxBurstTrackedIPs)
 	}
 	if pol != nil {
 		fmt.Fprintf(stdout, "Policy: %s (virtual_patches=%d shadow_diverts=%d)\n",

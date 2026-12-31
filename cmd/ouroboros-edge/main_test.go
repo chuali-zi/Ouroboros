@@ -59,13 +59,13 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v5.1.0") {
+	if !strings.Contains(out.String(), "ouroboros-edge v5.2.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
 	// help / empty args
 	out.Reset()
-	if code := run(context.Background(), nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "ouroboros-edge serve") {
+	if code := run(context.Background(), nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "ouroboros-edge serve") || !strings.Contains(out.String(), "-auto-divert-burst") {
 		t.Fatalf("empty args help failed: code=%d out=%q", code, out.String())
 	}
 
@@ -94,6 +94,12 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-max", "6s"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-min", "200ms", "-tarpit-max", "100ms"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tarpit-min", "200ms", "-tarpit-max", "0s"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-burst", "-1"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-burst", "10001"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-window", "500ms"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-window", "6m"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-ttl", "500ms"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-ttl", "2h"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-console", "http://127.0.0.1:8081"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-key-file", "/tmp/x"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tls-listen", "127.0.0.1:0", "-tls-cert", "/tmp/a.crt"},
@@ -130,7 +136,7 @@ func TestCheckSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check dir exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v5.1.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
+	if !strings.Contains(out.String(), "ouroboros-edge v5.2.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
 		t.Fatalf("unexpected check output: %q", out.String())
 	}
 
@@ -375,13 +381,15 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		t.Fatalf("admin metrics status=%d ct=%q", mResp.StatusCode, mResp.Header.Get("Content-Type"))
 	}
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.1.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.2.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_requests_total 3\n") ||
 		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(mText, "ouroboros_edge_policy_reloads_total 0\n") ||
 		!strings.Contains(mText, "ouroboros_edge_policy_reload_errors_total 0\n") ||
 		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 0\n") ||
-		!strings.Contains(mText, "ouroboros_edge_tarpit_ms_total 0\n") {
+		!strings.Contains(mText, "ouroboros_edge_tarpit_ms_total 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_burst_tracked_ips 0\n") {
 		t.Fatalf("unexpected live admin metrics:\n%s", mText)
 	}
 
@@ -972,9 +980,11 @@ func TestServeMultiDecoyPoolAndTarpitCLI(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	_ = mResp.Body.Close()
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.1.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.2.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 1\n") ||
-		!strings.Contains(mText, fmt.Sprintf("ouroboros_edge_tarpit_ms_total %d\n", st.TarpitTotalMS)) {
+		!strings.Contains(mText, fmt.Sprintf("ouroboros_edge_tarpit_ms_total %d\n", st.TarpitTotalMS)) ||
+		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_burst_tracked_ips 0\n") {
 		cancel()
 		t.Fatalf("unexpected multi-decoy/tarpit metrics:\n%s", mText)
 	}
@@ -1148,3 +1158,145 @@ func TestServeNativeTLSProxyEndToEnd(t *testing.T) {
 	}
 }
 
+func TestServeAutoDivertBurstCLI(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "origin")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("origin-ok"))
+	}))
+	defer originSrv.Close()
+
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "decoy")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("decoy-ok"))
+	}))
+	defer decoySrv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	outBuf := &syncBuffer{}
+	errBuf := &syncBuffer{}
+	doneCh := make(chan int, 1)
+
+	go func() {
+		doneCh <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-origin", originSrv.URL,
+			"-decoy", decoySrv.URL,
+			"-allowlist", "10.0.0.0/8",
+			"-auto-divert-burst", "3",
+			"-auto-divert-window", "10s",
+			"-auto-divert-ttl", "30s",
+			"-trust-proxy",
+			"-admin", "127.0.0.1:0",
+		}, outBuf, errBuf)
+	}()
+
+	var listenURL, adminURL string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := outBuf.String()
+		for _, line := range strings.Split(text, "\n") {
+			if strings.HasPrefix(line, "Listen: ") {
+				listenURL = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "Listen: ")), "/")
+			}
+			if strings.HasPrefix(line, "Admin (loopback-only): ") {
+				adminURL = strings.TrimSpace(strings.TrimPrefix(line, "Admin (loopback-only): "))
+			}
+		}
+		if listenURL != "" && adminURL != "" && strings.Contains(text, "Fail-Open edge proxy ready") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if listenURL == "" || adminURL == "" {
+		cancel()
+		t.Fatalf("serve auto-divert did not become ready: out=%q err=%q", outBuf.String(), errBuf.String())
+	}
+	banner := outBuf.String()
+	if !strings.Contains(banner, "Auto-Divert Burst: threshold=3 window=10s ttl=30s") {
+		cancel()
+		t.Fatalf("unexpected auto-divert banner:\n%s", banner)
+	}
+
+	doReq := func(ip string) string {
+		req, _ := http.NewRequest(http.MethodGet, listenURL+"/api/items", nil)
+		req.Header.Set("X-Forwarded-For", ip)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("GET /api/items: %v", err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp.Header.Get("X-Backend")
+	}
+
+	// Allowlist IP sends 4 requests -> all hit origin, never tracked.
+	for i := 0; i < 4; i++ {
+		if got := doReq("10.1.2.3"); got != "origin" {
+			cancel()
+			t.Fatalf("allowlist request %d diverted to %q", i, got)
+		}
+	}
+
+	// External IP: reqs 1 & 2 -> origin; reqs 3 & 4 -> auto-diverted to decoy.
+	for i := 1; i <= 2; i++ {
+		if got := doReq("198.51.100.44"); got != "origin" {
+			cancel()
+			t.Fatalf("pre-threshold req %d got %q, want origin", i, got)
+		}
+	}
+	for i := 3; i <= 4; i++ {
+		if got := doReq("198.51.100.44"); got != "decoy" {
+			cancel()
+			t.Fatalf("post-threshold req %d got %q, want decoy", i, got)
+		}
+	}
+
+	// Verify /edge/stats and /edge/metrics reflect auto-diversion counts.
+	stResp, err := http.Get(adminURL)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	stBody, _ := io.ReadAll(stResp.Body)
+	_ = stResp.Body.Close()
+	var st edge.Stats
+	if err := json.Unmarshal(stBody, &st); err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	if st.AllowlistBypassed != 4 || st.AutoDiverts != 2 || st.ShadowDiverted != 2 || st.BurstTrackedIPs != 1 {
+		cancel()
+		t.Fatalf("unexpected auto-divert CLI stats: %+v", st)
+	}
+
+	metricsURL := strings.TrimSuffix(adminURL, "/edge/stats") + "/edge/metrics"
+	mResp, err := http.Get(metricsURL)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	mBody, _ := io.ReadAll(mResp.Body)
+	_ = mResp.Body.Close()
+	mText := string(mBody)
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.2.0",mode="enforce"} 1`) ||
+		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 2\n") ||
+		!strings.Contains(mText, "ouroboros_edge_burst_tracked_ips 1\n") {
+		cancel()
+		t.Fatalf("unexpected auto-divert CLI metrics:\n%s", mText)
+	}
+
+	cancel()
+	select {
+	case code := <-doneCh:
+		if code != 0 {
+			t.Fatalf("expected exit 0, got %d (stderr=%s)", code, errBuf.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("serve auto-divert did not shut down cleanly")
+	}
+}

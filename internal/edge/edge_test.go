@@ -52,7 +52,7 @@ func newTestDecoyAndConsole(t *testing.T) (*engine.Store, *httptest.Server, *htt
 	decoySrv := httptest.NewServer(site.New(store))
 	t.Cleanup(decoySrv.Close)
 
-	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v5.1.0-test")
+	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v5.2.0-test")
 	if err != nil {
 		t.Fatalf("console.New: %v", err)
 	}
@@ -1700,8 +1700,8 @@ func TestRealConsoleSSESubscriberIntegration(t *testing.T) {
 }
 
 func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
-	if Version != "v5.1.0" {
-		t.Fatalf("Version=%q, want v5.1.0", Version)
+	if Version != "v5.2.0" {
+		t.Fatalf("Version=%q, want v5.2.0", Version)
 	}
 
 	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1784,7 +1784,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		}
 	}
 
-	// 2. Drive traffic + one successful reload + one failed reload covering all 15 metric families.
+	// 2. Drive traffic + one successful reload + one failed reload covering all 17 metric families.
 	doProxy := func(path, ip string) {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -1804,7 +1804,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		t.Fatal("expected ReloadPolicyFile error on missing file")
 	}
 
-	// 3. Scrape /edge/stats and /edge/metrics and assert 1:1 parity and exact 15-family Prometheus 0.0.4 format.
+	// 3. Scrape /edge/stats and /edge/metrics and assert 1:1 parity and exact 17-family Prometheus 0.0.4 format.
 	statsRec := httptest.NewRecorder()
 	admin.ServeHTTP(statsRec, httptest.NewRequest(http.MethodGet, "/edge/stats", nil))
 	if statsRec.Code != http.StatusOK {
@@ -1863,6 +1863,8 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		{"ouroboros_edge_policy_reload_errors_total", "counter"},
 		{"ouroboros_edge_decoy_failovers_total", "counter"},
 		{"ouroboros_edge_tarpit_ms_total", "counter"},
+		{"ouroboros_edge_auto_diverts_total", "counter"},
+		{"ouroboros_edge_burst_tracked_ips", "gauge"},
 	}
 
 	lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
@@ -1886,8 +1888,8 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 			sampleCount++
 		}
 	}
-	if len(gotHelps) != 15 || len(gotTypes) != 15 || sampleCount != 15 {
-		t.Fatalf("unexpected family/sample counts: helps=%d types=%d samples=%d (want 15/15/15)", len(gotHelps), len(gotTypes), sampleCount)
+	if len(gotHelps) != 17 || len(gotTypes) != 17 || sampleCount != 17 {
+		t.Fatalf("unexpected family/sample counts: helps=%d types=%d samples=%d (want 17/17/17)", len(gotHelps), len(gotTypes), sampleCount)
 	}
 	for i, wf := range wantFamilies {
 		if gotHelps[i] != wf.name || gotTypes[i] != wf.name+":"+wf.typ {
@@ -1896,7 +1898,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	}
 
 	wantSamples := map[string]string{
-		`ouroboros_edge_info{version="v5.1.0",mode="enforce"}`: "1",
+		`ouroboros_edge_info{version="v5.2.0",mode="enforce"}`: "1",
 		"ouroboros_edge_requests_total":                        fmt.Sprintf("%d", st.TotalRequests),
 		"ouroboros_edge_origin_forwarded_total":                fmt.Sprintf("%d", st.OriginForwarded),
 		"ouroboros_edge_shadow_diverted_total":                 fmt.Sprintf("%d", st.ShadowDiverted),
@@ -1911,6 +1913,8 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		"ouroboros_edge_policy_reload_errors_total":            fmt.Sprintf("%d", st.PolicyReloadErrors),
 		"ouroboros_edge_decoy_failovers_total":                 fmt.Sprintf("%d", st.DecoyFailovers),
 		"ouroboros_edge_tarpit_ms_total":                       fmt.Sprintf("%d", st.TarpitTotalMS),
+		"ouroboros_edge_auto_diverts_total":                    fmt.Sprintf("%d", st.AutoDiverts),
+		"ouroboros_edge_burst_tracked_ips":                     fmt.Sprintf("%d", st.BurstTrackedIPs),
 	}
 	for k, want := range wantSamples {
 		if samples[k] != want {
@@ -1929,13 +1933,17 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		PolicyReloadErrors: 3,
 		DecoyFailovers:     7,
 		TarpitTotalMS:      420,
+		AutoDiverts:        11,
+		BurstTrackedIPs:    5,
 	}))
-	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v5.1.0",mode="alert-only"} 1`+"\n") ||
+	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v5.2.0",mode="alert-only"} 1`+"\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_policy_reloads_total 2\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_policy_reload_errors_total 3\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_decoy_failovers_total 7\n") ||
-		!strings.Contains(alertRendered, "ouroboros_edge_tarpit_ms_total 420\n") {
+		!strings.Contains(alertRendered, "ouroboros_edge_tarpit_ms_total 420\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_auto_diverts_total 11\n") ||
+		!strings.Contains(alertRendered, "ouroboros_edge_burst_tracked_ips 5\n") {
 		t.Fatalf("unexpected alert-only/SSE render:\n%s", alertRendered)
 	}
 

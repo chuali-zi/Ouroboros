@@ -166,6 +166,8 @@ func BenchmarkEdgeRenderMetrics(b *testing.B) {
 		DecoyPoolSize:      4,
 		DecoyFailovers:     2,
 		TarpitTotalMS:      4500,
+		AutoDiverts:        120,
+		BurstTrackedIPs:    18,
 	}
 
 	b.ReportAllocs()
@@ -264,6 +266,28 @@ func BenchmarkEdgeSelectDecoy(b *testing.B) {
 	var sink int
 	for i := 0; i < b.N; i++ {
 		sink += proxy.SelectDecoyIndex(ips[i&63])
+	}
+	_ = sink
+}
+
+func BenchmarkEdgeBurstObserve(b *testing.B) {
+	now := time.Date(2026, 12, 31, 5, 0, 0, 0, time.UTC)
+	bt := NewBurstTracker(MaxAutoDivertBurst, DefaultAutoDivertWindow, DefaultAutoDivertTTL, MaxBurstTrackedIPs, func() time.Time { return now })
+	ips := make([]string, 64)
+	for i := range ips {
+		ips[i] = fmt.Sprintf("198.51.100.%d", i+1)
+	}
+	// Pre-warm steady-state working set so the timed loop measures the O(1) hot path.
+	for _, ip := range ips {
+		_ = bt.Observe(ip)
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink bool
+	for i := 0; i < b.N; i++ {
+		now = now.Add(time.Millisecond)
+		sink = bt.Observe(ips[i&63])
 	}
 	_ = sink
 }
