@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.2</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.3</title>
 <style>@@STYLE@@</style></head>
 <body>
 <svg class="svgDefs" aria-hidden="true"><defs>
@@ -13,7 +13,7 @@
 <symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
 </defs></svg>
 <header class="topbar"><div class="wrap top"><div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><div>衔尾蛇 <b>OUROBOROS</b></div></div>
-<nav aria-label="主导航"><button class="nav current" data-to="overview">战役态势</button><button class="nav" data-to="graph">攻击拓扑图谱</button><button class="nav" data-to="signals">主动防御信号</button><button class="nav" data-to="records">遥测事件流</button><button class="nav" data-to="cluster">联邦集群与策略面</button><button class="nav" data-to="rules">边界与 Sink</button></nav>
+<nav aria-label="主导航"><button class="nav current" data-to="overview">战役态势</button><button class="nav" data-to="graph">攻击拓扑图谱</button><button class="nav" data-to="timeline">杀伤链时间线</button><button class="nav" data-to="signals">主动防御信号</button><button class="nav" data-to="records">遥测事件流</button><button class="nav" data-to="cluster">联邦集群与策略面</button><button class="nav" data-to="rules">边界与 Sink</button></nav>
 <div class="connection"><i></i><span id="connection">本地回放</span></div></div></header>
 <main class="wrap">
 <div class="heading">
@@ -154,6 +154,47 @@
   </aside>
  </div>
 </section>
+<section id="timeline" class="timelineView" hidden aria-label="杀伤链与凭据血缘时间线">
+ <div class="panel tlBar">
+  <div class="tlBarTitle">
+   <h2>杀伤链与 HoneyToken 血缘时间线</h2>
+   <p id="tlMeta" class="muted">9 规范杀伤链阶段 · 跨 Worker / 跨协议凭据血缘跳链 · (/control/timeline)</p>
+  </div>
+  <div class="tlControls">
+   <label class="graphFilterLabel">战役<select id="tlCampaign" aria-label="按战役筛选杀伤链时间线"><option value="">全部战役</option></select></label>
+   <label class="graphFilterLabel">上限<select id="tlLimit" aria-label="时间线事件条数上限"><option value="50">50</option><option value="200" selected>200</option><option value="500">500</option></select></label>
+   <button id="tlRefresh" type="button" class="secondary">刷新</button>
+  </div>
+ </div>
+ <p id="tlStatus" class="notice" hidden role="status"></p>
+ <div id="tlKpiGrid" class="tlKpiGrid"></div>
+ <section class="panel tlCard" aria-label="杀伤链阶段耗时摘要">
+  <div class="row sectionTitle">
+   <div><h3>杀伤链阶段耗时分布</h3><p class="muted">按 9 个规范 ATT&amp;CK 杀伤链阶段固定顺序汇总事件数、耗时窗口与涉及协议</p></div>
+   <span id="tlPhaseCount" class="muted">0 个活跃阶段</span>
+  </div>
+  <div id="tlPhaseStrip" class="tlPhaseStrip"></div>
+ </section>
+ <section class="panel tlCard" aria-label="HoneyToken 血缘跳链卡片">
+  <div class="row sectionTitle">
+   <div><h3>HoneyToken 血缘与跨协议跳链</h3><p class="muted">追踪每枚诱饵凭据从签发 (mint) → 中继 (relay) → 兑现 (redeem) 的跨 Worker 与跨协议传播轨迹</p></div>
+   <span id="tlLineageCount" class="muted">0 条血缘</span>
+  </div>
+  <div id="tlLineageGrid" class="tlLineageGrid"></div>
+ </section>
+ <section class="panel tlCard" aria-label="杀伤链事件时间轴">
+  <div class="row sectionTitle">
+   <div><h3>杀伤链事件时间轴</h3><p class="muted">按时间顺序还原每一步阶段推进、MITRE ATT&amp;CK 技术与跨边界跳变</p></div>
+   <span id="tlEventCount" class="muted">0 条事件</span>
+  </div>
+  <div class="tablewrap">
+   <table>
+    <thead><tr><th>步骤</th><th>时间 (UTC)</th><th>相对耗时</th><th>战役 / Worker</th><th>协议</th><th>阶段 / 动作</th><th>严重度</th><th>深度</th><th>令牌 / 通道</th><th>跨边界</th><th>MITRE</th><th>摘要</th></tr></thead>
+    <tbody id="tlEventRows"></tbody>
+   </table>
+  </div>
+ </section>
+</section>
 <section id="cluster" class="clusterView" hidden aria-label="联邦集群与策略面">
  <div class="panel clusterBar">
   <div class="clusterBarTitle">
@@ -197,7 +238,7 @@
  </section>
 </section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v6.2 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v6.3 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <div id="metricsDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="metricsTitle">
  <div class="drawerPanel">

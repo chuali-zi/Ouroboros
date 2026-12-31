@@ -97,3 +97,20 @@ func BenchmarkConsoleTAXII2Objects(b *testing.B) {
 	}
 	_ = sink
 }
+
+// BenchmarkConsoleTimeline benchmarks pure-CPU kill-chain and HoneyToken lineage
+// timeline projection from a multi-campaign, multi-worker Snapshot (Bench #67).
+func BenchmarkConsoleTimeline(b *testing.B) {
+	snap := seedBenchAttackGraphSnapshot(b)
+	opts := TimelineOptions{
+		Limit: DefaultTimelineLimit,
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink TimelineReport
+	for i := 0; i < b.N; i++ {
+		sink = BuildTimelineFromSnapshot(snap, opts)
+	}
+	_ = sink
+}

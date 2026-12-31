@@ -100,8 +100,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v6.2") || strings.Contains(body, "OUROBOROS v6.1") {
-		t.Fatal("static shell missing OUROBOROS v6.2 or retains stale v6.1")
+	if !strings.Contains(body, "OUROBOROS v6.3") || strings.Contains(body, "OUROBOROS v6.2") {
+		t.Fatal("static shell missing OUROBOROS v6.3 or retains stale v6.2")
 	}
 	pageText := string(page)
 	pageLower := strings.ToLower(pageText)
@@ -126,6 +126,13 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="attackGraphSvg"`,
 		`id="agViewport"`,
 		`data-to="graph"`,
+		`data-to="timeline"`,
+		`id="timeline"`,
+		`id="tlCampaign"`,
+		`id="tlLimit"`,
+		`id="tlPhaseStrip"`,
+		`id="tlLineageGrid"`,
+		`id="tlEventRows"`,
 		`data-to="cluster"`,
 		`id="cluster"`,
 		`id="clusterPeersRows"`,
@@ -134,24 +141,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="taxiiDrawer"`,
 		`id="taxiiSummary"`,
 		`id="taxiiPre"`,
-		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.2</title>",
-		"<span>OUROBOROS v6.2 · 主动防御循环蜜罐只读观测台</span>",
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.3</title>",
+		"<span>OUROBOROS v6.3 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v6.2 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v6.3 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
-	if strings.Contains(scriptText, "60 族 / 66 序列") {
-		t.Fatal("app.js still contains stale v6.0 OpenMetrics count 60 族 / 66 序列")
+	if strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
+		t.Fatal("app.js still contains stale OpenMetrics family/series count")
 	}
 	for _, mustHave := range []string{
 		"/control/verdicts/stream",
 		"/control/attack-graph",
+		"/control/timeline",
 		"/control/cluster",
 		"/control/taxii2/",
 		"application/taxii+json;version=2.1",
 		"ouroboros-cluster-v1",
+		"ouroboros-timeline-v1",
 		"/control/export/stix21",
 		"/control/export/sigma",
 		"/control/export/iocs.json",
@@ -161,6 +170,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"createElementNS",
 		"replaceChildren",
 		"buildAttackGraphFromSnapshotJS",
+		"buildTimelineFromSnapshotJS",
 		"DNS OOB Canary",
 		"SMTP / ESMTP 中继",
 		"smtp_probes",
@@ -177,10 +187,13 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"AMQP / RabbitMQ 诱饵",
 		"amqp_probes",
 		"amqp_decoy",
+		"gRPC / HTTP/2 诱饵",
+		"grpc_probes",
+		"grpc_decoy",
 		"Search / ES 集群诱饵",
 		"search_probes",
 		"search_",
-		"- amqpProbes - searchProbes",
+		"- amqpProbes - searchProbes - grpcProbes",
 		"Docker / OCI 容器 API",
 		"container_api_probes",
 		"container_api_",
@@ -200,21 +213,24 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"62 族 / 68 序列",
+		"63 族 / 69 序列",
 		"T1530",
 		"AG_SEARCH_RESERVED",
 		"agIsSearchPath",
 		"amqp-client/",
+		"grpc-client/",
+		`grpc: "gRPC / HTTP/2"`,
+		`c === "grpc"`,
 		"v.federated",
 		`c === "canary"`,
 		`canary: "Canary Decoy"`,
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v6.2 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v6.3 feature marker %q", mustHave)
 		}
 	}
-	// Verify protoCards defines exactly 18 cards in v6.2.
+	// Verify protoCards defines exactly 19 cards in v6.3.
 	pcStart := strings.Index(scriptText, "const protoCards = [")
 	pcEnd := -1
 	if pcStart >= 0 {
@@ -224,8 +240,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		t.Fatal("app.js missing protoCards array")
 	}
 	protoCardCount := strings.Count(scriptText[pcStart:pcStart+pcEnd], "\n  [")
-	if protoCardCount != 18 {
-		t.Fatalf("app.js protoCards count=%d, want 18", protoCardCount)
+	if protoCardCount != 19 {
+		t.Fatalf("app.js protoCards count=%d, want 19", protoCardCount)
 	}
 	assertNoJSInlineHandler := func(modName, block string) {
 		t.Helper()
@@ -298,6 +314,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener"} {
 		if !strings.Contains(txBlock, mustDOM) {
 			t.Fatalf("app.js TAXII 2.1 module missing safe DOM primitive %q", mustDOM)
+		}
+	}
+	// Verify the Timeline module in app.js strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
+	const tlStart = "// === BEGIN TIMELINE MODULE ==="
+	const tlEnd = "// === END TIMELINE MODULE ==="
+	tlSIdx := strings.Index(scriptText, tlStart)
+	tlEIdx := strings.Index(scriptText, tlEnd)
+	if tlSIdx < 0 || tlEIdx <= tlSIdx {
+		t.Fatal("app.js missing Timeline module delimiters")
+	}
+	tlBlock := scriptText[tlSIdx:tlEIdx]
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput", ".onsubmit"} {
+		if strings.Contains(tlBlock, forbidden) {
+			t.Fatalf("app.js Timeline module violates XSS/CSP invariant (%q found)", forbidden)
+		}
+	}
+	assertNoJSInlineHandler("Timeline module", tlBlock)
+	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener"} {
+		if !strings.Contains(tlBlock, mustDOM) {
+			t.Fatalf("app.js Timeline module missing safe DOM primitive %q", mustDOM)
 		}
 	}
 }
@@ -676,6 +712,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_etcd_probes_total", "counter"},
 		{"ouroboros_amqp_probes_total", "counter"},
 		{"ouroboros_search_probes_total", "counter"},
+		{"ouroboros_grpc_probes_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -688,8 +725,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
+		helpText := make(map[string]string, 63)
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 68)
+		sampleOrder := make([]string, 0, 69)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -698,6 +736,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 					t.Fatalf("malformed HELP line: %q", line)
 				}
 				gotHelps = append(gotHelps, fields[0])
+				helpText[fields[0]] = fields[1]
 			case strings.HasPrefix(line, "# TYPE "):
 				fields := strings.SplitN(strings.TrimPrefix(line, "# TYPE "), " ", 2)
 				if len(fields) != 2 {
@@ -713,8 +752,11 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 62 || len(gotTypes) != 62 || len(sampleOrder) != 68 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 62/62/68)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 63 || len(gotTypes) != 63 || len(sampleOrder) != 69 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 63/63/69)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		}
+		if !strings.Contains(helpText["ouroboros_requests_total"], "gRPC") || !strings.Contains(helpText["ouroboros_probes_total"], "gRPC") {
+			t.Fatalf("expected gRPC in HELP comments: req=%q probes=%q", helpText["ouroboros_requests_total"], helpText["ouroboros_probes_total"])
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -756,9 +798,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" {
-		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s",
-			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" {
+		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`])
 	}
 	if s0[`ouroboros_ai_gateway_probes_total`] != "0" ||
 		s0[`ouroboros_container_api_probes_total`] != "0" ||
@@ -783,7 +825,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + Search + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + Search + gRPC + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
 	const testJA4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env", JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
@@ -971,6 +1013,25 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.RecordGRPCProbe(engine.GRPCProbe{
+		RemoteIP:          "192.0.2.49",
+		Authority:         "PrivateGRPCAuth.internal:50051",
+		UserAgent:         "PrivateGRPCUA/1.9",
+		ClientTag:         "PrivateGRPCTag",
+		Methods:           []string{"/secret_pii.secrets.v1.VaultService/GetSecret"},
+		Services:          []string{"secret_pii.secrets.v1.VaultService"},
+		ReflectionQueried: true,
+		TokenRedeemed:     true,
+		TokenFormat:       fmtName,
+		TokenEpochLag:     lag,
+		RedeemedClaims:    claims,
+		FramesSeen:        6,
+		StreamsSeen:       2,
+		BytesWritten:      240,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.RecordStall(out1.CampaignID, 50, true)
 
 	r1 := doGet(c, "GET", "/control/metrics", auth)
@@ -978,12 +1039,13 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		t.Fatalf("second scrape code=%d", r1.Code)
 	}
 	body1 := r1.Body.String()
-	// Ensure zero high-cardinality or sensitive values (including JA4) leak into metrics output.
+	// Ensure zero high-cardinality or sensitive values (including JA4 & gRPC metadata) leak into metrics output.
 	for _, forbidden := range []string{
-		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.99",
+		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.99",
 		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
 		"PrivateSmtpRelay", "PrivateSmtpUser", "PrivateMySQLUser", "PrivateMySQLApp",
 		"PrivateLDAPBindDN", "PrivateMemcachedTag", "PrivateAMQPConn", "PrivateAMQPClient", "PrivateAMQPUser",
+		"PrivateGRPCAuth", "PrivateGRPCUA", "PrivateGRPCTag",
 		"secret_pii", "secret-peer-node-01", "fed9988776655", out1.CampaignID, out1.WorkerID, rawTok,
 	} {
 		if strings.Contains(body1, forbidden) {
@@ -991,25 +1053,26 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "11" || s1["ouroboros_ssh_probes_total"] != "1" ||
+	if s1["ouroboros_requests_total"] != "12" || s1["ouroboros_ssh_probes_total"] != "1" ||
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
 		s1["ouroboros_mysql_probes_total"] != "1" ||
 		s1["ouroboros_ldap_probes_total"] != "1" || s1["ouroboros_memcached_probes_total"] != "1" ||
 		s1["ouroboros_amqp_probes_total"] != "1" || s1["ouroboros_search_probes_total"] != "1" ||
+		s1["ouroboros_grpc_probes_total"] != "1" ||
 		s1["ouroboros_vault_probes_total"] != "1" || s1["ouroboros_consul_probes_total"] != "1" || s1["ouroboros_etcd_probes_total"] != "1" ||
 		s1["ouroboros_dns_probes_total"] != "1" || s1["ouroboros_smtp_probes_total"] != "1" ||
 		s1["ouroboros_ai_gateway_probes_total"] != "1" ||
 		s1["ouroboros_container_api_probes_total"] != "1" ||
 		s1["ouroboros_tls_fingerprints_total"] != "2" || s1["ouroboros_websocket_sessions_total"] != "1" ||
 		s1["ouroboros_federation_verdicts_ingested_total"] != "1" || s1["ouroboros_federation_verdicts_active"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "11" ||
-		s1["ouroboros_correlations_total"] != "9" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "12" ||
+		s1["ouroboros_correlations_total"] != "10" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
 			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_mysql_probes_total"],
 			s1["ouroboros_ldap_probes_total"], s1["ouroboros_memcached_probes_total"],
-			s1["ouroboros_amqp_probes_total"], s1["ouroboros_search_probes_total"],
+			s1["ouroboros_amqp_probes_total"], s1["ouroboros_search_probes_total"], s1["ouroboros_grpc_probes_total"],
 			s1["ouroboros_vault_probes_total"], s1["ouroboros_consul_probes_total"], s1["ouroboros_etcd_probes_total"],
 			s1["ouroboros_dns_probes_total"], s1["ouroboros_smtp_probes_total"],
 			s1["ouroboros_ai_gateway_probes_total"], s1["ouroboros_container_api_probes_total"], s1["ouroboros_tls_fingerprints_total"], s1["ouroboros_websocket_sessions_total"],
@@ -1021,8 +1084,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s1["ouroboros_friction_tokens_inflated_total"] == "0" {
 		t.Fatal("expected positive ouroboros_friction_tokens_inflated_total")
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "9" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "9" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "10" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "10" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -1051,6 +1114,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_memcached_probes_total"] != s1["ouroboros_memcached_probes_total"] ||
 		s2["ouroboros_amqp_probes_total"] != s1["ouroboros_amqp_probes_total"] ||
 		s2["ouroboros_search_probes_total"] != s1["ouroboros_search_probes_total"] ||
+		s2["ouroboros_grpc_probes_total"] != s1["ouroboros_grpc_probes_total"] ||
 		s2["ouroboros_vault_probes_total"] != s1["ouroboros_vault_probes_total"] ||
 		s2["ouroboros_consul_probes_total"] != s1["ouroboros_consul_probes_total"] ||
 		s2["ouroboros_etcd_probes_total"] != s1["ouroboros_etcd_probes_total"] ||
@@ -2923,5 +2987,526 @@ func TestConsoleAttackGraphCanaryChannelMapping(t *testing.T) {
 		if !ids[want] {
 			t.Errorf("canary attack graph missing node %q (got %v)", want, ids)
 		}
+	}
+}
+
+func TestAttackGraphGRPCAndSpoofGuard(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+
+	// 1. gRPC attribution via route_kind, method, path, and grpc-client/ UA.
+	grpcCases := []struct {
+		name string
+		ev   engine.Event
+	}{
+		{"route_kind", engine.Event{Seq: 1, CampaignID: "c-grpc", WorkerID: "w1", IP: "203.0.113.71", RouteKind: "grpc_decoy"}},
+		{"method", engine.Event{Seq: 1, CampaignID: "c-grpc", WorkerID: "w1", IP: "203.0.113.72", Method: "GRPC"}},
+		{"path_root", engine.Event{Seq: 1, CampaignID: "c-grpc", WorkerID: "w1", IP: "203.0.113.73", Path: "/grpc"}},
+		{"path_rpc", engine.Event{Seq: 1, CampaignID: "c-grpc", WorkerID: "w1", IP: "203.0.113.74", Path: "/grpc/rpc"}},
+		{"path_reflection", engine.Event{Seq: 1, CampaignID: "c-grpc", WorkerID: "w1", IP: "203.0.113.75", Path: "/grpc/reflection"}},
+		{"ua_only", engine.Event{Seq: 1, CampaignID: "c-grpc", WorkerID: "w1", IP: "203.0.113.76", Method: "POST", Path: "/unknown", UserAgent: "grpc-client/grpcurl-1.9"}},
+	}
+	for _, tc := range grpcCases {
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-grpc", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: tc.ev.IP, Requests: 1}}},
+			},
+			Events: []engine.Event{tc.ev},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+		ids := map[string]bool{}
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:grpc"] || !ids["mitre:T1213"] {
+			t.Errorf("grpc case %s: expected protocol:grpc + mitre:T1213, got %v", tc.name, ids)
+		}
+	}
+
+	// 2. Spoofed grpc-client/ UA on an explicit Search or Vault endpoint MUST NOT hijack protocol away from search/vault.
+	for _, tc := range []struct {
+		name      string
+		path      string
+		routeKind string
+		wantProto string
+		wantMITRE string
+	}{
+		{"spoof_search", "/audit-2026/_search", "search_query", "protocol:search", "mitre:T1530"},
+		{"spoof_vault", "/v1/secret/data/prod", "vault_secret_data", "protocol:vault", "mitre:T1555.006"},
+	} {
+		spoofSnap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-spoof-grpc", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: "203.0.113.77", Requests: 1}}},
+			},
+			Events: []engine.Event{
+				{Seq: 1, CampaignID: "c-spoof-grpc", WorkerID: "w1", IP: "203.0.113.77", UserAgent: "grpc-client/spoof", Method: "POST", Path: tc.path, RouteKind: tc.routeKind},
+			},
+		}
+		spoofG := BuildAttackGraphFromSnapshot(spoofSnap, AttackGraphOptions{})
+		spoofIDs := map[string]bool{}
+		for _, n := range spoofG.Nodes {
+			spoofIDs[n.ID] = true
+		}
+		if !spoofIDs[tc.wantProto] || spoofIDs["protocol:grpc"] || !spoofIDs[tc.wantMITRE] {
+			t.Errorf("%s: spoofed grpc-client/ UA hijacked explicit protocol: got %v", tc.name, spoofIDs)
+		}
+	}
+
+	// 3. Channel-level mapping and ring-wrap projection for ChannelGRPC ("grpc").
+	if got := channelToGraphProtocol("grpc"); got != "grpc" {
+		t.Fatalf("channelToGraphProtocol(grpc)=%q, want grpc", got)
+	}
+	if got := channelToGraphMITRE("grpc"); got != "T1213" {
+		t.Fatalf("channelToGraphMITRE(grpc)=%q, want T1213", got)
+	}
+	wrapSnap := engine.Snapshot{
+		At: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID: "c-wrap-grpc", State: "active", Steps: 2,
+				Workers: []engine.WorkerSummary{{ID: "w1", IP: "198.51.100.78", Requests: 2}},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-wrap-grpc", Channel: "grpc", OriginWorkerID: "w1", RedeemedCount: 1, LastRedeemer: "w2"},
+				},
+			},
+		},
+	}
+	wrapG := BuildAttackGraphFromSnapshot(wrapSnap, AttackGraphOptions{})
+	assertGraphInvariants(t, wrapG, DefaultAttackGraphMaxNodes)
+	wrapIDs := map[string]bool{}
+	for _, n := range wrapG.Nodes {
+		wrapIDs[n.ID] = true
+	}
+	for _, want := range []string{"protocol:grpc", "channel:grpc", "mitre:T1213", "mitre:T1078"} {
+		if !wrapIDs[want] {
+			t.Errorf("ring-wrap grpc channel projection missing %s (got %v)", want, wrapIDs)
+		}
+	}
+}
+
+func TestTimelineEndpointSecurityRateLimitQueryAndETag(t *testing.T) {
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// 1. Strict HTTP method & pre-auth zero-leakage matrix (405, 401, 403).
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		body         string
+		want         int
+	}{
+		{"POST", "/control/timeline", auth, "", 405},
+		{"PUT", "/control/timeline", auth, "", 405},
+		{"DELETE", "/control/timeline", auth, "", 405},
+		{"HEAD", "/control/timeline", auth, "", 405},
+		{"GET", "/control/timeline", nil, "", 401},
+		{"GET", "/control/timeline?bad=1", nil, "", 401},
+		{"GET", "/control/timeline?limit=0", nil, "", 401},
+		{"GET", "/control/timeline", http.Header{"Authorization": {testKey}}, "", 401},
+		{"GET", "/control/timeline", http.Header{"Authorization": {"Bearer " + testKey, "Bearer " + testKey}}, "", 401},
+		{"GET", "/control/timeline", http.Header{"If-None-Match": {`W/"timeline-v1-abc-def"`}}, "", 401},
+		{"GET", "/control/timeline", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, "", 403},
+		{"GET", "/control/timeline", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, "", 403},
+		{"GET", "/control/timeline?", auth, "", 400},
+		{"GET", "/control/timeline", auth, "unexpected-body", 400},
+		{"GET", "/control/timeline", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://" + consoleHost}}, "", 200},
+	} {
+		var rec *httptest.ResponseRecorder
+		if tc.body != "" {
+			rec = doReqBody(c, tc.method, tc.path, tc.hdr, tc.body)
+		} else {
+			rec = doGet(c, tc.method, tc.path, tc.hdr)
+		}
+		if rec.Code != tc.want {
+			t.Errorf("%s %s (body=%q): got %d, want %d", tc.method, tc.path, tc.body, rec.Code, tc.want)
+		}
+		if tc.want == 405 && rec.Header().Get("Allow") != http.MethodGet {
+			t.Errorf("%s %s: Allow=%q, want GET", tc.method, tc.path, rec.Header().Get("Allow"))
+		}
+		if tc.want == 401 && rec.Header().Get("WWW-Authenticate") != `Bearer realm="Ouroboros"` {
+			t.Errorf("%s %s: WWW-Authenticate=%q", tc.method, tc.path, rec.Header().Get("WWW-Authenticate"))
+		}
+		if rec.Code != 200 && rec.Header().Get("ETag") != "" {
+			t.Errorf("%s %s leaked ETag %q on status %d", tc.method, tc.path, rec.Header().Get("ETag"), rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), testKey) {
+			t.Errorf("%s %s leaked bearer key", tc.method, tc.path)
+		}
+	}
+
+	// 2. Zero-regex strict query validation matrix.
+	for _, bad := range []string{
+		"limit=0",
+		"limit=01",
+		"limit=501",
+		"limit=-1",
+		"limit=+10",
+		"limit=",
+		"limit=abc",
+		"campaign=",
+		"campaign=../etc/passwd",
+		"campaign=a%20b",
+		"campaign=<script>",
+		"campaign=" + strings.Repeat("a", 129),
+		"foo=bar",
+		"campaign=a&campaign=b",
+		"limit=10&limit=20",
+		"campaign=a;limit=10",
+		"campaign=a&",
+		"&limit=10",
+		"campaign=a=b",
+		"campaign=a&limit=10&extra=1",
+		strings.Repeat("x=1&", 200),
+	} {
+		rec := doGet(c, "GET", "/control/timeline?"+bad, auth)
+		if rec.Code != 400 {
+			t.Errorf("GET /control/timeline?%s: got %d, want 400", bad, rec.Code)
+		}
+		if rec.Header().Get("ETag") != "" {
+			t.Errorf("GET /control/timeline?%s leaked ETag on 400", bad)
+		}
+	}
+	for _, good := range []string{
+		"",
+		"?campaign=ARTEX-01",
+		"?campaign=camp_01:prod.east-2",
+		"?limit=1",
+		"?limit=200",
+		"?limit=500",
+		"?campaign=ARTEX-01&limit=50",
+		"?limit=25&campaign=SCAN-02",
+	} {
+		rec := doGet(c, "GET", "/control/timeline"+good, auth)
+		if rec.Code != 200 {
+			t.Errorf("GET /control/timeline%s: got %d, want 200", good, rec.Code)
+		}
+	}
+
+	// 3. Seed telemetry, verify weak ETag W/"timeline-v1-<qhash>-<snapStamp>" and 304 behavior.
+	var tok string
+	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.11", UserAgent: "tl-ua/1", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		tok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(250 * time.Millisecond)
+	claims, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), tok)
+	if !ok {
+		t.Fatal("failed to verify minted token")
+	}
+	if _, err := s.RecordGRPCProbe(engine.GRPCProbe{
+		RemoteIP:       "203.0.113.22",
+		Authority:      "grpc.example.internal:50051",
+		ClientTag:      "grpcurl-tl",
+		Methods:        []string{"/acme.secrets.v1.VaultService/GetSecret"},
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		FramesSeen:     4,
+		StreamsSeen:    1,
+		BytesWritten:   128,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r1 := doGet(c, "GET", "/control/timeline", auth)
+	if r1.Code != 200 {
+		t.Fatalf("GET /control/timeline: code=%d", r1.Code)
+	}
+	etag1 := r1.Header().Get("ETag")
+	if !strings.HasPrefix(etag1, `W/"timeline-v1-`) || !strings.HasSuffix(etag1, `"`) {
+		t.Fatalf("unexpected timeline ETag format: %q", etag1)
+	}
+	var rep TimelineReport
+	if err := json.Unmarshal(r1.Body.Bytes(), &rep); err != nil {
+		t.Fatalf("unmarshal timeline report: %v", err)
+	}
+	if rep.SchemaVersion != TimelineSchemaVersion || rep.Meta.EventCount != 2 || rep.Meta.LineageCount != 1 {
+		t.Fatalf("unexpected timeline payload: schema=%q meta=%+v", rep.SchemaVersion, rep.Meta)
+	}
+	if !strings.Contains(r1.Body.String(), `"lineages"`) {
+		t.Fatal("timeline JSON must serialize TokenLineages under key \"lineages\"")
+	}
+	if len(rep.TokenLineages) != 1 || !rep.TokenLineages[0].CrossWorker || !rep.TokenLineages[0].CrossProtocol || rep.TokenLineages[0].RelayMS != 250 {
+		t.Fatalf("unexpected cross-worker/cross-protocol lineage: %+v", rep.TokenLineages)
+	}
+
+	// Repeat with matching If-None-Match -> 304 Not Modified.
+	r304 := doGet(c, "GET", "/control/timeline", http.Header{
+		"Authorization": {"Bearer " + testKey},
+		"If-None-Match": {etag1},
+	})
+	if r304.Code != 304 || r304.Body.Len() != 0 || r304.Header().Get("ETag") != etag1 {
+		t.Fatalf("expected 304 with matching ETag: code=%d bodyLen=%d etag=%q", r304.Code, r304.Body.Len(), r304.Header().Get("ETag"))
+	}
+
+	// Query-scoped ETag must differ when ?limit or ?campaign changes (returns 200, not 304).
+	rDiff := doGet(c, "GET", "/control/timeline?campaign="+out1.CampaignID+"&limit=1", http.Header{
+		"Authorization": {"Bearer " + testKey},
+		"If-None-Match": {etag1},
+	})
+	if rDiff.Code != 200 || rDiff.Header().Get("ETag") == etag1 {
+		t.Fatalf("expected 200 with query-scoped ETag: code=%d etag=%q vs %q", rDiff.Code, rDiff.Header().Get("ETag"), etag1)
+	}
+	var repLim TimelineReport
+	if err := json.Unmarshal(rDiff.Body.Bytes(), &repLim); err != nil {
+		t.Fatal(err)
+	}
+	if repLim.Meta.EventCount != 1 || repLim.Meta.TotalMatchedEvents != 2 || !repLim.Meta.Truncated || repLim.Meta.Limit != 1 || repLim.Meta.CampaignFilter != out1.CampaignID {
+		t.Fatalf("unexpected filtered/truncated timeline meta: %+v", repLim.Meta)
+	}
+
+	// 4. Zero-goroutine rate limiter (429 + Retry-After: 1), strictly AFTER auth (unauthenticated still gets 401).
+	c.SetTimelineRateLimit(3, time.Minute)
+	for i := 0; i < 3; i++ {
+		if rec := doGet(c, "GET", "/control/timeline", auth); rec.Code != 200 {
+			t.Fatalf("rate limit request %d: got %d, want 200", i+1, rec.Code)
+		}
+	}
+	r429 := doGet(c, "GET", "/control/timeline", auth)
+	if r429.Code != 429 || r429.Header().Get("Retry-After") != "1" || !strings.Contains(r429.Body.String(), "rate_limit_exceeded") {
+		t.Fatalf("expected 429 + Retry-After: 1, got code=%d retry=%q body=%q", r429.Code, r429.Header().Get("Retry-After"), r429.Body.String())
+	}
+	// Unauthenticated caller must STILL get 401 (never 429 rate-limit oracle).
+	if rUnauth := doGet(c, "GET", "/control/timeline", nil); rUnauth.Code != 401 {
+		t.Fatalf("unauthenticated caller got %d after rate limit exhaustion, want 401", rUnauth.Code)
+	}
+
+	// Reset rate limit to defaults and run concurrent race test.
+	c.SetTimelineRateLimit(0, 0)
+	var wg sync.WaitGroup
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			for i := 0; i < 12; i++ {
+				path := "/control/timeline"
+				if (idx+i)%2 == 1 {
+					path = "/control/timeline?limit=50"
+				}
+				rec := doGet(c, "GET", path, auth)
+				if rec.Code != 200 {
+					t.Errorf("concurrent GET %s failed: code=%d", path, rec.Code)
+				}
+			}
+		}(g)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 8; i++ {
+			_, _ = s.Execute(engine.RequestMeta{
+				IP: fmt.Sprintf("198.51.100.%d", 100+i), UserAgent: "race-tl", Method: "GET", Path: "/robots.txt",
+			}, func(tx *engine.Tx) engine.ActionResult {
+				tx.MarkReconLure("/robots.txt")
+				return engine.ActionResult{Status: 200, RouteKind: "recon_robots", Body: []byte("ok")}
+			})
+		}
+	}()
+	wg.Wait()
+}
+
+func TestBuildTimelineKillChainLineagesPhasesTruncationAndRingWrap(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	// 1. All 9 canonical kill-chain phases in shuffled input order -> must sort chronologically
+	// and output PhaseSummary in exact canonical 9-phase order, plus mint -> relay -> redeem lineage.
+	snap := engine.Snapshot{
+		At:      t0.Add(9 * time.Second),
+		Started: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID:           "CAMP-ALPHA",
+				State:        "active",
+				Steps:        9,
+				Depth:        5,
+				WorkerCount:  3,
+				Correlations: 2,
+				Workers: []engine.WorkerSummary{
+					{ID: "wk-1", IP: "198.51.100.1", Requests: 3},
+					{ID: "wk-2", IP: "203.0.113.2", Requests: 3, CorrelatedVia: "ht-alpha-001"},
+					{ID: "wk-3", IP: "192.0.2.3", Requests: 3, CorrelatedVia: "ht-alpha-001"},
+				},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-alpha-001", Channel: "env", OriginWorkerID: "wk-1", IssuedAt: t0.Add(1 * time.Second), RedeemedCount: 2, LastRedeemer: "wk-3"},
+				},
+			},
+			{
+				ID:          "CAMP-BETA",
+				State:       "active",
+				Steps:       1,
+				WorkerCount: 1,
+				Workers:     []engine.WorkerSummary{{ID: "wk-b1", IP: "198.51.100.99", Requests: 1}},
+			},
+		},
+		Events: []engine.Event{
+			// Deliberately out of order to verify deterministic chronological sorting.
+			{Seq: 9, At: t0.Add(8 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-3", IP: "192.0.2.3", Method: "DNS", Path: "/dns", RouteKind: "dns_decoy", HoneyTokenID: "ht-alpha-001", TokenAction: "redeemed", Signals: []string{engine.SignalMultiWorkerCorrelate}},
+			{Seq: 1, At: t0.Add(0 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-1", IP: "198.51.100.1", Method: "GET", Path: "/robots.txt", RouteKind: "recon_robots", Signals: []string{engine.SignalReconLureHit}},
+			{Seq: 8, At: t0.Add(7 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-3", IP: "192.0.2.3", Method: "SMTP", Path: "/smtp", RouteKind: "smtp_decoy"},
+			{Seq: 2, At: t0.Add(1 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-1", IP: "198.51.100.1", Method: "GET", Path: "/.env", RouteKind: "recon_env", HoneyTokenID: "ht-alpha-001", TokenAction: "issued", Signals: []string{engine.SignalHoneyTokenIssued}},
+			{Seq: 7, At: t0.Add(6 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-2", IP: "203.0.113.2", Method: "GRPC", Path: "/grpc/rpc", RouteKind: "grpc_decoy", HoneyTokenID: "ht-alpha-001", TokenAction: "redeemed", Signals: []string{engine.SignalMultiWorkerCorrelate}},
+			{Seq: 3, At: t0.Add(2 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-1", IP: "198.51.100.1", Method: "POST", Path: "/api/v1/auth/login", RouteKind: "auth_login"},
+			{Seq: 6, At: t0.Add(5 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-2", IP: "203.0.113.2", Method: "SSH", Path: "/ssh", RouteKind: "ssh_decoy"},
+			{Seq: 4, At: t0.Add(3 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-1", IP: "198.51.100.1", Method: "LDAP", Path: "/ldap", RouteKind: "ldap_decoy"},
+			{Seq: 5, At: t0.Add(4 * time.Second), CampaignID: "CAMP-ALPHA", WorkerID: "wk-2", IP: "203.0.113.2", Method: "POST", Path: "/containers/create", RouteKind: "container_api_create"},
+			{Seq: 10, At: t0.Add(9 * time.Second), CampaignID: "CAMP-BETA", WorkerID: "wk-b1", IP: "198.51.100.99", Method: "GET", Path: "/openapi.json", RouteKind: "recon_openapi"},
+		},
+	}
+
+	rep := BuildTimelineFromSnapshot(snap, TimelineOptions{CampaignID: "CAMP-ALPHA", Limit: 200})
+	if rep.SchemaVersion != TimelineSchemaVersion {
+		t.Fatalf("schema_version=%q, want %q", rep.SchemaVersion, TimelineSchemaVersion)
+	}
+	if len(rep.Campaigns) != 2 || rep.Campaigns[0] != "CAMP-ALPHA" || rep.Campaigns[1] != "CAMP-BETA" {
+		t.Fatalf("unexpected campaigns list: %v", rep.Campaigns)
+	}
+	if rep.Meta.CampaignCount != 1 || rep.Meta.EventCount != 9 || rep.Meta.TotalMatchedEvents != 9 || rep.Meta.Truncated {
+		t.Fatalf("unexpected meta: %+v", rep.Meta)
+	}
+	if rep.Meta.TotalDurationMS != 8000 {
+		t.Fatalf("total_duration_ms=%d, want 8000", rep.Meta.TotalDurationMS)
+	}
+
+	// Verify exact canonical 9-phase order.
+	wantPhases := []string{
+		"reconnaissance",
+		"credential_access",
+		"initial_access",
+		"discovery",
+		"execution",
+		"lateral_movement",
+		"collection",
+		"command_and_control",
+		"exfiltration",
+	}
+	if len(rep.PhaseSummary) != len(wantPhases) {
+		t.Fatalf("phase_summary count=%d, want 9 (%+v)", len(rep.PhaseSummary), rep.PhaseSummary)
+	}
+	for i, want := range wantPhases {
+		if rep.PhaseSummary[i].Phase != want {
+			t.Errorf("phase_summary[%d]=%q, want %q", i, rep.PhaseSummary[i].Phase, want)
+		}
+	}
+
+	// Verify mint -> relay (grpc) -> redeem (dns) HoneyToken lineage.
+	if len(rep.TokenLineages) != 1 {
+		t.Fatalf("lineage count=%d, want 1", len(rep.TokenLineages))
+	}
+	lin := rep.TokenLineages[0]
+	if lin.TokenID != "ht-alpha-001" || lin.Channel != "env" ||
+		lin.MintedBy != "wk-1" || lin.MintedProtocol != "http" ||
+		lin.RedeemedBy != "wk-3" || lin.RedeemedProtocol != "dns" ||
+		lin.RelayMS != 7000 || !lin.CrossWorker || !lin.CrossProtocol {
+		t.Fatalf("unexpected TokenLineage: %+v", lin)
+	}
+	if len(lin.Hops) != 3 || lin.Hops[0].Action != "mint" || lin.Hops[1].Action != "relay" || lin.Hops[2].Action != "redeem" {
+		t.Fatalf("expected mint -> relay -> redeem hops, got %+v", lin.Hops)
+	}
+	if lin.Hops[1].Protocol != "grpc" || !lin.Hops[1].CrossWorker || !lin.Hops[1].CrossProtocol {
+		t.Fatalf("expected grpc cross-worker/cross-protocol relay hop, got %+v", lin.Hops[1])
+	}
+	if rep.Events[6].Action != "relay" || rep.Events[6].Protocol != "grpc" {
+		t.Fatalf("expected event #7 promoted to relay on grpc, got %+v", rep.Events[6])
+	}
+
+	// 2. Truncation check.
+	truncRep := BuildTimelineFromSnapshot(snap, TimelineOptions{CampaignID: "CAMP-ALPHA", Limit: 4})
+	if truncRep.Meta.EventCount != 4 || truncRep.Meta.TotalMatchedEvents != 9 || !truncRep.Meta.Truncated || truncRep.Meta.Limit != 4 {
+		t.Fatalf("unexpected truncation meta: %+v", truncRep.Meta)
+	}
+
+	// 3. Ring-buffer wraparound resilience:
+	// (a) Partial wrap: mint event evicted from snap.Events, only redeem event remains -> CampaignSummary.Tokens supplies origin/channel/issuedAt!
+	partialWrapSnap := engine.Snapshot{
+		At:          t0.Add(5 * time.Second),
+		Started:     t0,
+		Overwritten: 100,
+		Active: []engine.CampaignSummary{
+			{
+				ID:          "CAMP-WRAP",
+				State:       "active",
+				WorkerCount: 2,
+				Tokens: []engine.TokenSummary{
+					{
+						TokenID:        "ht-wrap-01",
+						Channel:        "vault",
+						OriginWorkerID: "wk-orig",
+						IssuedAt:       t0.Add(1 * time.Second),
+						RedeemedCount:  1,
+						LastRedeemer:   "wk-grpc",
+					},
+				},
+			},
+		},
+		Events: []engine.Event{
+			{
+				Seq:          500,
+				At:           t0.Add(4 * time.Second),
+				CampaignID:   "CAMP-WRAP",
+				WorkerID:     "wk-grpc",
+				IP:           "203.0.113.88",
+				Method:       "GRPC",
+				Path:         "/grpc/rpc",
+				RouteKind:    "grpc_decoy",
+				HoneyTokenID: "ht-wrap-01",
+				TokenAction:  "redeemed",
+				Signals:      []string{engine.SignalMultiWorkerCorrelate},
+			},
+		},
+	}
+	wrapRep := BuildTimelineFromSnapshot(partialWrapSnap, TimelineOptions{})
+	if len(wrapRep.TokenLineages) != 1 {
+		t.Fatalf("partial wrap lineages=%d, want 1", len(wrapRep.TokenLineages))
+	}
+	wlin := wrapRep.TokenLineages[0]
+	if wlin.Channel != "vault" || wlin.MintedBy != "wk-orig" || wlin.MintedProtocol != "vault" ||
+		wlin.RedeemedBy != "wk-grpc" || wlin.RedeemedProtocol != "grpc" ||
+		wlin.RelayMS != 3000 || !wlin.CrossWorker || !wlin.CrossProtocol {
+		t.Fatalf("partial wrap failed to preserve origin/channel/relay_ms: %+v", wlin)
+	}
+	if wrapRep.Events[0].TokenChannel != "vault" || !wrapRep.Events[0].CrossWorker || !wrapRep.Events[0].CrossProtocol {
+		t.Fatalf("partial wrap event missing channel/cross flags: %+v", wrapRep.Events[0])
+	}
+
+	// (b) Full wrap: snap.Events completely empty -> CampaignSummary.Tokens STILL emits TokenLineage and zero null slices in JSON!
+	fullWrapSnap := partialWrapSnap
+	fullWrapSnap.Events = nil
+	fullWrapRep := BuildTimelineFromSnapshot(fullWrapSnap, TimelineOptions{})
+	if len(fullWrapRep.TokenLineages) != 1 || fullWrapRep.TokenLineages[0].Channel != "vault" || fullWrapRep.TokenLineages[0].MintedBy != "wk-orig" || !fullWrapRep.TokenLineages[0].CrossWorker {
+		t.Fatalf("full wrap failed to preserve token lineage: %+v", fullWrapRep.TokenLineages)
+	}
+	rawJSON, err := json.Marshal(fullWrapRep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(rawJSON), ":null") {
+		t.Fatalf("timeline JSON contains null slice: %s", rawJSON)
+	}
+
+	// 4. Empty snapshot & offline ARTEX 16-step replay projection sanity check.
+	emptyRep := BuildTimelineFromSnapshot(engine.Snapshot{}, TimelineOptions{})
+	emptyRaw, err := json.Marshal(emptyRep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(emptyRaw), ":null") {
+		t.Fatalf("empty timeline JSON contains null slice: %s", emptyRaw)
+	}
+
+	demo, err := replay.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastFrame := demo.Frames[len(demo.Frames)-1]
+	demoTL := BuildTimelineFromSnapshot(lastFrame, TimelineOptions{})
+	if demoTL.Meta.EventCount == 0 || demoTL.Meta.LineageCount == 0 || len(demoTL.PhaseSummary) == 0 {
+		t.Fatalf("expected non-empty ARTEX 16-step timeline projection, got meta=%+v phases=%d", demoTL.Meta, len(demoTL.PhaseSummary))
 	}
 }

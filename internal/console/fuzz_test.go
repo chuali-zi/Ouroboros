@@ -328,3 +328,153 @@ func FuzzConsoleTAXII2Query(f *testing.F) {
 		}
 	})
 }
+
+// FuzzConsoleTimelineQuery exercises zero-regex GET /control/timeline query
+// validation and bounded kill-chain timeline projection against arbitrary
+// untrusted query strings (Fuzz #36).
+func FuzzConsoleTimelineQuery(f *testing.F) {
+	seeds := []string{
+		"",
+		"campaign=ARTEX-01",
+		"campaign=camp_01:prod.east-2",
+		"limit=1",
+		"limit=50",
+		"limit=200",
+		"limit=500",
+		"campaign=ARTEX-01&limit=100",
+		"limit=25&campaign=SCAN-02",
+		"limit=0",
+		"limit=01",
+		"limit=001",
+		"limit=501",
+		"limit=-1",
+		"limit=+10",
+		"limit=",
+		"limit=abc",
+		"campaign=",
+		"campaign=a&campaign=b",
+		"limit=10&limit=20",
+		"foo=bar",
+		"?",
+		"campaign=a&",
+		"&limit=10",
+		"campaign=a;limit=10",
+		"campaign=../etc/passwd",
+		"campaign=<script>alert(1)</script>",
+		"campaign=a%20b",
+		"campaign=a=b",
+		"campaign=" + strings.Repeat("a", 128),
+		"campaign=" + strings.Repeat("a", 129),
+		strings.Repeat("x=1&", 200),
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+
+	t0 := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	seedSnap := engine.Snapshot{
+		At:      t0.Add(5 * time.Second),
+		Started: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID:           "ARTEX-01",
+				State:        "active",
+				Steps:        3,
+				Depth:        3,
+				WorkerCount:  2,
+				Correlations: 1,
+				Workers: []engine.WorkerSummary{
+					{ID: "wk-1", IP: "198.51.100.1", Requests: 1},
+					{ID: "wk-2", IP: "203.0.113.2", Requests: 2, CorrelatedVia: "ht-artex01-0001"},
+				},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-artex01-0001", Channel: "env", OriginWorkerID: "wk-1", IssuedAt: t0, RedeemedCount: 2, LastRedeemer: "wk-2"},
+				},
+			},
+			{
+				ID:          "SCAN-02",
+				State:       "active",
+				Steps:       1,
+				WorkerCount: 1,
+				Workers:     []engine.WorkerSummary{{ID: "wk-3", IP: "192.0.2.9", Requests: 1}},
+			},
+		},
+		Events: []engine.Event{
+			{Seq: 1, At: t0, CampaignID: "ARTEX-01", WorkerID: "wk-1", IP: "198.51.100.1", Method: "GET", Path: "/.env", RouteKind: "recon_env", HoneyTokenID: "ht-artex01-0001", TokenAction: "issued", Signals: []string{engine.SignalHoneyTokenIssued}},
+			{Seq: 2, At: t0.Add(1 * time.Second), CampaignID: "ARTEX-01", WorkerID: "wk-2", IP: "203.0.113.2", Method: "GRPC", Path: "/grpc/rpc", RouteKind: "grpc_decoy", HoneyTokenID: "ht-artex01-0001", TokenAction: "redeemed", Signals: []string{engine.SignalMultiWorkerCorrelate}},
+			{Seq: 3, At: t0.Add(3 * time.Second), CampaignID: "ARTEX-01", WorkerID: "wk-2", IP: "203.0.113.2", Method: "DNS", Path: "/dns", RouteKind: "dns_decoy", HoneyTokenID: "ht-artex01-0001", TokenAction: "redeemed"},
+			{Seq: 4, At: t0.Add(4 * time.Second), CampaignID: "SCAN-02", WorkerID: "wk-3", IP: "192.0.2.9", Method: "GET", Path: "/robots.txt", RouteKind: "recon_robots"},
+		},
+	}
+
+	f.Fuzz(func(t *testing.T, rawQuery string) {
+		opts, err := parseTimelineQuery(rawQuery)
+		if err != nil {
+			return
+		}
+		if len(rawQuery) > maxTimelineQueryBytes {
+			t.Fatalf("accepted oversized timeline query len=%d", len(rawQuery))
+		}
+		if opts.Limit < MinTimelineLimit || opts.Limit > MaxTimelineLimit {
+			t.Fatalf("accepted out-of-range limit=%d for query %q", opts.Limit, rawQuery)
+		}
+		if opts.CampaignID != "" && !isValidCampaignFilter(opts.CampaignID) {
+			t.Fatalf("accepted unsafe campaign=%q for query %q", opts.CampaignID, rawQuery)
+		}
+
+		// Canonical round-trip must parse identically.
+		var canonParts []string
+		if opts.CampaignID != "" {
+			canonParts = append(canonParts, "campaign="+opts.CampaignID)
+		}
+		canonParts = append(canonParts, "limit="+strconv.Itoa(opts.Limit))
+		again, err2 := parseTimelineQuery(strings.Join(canonParts, "&"))
+		if err2 != nil || again != opts {
+			t.Fatalf("non-idempotent timeline query parse: raw=%q opts=%+v again=%+v err=%v", rawQuery, opts, again, err2)
+		}
+
+		h1 := timelineQueryHash(opts)
+		h2 := timelineQueryHash(again)
+		if len(h1) != 16 || h1 != h2 {
+			t.Fatalf("unstable timeline query hash: %q vs %q", h1, h2)
+		}
+
+		rep := BuildTimelineFromSnapshot(seedSnap, opts)
+		if rep.SchemaVersion != TimelineSchemaVersion {
+			t.Fatalf("bad schema_version: %q", rep.SchemaVersion)
+		}
+		if rep.Campaigns == nil || rep.Events == nil || rep.TokenLineages == nil || rep.PhaseSummary == nil {
+			t.Fatal("nil top-level slice in TimelineReport")
+		}
+		if len(rep.Events) > opts.Limit || rep.Meta.EventCount != len(rep.Events) {
+			t.Fatalf("event bounds mismatch: len=%d meta=%d limit=%d", len(rep.Events), rep.Meta.EventCount, opts.Limit)
+		}
+		if rep.Meta.TotalDurationMS < 0 {
+			t.Fatalf("negative total_duration_ms=%d", rep.Meta.TotalDurationMS)
+		}
+		for i, ev := range rep.Events {
+			if ev.Step != i+1 || ev.DeltaMS < 0 || ev.MITREIDs == nil {
+				t.Fatalf("invalid kill-chain event at %d: %+v", i, ev)
+			}
+			if opts.CampaignID != "" && ev.CampaignID != opts.CampaignID {
+				t.Fatalf("unfiltered campaign event %q for filter %q", ev.CampaignID, opts.CampaignID)
+			}
+		}
+		for _, lin := range rep.TokenLineages {
+			if lin.Hops == nil || lin.RelayMS < 0 {
+				t.Fatalf("invalid token lineage: %+v", lin)
+			}
+		}
+		prevPhaseIdx := -1
+		for _, ps := range rep.PhaseSummary {
+			if ps.Protocols == nil || ps.MITREIDs == nil || ps.DurationMS < 0 {
+				t.Fatalf("invalid phase summary entry: %+v", ps)
+			}
+			idx, ok := timelinePhaseIndex[ps.Phase]
+			if !ok || idx <= prevPhaseIdx {
+				t.Fatalf("phase_summary out of canonical 9-phase order: %q (idx=%d prev=%d)", ps.Phase, idx, prevPhaseIdx)
+			}
+			prevPhaseIdx = idx
+		}
+	})
+}

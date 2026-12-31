@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v6.2.0.
-# Every metric name and label strictly matches the frozen v6.2.0 OpenMetrics contract (62 Core + 20 Edge = 82 families / 34 alerts).
+# Prometheus alerting rules for Ouroboros v6.3.0.
+# Every metric name and label strictly matches the frozen v6.3.0 OpenMetrics contract (63 Core + 20 Edge = 83 families / 35 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -183,6 +183,16 @@ groups:
         annotations:
           summary: "Ouroboros synthetic Elasticsearch/OpenSearch cluster decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} synthetic search-cluster decoy probe(s) in the last 5m; inspect /control/snapshot, STIX search-decoy labels, or Sigma T1530 rules for data-store reconnaissance and ApiKey credential replay."
+
+      - alert: OuroborosGRPCDecoyProbed
+        expr: increase(ouroboros_grpc_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros gRPC / HTTP/2 cleartext (h2c) wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} gRPC / HTTP/2 (h2c) decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX grpc-decoy labels, or Sigma T1213 rules for reflection enumeration and credential replay."
 
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0

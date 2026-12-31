@@ -71,6 +71,7 @@ type Console struct {
 	keepalive       atomic.Int64
 	graphLimiter    fixedWindowLimiter
 	taxiiLimiter    fixedWindowLimiter
+	timelineLimiter fixedWindowLimiter
 	clusterProvider atomic.Pointer[ClusterProvider]
 }
 
@@ -94,6 +95,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	c.keepalive.Store(int64(defaultStreamKeepalive))
 	c.graphLimiter.configure(defaultAttackGraphRateLimit, defaultAttackGraphRateWindow)
 	c.taxiiLimiter.configure(defaultTAXII2RateLimit, defaultTAXII2RateWindow)
+	c.timelineLimiter.configure(defaultTimelineRateLimit, defaultTimelineRateWindow)
 	return c, nil
 }
 
@@ -116,6 +118,12 @@ func (c *Console) SetAttackGraphRateLimit(limit int, window time.Duration) {
 // /control/taxii2/* endpoints. Non-positive values clamp to defaults (120 req / 10s).
 func (c *Console) SetTAXII2RateLimit(limit int, window time.Duration) {
 	c.taxiiLimiter.configure(limit, window)
+}
+
+// SetTimelineRateLimit configures the fixed-window rate limit for
+// GET /control/timeline. Non-positive values clamp to defaults (120 req / 10s).
+func (c *Console) SetTimelineRateLimit(limit int, window time.Duration) {
+	c.timelineLimiter.configure(limit, window)
 }
 
 func (c *Console) streamKeepalive() time.Duration {
@@ -288,7 +296,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	queryAllowed := r.URL.Path == "/control/signals" || r.URL.Path == "/control/verdict" || r.URL.Path == "/control/attack-graph" || isTAXII2ObjectsPath(r.URL.Path)
+	queryAllowed := r.URL.Path == "/control/signals" || r.URL.Path == "/control/verdict" || r.URL.Path == "/control/attack-graph" || r.URL.Path == "/control/timeline" || isTAXII2ObjectsPath(r.URL.Path)
 	if r.URL.ForceQuery || (r.URL.RawQuery != "" && !queryAllowed) || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -304,6 +312,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.handleMetrics(w, r)
 	case "/control/attack-graph":
 		c.handleAttackGraph(w, r)
+	case "/control/timeline":
+		c.handleTimeline(w, r)
 	case "/control/cluster":
 		c.handleCluster(w, r)
 	case "/control/snapshot", "/control/signals", "/control/verdict",

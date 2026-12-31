@@ -77,6 +77,7 @@ function summary() {
  const memcachedProbes = t.memcached_probes || 0;
  const amqpProbes = t.amqp_probes || 0;
  const searchProbes = t.search_probes || 0;
+ const grpcProbes = t.grpc_probes || 0;
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
@@ -90,7 +91,7 @@ function summary() {
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -112,6 +113,7 @@ function summary() {
   ["LDAPv3 目录诱饵", num(ldapProbes), "RFC 4511 BER · RootDSE · ChannelLDAP", ""],
   ["Memcached 缓存诱饵", num(memcachedProbes), "ASCII stats/get/set · ChannelMemcached", ""],
   ["AMQP / RabbitMQ 诱饵", num(amqpProbes), "AMQP 0-9-1 队列诱捕 · ChannelAMQP", ""],
+  ["gRPC / HTTP/2 诱饵", num(grpcProbes), "h2c 反射/健康/RPC 诱捕 · ChannelGRPC", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
@@ -205,7 +207,7 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
@@ -216,7 +218,7 @@ function events() {
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -297,7 +299,7 @@ function rules() {
   ["WebSocket 会话 / TLS JA4", num(t.websocket_sessions || 0) + " / " + num(t.tls_fingerprints || 0)],
   ["MySQL v10 / Docker OCI", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0)],
   ["LDAPv3 / Memcached", num(t.ldap_probes || 0) + " / " + num(t.memcached_probes || 0)],
-  ["AMQP / Search 集群", num(t.amqp_probes || 0) + " / " + num(t.search_probes || 0)],
+  ["AMQP / Search / gRPC", num(t.amqp_probes || 0) + " / " + num(t.search_probes || 0) + " / " + num(t.grpc_probes || 0)],
   ["云密钥面 (Vault / Consul / etcd)", num(t.vault_probes || 0) + " / " + num(t.consul_probes || 0) + " / " + num(t.etcd_probes || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
@@ -314,8 +316,9 @@ function rules() {
   ["TAXII 2.1 威胁情报服务端", "GET /control/taxii2/ (OASIS TAXII 2.1 只读)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (62 族 / 68 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (63 族 / 69 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
+  ["杀伤链与血缘时间线", "GET /control/timeline (ouroboros-timeline-v1 · ETag 304)"],
   ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
@@ -344,6 +347,7 @@ function paint() {
  by("demo").setAttribute("aria-pressed", String(mode === "demo"));
  by("overview").hidden = !data || tab !== "overview";
  by("graph").hidden = tab !== "graph" || (mode === "demo" ? !data : !liveReady);
+ by("timeline").hidden = tab !== "timeline" || (mode === "demo" ? !data : !liveReady);
  by("cluster").hidden = tab !== "cluster" || (mode === "demo" ? !data : !liveReady);
  by("records").hidden = !data || (tab !== "records" && tab !== "overview");
  by("signals").hidden = tab !== "signals" || !currentFeed();
@@ -372,6 +376,11 @@ function paint() {
   if (liveReady) renderGraphTab();
   return;
  }
+ if (tab === "timeline" && mode === "live") {
+  by("subtitle").textContent = "杀伤链与凭据血缘时间线 · 拉取 /control/timeline (ETag 304) 实时还原 9 阶段杀伤链与跨协议血缘跳链。";
+  if (liveReady) renderTimelineTab();
+  return;
+ }
  if (tab === "cluster" && mode === "live") {
   by("subtitle").textContent = "联邦集群与策略面 · 拉取 /control/cluster (ETag 304) 实时监控联邦节点、Peer 健康与签名策略包。";
   if (liveReady) renderClusterTab();
@@ -392,6 +401,11 @@ function paint() {
  if (tab === "graph") {
   by("subtitle").textContent = "交互式攻击拓扑图谱 · 基于当前 ARTEX 16 步回放帧纯 SVG 实时投影 5 层攻防拓扑。";
   renderGraphTab();
+  return;
+ }
+ if (tab === "timeline") {
+  by("subtitle").textContent = "杀伤链与凭据血缘时间线 · 基于当前 ARTEX 16 步回放帧实时投影 9 阶段杀伤链与 HoneyToken 血缘。";
+  renderTimelineTab();
   return;
  }
  if (tab === "cluster") {
@@ -437,7 +451,7 @@ function signalStatus() {
  warning.textContent = (traffic.restarted ? "服务端进程已重启，游标已重置。" : "") + (traffic.lost ? "期间有 " + num(traffic.lost) + " 条信号超出环形窗口。" : "");
  by("foot").textContent = traffic.checked ? "最近核对 " + traffic.checked + " UTC" : "";
 }
-function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; resetAttackGraphLive(); resetClusterLive(); }
+function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; resetAttackGraphLive(); resetTimelineLive(); resetClusterLive(); }
 function cancelRequest() { if (pending) { pending.abort(); pending = null; } }
 
 function mergeFeed(old, f, after) {
@@ -472,6 +486,7 @@ function navigate(n, query = true) {
  }
  render();
  if (query && tab === "graph" && mode === "live" && key) fetchAttackGraph(false);
+ else if (query && tab === "timeline" && mode === "live" && key) fetchTimeline(false);
  else if (query && tab === "cluster" && mode === "live" && key) fetchClusterState(false);
  else if (query && was !== observing()) refresh();
  window.scrollTo({top: 0, behavior: "instant"});
@@ -480,6 +495,7 @@ function navigate(n, query = true) {
 async function refresh(loadFull = false, manual = false) {
  if (offline || mode !== "live" || !key || document.hidden) return false;
  if (tab === "graph" && !loadFull) return fetchAttackGraph(manual);
+ if (tab === "timeline" && !loadFull) return fetchTimeline(manual);
  if (tab === "cluster" && !loadFull) return fetchClusterState(manual);
  if (pending && !manual) return false;
  cancelRequest();
@@ -754,6 +770,7 @@ function change(m) {
  by("lookup").value = ""; notice("");
  traffic = counters(); by("inspection").hidden = true;
  resetAttackGraphView();
+ resetTimelineView();
  resetClusterView();
  resetTaxiiState();
  if (mode === "live") {
@@ -860,8 +877,8 @@ const AG_KIND_NAMES = {
 const AG_PROTO_LABELS = {
  vault: "HashiCorp Vault", consul: "HashiCorp Consul", etcd: "etcd v3",
  search: "Search / ES", container_api: "Docker / OCI", ldap: "LDAPv3",
- memcached: "Memcached", amqp: "AMQP / RabbitMQ", mysql: "MySQL v10",
- postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
+ memcached: "Memcached", amqp: "AMQP / RabbitMQ", grpc: "gRPC / HTTP/2",
+ mysql: "MySQL v10", postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
  dns: "DNS OOB", ssh: "SSH / HASSH", graphql: "GraphQL",
  mcp: "MCP JSON-RPC", websocket: "WebSocket", ai_gateway: "AI Gateway",
  git: "Git Labyrinth", s3: "S3 Labyrinth", canary: "Canary Decoy", http: "HTTP / REST"
@@ -1028,6 +1045,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "ldap_decoy" || m === "LDAP" || lp === "/ldap" || lp.startsWith("/ldap/")) return "ldap";
  if (rk === "memcached_decoy" || m === "MEMCACHED" || lp === "/memcached" || lp.startsWith("/memcached/")) return "memcached";
  if (rk === "amqp_decoy" || m === "AMQP" || lp === "/amqp" || lp.startsWith("/amqp/")) return "amqp";
+ if (rk === "grpc_decoy" || m === "GRPC" || lp === "/grpc" || lp.startsWith("/grpc/")) return "grpc";
  if (rk === "dns_decoy" || m === "DNS" || lp === "/dns" || lp.startsWith("/dns/")) return "dns";
  if (rk === "smtp_decoy" || m === "SMTP" || lp === "/smtp" || lp.startsWith("/smtp/")) return "smtp";
  if (rk === "ws_decoy" || rk === "ws_upgrade_required" || m === "WEBSOCKET" || lp === "/ws" || lp.endsWith("/ws")) return "websocket";
@@ -1045,6 +1063,7 @@ function agNormalizeProtocol(ev) {
  if (rk.startsWith("mcp_") || lp === "/mcp" || lp.startsWith("/mcp/")) return "mcp";
  if (rk.startsWith("graphql_") || lp === "/graphql") return "graphql";
  if (ua.startsWith("amqp-client/")) return "amqp";
+ if (ua.startsWith("grpc-client/")) return "grpc";
  return "http";
 }
 
@@ -1065,7 +1084,7 @@ function agChannelToMITRE(ch) {
  if (c === "ldap") return "T1087.002";
  if (c === "smtp") return "T1071.003";
  if (c === "dns") return "T1048.003";
- if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "ai_gateway" || c === "object_store") return "T1213";
+ if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "grpc" || c === "ai_gateway" || c === "object_store") return "T1213";
  if (c === "cloud_meta") return "T1552.005";
  if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate" || c === "canary") return "T1552.001";
  if (c === "openapi" || c === "mcp_jsonrpc") return "T1592";
@@ -1102,11 +1121,11 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
  if (rk === "ssh_decoy" || m === "SSH" || paths.some(p => p === "/ssh" || p.startsWith("/ssh/"))) hits.push("T1021.004");
  if (rk === "dns_decoy" || m === "DNS" || paths.some(p => p === "/dns" || p.startsWith("/dns/"))) hits.push("T1048.003");
  if (rk === "labyrinth_git" || rk.startsWith("labyrinth_s3_") || rk === "redis_decoy" || rk === "pg_decoy" || rk === "mysql_decoy" ||
-  rk === "memcached_decoy" || rk === "amqp_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP"].includes(m) ||
+  rk === "memcached_decoy" || rk === "amqp_decoy" || rk === "grpc_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP", "GRPC"].includes(m) ||
   paths.some(p => p === "/s3" || p.startsWith("/s3/") || p === "/mysql" || p.startsWith("/mysql/") || p === "/memcached" || p.startsWith("/memcached/") ||
-   p === "/amqp" || p.startsWith("/amqp/") ||
+   p === "/amqp" || p.startsWith("/amqp/") || p === "/grpc" || p.startsWith("/grpc/") ||
    p === "/v1/models" || p === "/v1/chat/completions" || p === "/v1/files" || p === "/api/v1/rag" || p.startsWith("/api/v1/rag/")) ||
-  ua.startsWith("amqp-client/")) {
+  ua.startsWith("amqp-client/") || ua.startsWith("grpc-client/")) {
   hits.push("T1213");
  }
  if (hasRule("exploit_probe_captured") || rk === "mcp_probe" || rk === "graphql_probe" || rk.startsWith("catch_all") || rk === "decoy_actuator" || ta === "invalid") {
@@ -2462,6 +2481,866 @@ document.addEventListener("keydown", e => {
  if (e.key === "Escape" && !by("taxiiDrawer").hidden) closeTaxiiDrawer();
 });
 // === END TAXII 2.1 MODULE ===
+
+// === BEGIN TIMELINE MODULE ===
+const TL_SCHEMA_VERSION = "ouroboros-timeline-v1";
+const TL_CAMPAIGN_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const TL_PHASES = [
+ {phase: "reconnaissance", tactic: "Reconnaissance", label: "侦察探测"},
+ {phase: "credential_access", tactic: "Credential Access", label: "凭据获取"},
+ {phase: "initial_access", tactic: "Initial Access", label: "初始访问"},
+ {phase: "discovery", tactic: "Discovery", label: "资产发现"},
+ {phase: "execution", tactic: "Execution", label: "容器与执行"},
+ {phase: "lateral_movement", tactic: "Lateral Movement", label: "横向移动"},
+ {phase: "collection", tactic: "Collection", label: "数据采集"},
+ {phase: "command_and_control", tactic: "Command and Control", label: "命令控制"},
+ {phase: "exfiltration", tactic: "Exfiltration", label: "外带渗出"}
+];
+const TL_PHASE_BY_ID = Object.fromEntries(TL_PHASES.map((p, idx) => [p.phase, {...p, idx}]));
+const TL_TACTIC_TO_PHASE = Object.fromEntries(TL_PHASES.map(p => [p.tactic, p.phase]));
+const TL_SEV_LABELS = {info: "信息", low: "低", medium: "中", high: "高", critical: "严重"};
+const TL_ACTION_LABELS = {
+ mint: "签发 (mint)",
+ relay: "中继 (relay)",
+ redeem: "兑现 (redeem)",
+ invalid: "伪造 (invalid)",
+ probe: "探测 (probe)",
+ recon: "侦察 (recon)",
+ access: "访问 (access)",
+ observed: "观测 (observed)"
+};
+
+let tlData = null;
+let tlETag = "";
+let tlETagURL = "";
+let tlCtrl = null;
+let tlFilter = "";
+let tlLimit = 200;
+let tlLastChecked = "";
+
+function tlEl(tag, cls, text) {
+ const el = document.createElement(tag);
+ if (cls) el.className = cls;
+ if (text !== undefined) el.textContent = String(text);
+ return el;
+}
+
+function tlFormatDuration(ms) {
+ const n = Number(ms || 0);
+ if (!Number.isFinite(n) || n <= 0) return "0 ms";
+ if (n < 1000) return num(Math.round(n)) + " ms";
+ if (n < 60000) return (n / 1000).toFixed(2) + " s";
+ const m = Math.floor(n / 60000);
+ const s = ((n % 60000) / 1000).toFixed(1);
+ return m + "m " + s + "s";
+}
+
+function tlFormatStamp(iso) {
+ if (!iso) return "—";
+ const ts = Date.parse(iso);
+ if (!Number.isFinite(ts)) return String(iso);
+ return new Date(ts).toISOString().slice(11, 19);
+}
+
+function setTimelineStatus(msg) {
+ const box = by("tlStatus");
+ if (!box) return;
+ box.hidden = !msg;
+ box.textContent = msg || "";
+}
+
+function resetTimelineLive() {
+ if (tlCtrl) { tlCtrl.abort(); tlCtrl = null; }
+ tlData = null;
+ tlETag = "";
+ tlETagURL = "";
+ tlLastChecked = "";
+}
+
+function resetTimelineView() {
+ resetTimelineLive();
+ tlFilter = "";
+ tlLimit = 200;
+ if (by("tlCampaign")) by("tlCampaign").value = "";
+ if (by("tlLimit")) by("tlLimit").value = "200";
+ setTimelineStatus("");
+}
+
+function tlSevRank(sev) {
+ const s = String(sev || "").toLowerCase();
+ return s === "critical" ? 5 : s === "high" ? 4 : s === "medium" ? 3 : s === "low" ? 2 : s === "info" ? 1 : 0;
+}
+
+function tlMaxSev(a, b) {
+ return tlSevRank(b) > tlSevRank(a) ? b : (a || "info");
+}
+
+function tlResolvePhase(mitreIDs, proto, rkRaw, tokAction) {
+ let bestIdx = -1;
+ for (const id of (mitreIDs || [])) {
+  const spec = AG_MITRE_CATALOG[id];
+  if (!spec) continue;
+  const p = TL_TACTIC_TO_PHASE[spec.tactic];
+  const info = p ? TL_PHASE_BY_ID[p] : null;
+  if (info && info.idx > bestIdx) bestIdx = info.idx;
+ }
+ if (bestIdx >= 0) {
+  const spec = TL_PHASES[bestIdx];
+  return {phase: spec.phase, tactic: spec.tactic};
+ }
+ const rk = String(rkRaw || "").toLowerCase();
+ if (proto === "dns" || rk === "dns_decoy") return {phase: "exfiltration", tactic: "Exfiltration"};
+ if (proto === "smtp" || rk === "smtp_decoy") return {phase: "command_and_control", tactic: "Command and Control"};
+ if (["grpc", "amqp", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy") {
+  return {phase: "collection", tactic: "Collection"};
+ }
+ if (proto === "ssh" || proto === "websocket" || rk === "ssh_decoy" || rk === "ws_decoy") {
+  return {phase: "lateral_movement", tactic: "Lateral Movement"};
+ }
+ if (proto === "container_api" || rk.startsWith("container_api_")) return {phase: "execution", tactic: "Execution"};
+ if (proto === "ldap" || rk === "ldap_decoy") return {phase: "discovery", tactic: "Discovery"};
+ if (tokAction === "redeemed" || tokAction === "invalid") return {phase: "initial_access", tactic: "Initial Access"};
+ if (tokAction === "issued" || ["vault", "consul", "etcd", "canary"].includes(proto)) {
+  return {phase: "credential_access", tactic: "Credential Access"};
+ }
+ return {phase: "reconnaissance", tactic: "Reconnaissance"};
+}
+
+function tlInferChannel(rkRaw, pathRaw, proto) {
+ const rk = String(rkRaw || "").toLowerCase();
+ const lp = agStripQueryLower(pathRaw);
+ if (rk === "recon_env" || lp === "/.env") return "env";
+ if (rk === "recon_git") return "git";
+ if (rk === "labyrinth_git") return "git_commit";
+ if (rk === "recon_openapi" || lp === "/openapi.json" || lp === "/swagger.json") return "openapi";
+ if (rk === "auth_login") return "login";
+ if (rk === "auth_exchange") return "exchange";
+ if (rk.startsWith("secret_")) return "secret";
+ if (rk.startsWith("rotate_")) return "rotate";
+ if (rk.startsWith("verify_")) return "verify";
+ if (rk === "decoy_actuator" || lp === "/actuator" || lp.startsWith("/actuator/")) return "actuator";
+ if (rk.startsWith("mcp_") || proto === "mcp") return "mcp_jsonrpc";
+ if (rk.startsWith("cloud_meta_") || lp.startsWith("/latest/meta-data")) return "cloud_meta";
+ if (rk.startsWith("k8s_")) return "k8s_api";
+ if (rk.startsWith("labyrinth_s3_") || proto === "s3") return "object_store";
+ if (rk.startsWith("ai_gateway") || proto === "ai_gateway") return "ai_gateway";
+ if (rk === "grpc_decoy" || proto === "grpc") return "grpc";
+ if (proto && proto !== "http") return proto;
+ return "";
+}
+
+function tlIsProbeRoute(rkRaw) {
+ const rk = String(rkRaw || "").toLowerCase();
+ return ["mcp_probe", "graphql_probe", "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy",
+  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "dns_decoy", "smtp_decoy",
+  "ws_decoy", "ws_upgrade_required"].includes(rk) ||
+  rk.startsWith("catch_all") || rk.startsWith("decoy_") || rk.startsWith("container_api_") ||
+  rk.startsWith("vault_") || rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("search_");
+}
+
+// Offline client-side kill-chain and HoneyToken lineage projection for ARTEX 16-step replay frames.
+function buildTimelineFromSnapshotJS(snap, campaignFilter, limitVal) {
+ const limit = Math.max(1, Math.min(500, Number(limitVal || 200) || 200));
+ const campMap = new Map();
+ for (const c of (snap?.recent || [])) { if (c.id) campMap.set(c.id, c); }
+ for (const c of (snap?.active || [])) { if (c.id) campMap.set(c.id, c); }
+ for (const ev of (snap?.events || [])) {
+  if (ev.campaign_id && !campMap.has(ev.campaign_id)) campMap.set(ev.campaign_id, {id: ev.campaign_id, state: "observed", workers: [], tokens: []});
+ }
+ for (const sig of (snap?.signals?.items || [])) {
+  if (sig.campaign_id && !campMap.has(sig.campaign_id)) campMap.set(sig.campaign_id, {id: sig.campaign_id, state: "observed", workers: [], tokens: []});
+ }
+ const allCampaigns = [...campMap.keys()].sort();
+ const selectedCIDs = allCampaigns.filter(cid => !campaignFilter || cid === campaignFilter);
+ const selectedSet = new Set(selectedCIDs);
+ if (!selectedCIDs.length) {
+  return {
+   schema_version: TL_SCHEMA_VERSION,
+   generated_at: snap?.at || "",
+   meta: {
+    event_count: 0, total_matched_events: 0, limit, truncated: false,
+    campaign_count: 0, lineage_count: 0, cross_worker_hops: 0, cross_protocol_hops: 0,
+    total_duration_ms: 0, campaign_filter: campaignFilter || "", revision: "offline-replay"
+   },
+   campaigns: allCampaigns,
+   events: [],
+   lineages: [],
+   phase_summary: []
+  };
+ }
+
+ const tokenOrigins = new Map();
+ const summaryTokenOrder = [];
+ for (const cid of selectedCIDs) {
+  const camp = campMap.get(cid);
+  for (const tok of (camp?.tokens || [])) {
+   if (!tok.token_id) continue;
+   const tkey = cid + "\0" + tok.token_id;
+   const ch = String(tok.channel || "").trim();
+   if (!tokenOrigins.has(tkey)) summaryTokenOrder.push(tkey);
+   tokenOrigins.set(tkey, {
+    campaign_id: cid,
+    token_id: tok.token_id,
+    channel: ch,
+    worker: tok.origin_worker_id || "",
+    protocol: ch ? agChannelToProtocol(ch) : "",
+    issued_at: tok.issued_at || "",
+    redeemed: tok.redeemed_count || 0,
+    last_redeemer: tok.last_redeemer || ""
+   });
+  }
+ }
+
+ const sigByEvent = new Map();
+ for (const sig of (snap?.signals?.items || [])) {
+  if (!selectedSet.has(sig.campaign_id)) continue;
+  const sigSev = sig.severity || ruleDefs[sig.rule]?.sev || "low";
+  let originW = "";
+  for (const ep of (sig.evidence || [])) {
+   if (ep.action === "honeytoken_issued" && ep.worker_id && !originW) originW = ep.worker_id;
+  }
+  if (sig.honeytoken_id) {
+   const tkey = sig.campaign_id + "\0" + sig.honeytoken_id;
+   let orig = tokenOrigins.get(tkey);
+   if (!orig) {
+    orig = {campaign_id: sig.campaign_id, token_id: sig.honeytoken_id, channel: "", worker: "", protocol: "", issued_at: "", redeemed: 0, last_redeemer: ""};
+    tokenOrigins.set(tkey, orig);
+   }
+   if (!orig.worker && originW) orig.worker = originW;
+  }
+  if (!sig.event_seq) continue;
+  const ekey = sig.campaign_id + "\0" + String(sig.event_seq);
+  let meta = sigByEvent.get(ekey);
+  if (!meta) {
+   meta = {rules: [], maxSev: "info", summary: "", summaryRank: 0, extraPaths: []};
+   sigByEvent.set(ekey, meta);
+  }
+  if (sig.rule) meta.rules.push(sig.rule);
+  meta.maxSev = tlMaxSev(meta.maxSev, sigSev);
+  const sr = tlSevRank(sigSev);
+  if (sig.summary && (!meta.summary || sig.rule === "multi_worker_correlation" || sr > meta.summaryRank)) {
+   meta.summary = sig.summary;
+   meta.summaryRank = sr;
+  }
+  for (const ep of (sig.evidence || [])) {
+   if (ep.object && meta.extraPaths.length < 8) meta.extraPaths.push(ep.object);
+  }
+ }
+
+ const matchedAll = (snap?.events || [])
+  .filter(ev => selectedSet.has(ev.campaign_id))
+  .slice()
+  .sort((a, b) => {
+   const ta = Date.parse(a.at || "") || 0;
+   const tb = Date.parse(b.at || "") || 0;
+   if (ta !== tb) return ta - tb;
+   return (Number(a.seq || 0) - Number(b.seq || 0)) || String(a.campaign_id || "").localeCompare(String(b.campaign_id || ""));
+  });
+
+ for (const ev of matchedAll) {
+  if (!ev.honeytoken_id) continue;
+  const proto = agNormalizeProtocol(ev);
+  const tkey = ev.campaign_id + "\0" + ev.honeytoken_id;
+  let orig = tokenOrigins.get(tkey);
+  if (!orig) {
+   orig = {campaign_id: ev.campaign_id, token_id: ev.honeytoken_id, channel: "", worker: "", protocol: "", issued_at: "", redeemed: 0, last_redeemer: ""};
+   tokenOrigins.set(tkey, orig);
+  }
+  if (ev.token_action === "issued") {
+   if (!orig.worker && ev.worker_id) orig.worker = ev.worker_id;
+   if (proto) orig.protocol = proto;
+   if (!orig.issued_at && ev.at) orig.issued_at = ev.at;
+   if (!orig.channel) orig.channel = tlInferChannel(ev.route_kind, ev.path, proto);
+  } else if (!orig.channel) {
+   orig.channel = tlInferChannel(ev.route_kind, ev.path, proto);
+   if (!orig.protocol && orig.channel) orig.protocol = agChannelToProtocol(orig.channel);
+  }
+ }
+
+ const totalMatched = matchedAll.length;
+ const truncated = totalMatched > limit;
+ const matched = truncated ? matchedAll.slice(0, limit) : matchedAll;
+ let baseMS = 0;
+ for (const ev of matched) {
+  const ts = Date.parse(ev.at || "");
+  if (Number.isFinite(ts) && ts > 0) { baseMS = ts; break; }
+ }
+
+ const events = [];
+ const prevWorker = new Map();
+ const prevProto = new Map();
+ const hopsByToken = new Map();
+ const tokenOrder = [];
+ const seenTokenKey = new Set();
+
+ for (let i = 0; i < matched.length; i++) {
+  const ev = matched[i];
+  const step = i + 1;
+  const evMS = Date.parse(ev.at || "");
+  const deltaMS = (baseMS > 0 && Number.isFinite(evMS) && evMS > baseMS) ? (evMS - baseMS) : 0;
+  const proto = agNormalizeProtocol(ev);
+  const sigMeta = sigByEvent.get(ev.campaign_id + "\0" + String(ev.seq || 0)) || null;
+  const allRules = [...(ev.signals || []), ...(sigMeta ? sigMeta.rules : [])];
+  const mitreSet = new Set(agMatchMITRE(ev.route_kind, ev.method, ev.path, ev.user_agent, ev.token_action, "", allRules, sigMeta ? sigMeta.extraPaths : null, sigMeta ? sigMeta.summary : ""));
+  const mitreIDs = [...mitreSet].sort();
+  const {phase, tactic} = tlResolvePhase(mitreIDs, proto, ev.route_kind, ev.token_action);
+
+  const tkey = ev.honeytoken_id ? (ev.campaign_id + "\0" + ev.honeytoken_id) : "";
+  const orig = tkey ? tokenOrigins.get(tkey) : null;
+  const tokChan = tkey ? (orig?.channel || tlInferChannel(ev.route_kind, ev.path, proto)) : "";
+
+  let action = "access";
+  if (ev.token_action === "issued") action = "mint";
+  else if (ev.token_action === "redeemed") action = "redeem";
+  else if (ev.token_action === "invalid") action = "invalid";
+  else if (allRules.includes("exploit_probe_captured") || tlIsProbeRoute(ev.route_kind)) action = "probe";
+  else if (phase === "reconnaissance") action = "recon";
+
+  let crossWorker = allRules.includes("multi_worker_correlation");
+  if (prevWorker.get(ev.campaign_id) && ev.worker_id && prevWorker.get(ev.campaign_id) !== ev.worker_id) crossWorker = true;
+  if (action === "redeem" && orig?.worker && ev.worker_id && orig.worker !== ev.worker_id) crossWorker = true;
+
+  let crossProtocol = false;
+  if (prevProto.get(ev.campaign_id) && proto && prevProto.get(ev.campaign_id) !== proto) crossProtocol = true;
+  if (action === "redeem" && orig?.protocol && proto && orig.protocol !== proto) crossProtocol = true;
+
+  if (ev.worker_id) prevWorker.set(ev.campaign_id, ev.worker_id);
+  if (proto) prevProto.set(ev.campaign_id, proto);
+
+  let sev = sigMeta ? sigMeta.maxSev : "info";
+  for (const r of allRules) sev = tlMaxSev(sev, ruleDefs[r]?.sev || "low");
+  if (action === "redeem") sev = tlMaxSev(sev, crossWorker ? "critical" : "medium");
+  else if (action === "invalid") sev = tlMaxSev(sev, "medium");
+  else if (action === "mint") sev = tlMaxSev(sev, "low");
+
+  const summary = sigMeta?.summary || [
+   (ev.method && ev.path) ? (ev.method + " " + ev.path) : (ev.path || ev.method || proto),
+   ev.route_kind ? ("(" + ev.route_kind + ")") : "",
+   ev.honeytoken_id ? ("[" + action + " " + ev.honeytoken_id + "]") : ""
+  ].filter(Boolean).join(" ");
+
+  events.push({
+   step, timestamp: ev.at || "", delta_ms: deltaMS, campaign_id: ev.campaign_id || "",
+   worker_id: ev.worker_id || "", ip: ev.ip || "", protocol: proto, phase, tactic,
+   route_kind: ev.route_kind || "", action, severity: sev, depth: ev.depth || 0,
+   mitre_ids: mitreIDs, token_id: ev.honeytoken_id || "", token_channel: tokChan,
+   cross_worker: crossWorker, cross_protocol: crossProtocol, summary
+  });
+
+  if (tkey) {
+   if (!seenTokenKey.has(tkey)) { seenTokenKey.add(tkey); tokenOrder.push(tkey); }
+   if (!hopsByToken.has(tkey)) hopsByToken.set(tkey, []);
+   const hopAct = ev.token_action === "issued" ? "mint" : ev.token_action === "redeemed" ? "redeem" : ev.token_action === "invalid" ? "invalid" : "observed";
+   hopsByToken.get(tkey).push({
+    eventIdx: i, step, at: ev.at || "", ms: Number.isFinite(evMS) ? evMS : 0,
+    campaign_id: ev.campaign_id || "", token_id: ev.honeytoken_id, worker_id: ev.worker_id || "",
+    protocol: proto, route_kind: ev.route_kind || "", baseAction: hopAct
+   });
+  }
+ }
+
+ for (const tkey of summaryTokenOrder) {
+  if (!seenTokenKey.has(tkey)) { seenTokenKey.add(tkey); tokenOrder.push(tkey); }
+ }
+
+ const lineages = [];
+ let summaryCrossWorkers = 0;
+ for (const tkey of tokenOrder) {
+  const refs = hopsByToken.get(tkey) || [];
+  const orig = tokenOrigins.get(tkey);
+  if (!refs.length) {
+   if (!orig) continue;
+   const cw = !!(orig.worker && orig.last_redeemer && orig.worker !== orig.last_redeemer);
+   if (cw) summaryCrossWorkers++;
+   const hops = [];
+   if (orig.worker || orig.issued_at) {
+    hops.push({step: 0, timestamp: orig.issued_at || "", worker_id: orig.worker, protocol: orig.protocol, action: "mint", route_kind: "", delta_ms: 0, cross_worker: false, cross_protocol: false});
+   }
+   if (orig.redeemed > 0 || orig.last_redeemer) {
+    hops.push({step: 0, timestamp: "", worker_id: orig.last_redeemer, protocol: "", action: "redeem", route_kind: "", delta_ms: 0, cross_worker: cw, cross_protocol: false});
+   }
+   lineages.push({
+    token_id: orig.token_id, campaign_id: orig.campaign_id, channel: orig.channel,
+    minted_at: orig.issued_at || "", minted_by: orig.worker, minted_protocol: orig.protocol,
+    redeemed_at: "", redeemed_by: orig.last_redeemer, redeemed_protocol: "",
+    relay_ms: 0, cross_worker: cw, cross_protocol: false, hops
+   });
+   continue;
+  }
+
+  let mintIdx = -1;
+  const redeemIdxs = [];
+  for (let idx = 0; idx < refs.length; idx++) {
+   if (refs[idx].baseAction === "mint" && mintIdx === -1) mintIdx = idx;
+   if (refs[idx].baseAction === "redeem") redeemIdxs.push(idx);
+  }
+  const hopActions = refs.map(r => r.baseAction);
+  if (redeemIdxs.length >= 2) {
+   for (let j = 0; j < redeemIdxs.length - 1; j++) {
+    hopActions[redeemIdxs[j]] = "relay";
+    events[refs[redeemIdxs[j]].eventIdx].action = "relay";
+   }
+  }
+  let mintedAt = orig?.issued_at || "", mintedBy = orig?.worker || "", mintedProto = orig?.protocol || "";
+  let mintMS = Date.parse(mintedAt || "") || 0;
+  if (mintIdx >= 0) {
+   const m = refs[mintIdx];
+   if (m.at) { mintedAt = m.at; mintMS = m.ms; }
+   if (m.worker_id) mintedBy = m.worker_id;
+   if (m.protocol) mintedProto = m.protocol;
+  }
+  let redeemedAt = "", redeemedBy = orig?.last_redeemer || "", redeemedProto = "", redeemMS = 0;
+  if (redeemIdxs.length > 0) {
+   const rd = refs[redeemIdxs[redeemIdxs.length - 1]];
+   redeemedAt = rd.at;
+   redeemMS = rd.ms;
+   redeemedBy = rd.worker_id;
+   redeemedProto = rd.protocol;
+  }
+  const hopBaseMS = mintMS > 0 ? mintMS : (refs.find(r => r.ms > 0)?.ms || 0);
+  let anyCW = !!(mintedBy && redeemedBy && mintedBy !== redeemedBy);
+  let anyCP = !!(mintedProto && redeemedProto && mintedProto !== redeemedProto);
+  const hops = [];
+  for (let idx = 0; idx < refs.length; idx++) {
+   const r = refs[idx];
+   const hDelta = (hopBaseMS > 0 && r.ms > hopBaseMS) ? (r.ms - hopBaseMS) : 0;
+   let cw = false, cp = false;
+   if (idx === 0) {
+    if (hopActions[idx] !== "mint") {
+     if (mintedBy && r.worker_id && r.worker_id !== mintedBy) cw = true;
+     if (mintedProto && r.protocol && r.protocol !== mintedProto) cp = true;
+    }
+   } else {
+    const prev = refs[idx - 1];
+    if (r.worker_id && ((mintedBy && r.worker_id !== mintedBy) || (prev.worker_id && r.worker_id !== prev.worker_id))) cw = true;
+    if (r.protocol && ((mintedProto && r.protocol !== mintedProto) || (prev.protocol && r.protocol !== prev.protocol))) cp = true;
+   }
+   if (cw) anyCW = true;
+   if (cp) anyCP = true;
+   hops.push({
+    step: r.step, timestamp: r.at, worker_id: r.worker_id, protocol: r.protocol,
+    action: hopActions[idx], route_kind: r.route_kind, delta_ms: hDelta,
+    cross_worker: cw, cross_protocol: cp
+   });
+  }
+  const relayMS = (mintMS > 0 && redeemMS > mintMS) ? (redeemMS - mintMS) : 0;
+  lineages.push({
+   token_id: refs[0].token_id, campaign_id: refs[0].campaign_id, channel: orig?.channel || "",
+   minted_at: mintedAt, minted_by: mintedBy, minted_protocol: mintedProto,
+   redeemed_at: redeemedAt, redeemed_by: redeemedBy, redeemed_protocol: redeemedProto,
+   relay_ms: relayMS, cross_worker: anyCW, cross_protocol: anyCP, hops
+  });
+ }
+
+ const phaseBuckets = new Map();
+ let cwHops = summaryCrossWorkers, cpHops = 0, firstMS = 0, lastMS = 0;
+ for (const ev of events) {
+  if (ev.cross_worker) cwHops++;
+  if (ev.cross_protocol) cpHops++;
+  const ms = Date.parse(ev.timestamp || "");
+  if (Number.isFinite(ms) && ms > 0) {
+   if (!firstMS || ms < firstMS) firstMS = ms;
+   if (!lastMS || ms > lastMS) lastMS = ms;
+  }
+  let acc = phaseBuckets.get(ev.phase);
+  if (!acc) {
+   acc = {count: 0, firstMS: 0, lastMS: 0, firstStr: "", lastStr: "", protos: new Set(), mitres: new Set()};
+   phaseBuckets.set(ev.phase, acc);
+  }
+  acc.count++;
+  if (Number.isFinite(ms) && ms > 0) {
+   if (!acc.firstMS || ms < acc.firstMS) { acc.firstMS = ms; acc.firstStr = ev.timestamp; }
+   if (!acc.lastMS || ms > acc.lastMS) { acc.lastMS = ms; acc.lastStr = ev.timestamp; }
+  }
+  if (ev.protocol) acc.protos.add(ev.protocol);
+  for (const id of (ev.mitre_ids || [])) acc.mitres.add(id);
+ }
+
+ const phaseSummary = [];
+ for (const spec of TL_PHASES) {
+  const acc = phaseBuckets.get(spec.phase);
+  if (!acc || acc.count === 0) continue;
+  phaseSummary.push({
+   phase: spec.phase, tactic: spec.tactic, event_count: acc.count,
+   first_seen: acc.firstStr, last_seen: acc.lastStr,
+   duration_ms: (acc.firstMS > 0 && acc.lastMS > acc.firstMS) ? (acc.lastMS - acc.firstMS) : 0,
+   protocols: [...acc.protos].sort(),
+   mitre_ids: [...acc.mitres].sort()
+  });
+ }
+
+ return {
+  schema_version: TL_SCHEMA_VERSION,
+  generated_at: snap?.at || "",
+  meta: {
+   event_count: events.length,
+   total_matched_events: totalMatched,
+   limit,
+   truncated,
+   campaign_count: selectedCIDs.length,
+   lineage_count: lineages.length,
+   cross_worker_hops: cwHops,
+   cross_protocol_hops: cpHops,
+   total_duration_ms: (firstMS > 0 && lastMS > firstMS) ? (lastMS - firstMS) : 0,
+   campaign_filter: campaignFilter || "",
+   revision: "offline-replay"
+  },
+  campaigns: allCampaigns,
+  events,
+  lineages,
+  phase_summary: phaseSummary
+ };
+}
+
+function syncTimelineCampaignOptions(campaignsList) {
+ const sel = by("tlCampaign");
+ if (!sel) return;
+ const opts = [tlEl("option", "", "全部战役")];
+ opts[0].value = "";
+ for (const cid of (campaignsList || [])) {
+  const o = tlEl("option", "", cid);
+  o.value = cid;
+  opts.push(o);
+ }
+ if (tlFilter && !(campaignsList || []).includes(tlFilter)) {
+  const extra = tlEl("option", "", tlFilter + " (无数据)");
+  extra.value = tlFilter;
+  opts.push(extra);
+ }
+ sel.replaceChildren(...opts);
+ sel.value = tlFilter;
+}
+
+function renderTimeline(rep) {
+ const doc = rep || {
+  schema_version: TL_SCHEMA_VERSION, generated_at: "",
+  meta: {event_count: 0, total_matched_events: 0, limit: tlLimit, truncated: false, campaign_count: 0, lineage_count: 0, cross_worker_hops: 0, cross_protocol_hops: 0, total_duration_ms: 0},
+  campaigns: [], events: [], lineages: [], phase_summary: []
+ };
+ syncTimelineCampaignOptions(doc.campaigns || []);
+
+ const meta = doc.meta || {};
+ const evs = Array.isArray(doc.events) ? doc.events : [];
+ const lins = Array.isArray(doc.lineages) ? doc.lineages : [];
+ const phases = Array.isArray(doc.phase_summary) ? doc.phase_summary : [];
+
+ const metaEl = by("tlMeta");
+ if (metaEl) {
+  const srcTag = mode === "demo" ? "ARTEX 16 步离线投影" : "实时 /control/timeline (" + (doc.schema_version || TL_SCHEMA_VERSION) + ")";
+  metaEl.textContent = srcTag + " · " + num(meta.event_count || evs.length) + " 条事件 · " +
+   num(meta.lineage_count || lins.length) + " 条凭据血缘 · 跨 Worker " + num(meta.cross_worker_hops || 0) +
+   " / 跨协议 " + num(meta.cross_protocol_hops || 0) +
+   (meta.truncated ? ("（已截断至上限 " + num(meta.limit || tlLimit) + "）") : "");
+ }
+
+ const kpiGrid = by("tlKpiGrid");
+ if (kpiGrid) {
+  const cards = [
+   [
+    "杀伤链事件数",
+    num(meta.event_count || evs.length),
+    "匹配 " + num(meta.total_matched_events || evs.length) + " 条 · 上限 " + num(meta.limit || tlLimit) + (meta.truncated ? " · 已截断" : ""),
+    ""
+   ],
+   [
+    "覆盖阶段 / 总耗时",
+    num(phases.length) + " / 9",
+    "跨度 " + tlFormatDuration(meta.total_duration_ms || 0) + " · 战役 " + num(meta.campaign_count || 0),
+    ""
+   ],
+   [
+    "HoneyToken 血缘",
+    num(meta.lineage_count || lins.length),
+    "跨 Worker 血缘 " + num(lins.filter(l => l.cross_worker).length) + " · 跨协议血缘 " + num(lins.filter(l => l.cross_protocol).length),
+    ""
+   ],
+   [
+    "跨边界跳变",
+    num(meta.cross_worker_hops || 0) + "W / " + num(meta.cross_protocol_hops || 0) + "P",
+    "Worker 切换 " + num(meta.cross_worker_hops || 0) + " 次 · 协议切换 " + num(meta.cross_protocol_hops || 0) + " 次",
+    " tlKpiAccent"
+   ]
+  ];
+  const frag = document.createDocumentFragment();
+  for (const [label, val, hint, extraCls] of cards) {
+   const card = tlEl("section", "tlKpiCard" + extraCls);
+   card.append(tlEl("div", "row", label), tlEl("strong", "", val), tlEl("small", "", hint));
+   frag.append(card);
+  }
+  kpiGrid.replaceChildren(frag);
+ }
+
+ const phaseCountEl = by("tlPhaseCount");
+ if (phaseCountEl) phaseCountEl.textContent = num(phases.length) + " / 9 个规范阶段活跃";
+ const phaseStrip = by("tlPhaseStrip");
+ if (phaseStrip) {
+  const pFrag = document.createDocumentFragment();
+  if (!phases.length) {
+   const empty = tlEl("div", "blank");
+   empty.append(tlEl("b", "", "暂无杀伤链阶段活动"), tlEl("span", "", "对诱饵面发起探测或播放 ARTEX 剧本后，9 个规范 ATT&CK 杀伤链阶段耗时摘要将按固定顺序呈现。"));
+   pFrag.append(empty);
+  } else {
+   for (const ps of phases) {
+    const def = TL_PHASE_BY_ID[ps.phase];
+    const card = tlEl("article", "tlPhaseCard");
+    const head = tlEl("div", "tlPhaseHead");
+    head.append(
+     tlEl("span", "tlPhaseName", def ? (def.label + " · " + ps.tactic) : (ps.tactic || ps.phase)),
+     tlEl("span", "pill tlPillPhase", num(ps.event_count || 0) + " 事件")
+    );
+    const sub = tlEl("div", "tlPhaseSub", ps.phase + " · 耗时 " + tlFormatDuration(ps.duration_ms || 0) + " (" + tlFormatStamp(ps.first_seen) + " → " + tlFormatStamp(ps.last_seen) + ")");
+    const metaRow = tlEl("div", "tlPhaseMeta");
+    for (const p of (ps.protocols || [])) {
+     metaRow.append(tlEl("span", "pill tlPillProto", AG_PROTO_LABELS[p] || p));
+    }
+    for (const m of (ps.mitre_ids || [])) {
+     metaRow.append(tlEl("span", "pill low", m));
+    }
+    card.append(head, sub, metaRow);
+    pFrag.append(card);
+   }
+  }
+  phaseStrip.replaceChildren(pFrag);
+ }
+
+ const linCountEl = by("tlLineageCount");
+ if (linCountEl) linCountEl.textContent = num(lins.length) + " 条凭据血缘";
+ const linGrid = by("tlLineageGrid");
+ if (linGrid) {
+  const lFrag = document.createDocumentFragment();
+  if (!lins.length) {
+   const empty = tlEl("div", "blank");
+   empty.append(tlEl("b", "", "暂无 HoneyToken 血缘记录"), tlEl("span", "", "当诱饵签发或跨协议/跨 Worker 回兑 HoneyToken 时，此处将展示完整跳链轨迹。"));
+   lFrag.append(empty);
+  } else {
+   for (const lin of lins) {
+    const isCross = Boolean(lin.cross_worker || lin.cross_protocol);
+    const card = tlEl("article", isCross ? "tlLineageCard tlLineageCross" : "tlLineageCard");
+    const top = tlEl("div", "row");
+    top.append(tlEl("b", "mono", lin.token_id || "—"));
+    const badges = tlEl("div");
+    if (lin.channel) badges.append(tlEl("span", "pill tlPillProto", lin.channel));
+    if (lin.cross_worker) badges.append(tlEl("span", "pill critical", "跨 Worker"));
+    if (lin.cross_protocol) badges.append(tlEl("span", "pill high", "跨协议"));
+    if (!lin.cross_worker && !lin.cross_protocol) badges.append(tlEl("span", "pill low", lin.redeemed_by ? "同域兑现" : "已签发"));
+    top.append(badges);
+
+    const mintActor = (lin.minted_by || "—") + (lin.minted_protocol ? ("@" + lin.minted_protocol) : "");
+    const redeemActor = lin.redeemed_by || lin.redeemed_protocol
+     ? ((lin.redeemed_by || "—") + (lin.redeemed_protocol ? ("@" + lin.redeemed_protocol) : ""))
+     : "尚未兑现";
+    const metaRow = tlEl("div", "tlLineageMeta");
+    metaRow.append(
+     tlEl("span", "", "战役 " + (lin.campaign_id || "—")),
+     tlEl("span", "mono", mintActor + " → " + redeemActor),
+     tlEl("span", "mono", "中继 " + tlFormatDuration(lin.relay_ms || 0))
+    );
+
+    const hopList = tlEl("div", "tlHopList");
+    const hops = Array.isArray(lin.hops) ? lin.hops : [];
+    for (let i = 0; i < hops.length; i++) {
+     if (i > 0) hopList.append(tlEl("span", "tlHopArrow", "→"));
+     const h = hops[i];
+     const hCross = Boolean(h.cross_worker || h.cross_protocol);
+     const hItem = tlEl("div", hCross ? "tlHopItem tlHopCross" : "tlHopItem");
+     const stepTag = h.step > 0 ? ("#" + num(h.step) + " ") : "";
+     hItem.append(
+      tlEl("span", "tlHopTitle", stepTag + (TL_ACTION_LABELS[h.action] || h.action || "hop")),
+      tlEl("span", "tlHopSub", (h.worker_id || "—") + (h.protocol ? ("@" + h.protocol) : "") + " · +" + tlFormatDuration(h.delta_ms || 0))
+     );
+     hopList.append(hItem);
+    }
+    card.append(top, metaRow, hopList);
+    lFrag.append(card);
+   }
+  }
+  linGrid.replaceChildren(lFrag);
+ }
+
+ const evCountEl = by("tlEventCount");
+ if (evCountEl) evCountEl.textContent = num(evs.length) + " / " + num(meta.total_matched_events || evs.length) + " 条事件";
+ const rowsEl = by("tlEventRows");
+ if (rowsEl) {
+  const rFrag = document.createDocumentFragment();
+  if (!evs.length) {
+   const tr = tlEl("tr");
+   const td = tlEl("td", "clusterEmptyCell", "当前筛选条件下暂无杀伤链时间线事件。");
+   td.colSpan = 12;
+   tr.append(td);
+   rFrag.append(tr);
+  } else {
+   for (const ev of evs) {
+    const tr = tlEl("tr");
+    tr.append(tlEl("td", "mono", "#" + num(ev.step || 0)));
+    tr.append(tlEl("td", "mono", tlFormatStamp(ev.timestamp)));
+    tr.append(tlEl("td", "mono", "+" + tlFormatDuration(ev.delta_ms || 0)));
+
+    const campTd = tlEl("td");
+    if (ev.campaign_id) {
+     const btn = tlEl("button", "eventlink", ev.campaign_id);
+     btn.type = "button";
+     btn.addEventListener("click", () => {
+      stop();
+      selected = ev.campaign_id;
+      by("lookup").value = "";
+      by("scope").value = "one";
+      navigate("overview");
+     });
+     campTd.append(btn);
+    } else {
+     campTd.append(tlEl("span", "muted", "—"));
+    }
+    campTd.append(tlEl("div", "muted mono", (ev.worker_id || "—") + (ev.ip ? (" · " + ev.ip) : "")));
+    tr.append(campTd);
+
+    const protoTd = tlEl("td");
+    protoTd.append(tlEl("span", "pill tlPillProto", AG_PROTO_LABELS[ev.protocol] || ev.protocol || "http"));
+    tr.append(protoTd);
+
+    const phaseTd = tlEl("td");
+    const pDef = TL_PHASE_BY_ID[ev.phase];
+    phaseTd.append(
+     tlEl("span", "pill tlPillPhase", pDef ? pDef.label : (ev.phase || "—")),
+     tlEl("span", "pill low", ev.action || "access")
+    );
+    tr.append(phaseTd);
+
+    const sevTd = tlEl("td");
+    const sevKey = TL_SEV_LABELS[ev.severity] ? ev.severity : "info";
+    const sevCls = sevKey === "info" ? "pill tlPillInfo" : ("pill " + sevKey);
+    sevTd.append(tlEl("span", sevCls, TL_SEV_LABELS[sevKey] || sevKey));
+    tr.append(sevTd);
+
+    tr.append(tlEl("td", "mono", "d" + num(ev.depth || 0)));
+
+    const tokTd = tlEl("td");
+    if (ev.token_id) {
+     tokTd.append(tlEl("span", "mono", ev.token_id));
+     if (ev.token_channel) tokTd.append(tlEl("div", "muted mono", ev.token_channel));
+    } else {
+     tokTd.append(tlEl("span", "muted", "—"));
+    }
+    tr.append(tokTd);
+
+    const crossTd = tlEl("td");
+    if (ev.cross_worker) crossTd.append(tlEl("span", "pill critical", "跨 Worker"));
+    if (ev.cross_protocol) crossTd.append(tlEl("span", "pill high", "跨协议"));
+    if (!ev.cross_worker && !ev.cross_protocol) crossTd.append(tlEl("span", "muted", "—"));
+    tr.append(crossTd);
+
+    const mitreTd = tlEl("td");
+    const mids = Array.isArray(ev.mitre_ids) ? ev.mitre_ids : [];
+    if (mids.length) {
+     for (const id of mids) mitreTd.append(tlEl("span", "pill low", id));
+    } else {
+     mitreTd.append(tlEl("span", "muted", "—"));
+    }
+    tr.append(mitreTd);
+
+    tr.append(tlEl("td", "tlSummaryCell", ev.summary || "—"));
+    rFrag.append(tr);
+   }
+  }
+  rowsEl.replaceChildren(rFrag);
+ }
+}
+
+function renderTimelineTab() {
+ const refreshBtn = by("tlRefresh");
+ if (refreshBtn) refreshBtn.hidden = mode === "demo";
+ if (mode === "demo") {
+  setTimelineStatus("");
+  renderTimeline(buildTimelineFromSnapshotJS(data, tlFilter, tlLimit));
+  return;
+ }
+ if (tlLastChecked) by("foot").textContent = "时间线核对于 " + tlLastChecked + " UTC";
+ else if (tlData?.generated_at) by("foot").textContent = "时间线更新于 " + stamp(tlData.generated_at) + " UTC";
+ if (tlData) {
+  renderTimeline(tlData);
+ } else {
+  renderTimeline(null);
+  fetchTimeline(false);
+ }
+}
+
+async function fetchTimeline(manual) {
+ if (offline || mode !== "live" || !key || document.hidden) return false;
+ if (tlCtrl && !manual) return false;
+ if (tlCtrl) { tlCtrl.abort(); tlCtrl = null; }
+ const ctrl = new AbortController();
+ const timeout = setTimeout(() => ctrl.abort(), 6000);
+ tlCtrl = ctrl;
+ const isCurrent = () => tlCtrl === ctrl && mode === "live" && !!key;
+
+ const qs = [];
+ if (tlFilter && TL_CAMPAIGN_RE.test(tlFilter)) qs.push("campaign=" + tlFilter);
+ const lim = Math.max(1, Math.min(500, Number(tlLimit || 200) || 200));
+ if (lim !== 200) qs.push("limit=" + String(lim));
+ const url = "/control/timeline" + (qs.length ? ("?" + qs.join("&")) : "");
+
+ const headers = {Authorization: "Bearer " + key};
+ if (tlETag && tlETagURL === url) headers["If-None-Match"] = tlETag;
+
+ try {
+  const response = await fetch(url, {headers, cache: "no-store", credentials: "omit", redirect: "error", signal: ctrl.signal});
+  if (!isCurrent()) return false;
+  if (response.status === 401) { unauthorized(); return false; }
+  if (response.status === 429) {
+   setTimelineStatus("时间线拉取触发限流 (429)，已保留上次时间线视图并稍后重试。");
+   return false;
+  }
+  const checked = stamp(response.headers.get("Date") || new Date());
+  const validator = response.headers.get("ETag") || "";
+  if (response.status === 304 && tlETag && tlETagURL === url && validator === tlETag) {
+   tlLastChecked = checked;
+   connect("实时连接", "on");
+   setTimelineStatus("");
+   if (tab === "timeline") by("foot").textContent = "时间线核对于 " + checked + " UTC";
+   return true;
+  }
+  if (!response.ok) throw new Error("timeline unavailable");
+  const next = await response.json();
+  if (!isCurrent()) return false;
+  tlData = next;
+  tlETag = validator;
+  tlETagURL = url;
+  tlLastChecked = checked;
+  connect("实时连接", "on");
+  setTimelineStatus("");
+  if (tab === "timeline") {
+   by("foot").textContent = "时间线更新于 " + checked + " UTC";
+   renderTimeline(tlData);
+  }
+  return true;
+ } catch {
+  if (isCurrent()) {
+   connect("连接中断", "off");
+   setTimelineStatus("暂时无法拉取 /control/timeline，已保留上次时间线视图。");
+  }
+  return false;
+ } finally {
+  clearTimeout(timeout);
+  if (tlCtrl === ctrl) tlCtrl = null;
+ }
+}
+
+by("tlCampaign").addEventListener("change", ev => {
+ tlFilter = ev.target.value || "";
+ tlETag = "";
+ tlETagURL = "";
+ if (mode === "demo") renderTimelineTab();
+ else fetchTimeline(true);
+});
+by("tlLimit").addEventListener("change", ev => {
+ const parsed = Number(ev.target.value || 200);
+ tlLimit = Number.isFinite(parsed) ? Math.max(1, Math.min(500, Math.round(parsed))) : 200;
+ tlETag = "";
+ tlETagURL = "";
+ if (mode === "demo") renderTimelineTab();
+ else fetchTimeline(true);
+});
+by("tlRefresh").addEventListener("click", () => fetchTimeline(true));
+// === END TIMELINE MODULE ===
 
 change(mode);
 if (!offline) {

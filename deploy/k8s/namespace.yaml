@@ -4,7 +4,7 @@ metadata:
   name: ouroboros
   labels:
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v6.2.0
+    app.kubernetes.io/version: v6.3.0
     pod-security.kubernetes.io/enforce: restricted
     pod-security.kubernetes.io/enforce-version: latest
     pod-security.kubernetes.io/audit: restricted

@@ -336,6 +336,7 @@ var graphProtocolLabels = map[string]string{
 	"ldap":          "LDAPv3",
 	"memcached":     "Memcached",
 	"amqp":          "AMQP / RabbitMQ",
+	"grpc":          "gRPC / HTTP/2",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
 	"redis":         "Redis RESP",
@@ -1604,7 +1605,7 @@ func isGraphValidSearchIndex(idx string) bool {
 
 // normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path/user_agent into a canonical
 // protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search checked before AI Gateway/S3,
-// and amqp-client/ UA fallback checked after explicit protocols to prevent UA hijacking).
+// and amqp-client/ / grpc-client/ UA fallbacks checked after explicit protocols to prevent UA hijacking).
 func normalizeGraphProtocol(ev engine.Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -1625,6 +1626,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "memcached"
 	case rk == "amqp_decoy" || method == "AMQP" || lp == "/amqp" || strings.HasPrefix(lp, "/amqp/"):
 		return "amqp"
+	case rk == "grpc_decoy" || method == "GRPC" || lp == "/grpc" || strings.HasPrefix(lp, "/grpc/"):
+		return "grpc"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1667,6 +1670,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "graphql"
 	case strings.HasPrefix(ua, "amqp-client/"):
 		return "amqp"
+	case strings.HasPrefix(ua, "grpc-client/"):
+		return "grpc"
 	default:
 		return "http"
 	}
@@ -1690,6 +1695,8 @@ func channelToGraphProtocol(ch string) string {
 		return "memcached"
 	case "amqp":
 		return "amqp"
+	case "grpc":
+		return "grpc"
 	case "mysql":
 		return "mysql"
 	case "postgres":
@@ -1744,7 +1751,7 @@ func channelToGraphMITRE(ch string) string {
 		return "T1071.003"
 	case "dns":
 		return "T1048.003"
-	case "redis", "postgres", "mysql", "memcached", "amqp", "ai_gateway", "object_store":
+	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "ai_gateway", "object_store":
 		return "T1213"
 	case "cloud_meta":
 		return "T1552.005"
@@ -1969,10 +1976,11 @@ func matchGraphT1213(rk, method, ua string, paths []string) (string, bool) {
 		rk == "mysql_decoy" ||
 		rk == "memcached_decoy" ||
 		rk == "amqp_decoy" ||
+		rk == "grpc_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
@@ -1980,12 +1988,13 @@ func matchGraphT1213(rk, method, ua string, paths []string) (string, bool) {
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
 			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
 			p == "/amqp" || strings.HasPrefix(p, "/amqp/") ||
+			p == "/grpc" || strings.HasPrefix(p, "/grpc/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
 		}
 	}
-	if strings.HasPrefix(ua, "amqp-client/") {
+	if strings.HasPrefix(ua, "amqp-client/") || strings.HasPrefix(ua, "grpc-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false
