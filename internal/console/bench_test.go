@@ -79,3 +79,21 @@ func BenchmarkConsoleAttackGraph(b *testing.B) {
 	}
 	_ = sink
 }
+
+// BenchmarkConsoleTAXII2Objects benchmarks pure-CPU OASIS TAXII 2.1 Envelope
+// projection, filtering, sorting, and pagination from a multi-campaign Snapshot (Bench #65).
+func BenchmarkConsoleTAXII2Objects(b *testing.B) {
+	snap := seedBenchAttackGraphSnapshot(b)
+	opts := TAXII2ObjectsOptions{
+		Limit: DefaultTAXII2Limit,
+		Types: []string{"indicator", "observed-data", "relationship"},
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink TAXII2ObjectsResult
+	for i := 0; i < b.N; i++ {
+		sink = BuildTAXII2ObjectsFromSnapshot(snap, opts)
+	}
+	_ = sink
+}

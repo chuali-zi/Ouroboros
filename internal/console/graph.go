@@ -348,6 +348,7 @@ var graphProtocolLabels = map[string]string{
 	"ai_gateway":    "AI Gateway",
 	"git":           "Git Labyrinth",
 	"s3":            "S3 Labyrinth",
+	"canary":        "Canary Decoy",
 	"http":          "HTTP / REST",
 }
 
@@ -1709,6 +1710,8 @@ func channelToGraphProtocol(ch string) string {
 		return "git"
 	case "object_store":
 		return "s3"
+	case "canary":
+		return "canary"
 	default:
 		return "http"
 	}
@@ -1745,7 +1748,7 @@ func channelToGraphMITRE(ch string) string {
 		return "T1213"
 	case "cloud_meta":
 		return "T1552.005"
-	case "env", "git", "git_commit", "k8s_api", "secret", "rotate":
+	case "env", "git", "git_commit", "k8s_api", "secret", "rotate", "canary":
 		return "T1552.001"
 	case "openapi", "mcp_jsonrpc":
 		return "T1592"

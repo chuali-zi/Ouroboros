@@ -100,8 +100,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v6.1") || strings.Contains(body, "OUROBOROS v6.0") {
-		t.Fatal("static shell missing OUROBOROS v6.1 or retains stale v6.0")
+	if !strings.Contains(body, "OUROBOROS v6.2") || strings.Contains(body, "OUROBOROS v6.1") {
+		t.Fatal("static shell missing OUROBOROS v6.2 or retains stale v6.1")
 	}
 	pageText := string(page)
 	pageLower := strings.ToLower(pageText)
@@ -130,11 +130,15 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="cluster"`,
 		`id="clusterPeersRows"`,
 		`id="clusterBundleGrid"`,
-		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.1</title>",
-		"<span>OUROBOROS v6.1 · 主动防御循环蜜罐只读观测台</span>",
+		`id="openTaxii"`,
+		`id="taxiiDrawer"`,
+		`id="taxiiSummary"`,
+		`id="taxiiPre"`,
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.2</title>",
+		"<span>OUROBOROS v6.2 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v6.1 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v6.2 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
@@ -145,6 +149,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"/control/verdicts/stream",
 		"/control/attack-graph",
 		"/control/cluster",
+		"/control/taxii2/",
+		"application/taxii+json;version=2.1",
 		"ouroboros-cluster-v1",
 		"/control/export/stix21",
 		"/control/export/sigma",
@@ -200,13 +206,15 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"agIsSearchPath",
 		"amqp-client/",
 		"v.federated",
+		`c === "canary"`,
+		`canary: "Canary Decoy"`,
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v6.1 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v6.2 feature marker %q", mustHave)
 		}
 	}
-	// Verify protoCards defines exactly 18 cards in v6.1.
+	// Verify protoCards defines exactly 18 cards in v6.2.
 	pcStart := strings.Index(scriptText, "const protoCards = [")
 	pcEnd := -1
 	if pcStart >= 0 {
@@ -270,6 +278,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener"} {
 		if !strings.Contains(clBlock, mustDOM) {
 			t.Fatalf("app.js Cluster Plane module missing safe DOM primitive %q", mustDOM)
+		}
+	}
+	// Verify the TAXII 2.1 module in app.js strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
+	const txStart = "// === BEGIN TAXII 2.1 MODULE ==="
+	const txEnd = "// === END TAXII 2.1 MODULE ==="
+	tsIdx := strings.Index(scriptText, txStart)
+	teIdx := strings.Index(scriptText, txEnd)
+	if tsIdx < 0 || teIdx <= tsIdx {
+		t.Fatal("app.js missing TAXII 2.1 module delimiters")
+	}
+	txBlock := scriptText[tsIdx:teIdx]
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput", ".onsubmit"} {
+		if strings.Contains(txBlock, forbidden) {
+			t.Fatalf("app.js TAXII 2.1 module violates XSS/CSP invariant (%q found)", forbidden)
+		}
+	}
+	assertNoJSInlineHandler("TAXII 2.1 module", txBlock)
+	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener"} {
+		if !strings.Contains(txBlock, mustDOM) {
+			t.Fatalf("app.js TAXII 2.1 module missing safe DOM primitive %q", mustDOM)
 		}
 	}
 }
@@ -2283,6 +2311,617 @@ func TestAttackGraphAMQPSearchT1530AndGuards(t *testing.T) {
 	for _, want := range []string{"protocol:amqp", "protocol:search", "channel:amqp", "channel:search", "mitre:T1213", "mitre:T1530"} {
 		if !wrapIDs[want] {
 			t.Errorf("ring-wrap channel projection missing %s (got %v)", want, wrapIDs)
+		}
+	}
+}
+
+func TestConsoleTAXII2EndpointsAndContracts(t *testing.T) {
+	c, _, _ := newTestConsole(t)
+	auth := http.Header{
+		"Authorization": {"Bearer " + testKey},
+		"Accept":        {TAXIIMediaType},
+	}
+
+	wantColID := strings.TrimPrefix(engine.STIXID("collection", "taxii2:collection:ouroboros-verdicts"), "collection--")
+	if TAXIIVerdictsCollectionID != wantColID || len(wantColID) != 36 {
+		t.Fatalf("unexpected deterministic UUIDv5 collection ID: got %q, want %q", TAXIIVerdictsCollectionID, wantColID)
+	}
+
+	// 1. GET /control/taxii2/ — Discovery
+	rDisc := doGet(c, "GET", "/control/taxii2/", auth)
+	if rDisc.Code != 200 || rDisc.Header().Get("Content-Type") != TAXIIMediaType {
+		t.Fatalf("discovery failed: code=%d ct=%q body=%s", rDisc.Code, rDisc.Header().Get("Content-Type"), rDisc.Body.String())
+	}
+	var disc TAXIIDiscovery
+	if err := json.Unmarshal(rDisc.Body.Bytes(), &disc); err != nil {
+		t.Fatalf("decode discovery: %v", err)
+	}
+	if disc.Title == "" || disc.Description == "" || disc.Default != "/control/taxii2/api/" || len(disc.APIRoots) != 1 || disc.APIRoots[0] != "/control/taxii2/api/" {
+		t.Fatalf("unexpected discovery payload: %+v", disc)
+	}
+
+	// 2. GET /control/taxii2/api/ — API Root
+	rRoot := doGet(c, "GET", "/control/taxii2/api/", auth)
+	if rRoot.Code != 200 || rRoot.Header().Get("Content-Type") != TAXIIMediaType {
+		t.Fatalf("api root failed: code=%d ct=%q", rRoot.Code, rRoot.Header().Get("Content-Type"))
+	}
+	var root TAXIIAPIRoot
+	if err := json.Unmarshal(rRoot.Body.Bytes(), &root); err != nil {
+		t.Fatalf("decode api root: %v", err)
+	}
+	if root.Title == "" || root.Description == "" || root.MaxContentLength != 10485760 || len(root.Versions) != 1 || root.Versions[0] != TAXIIMediaType {
+		t.Fatalf("unexpected api root payload: %+v", root)
+	}
+
+	// 3. GET /control/taxii2/api/collections/ — Collections list
+	rCols := doGet(c, "GET", "/control/taxii2/api/collections/", auth)
+	if rCols.Code != 200 || rCols.Header().Get("Content-Type") != TAXIIMediaType {
+		t.Fatalf("collections failed: code=%d ct=%q", rCols.Code, rCols.Header().Get("Content-Type"))
+	}
+	var cols TAXIICollections
+	if err := json.Unmarshal(rCols.Body.Bytes(), &cols); err != nil {
+		t.Fatalf("decode collections: %v", err)
+	}
+	if len(cols.Collections) != 1 {
+		t.Fatalf("expected 1 collection, got %+v", cols.Collections)
+	}
+	col := cols.Collections[0]
+	if col.ID != wantColID || col.Title != "ouroboros-verdicts" || !col.CanRead || col.CanWrite || len(col.MediaTypes) != 1 || col.MediaTypes[0] != engine.STIXMediaType {
+		t.Fatalf("unexpected collection metadata: %+v", col)
+	}
+
+	// 4. GET /control/taxii2/api/collections/<id>/ — Single collection (UUIDv5 and alias)
+	for _, id := range []string{wantColID, "ouroboros-verdicts"} {
+		rCol := doGet(c, "GET", "/control/taxii2/api/collections/"+id+"/", auth)
+		if rCol.Code != 200 || rCol.Header().Get("Content-Type") != TAXIIMediaType {
+			t.Fatalf("collection detail (%s) failed: code=%d ct=%q", id, rCol.Code, rCol.Header().Get("Content-Type"))
+		}
+		var detail TAXIICollection
+		if err := json.Unmarshal(rCol.Body.Bytes(), &detail); err != nil {
+			t.Fatalf("decode collection detail: %v", err)
+		}
+		if detail.ID != wantColID || !detail.CanRead || detail.CanWrite {
+			t.Fatalf("unexpected collection detail (%s): %+v", id, detail)
+		}
+	}
+
+	// Unknown collection IDs & unknown TAXII sub-paths -> TAXII 2.1 standard Error JSON 404.
+	for _, unknownPath := range []string{
+		"/control/taxii2",
+		"/control/taxii2/api",
+		"/control/taxii2/unknown/",
+		"/control/taxii2/api/collections/does-not-exist/",
+		"/control/taxii2/api/collections/00000000-0000-0000-0000-000000000000/",
+		"/control/taxii2/api/collections/does-not-exist/objects/",
+		"/control/taxii2/api/collections/does-not-exist/objects/?bad=1",
+		"/control/taxii2/api/collections/" + wantColID + "/manifest/",
+	} {
+		rec := doGet(c, "GET", unknownPath, auth)
+		if rec.Code != 404 || rec.Header().Get("Content-Type") != TAXIIMediaType {
+			t.Fatalf("GET %s: got code=%d ct=%q, want 404 + TAXII media type", unknownPath, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		if rec.Header().Get("ETag") != "" {
+			t.Fatalf("GET %s: unexpected ETag on 404", unknownPath)
+		}
+		var txErr TAXIIError
+		if err := json.Unmarshal(rec.Body.Bytes(), &txErr); err != nil {
+			t.Fatalf("GET %s: invalid TAXII error JSON: %v", unknownPath, err)
+		}
+		if txErr.Title == "" || txErr.HTTPStatus != "404" {
+			t.Fatalf("GET %s: unexpected TAXII error payload: %+v", unknownPath, txErr)
+		}
+	}
+
+	// 5. GET /control/taxii2/api/collections/<id>/objects/ — initial baseline objects (identity + infrastructure)
+	rObj := doGet(c, "GET", "/control/taxii2/api/collections/"+wantColID+"/objects/", auth)
+	if rObj.Code != 200 || rObj.Header().Get("Content-Type") != TAXIIMediaType {
+		t.Fatalf("objects failed: code=%d ct=%q", rObj.Code, rObj.Header().Get("Content-Type"))
+	}
+	var env TAXIIEnvelope
+	if err := json.Unmarshal(rObj.Body.Bytes(), &env); err != nil {
+		t.Fatalf("decode envelope: %v", err)
+	}
+	if env.More || env.Next != "" || len(env.Objects) != 2 {
+		t.Fatalf("unexpected baseline envelope: more=%v next=%q count=%d", env.More, env.Next, len(env.Objects))
+	}
+	if rObj.Header().Get("X-TAXII-Date-Added-First") == "" || rObj.Header().Get("X-TAXII-Date-Added-Last") == "" {
+		t.Fatal("expected X-TAXII-Date-Added-First/Last on non-empty envelope")
+	}
+}
+
+func TestConsoleTAXII2AuthFirstAndZeroLeakage(t *testing.T) {
+	c, _, _ := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+	validObjPath := "/control/taxii2/api/collections/" + TAXIIVerdictsCollectionID + "/objects/"
+
+	// Fetch a real ETag first so we can verify unauthenticated If-None-Match never leaks 304/ETag.
+	rPrime := doGet(c, "GET", validObjPath, auth)
+	if rPrime.Code != 200 {
+		t.Fatalf("prime failed: %d", rPrime.Code)
+	}
+	realETag := rPrime.Header().Get("ETag")
+	if !strings.HasPrefix(realETag, `W/"taxii2-v1-`) {
+		t.Fatalf("unexpected TAXII ETag: %q", realETag)
+	}
+
+	// Exhaust rate limiter via authenticated requests to verify unauthenticated still gets 401 (never 429).
+	c.SetTAXII2RateLimit(1, time.Minute)
+	if rec := doGet(c, "GET", "/control/taxii2/", auth); rec.Code != 200 {
+		t.Fatalf("expected 200 before limit, got %d", rec.Code)
+	}
+	if rec := doGet(c, "GET", "/control/taxii2/", auth); rec.Code != 429 {
+		t.Fatalf("expected 429 once limited, got %d", rec.Code)
+	}
+
+	unauthCases := []struct {
+		name string
+		path string
+		hdr  http.Header
+		want int
+	}{
+		{"discovery_no_auth", "/control/taxii2/", nil, 401},
+		{"discovery_no_slash_no_auth", "/control/taxii2", nil, 401},
+		{"api_root_no_auth", "/control/taxii2/api/", nil, 401},
+		{"collections_no_auth", "/control/taxii2/api/collections/", nil, 401},
+		{"unknown_collection_no_auth", "/control/taxii2/api/collections/nonexistent/", nil, 401},
+		{"unknown_objects_query_no_auth", "/control/taxii2/api/collections/nonexistent/objects/?limit=10", nil, 401},
+		{"valid_objects_bad_query_no_auth", validObjPath + "?bad=1", nil, 401},
+		{"bad_accept_no_auth", "/control/taxii2/", http.Header{"Accept": {"text/xml"}}, 401},
+		{"etag_no_auth", validObjPath, http.Header{"If-None-Match": {realETag}}, 401},
+		{"wrong_bearer", "/control/taxii2/", http.Header{"Authorization": {"Bearer wrong-key"}}, 401},
+		{"duplicate_auth_header", "/control/taxii2/", http.Header{"Authorization": {"Bearer " + testKey, "Bearer " + testKey}}, 401},
+		{"bad_origin_403", "/control/taxii2/", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, 403},
+		{"cross_site_403", "/control/taxii2/", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, 403},
+	}
+	for _, tc := range unauthCases {
+		rec := doGet(c, "GET", tc.path, tc.hdr)
+		if rec.Code != tc.want {
+			t.Errorf("%s (%s): got %d, want %d (body=%q)", tc.name, tc.path, rec.Code, tc.want, rec.Body.String())
+		}
+		if rec.Header().Get("ETag") != "" {
+			t.Errorf("%s: leaked ETag %q before auth", tc.name, rec.Header().Get("ETag"))
+		}
+		if rec.Header().Get("Retry-After") != "" {
+			t.Errorf("%s: leaked Retry-After %q before auth", tc.name, rec.Header().Get("Retry-After"))
+		}
+		if strings.Contains(rec.Body.String(), testKey) {
+			t.Errorf("%s: leaked bearer key", tc.name)
+		}
+	}
+}
+
+func TestConsoleTAXII2AcceptNegotiationMatrix(t *testing.T) {
+	c, _, _ := newTestConsole(t)
+
+	allowHeaders := []string{
+		"",
+		"   ",
+		"*/*",
+		"application/*",
+		"application/json",
+		"application/taxii+json",
+		"application/taxii+json;version=2.1",
+		`application/taxii+json; version="2.1"`,
+		"APPLICATION/TAXII+JSON; VERSION=2.1",
+		"application/taxii+json;version=2.1;charset=utf-8",
+		"text/html, application/taxii+json;version=2.1;q=0.9",
+		"text/xml, application/json;q=0.5",
+		"application/taxii+json;version=2.0, application/taxii+json;version=2.1",
+		"text/html, application/xhtml+xml, application/xml;q=0.9, */*;q=0.8",
+	}
+	for _, acc := range allowHeaders {
+		hdr := http.Header{"Authorization": {"Bearer " + testKey}}
+		if acc != "" {
+			hdr.Set("Accept", acc)
+		}
+		rec := doGet(c, "GET", "/control/taxii2/", hdr)
+		if rec.Code != 200 {
+			t.Errorf("Accept=%q: got %d, want 200 (body=%s)", acc, rec.Code, rec.Body.String())
+		}
+	}
+	// Explicitly absent Accept header
+	recAbsent := doGet(c, "GET", "/control/taxii2/", http.Header{"Authorization": {"Bearer " + testKey}})
+	if recAbsent.Code != 200 {
+		t.Fatalf("absent Accept: got %d, want 200", recAbsent.Code)
+	}
+
+	rejectHeaders := []string{
+		"text/xml",
+		"text/plain",
+		"application/stix+json;version=2.1",
+		"application/taxii+json;version=2.0",
+		"application/taxii+json;version=2.1;q=0",
+		"application/taxii+json;version=2.1;q=0.0",
+		"application/taxii+json;version=2.1;q=0.000",
+		"application/taxii+json;version=2.1;q=0, */*;q=1",
+		"application/taxii+json;q=0, */*;q=0.5",
+		"*/*;q=0",
+		"application/taxii+json;version=2.1;q=1.5",
+		"application/taxii+json;version=2.1;q=bad",
+		"application/taxii+json;version=2.0;version=2.1",
+		",",
+		";",
+	}
+	for _, acc := range rejectHeaders {
+		hdr := http.Header{
+			"Authorization": {"Bearer " + testKey},
+			"Accept":        {acc},
+		}
+		// Even targeting an unknown collection ID, step 3 (Accept 406) must precede step 4 (404).
+		rec := doGet(c, "GET", "/control/taxii2/api/collections/unknown/", hdr)
+		if rec.Code != 406 || rec.Header().Get("Content-Type") != TAXIIMediaType {
+			t.Errorf("Accept=%q: got code=%d ct=%q, want 406 + TAXII media type", acc, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		var txErr TAXIIError
+		if err := json.Unmarshal(rec.Body.Bytes(), &txErr); err != nil || txErr.HTTPStatus != "406" {
+			t.Errorf("Accept=%q: unexpected TAXII error JSON: err=%v payload=%+v", acc, err, txErr)
+		}
+	}
+}
+
+func TestConsoleTAXII2MethodsQueriesPaginationAndETag(t *testing.T) {
+	c, s, now := newTestConsole(t)
+	auth := http.Header{
+		"Authorization": {"Bearer " + testKey},
+		"Accept":        {TAXIIMediaType},
+	}
+	colPath := "/control/taxii2/api/collections/" + TAXIIVerdictsCollectionID + "/"
+	objPath := colPath + "objects/"
+
+	// 1. Non-GET methods strictly return 405 + Allow: GET across all 5 endpoints.
+	for _, ep := range []string{"/control/taxii2/", "/control/taxii2/api/", "/control/taxii2/api/collections/", colPath, objPath} {
+		for _, m := range []string{"POST", "PUT", "DELETE", "PATCH", "HEAD"} {
+			rec := doGet(c, m, ep, auth)
+			if rec.Code != 405 || rec.Header().Get("Allow") != "GET" {
+				t.Errorf("%s %s: got code=%d allow=%q, want 405 + GET", m, ep, rec.Code, rec.Header().Get("Allow"))
+			}
+		}
+	}
+
+	// 2. Non-objects TAXII endpoints strictly reject any query string with 400.
+	for _, ep := range []string{
+		"/control/taxii2/?limit=10",
+		"/control/taxii2/?",
+		"/control/taxii2/api/?limit=10",
+		"/control/taxii2/api/collections/?limit=10",
+		colPath + "?limit=10",
+		objPath + "?",
+	} {
+		rec := doGet(c, "GET", ep, auth)
+		if rec.Code != 400 {
+			t.Errorf("GET %s: got %d, want 400", ep, rec.Code)
+		}
+	}
+
+	// 3. Invalid objects queries strictly return 400 TAXII 2.1 error JSON.
+	badQueries := []string{
+		"limit=0",
+		"limit=01",
+		"limit=501",
+		"limit=-5",
+		"limit=+5",
+		"next=00",
+		"next=01",
+		"next=100001",
+		"next=-1",
+		"added_after=not-a-timestamp",
+		"added_after=2026-12-28T08:00:00,5Z",
+		"added_after=2026-12-28T08:00:00z",
+		"added_after=2026-12-28T08:00:00%20Z",
+		"type=",
+		"type=a",
+		"type=Indicator",
+		"type=indicator,",
+		"type=a1,a2,a3,a4,a5,a6,a7,a8,a9",
+		"type=" + strings.Repeat("a", 33),
+		"limit=10&limit=20",
+		"next=0&next=1",
+		"type=indicator&type=identity",
+		"foo=bar",
+		"match[type]=indicator",
+		"limit=10;next=0",
+		"limit=10&",
+		"&limit=10",
+		"type=" + strings.Repeat("a,", 260),
+	}
+	for _, q := range badQueries {
+		rec := doGet(c, "GET", objPath+"?"+q, auth)
+		if rec.Code != 400 || rec.Header().Get("Content-Type") != TAXIIMediaType {
+			t.Errorf("bad query %q: got code=%d ct=%q, want 400 + TAXII media type", q, rec.Code, rec.Header().Get("Content-Type"))
+		}
+		var txErr TAXIIError
+		if err := json.Unmarshal(rec.Body.Bytes(), &txErr); err != nil || txErr.HTTPStatus != "400" {
+			t.Errorf("bad query %q: unexpected error payload: err=%v %+v", q, err, txErr)
+		}
+	}
+
+	// 4. Seed 2 campaigns at distinct timestamps (t0+5s and t0+15s) with IPv4 and IPv6 workers.
+	*now = now.Add(5 * time.Second)
+	tCamp1 := *now
+	if _, err := s.Execute(engine.RequestMeta{IP: "198.51.100.11", UserAgent: "taxii-1", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	*now = now.Add(10 * time.Second)
+	tCamp2 := *now
+	if _, err := s.Execute(engine.RequestMeta{IP: "2001:db8::22", UserAgent: "taxii-2", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Full unpaginated objects fetch: 2 (identity+infra) + 2 SCOs (ipv4+ipv6) + 2*4 campaign objects = 12 objects.
+	rAll := doGet(c, "GET", objPath, auth)
+	if rAll.Code != 200 {
+		t.Fatalf("full objects failed: %d %s", rAll.Code, rAll.Body.String())
+	}
+	var allEnv TAXIIEnvelope
+	if err := json.Unmarshal(rAll.Body.Bytes(), &allEnv); err != nil {
+		t.Fatalf("decode full envelope: %v", err)
+	}
+	if allEnv.More || allEnv.Next != "" || len(allEnv.Objects) != 12 {
+		t.Fatalf("expected 12 objects, got len=%d more=%v next=%q", len(allEnv.Objects), allEnv.More, allEnv.Next)
+	}
+	firstHdr := rAll.Header().Get("X-TAXII-Date-Added-First")
+	lastHdr := rAll.Header().Get("X-TAXII-Date-Added-Last")
+	if firstHdr == "" || lastHdr == "" {
+		t.Fatalf("missing Date-Added headers: first=%q last=%q", firstHdr, lastHdr)
+	}
+	// Verify SCOs (ipv4-addr/ipv6-addr without created/modified) inherited baseTime (placed before tCamp1 objects).
+	seenSCOAtBase := 0
+	for i := 0; i < 4; i++ {
+		if allEnv.Objects[i].Type == "ipv4-addr" || allEnv.Objects[i].Type == "ipv6-addr" {
+			seenSCOAtBase++
+		}
+	}
+	if seenSCOAtBase != 2 {
+		t.Fatalf("expected both SCOs sorted at baseTime among first 4 objects, got first 4 types: %s, %s, %s, %s",
+			allEnv.Objects[0].Type, allEnv.Objects[1].Type, allEnv.Objects[2].Type, allEnv.Objects[3].Type)
+	}
+
+	// 5. Pagination walk with limit=5 across pages must match allEnv.Objects identically.
+	var walked []engine.STIXObject
+	cursor := ""
+	pages := 0
+	for {
+		q := "limit=5"
+		if cursor != "" {
+			q += "&next=" + cursor
+		}
+		rec := doGet(c, "GET", objPath+"?"+q, auth)
+		if rec.Code != 200 {
+			t.Fatalf("page %d (%s) failed: %d", pages, q, rec.Code)
+		}
+		var pageEnv TAXIIEnvelope
+		if err := json.Unmarshal(rec.Body.Bytes(), &pageEnv); err != nil {
+			t.Fatalf("decode page %d: %v", pages, err)
+		}
+		walked = append(walked, pageEnv.Objects...)
+		pages++
+		if !pageEnv.More {
+			if pageEnv.Next != "" {
+				t.Fatalf("final page had non-empty next=%q", pageEnv.Next)
+			}
+			break
+		}
+		if pageEnv.Next == "" {
+			t.Fatalf("more=true page %d missing next cursor", pages)
+		}
+		cursor = pageEnv.Next
+		if pages > 10 {
+			t.Fatal("pagination loop exceeded bound")
+		}
+	}
+	if pages != 3 || len(walked) != len(allEnv.Objects) {
+		t.Fatalf("pagination mismatch: pages=%d walked=%d want=%d", pages, len(walked), len(allEnv.Objects))
+	}
+	for i := range walked {
+		if walked[i].ID != allEnv.Objects[i].ID {
+			t.Fatalf("paginated order mismatch at %d: got %s, want %s", i, walked[i].ID, allEnv.Objects[i].ID)
+		}
+	}
+
+	// 6. added_after strict dateAdded.After filtering (including URL-encoded %3A and %2B).
+	rAfter1 := doGet(c, "GET", objPath+"?added_after="+tCamp1.Format(time.RFC3339), auth)
+	if rAfter1.Code != 200 {
+		t.Fatalf("added_after tCamp1 failed: %d %s", rAfter1.Code, rAfter1.Body.String())
+	}
+	var envAfter1 TAXIIEnvelope
+	_ = json.Unmarshal(rAfter1.Body.Bytes(), &envAfter1)
+	if len(envAfter1.Objects) != 4 {
+		t.Fatalf("expected strictly 4 objects after tCamp1 (camp2 only), got %d", len(envAfter1.Objects))
+	}
+	// Passing X-TAXII-Date-Added-Last as added_after yields empty page without Date-Added headers.
+	encodedLast := strings.ReplaceAll(lastHdr, ":", "%3A")
+	rEmpty := doGet(c, "GET", objPath+"?added_after="+encodedLast, auth)
+	if rEmpty.Code != 200 {
+		t.Fatalf("added_after lastHdr failed: %d %s", rEmpty.Code, rEmpty.Body.String())
+	}
+	var envEmpty TAXIIEnvelope
+	_ = json.Unmarshal(rEmpty.Body.Bytes(), &envEmpty)
+	if len(envEmpty.Objects) != 0 || envEmpty.More || envEmpty.Next != "" {
+		t.Fatalf("expected empty envelope after lastHdr, got %+v", envEmpty)
+	}
+	if rEmpty.Header().Get("X-TAXII-Date-Added-First") != "" || rEmpty.Header().Get("X-TAXII-Date-Added-Last") != "" {
+		t.Fatal("empty TAXII envelope must not emit X-TAXII-Date-Added-* headers")
+	}
+	// Offset timezone with %2B and %3A (tCamp1 in +02:00 is the exact same instant -> strict After returns 4 camp2 objects).
+	tzStr := strings.ReplaceAll(strings.ReplaceAll(tCamp1.In(time.FixedZone("UTC+2", 2*3600)).Format(time.RFC3339), ":", "%3A"), "+", "%2B")
+	rAfterTZ := doGet(c, "GET", objPath+"?added_after="+tzStr, auth)
+	if rAfterTZ.Code != 200 {
+		t.Fatalf("added_after tz encoded failed: %d %s", rAfterTZ.Code, rAfterTZ.Body.String())
+	}
+	var envAfterTZ TAXIIEnvelope
+	_ = json.Unmarshal(rAfterTZ.Body.Bytes(), &envAfterTZ)
+	if len(envAfterTZ.Objects) != 4 {
+		t.Fatalf("expected 4 objects for tz-encoded added_after, got %d", len(envAfterTZ.Objects))
+	}
+	_ = tCamp2
+
+	// 7. type filter (single, multi, percent-encoded %2C, canonical ETag match).
+	rInd := doGet(c, "GET", objPath+"?type=indicator", auth)
+	var envInd TAXIIEnvelope
+	_ = json.Unmarshal(rInd.Body.Bytes(), &envInd)
+	if rInd.Code != 200 || len(envInd.Objects) != 2 {
+		t.Fatalf("type=indicator: code=%d count=%d, want 2", rInd.Code, len(envInd.Objects))
+	}
+	rMultiA := doGet(c, "GET", objPath+"?type=indicator,observed-data", auth)
+	rMultiB := doGet(c, "GET", objPath+"?type=observed-data%2Cindicator", auth)
+	var envMulti TAXIIEnvelope
+	_ = json.Unmarshal(rMultiA.Body.Bytes(), &envMulti)
+	if rMultiA.Code != 200 || len(envMulti.Objects) != 4 {
+		t.Fatalf("type=indicator,observed-data: code=%d count=%d, want 4", rMultiA.Code, len(envMulti.Objects))
+	}
+	if rMultiA.Header().Get("ETag") != rMultiB.Header().Get("ETag") {
+		t.Fatalf("canonical type order should produce identical ETag: %q vs %q", rMultiA.Header().Get("ETag"), rMultiB.Header().Get("ETag"))
+	}
+
+	// 8. Query-scoped weak ETag + If-None-Match -> 304, invalidated on query change or new event.
+	tagAll := rAll.Header().Get("ETag")
+	if !strings.HasPrefix(tagAll, `W/"taxii2-v1-`) {
+		t.Fatalf("unexpected TAXII ETag format: %q", tagAll)
+	}
+	inm := auth.Clone()
+	inm.Set("If-None-Match", tagAll)
+	r304 := doGet(c, "GET", objPath, inm)
+	if r304.Code != 304 || r304.Body.Len() != 0 || r304.Header().Get("ETag") != tagAll {
+		t.Fatalf("expected 304 Not Modified, got code=%d bodyLen=%d etag=%q", r304.Code, r304.Body.Len(), r304.Header().Get("ETag"))
+	}
+	// Different query with old ETag must return 200 with a distinct ETag.
+	rDiffQ := doGet(c, "GET", objPath+"?limit=5", inm)
+	if rDiffQ.Code != 200 || rDiffQ.Header().Get("ETag") == tagAll {
+		t.Fatalf("different query with old ETag should return 200 + new ETag, got code=%d etag=%q", rDiffQ.Code, rDiffQ.Header().Get("ETag"))
+	}
+	// New event changes snapStamp -> old ETag returns 200.
+	*now = now.Add(5 * time.Second)
+	if _, err := s.Execute(engine.RequestMeta{IP: "203.0.113.33", UserAgent: "taxii-3", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	rFresh := doGet(c, "GET", objPath, inm)
+	if rFresh.Code != 200 || rFresh.Header().Get("ETag") == tagAll {
+		t.Fatalf("expected fresh 200 after new event, got code=%d etag=%q", rFresh.Code, rFresh.Header().Get("ETag"))
+	}
+}
+
+func TestConsoleTAXII2RateLimitAndConcurrency(t *testing.T) {
+	c, s, _ := newTestConsole(t)
+	auth := http.Header{
+		"Authorization": {"Bearer " + testKey},
+		"Accept":        {TAXIIMediaType},
+	}
+
+	c.SetTAXII2RateLimit(3, time.Minute)
+	for i := 0; i < 3; i++ {
+		if rec := doGet(c, "GET", "/control/taxii2/", auth); rec.Code != 200 {
+			t.Fatalf("req %d: got %d, want 200", i+1, rec.Code)
+		}
+	}
+	// 4th request exceeds limit -> 429 + Retry-After: 1 + TAXII Error JSON (even with bad Accept, step 2 precedes step 3).
+	badAcc := auth.Clone()
+	badAcc.Set("Accept", "text/xml")
+	r429 := doGet(c, "GET", "/control/taxii2/", badAcc)
+	if r429.Code != 429 || r429.Header().Get("Retry-After") != "1" || r429.Header().Get("Content-Type") != TAXIIMediaType {
+		t.Fatalf("expected 429 + Retry-After: 1 + TAXII media type, got code=%d retry=%q ct=%q",
+			r429.Code, r429.Header().Get("Retry-After"), r429.Header().Get("Content-Type"))
+	}
+	var txErr TAXIIError
+	if err := json.Unmarshal(r429.Body.Bytes(), &txErr); err != nil || txErr.ErrorCode != "rate_limit_exceeded" || txErr.HTTPStatus != "429" {
+		t.Fatalf("unexpected 429 TAXII error payload: err=%v %+v", err, txErr)
+	}
+
+	// Non-positive values clamp back to defaults (120 req / 10s).
+	c.SetTAXII2RateLimit(0, 0)
+	if rec := doGet(c, "GET", "/control/taxii2/", auth); rec.Code != 200 {
+		t.Fatalf("expected 200 after reset to defaults, got %d", rec.Code)
+	}
+
+	// Concurrent reads + store writes under -race.
+	c.SetTAXII2RateLimit(1000, time.Minute)
+	var wg sync.WaitGroup
+	paths := []string{
+		"/control/taxii2/",
+		"/control/taxii2/api/",
+		"/control/taxii2/api/collections/",
+		"/control/taxii2/api/collections/" + TAXIIVerdictsCollectionID + "/",
+		"/control/taxii2/api/collections/" + TAXIIVerdictsCollectionID + "/objects/?limit=20&type=indicator,observed-data",
+	}
+	for g := 0; g < 6; g++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				rec := doGet(c, "GET", paths[(idx+i)%len(paths)], auth)
+				if rec.Code != 200 {
+					t.Errorf("concurrent TAXII GET failed: code=%d", rec.Code)
+				}
+			}
+		}(g)
+	}
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 10; i++ {
+			_, _ = s.Execute(engine.RequestMeta{
+				IP: fmt.Sprintf("198.51.100.%d", 80+i), UserAgent: "race", Method: "GET", Path: "/.env",
+			}, func(tx *engine.Tx) engine.ActionResult {
+				tx.MarkReconLure("/.env")
+				return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+			})
+		}
+	}()
+	wg.Wait()
+}
+
+func TestConsoleAttackGraphCanaryChannelMapping(t *testing.T) {
+	if got := channelToGraphMITRE("canary"); got != "T1552.001" {
+		t.Fatalf("channelToGraphMITRE(canary) = %q, want T1552.001", got)
+	}
+	if got := channelToGraphProtocol("canary"); got != "canary" {
+		t.Fatalf("channelToGraphProtocol(canary) = %q, want canary", got)
+	}
+
+	t0 := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+	snap := engine.Snapshot{
+		At:      t0,
+		Started: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID:             "CANARY-01",
+				State:          "active",
+				Steps:          1,
+				WorkerCount:    1,
+				TokensRedeemed: 1,
+				Workers:        []engine.WorkerSummary{{ID: "wk-canary-1", IP: "198.51.100.99", Requests: 1}},
+				Tokens: []engine.TokenSummary{
+					{
+						TokenID:        "ht-canary-0001",
+						Channel:        "canary",
+						OriginWorkerID: "",
+						RedeemedCount:  1,
+						LastRedeemer:   "wk-canary-1",
+					},
+				},
+			},
+		},
+	}
+	g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+	assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+	ids := map[string]bool{}
+	for _, n := range g.Nodes {
+		ids[n.ID] = true
+	}
+	for _, want := range []string{"protocol:canary", "channel:canary", "mitre:T1552.001", "mitre:T1078"} {
+		if !ids[want] {
+			t.Errorf("canary attack graph missing node %q (got %v)", want, ids)
 		}
 	}
 }

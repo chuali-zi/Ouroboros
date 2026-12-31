@@ -35,6 +35,7 @@ by("exportStix").hidden = offline;
 by("exportSigma").hidden = offline;
 by("exportIOCJson").hidden = offline;
 by("exportIOCCsv").hidden = offline;
+by("openTaxii").hidden = offline;
 by("openMetrics").hidden = offline;
 if (!offline) {
  by("launch").href = init.target;
@@ -310,6 +311,7 @@ function rules() {
   ["Webhook 告警 Sink", whLabel],
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
+  ["TAXII 2.1 威胁情报服务端", "GET /control/taxii2/ (OASIS TAXII 2.1 只读)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
   ["OpenMetrics 指标端点", "GET /control/metrics (62 族 / 68 序列)"],
@@ -351,6 +353,7 @@ function paint() {
  by("exportSigma").disabled = !liveReady;
  by("exportIOCJson").disabled = !liveReady;
  by("exportIOCCsv").disabled = !liveReady;
+ by("openTaxii").disabled = !liveReady;
  by("openMetrics").disabled = !liveReady;
  by("verdictStreamPanel").hidden = !liveReady || tab !== "overview";
  by("subtitle").textContent = mode === "demo"
@@ -737,6 +740,8 @@ function unauthorized() {
  key = "";
  stopVerdictStream(true);
  closeMetricsDrawer();
+ closeTaxiiDrawer();
+ resetTaxiiState();
  clearLive();
  traffic = counters();
  notice("Bearer 密钥无效或服务已重启，请重新输入终端输出的密钥。");
@@ -750,11 +755,13 @@ function change(m) {
  traffic = counters(); by("inspection").hidden = true;
  resetAttackGraphView();
  resetClusterView();
+ resetTaxiiState();
  if (mode === "live") {
   connect(key ? "连接中" : "待连接");
  } else {
   stopVerdictStream(true);
   closeMetricsDrawer();
+  closeTaxiiDrawer();
  }
  render(); refresh();
  if (mode === "live" && key) startVerdictStream();
@@ -857,7 +864,7 @@ const AG_PROTO_LABELS = {
  postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
  dns: "DNS OOB", ssh: "SSH / HASSH", graphql: "GraphQL",
  mcp: "MCP JSON-RPC", websocket: "WebSocket", ai_gateway: "AI Gateway",
- git: "Git Labyrinth", s3: "S3 Labyrinth", http: "HTTP / REST"
+ git: "Git Labyrinth", s3: "S3 Labyrinth", canary: "Canary Decoy", http: "HTTP / REST"
 };
 const AG_MITRE_CATALOG = {
  "T1595": {id: "T1595", name: "Active Scanning", short: "Active Scanning", tactic: "Reconnaissance"},
@@ -1060,7 +1067,7 @@ function agChannelToMITRE(ch) {
  if (c === "dns") return "T1048.003";
  if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "ai_gateway" || c === "object_store") return "T1213";
  if (c === "cloud_meta") return "T1552.005";
- if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate") return "T1552.001";
+ if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate" || c === "canary") return "T1552.001";
  if (c === "openapi" || c === "mcp_jsonrpc") return "T1592";
  return "";
 }
@@ -1906,7 +1913,7 @@ const endAgDrag = ev => {
 agSvgCanvas.addEventListener("pointerup", endAgDrag);
 agSvgCanvas.addEventListener("pointercancel", endAgDrag);
 document.addEventListener("keydown", ev => {
- if (ev.key === "Escape" && tab === "graph" && by("metricsDrawer").hidden && graphSelectedID) {
+ if (ev.key === "Escape" && tab === "graph" && by("metricsDrawer").hidden && by("taxiiDrawer").hidden && graphSelectedID) {
   selectGraphNode("");
  }
 });
@@ -2212,6 +2219,249 @@ async function fetchClusterState(manual) {
 
 by("clusterRefresh").addEventListener("click", () => fetchClusterState(true));
 // === END CLUSTER PLANE MODULE ===
+
+// === BEGIN TAXII 2.1 MODULE ===
+const TAXII_ACCEPT = "application/taxii+json;version=2.1";
+const TAXII_DISCOVERY_URL = "/control/taxii2/";
+const TAXII_API_ROOT_URL = "/control/taxii2/api/";
+const TAXII_COLLECTIONS_URL = "/control/taxii2/api/collections/";
+
+let taxiiCtrl = null;
+let taxiiDiscovery = null;
+let taxiiRoot = null;
+let taxiiCollection = null;
+let taxiiObjectsETag = "";
+let taxiiLastQueryKey = "";
+let taxiiNextCursor = "";
+let taxiiRawJSON = "";
+
+function txEl(tag, cls, text) {
+ const el = document.createElement(tag);
+ if (cls) el.className = cls;
+ if (text !== undefined) el.textContent = String(text);
+ return el;
+}
+
+function setTaxiiStatus(msg) {
+ const box = by("taxiiStatus");
+ if (!box) return;
+ box.hidden = !msg;
+ box.textContent = msg || "";
+}
+
+function resetTaxiiState() {
+ if (taxiiCtrl) { taxiiCtrl.abort(); taxiiCtrl = null; }
+ taxiiDiscovery = null;
+ taxiiRoot = null;
+ taxiiCollection = null;
+ taxiiObjectsETag = "";
+ taxiiLastQueryKey = "";
+ taxiiNextCursor = "";
+ taxiiRawJSON = "";
+ const nextBtn = by("taxiiNext");
+ if (nextBtn) nextBtn.hidden = true;
+ const summaryEl = by("taxiiSummary");
+ if (summaryEl) summaryEl.replaceChildren();
+ const preEl = by("taxiiPre");
+ if (preEl) preEl.textContent = "";
+}
+
+function closeTaxiiDrawer() {
+ if (taxiiCtrl) { taxiiCtrl.abort(); taxiiCtrl = null; }
+ const drawer = by("taxiiDrawer");
+ if (drawer) drawer.hidden = true;
+ setTaxiiStatus("");
+}
+
+function isSafeTaxiiID(id) {
+ if (typeof id !== "string" || id.length < 2 || id.length > 64) return false;
+ for (let i = 0; i < id.length; i++) {
+  const ch = id.charCodeAt(i);
+  const ok = (ch >= 48 && ch <= 57) || (ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90) || ch === 45;
+  if (!ok) return false;
+ }
+ return true;
+}
+
+function renderTaxiiSummary(info) {
+ const grid = by("taxiiSummary");
+ if (!grid) return;
+ const col = info.collection || {};
+ const env = info.envelope || {};
+ const objs = Array.isArray(env.objects) ? env.objects : [];
+ const items = [
+  ["API Root", info.apiRoot || TAXII_API_ROOT_URL],
+  ["只读集合", (col.title || "ouroboros-verdicts") + (col.id ? (" · " + col.id) : "")],
+  ["权限与媒体类型", "can_read=" + String(Boolean(col.can_read)) + " · can_write=" + String(Boolean(col.can_write)) + " · STIX 2.1"],
+  ["当前页对象 / 分页", num(objs.length) + " 个对象" + (env.more && env.next ? (" · more=true (next=" + env.next + ")") : " · more=false")],
+  ["X-TAXII-Date-Added-First", info.dateFirst || "—"],
+  ["X-TAXII-Date-Added-Last", info.dateLast || "—"]
+ ];
+ const frag = document.createDocumentFragment();
+ for (const [k, v] of items) {
+  const card = txEl("div", "clusterKVItem");
+  card.append(txEl("span", "clusterKVKey", k), txEl("span", "clusterKVVal", v));
+  frag.append(card);
+ }
+ grid.replaceChildren(frag);
+}
+
+async function taxiiFetch(path, extraHeaders, signal) {
+ const headers = Object.assign({
+  Authorization: "Bearer " + key,
+  Accept: TAXII_ACCEPT
+ }, extraHeaders || {});
+ return fetch(path, {
+  headers,
+  cache: "no-store",
+  credentials: "omit",
+  redirect: "error",
+  signal
+ });
+}
+
+async function loadTaxii(useNextCursor) {
+ if (offline || mode !== "live" || !key) return;
+ if (taxiiCtrl) { taxiiCtrl.abort(); taxiiCtrl = null; }
+ const ctrl = new AbortController();
+ const timeout = setTimeout(() => ctrl.abort(), 6000);
+ taxiiCtrl = ctrl;
+ const isCurrent = () => taxiiCtrl === ctrl && mode === "live" && !!key;
+
+ setTaxiiStatus("");
+ const metaEl = by("taxiiMeta");
+ if (metaEl) metaEl.textContent = "加载 /control/taxii2/ 中…";
+
+ try {
+  if (!taxiiDiscovery || !taxiiRoot || !taxiiCollection) {
+   const dRes = await taxiiFetch(TAXII_DISCOVERY_URL, null, ctrl.signal);
+   if (!isCurrent()) return;
+   if (dRes.status === 401) { unauthorized(); return; }
+   if (dRes.status === 429) { setTaxiiStatus("TAXII 2.1 请求达到限流阈值 (429)，请稍后重试。"); return; }
+   if (!dRes.ok) throw new Error("discovery failed");
+   taxiiDiscovery = await dRes.json();
+   if (!isCurrent()) return;
+
+   const rootPath = taxiiDiscovery && taxiiDiscovery.default === TAXII_API_ROOT_URL ? TAXII_API_ROOT_URL : TAXII_API_ROOT_URL;
+   const rRes = await taxiiFetch(rootPath, null, ctrl.signal);
+   if (!isCurrent()) return;
+   if (rRes.status === 401) { unauthorized(); return; }
+   if (rRes.status === 429) { setTaxiiStatus("TAXII 2.1 请求达到限流阈值 (429)，请稍后重试。"); return; }
+   if (!rRes.ok) throw new Error("api root failed");
+   taxiiRoot = await rRes.json();
+   if (!isCurrent()) return;
+
+   const cRes = await taxiiFetch(TAXII_COLLECTIONS_URL, null, ctrl.signal);
+   if (!isCurrent()) return;
+   if (cRes.status === 401) { unauthorized(); return; }
+   if (cRes.status === 429) { setTaxiiStatus("TAXII 2.1 请求达到限流阈值 (429)，请稍后重试。"); return; }
+   if (!cRes.ok) throw new Error("collections failed");
+   const colsDoc = await cRes.json();
+   if (!isCurrent()) return;
+   const cols = Array.isArray(colsDoc?.collections) ? colsDoc.collections : [];
+   const picked = cols.find(c => c && c.can_read && isSafeTaxiiID(c.id));
+   if (!picked) throw new Error("no readable taxii collection");
+   taxiiCollection = picked;
+  }
+
+  const params = new URLSearchParams();
+  const limitVal = by("taxiiLimit") ? by("taxiiLimit").value : "100";
+  if (limitVal) params.set("limit", limitVal);
+  const typeVal = by("taxiiType") ? by("taxiiType").value : "";
+  if (typeVal) params.set("type", typeVal);
+  if (useNextCursor && taxiiNextCursor) params.set("next", taxiiNextCursor);
+  const queryKey = params.toString();
+  const objURL = TAXII_COLLECTIONS_URL + taxiiCollection.id + "/objects/" + (queryKey ? ("?" + queryKey) : "");
+
+  const extra = {};
+  if (queryKey === taxiiLastQueryKey && taxiiObjectsETag) {
+   extra["If-None-Match"] = taxiiObjectsETag;
+  }
+  const oRes = await taxiiFetch(objURL, extra, ctrl.signal);
+  if (!isCurrent()) return;
+  if (oRes.status === 401) { unauthorized(); return; }
+  if (oRes.status === 429) {
+   setTaxiiStatus("TAXII 2.1 请求达到限流阈值 (429)，请 1 秒后重试。");
+   return;
+  }
+  const etagVal = oRes.headers.get("ETag") || "";
+  if (oRes.status === 304 && taxiiObjectsETag && etagVal === taxiiObjectsETag) {
+   if (metaEl) metaEl.textContent = "/control/taxii2/ · 304 Not Modified · 核对于 " + stamp(new Date()) + " UTC";
+   return;
+  }
+  if (!oRes.ok) throw new Error("objects fetch failed");
+
+  const env = await oRes.json();
+  if (!isCurrent()) return;
+  taxiiObjectsETag = etagVal;
+  taxiiLastQueryKey = queryKey;
+  taxiiNextCursor = env && env.more && env.next ? String(env.next) : "";
+  const nextBtn = by("taxiiNext");
+  if (nextBtn) nextBtn.hidden = !taxiiNextCursor;
+
+  const dateFirst = oRes.headers.get("X-TAXII-Date-Added-First") || "";
+  const dateLast = oRes.headers.get("X-TAXII-Date-Added-Last") || "";
+  taxiiRawJSON = JSON.stringify(env, null, 2);
+  const preEl = by("taxiiPre");
+  if (preEl) preEl.textContent = taxiiRawJSON;
+
+  renderTaxiiSummary({
+   apiRoot: taxiiDiscovery?.default || TAXII_API_ROOT_URL,
+   collection: taxiiCollection,
+   envelope: env,
+   dateFirst,
+   dateLast
+  });
+  const count = Array.isArray(env?.objects) ? env.objects.length : 0;
+  if (metaEl) {
+   metaEl.textContent = "/control/taxii2/ · " + (taxiiCollection.title || "ouroboros-verdicts") + " · " + num(count) + " 个 STIX 2.1 对象 · " + stamp(new Date()) + " UTC";
+  }
+ } catch {
+  if (isCurrent()) {
+   setTaxiiStatus("无法拉取 TAXII 2.1 威胁情报集合，请检查本地观测台连接与 Bearer 密钥。");
+  }
+ } finally {
+  clearTimeout(timeout);
+  if (taxiiCtrl === ctrl) taxiiCtrl = null;
+ }
+}
+
+by("openTaxii").addEventListener("click", () => {
+ if (offline || mode !== "live" || !key) return;
+ by("taxiiDrawer").hidden = false;
+ taxiiNextCursor = "";
+ loadTaxii(false);
+});
+by("taxiiRefresh").addEventListener("click", () => {
+ taxiiNextCursor = "";
+ loadTaxii(false);
+});
+by("taxiiNext").addEventListener("click", () => loadTaxii(true));
+by("taxiiType").addEventListener("change", () => {
+ taxiiNextCursor = "";
+ loadTaxii(false);
+});
+by("taxiiLimit").addEventListener("change", () => {
+ taxiiNextCursor = "";
+ loadTaxii(false);
+});
+by("taxiiClose").addEventListener("click", closeTaxiiDrawer);
+by("taxiiCopy").addEventListener("click", async () => {
+ if (!taxiiRawJSON) return;
+ try {
+  await navigator.clipboard.writeText(taxiiRawJSON);
+  setTaxiiStatus("已复制 TAXII 2.1 Envelope JSON 到剪贴板。");
+ } catch {
+  setTaxiiStatus("当前浏览器上下文不支持自动复制，请直接选中文本框内容复制。");
+ }
+});
+by("taxiiDrawer").addEventListener("click", e => {
+ if (e.target === by("taxiiDrawer")) closeTaxiiDrawer();
+});
+document.addEventListener("keydown", e => {
+ if (e.key === "Escape" && !by("taxiiDrawer").hidden) closeTaxiiDrawer();
+});
+// === END TAXII 2.1 MODULE ===
 
 change(mode);
 if (!offline) {

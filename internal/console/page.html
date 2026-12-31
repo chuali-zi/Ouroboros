@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.1</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.2</title>
 <style>@@STYLE@@</style></head>
 <body>
 <svg class="svgDefs" aria-hidden="true"><defs>
@@ -24,6 +24,7 @@
  <button id="exportSigma" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>Sigma YAML</button>
  <button id="exportIOCJson" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>IOC JSON</button>
  <button id="exportIOCCsv" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>IOC CSV</button>
+ <button id="openTaxii" class="secondary" hidden><svg class="icon"><use href="#nodes"/></svg>TAXII 2.1</button>
  <button id="openMetrics" class="secondary" hidden><svg class="icon"><use href="#pulse"/></svg>OpenMetrics</button>
  <a id="launch" class="primary" rel="noreferrer noopener" target="_blank" hidden>打开诱饵面<svg class="icon"><use href="#open"/></svg></a></div>
 </div>
@@ -196,7 +197,7 @@
  </section>
 </section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v6.1 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v6.2 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <div id="metricsDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="metricsTitle">
  <div class="drawerPanel">
@@ -210,6 +211,39 @@
   </div>
   <p id="metricsStatus" class="notice" hidden role="status"></p>
   <pre id="metricsPre" class="metricsPre"></pre>
+ </div>
+</div>
+<div id="taxiiDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="taxiiTitle">
+ <div class="drawerPanel">
+  <div class="drawerHead">
+   <div><h2 id="taxiiTitle">TAXII 2.1 威胁情报只读浏览</h2><p id="taxiiMeta" class="muted">/control/taxii2/ · OASIS TAXII 2.1 只读集合</p></div>
+   <div class="drawerActions">
+    <button id="taxiiRefresh" type="button" class="secondary">刷新</button>
+    <button id="taxiiCopy" type="button" class="secondary">复制 JSON</button>
+    <button id="taxiiClose" type="button" class="secondary">关闭</button>
+   </div>
+  </div>
+  <div class="filters">
+   <label>类型<select id="taxiiType" aria-label="按 STIX 2.1 对象类型筛选">
+    <option value="">全部 STIX 2.1 对象</option>
+    <option value="indicator">indicator</option>
+    <option value="observed-data">observed-data</option>
+    <option value="relationship">relationship</option>
+    <option value="ipv4-addr">ipv4-addr</option>
+    <option value="ipv6-addr">ipv6-addr</option>
+    <option value="identity">identity</option>
+    <option value="infrastructure">infrastructure</option>
+   </select></label>
+   <label>每页<select id="taxiiLimit" aria-label="每页对象数量">
+    <option value="25">25</option>
+    <option value="100" selected>100</option>
+    <option value="500">500</option>
+   </select></label>
+   <button id="taxiiNext" type="button" class="secondary" hidden>下一页</button>
+  </div>
+  <p id="taxiiStatus" class="notice" hidden role="status"></p>
+  <div id="taxiiSummary" class="clusterKVGrid"></div>
+  <pre id="taxiiPre" class="metricsPre"></pre>
  </div>
 </div>
 <script type="application/json" id="seed">@@DATA@@</script>

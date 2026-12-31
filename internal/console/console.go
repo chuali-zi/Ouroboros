@@ -70,6 +70,7 @@ type Console struct {
 	policy          string
 	keepalive       atomic.Int64
 	graphLimiter    fixedWindowLimiter
+	taxiiLimiter    fixedWindowLimiter
 	clusterProvider atomic.Pointer[ClusterProvider]
 }
 
@@ -92,6 +93,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	}
 	c.keepalive.Store(int64(defaultStreamKeepalive))
 	c.graphLimiter.configure(defaultAttackGraphRateLimit, defaultAttackGraphRateWindow)
+	c.taxiiLimiter.configure(defaultTAXII2RateLimit, defaultTAXII2RateWindow)
 	return c, nil
 }
 
@@ -108,6 +110,12 @@ func (c *Console) SetStreamKeepalive(d time.Duration) {
 // GET /control/attack-graph. Non-positive values clamp to defaults (120 req / 10s).
 func (c *Console) SetAttackGraphRateLimit(limit int, window time.Duration) {
 	c.graphLimiter.configure(limit, window)
+}
+
+// SetTAXII2RateLimit configures the fixed-window rate limit for
+// /control/taxii2/* endpoints. Non-positive values clamp to defaults (120 req / 10s).
+func (c *Console) SetTAXII2RateLimit(limit int, window time.Duration) {
+	c.taxiiLimiter.configure(limit, window)
 }
 
 func (c *Console) streamKeepalive() time.Duration {
@@ -280,7 +288,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	queryAllowed := r.URL.Path == "/control/signals" || r.URL.Path == "/control/verdict" || r.URL.Path == "/control/attack-graph"
+	queryAllowed := r.URL.Path == "/control/signals" || r.URL.Path == "/control/verdict" || r.URL.Path == "/control/attack-graph" || isTAXII2ObjectsPath(r.URL.Path)
 	if r.URL.ForceQuery || (r.URL.RawQuery != "" && !queryAllowed) || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -452,6 +460,10 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/favicon.ico":
 		w.WriteHeader(http.StatusNoContent)
 	default:
+		if r.URL.Path == "/control/taxii2" || strings.HasPrefix(r.URL.Path, "/control/taxii2/") {
+			c.handleTAXII2(w, r)
+			return
+		}
 		w.WriteHeader(http.StatusNotFound)
 	}
 }
