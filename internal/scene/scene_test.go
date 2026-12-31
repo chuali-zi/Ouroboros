@@ -252,6 +252,8 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelSearch, "search"},
 		{ChannelCanary, "canary"},
 		{ChannelGRPC, "grpc"},
+		{ChannelMQTT, "mqtt"},
+		{ChannelAgentTrap, "agent_trap"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -310,18 +312,38 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 	if ChannelGit != 2 || ChannelName(ChannelGit) != "git" {
 		t.Fatalf("unexpected existing git channel: id=%d name=%q", ChannelGit, ChannelName(ChannelGit))
 	}
-	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 || ChannelMySQL != 24 || ChannelContainerAPI != 25 || ChannelLDAP != 26 || ChannelMemcached != 27 || ChannelVault != 28 || ChannelConsul != 29 || ChannelEtcd != 30 || ChannelAMQP != 31 || ChannelSearch != 32 || ChannelCanary != 33 || ChannelGRPC != 34 {
-		t.Fatalf("unexpected v3.2..v6.3 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d mysql=%d container_api=%d ldap=%d memcached=%d vault=%d consul=%d etcd=%d amqp=%d search=%d canary=%d grpc=%d",
-			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket, ChannelMySQL, ChannelContainerAPI, ChannelLDAP, ChannelMemcached, ChannelVault, ChannelConsul, ChannelEtcd, ChannelAMQP, ChannelSearch, ChannelCanary, ChannelGRPC)
+	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 || ChannelMySQL != 24 || ChannelContainerAPI != 25 || ChannelLDAP != 26 || ChannelMemcached != 27 || ChannelVault != 28 || ChannelConsul != 29 || ChannelEtcd != 30 || ChannelAMQP != 31 || ChannelSearch != 32 || ChannelCanary != 33 || ChannelGRPC != 34 || ChannelMQTT != 35 || ChannelAgentTrap != 36 {
+		t.Fatalf("unexpected v3.2..v6.4 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d mysql=%d container_api=%d ldap=%d memcached=%d vault=%d consul=%d etcd=%d amqp=%d search=%d canary=%d grpc=%d mqtt=%d agent_trap=%d",
+			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket, ChannelMySQL, ChannelContainerAPI, ChannelLDAP, ChannelMemcached, ChannelVault, ChannelConsul, ChannelEtcd, ChannelAMQP, ChannelSearch, ChannelCanary, ChannelGRPC, ChannelMQTT, ChannelAgentTrap)
 	}
-	if len(channelNames) != 34 {
-		t.Fatalf("expected 34 registered channels, got %d", len(channelNames))
+	if len(channelNames) != 36 {
+		t.Fatalf("expected 36 registered channels, got %d", len(channelNames))
 	}
-	if ChannelName(35) != "unknown" {
-		t.Fatalf("ChannelName(35)=%q, want unknown", ChannelName(35))
+	// Exhaustive 1..36 coverage for ChannelName and EncodeToken/VerifyToken round-trip.
+	seenNames := make(map[string]uint8, 36)
+	for ch := uint8(1); ch <= 36; ch++ {
+		name := ChannelName(ch)
+		if name == "" || name == "unknown" {
+			t.Fatalf("channel %d has invalid name %q", ch, name)
+		}
+		if prev, dup := seenNames[name]; dup {
+			t.Fatalf("duplicate channel name %q for channels %d and %d", name, prev, ch)
+		}
+		seenNames[name] = ch
+		tok, tid, err := EncodeToken("dpp", key, ch, uint16(ch), cid, 100+uint32(ch))
+		if err != nil {
+			t.Fatalf("EncodeToken channel %d (%s): %v", ch, name, err)
+		}
+		cl, ok := VerifyToken("dpp", key, tok)
+		if !ok || cl.Channel != ch || cl.Depth != uint16(ch) || cl.CampaignID != cid || cl.TokenID != tid {
+			t.Fatalf("VerifyToken channel %d (%s) = (%+v, %v)", ch, name, cl, ok)
+		}
 	}
-	if _, _, err := EncodeToken("dpp", key, 35, 0, cid, 1); err == nil {
-		t.Fatal("EncodeToken accepted unknown channel 35")
+	if ChannelName(0) != "unknown" || ChannelName(37) != "unknown" {
+		t.Fatalf("expected unknown for out-of-range channels: 0=%q 37=%q", ChannelName(0), ChannelName(37))
+	}
+	if _, _, err := EncodeToken("dpp", key, 37, 0, cid, 1); err == nil {
+		t.Fatal("EncodeToken accepted unknown channel 37")
 	}
 }
 
