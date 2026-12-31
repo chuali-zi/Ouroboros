@@ -20,20 +20,23 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/chuali-zi/Ouroboros/internal/adversary"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v5.2.0"
+const version = "v5.3.0"
 
 const maxBaselineBytes = 4 << 20
 
-const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark & Regression Harness
+const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark, Regression & Adversary Gauntlet Harness
   ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-mysql=true] [-ldap=true] [-memcached=true] [-dns=true] [-labyrinth=true] [-ai-gateway=true] [-federation=true] [-smtp=true] [-tls=true] [-ws=true] [-container=true] [-secrets-plane=true] [-baseline-out <file>] [-compare <file>] [-max-regression-pct 40.0] [-json] [-target <http://...>]
+  ouroboros-sim -gauntlet [-scenario <path>] [-gauntlet-format text|json|markdown] [-gauntlet-out <file>] [-gauntlet-seed 530] [-json]
   ouroboros-sim version
 
 Defaults run in-process via httptest.NewRecorder() plus loopback Redis/PostgreSQL/MySQL/LDAPv3/Memcached/UDP DNS/ESMTP SMTP/TLS JA4/WebSocket/HMAC Federation peers when enabled.
-Specify -target http://127.0.0.1:8080 to benchmark a live Ouroboros instance.
-Exit 0 iff all regression invariants (and optional -compare gate) pass; exit 1 otherwise.
+Specify -gauntlet to run the full 5-archetype autonomous adversary gauntlet (artex_swarm, cloud_pivot, data_exfil, stealth_ai_agent, benign_prod) over live loopback Edge/Site/Console/7 wire decoys with offline forensics verification.
+Specify -target http://127.0.0.1:8080 to benchmark a live Ouroboros instance (cannot be combined with -gauntlet).
+Exit 0 iff all regression invariants (and optional -compare gate or -gauntlet scorecard) pass; exit 1 otherwise.
 `
 
 func main() {
@@ -92,8 +95,12 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	baselineOut := fs.String("baseline-out", "", "optional path to atomically write SimReport JSON baseline (0644, rejects symlinks)")
 	comparePath := fs.String("compare", "", "optional baseline SimReport JSON path for CI/CD regression gating")
 	maxRegressionPct := fs.Float64("max-regression-pct", 40.0, "maximum allowed regression percentage for ops_per_sec and avg_est_adcr when using -compare (0..100)")
-	asJSON := fs.Bool("json", false, "emit structured SimReport JSON to stdout")
+	asJSON := fs.Bool("json", false, "emit structured JSON to stdout (auto-selects json format for -gauntlet)")
 	target := fs.String("target", "", "optional live HTTP target base URL (e.g. http://127.0.0.1:8080)")
+	gauntlet := fs.Bool("gauntlet", false, "run the 5-archetype autonomous adversary gauntlet against a live loopback Edge/Site/Console/7-decoy stack")
+	gauntletFormat := fs.String("gauntlet-format", "text", "gauntlet output format: text|json|markdown (auto-selects json when -json=true)")
+	gauntletOut := fs.String("gauntlet-out", "", "optional path to atomically write gauntlet scorecard output (0644, rejects symlinks)")
+	gauntletSeed := fs.Uint64("gauntlet-seed", adversary.DefaultSeed, "deterministic seed for -gauntlet execution (0 defaults to 530)")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -105,6 +112,35 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "ouroboros-sim: unexpected positional arguments: %s\n", strings.Join(fs.Args(), " "))
 		return 1
 	}
+	gFormat := strings.ToLower(strings.TrimSpace(*gauntletFormat))
+	switch gFormat {
+	case "text", "json", "markdown":
+	default:
+		fmt.Fprintf(errOut, "ouroboros-sim: invalid -gauntlet-format %q (expected text, json, or markdown)\n", *gauntletFormat)
+		return 1
+	}
+
+	var scenarioRaw []byte
+	if *scenarioPath != "" {
+		b, err := boundedFile(*scenarioPath, scene.MaxConfigBytes)
+		if err != nil {
+			fmt.Fprintf(errOut, "ouroboros-sim: read -scenario: %v\n", err)
+			return 1
+		}
+		scenarioRaw = b
+	}
+
+	if *gauntlet {
+		if strings.TrimSpace(*target) != "" {
+			fmt.Fprintln(errOut, "ouroboros-sim: -gauntlet cannot be combined with -target")
+			return 1
+		}
+		if *asJSON {
+			gFormat = "json"
+		}
+		return runGauntletCLI(ctx, scenarioRaw, *gauntletSeed, gFormat, *gauntletOut, out, errOut)
+	}
+
 	if math.IsNaN(*maxRegressionPct) || math.IsInf(*maxRegressionPct, 0) || *maxRegressionPct < 0 || *maxRegressionPct > 100 {
 		fmt.Fprintln(errOut, "ouroboros-sim: -max-regression-pct must be between 0 and 100")
 		return 1
@@ -123,16 +159,6 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 			return 1
 		}
 		baselineReport = &br
-	}
-
-	var scenarioRaw []byte
-	if *scenarioPath != "" {
-		b, err := boundedFile(*scenarioPath, scene.MaxConfigBytes)
-		if err != nil {
-			fmt.Fprintf(errOut, "ouroboros-sim: read -scenario: %v\n", err)
-			return 1
-		}
-		scenarioRaw = b
 	}
 
 	cfg := SimConfig{
@@ -208,6 +234,48 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	}
 
 	if !report.Passed {
+		return 1
+	}
+	return 0
+}
+
+func runGauntletCLI(ctx context.Context, scenarioRaw []byte, seed uint64, format, outPath string, out, errOut io.Writer) int {
+	sc, err := adversary.Run(ctx, adversary.Options{
+		ScenarioRaw: scenarioRaw,
+		Seed:        seed,
+	})
+	if err != nil {
+		fmt.Fprintf(errOut, "ouroboros-sim: gauntlet: %v\n", err)
+		return 1
+	}
+
+	var rendered []byte
+	switch format {
+	case "json":
+		rendered, err = sc.FormatJSON()
+		if err != nil {
+			fmt.Fprintf(errOut, "ouroboros-sim: gauntlet json: %v\n", err)
+			return 1
+		}
+	case "markdown":
+		rendered = []byte(sc.FormatMarkdown())
+	default:
+		rendered = []byte(sc.FormatText())
+	}
+
+	if outPath != "" {
+		if err := writeAtomicBaseline(outPath, rendered); err != nil {
+			fmt.Fprintf(errOut, "ouroboros-sim: write -gauntlet-out: %v\n", err)
+			return 1
+		}
+	}
+
+	if _, err := out.Write(rendered); err != nil {
+		fmt.Fprintf(errOut, "ouroboros-sim: write output: %v\n", err)
+		return 1
+	}
+
+	if !sc.Passed {
 		return 1
 	}
 	return 0

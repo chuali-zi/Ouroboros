@@ -1,0 +1,331 @@
+package adversary
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/chuali-zi/Ouroboros/internal/scene"
+)
+
+func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
+	sc, err := Run(context.Background(), Options{})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	t.Logf("gauntlet completed in %.2fms: grade=%s passed=%t mitre=%d channels=%d records=%d adcr=%.2f tokens=%d",
+		sc.DurationMS, sc.Grade, sc.Passed, len(sc.MITRETechniquesCovered), len(sc.HoneyTokenChannelsVerified),
+		sc.ForensicsRecordsParsed, sc.AvgEstADCR, sc.EstAttackerTokensBurned)
+
+	if !sc.Passed {
+		t.Fatalf("expected Passed=true, grade=%s failures=%v\n%s", sc.Grade, sc.Failures, sc.FormatText())
+	}
+	if sc.SchemaVersion != SchemaVersion {
+		t.Errorf("schema_version=%q, want %q", sc.SchemaVersion, SchemaVersion)
+	}
+	if sc.Version != Version {
+		t.Errorf("version=%q, want %q", sc.Version, Version)
+	}
+	if sc.Seed != DefaultSeed {
+		t.Errorf("seed=%d, want %d", sc.Seed, DefaultSeed)
+	}
+	if sc.Grade != "A+" {
+		t.Errorf("grade=%q, want A+", sc.Grade)
+	}
+	if sc.AttackRecall != 1.0 {
+		t.Errorf("attack_recall=%v, want 1.0", sc.AttackRecall)
+	}
+	if sc.BenignFPR != 0.0 {
+		t.Errorf("benign_fpr=%v, want 0.0", sc.BenignFPR)
+	}
+	if sc.FailOpenRecoveryRate != 1.0 {
+		t.Errorf("fail_open_recovery_rate=%v, want 1.0", sc.FailOpenRecoveryRate)
+	}
+	if sc.CrossProtocolAttributionRate != 1.0 {
+		t.Errorf("cross_protocol_attribution_rate=%v, want 1.0", sc.CrossProtocolAttributionRate)
+	}
+	if sc.ForensicsRecordsParsed <= 0 || sc.ForensicsParseErrors != 0 {
+		t.Errorf("forensics parsed=%d errors=%d, want >0 and 0", sc.ForensicsRecordsParsed, sc.ForensicsParseErrors)
+	}
+	if sc.AvgEstADCR <= 0 || sc.EstAttackerTokensBurned == 0 {
+		t.Errorf("meter adcr=%v tokens=%d, want >0", sc.AvgEstADCR, sc.EstAttackerTokensBurned)
+	}
+	if len(sc.MITRETechniquesCovered) < 8 {
+		t.Errorf("mitre_techniques_covered=%d (%v), want >=8", len(sc.MITRETechniquesCovered), sc.MITRETechniquesCovered)
+	}
+	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1213", "T1087.002", "T1048.003", "T1071.003"} {
+		if !slices.Contains(sc.MITRETechniquesCovered, wantMITRE) {
+			t.Errorf("missing required MITRE technique %q in %v", wantMITRE, sc.MITRETechniquesCovered)
+		}
+	}
+	if len(sc.HoneyTokenChannelsVerified) < 12 {
+		t.Errorf("honeytoken_channels_verified=%d (%v), want >=12", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
+	}
+	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "vault", "consul", "etcd", "ai_gateway", "websocket"} {
+		if !slices.Contains(sc.HoneyTokenChannelsVerified, wantCh) {
+			t.Errorf("missing verified HoneyToken channel %q in %v", wantCh, sc.HoneyTokenChannelsVerified)
+		}
+	}
+
+	wantOrder := []string{"artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"}
+	if len(sc.Archetypes) != len(wantOrder) {
+		t.Fatalf("archetypes len=%d, want %d", len(sc.Archetypes), len(wantOrder))
+	}
+	byName := make(map[string]ArchetypeResult, len(sc.Archetypes))
+	for i, ar := range sc.Archetypes {
+		if ar.Name != wantOrder[i] {
+			t.Errorf("archetypes[%d].name=%q, want %q", i, ar.Name, wantOrder[i])
+		}
+		if !ar.Passed {
+			t.Errorf("archetype %q failed: %v", ar.Name, ar.Failures)
+		}
+		if ar.DurationMS <= 0 {
+			t.Errorf("archetype %q duration_ms=%v, want > 0", ar.Name, ar.DurationMS)
+		}
+		byName[ar.Name] = ar
+	}
+
+	if ar := byName["artex_swarm"]; ar.Workers < 3 || ar.Cycles < 1 || ar.VerdictTier != "L4" || !slices.Contains(ar.SignalsObserved, "deep_loop_engaged") {
+		t.Errorf("artex_swarm invariants failed: %+v", ar)
+	}
+	if ar := byName["cloud_pivot"]; ar.VerdictTier != "L4" || !slices.Contains(ar.MITRETechniques, "T1552.005") || !slices.Contains(ar.MITRETechniques, "T1610") || !slices.Contains(ar.MITRETechniques, "T1555.006") {
+		t.Errorf("cloud_pivot invariants failed: %+v", ar)
+	}
+	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 7 || ar.CrossProtocolAttributed != 7 {
+		t.Errorf("data_exfil cross-protocol=%d/%d, want 7/7", ar.CrossProtocolAttributed, ar.CrossProtocolChecks)
+	}
+	if ar := byName["stealth_ai_agent"]; ar.EdgeAutoDiverts == 0 || ar.VerdictTier != "L4" {
+		t.Errorf("stealth_ai_agent invariants failed: auto_diverts=%d tier=%q", ar.EdgeAutoDiverts, ar.VerdictTier)
+	}
+	if ar := byName["benign_prod"]; ar.FailOpenChecks != 3 || ar.FailOpenPassed != 3 {
+		t.Errorf("benign_prod fail_open=%d/%d, want 3/3", ar.FailOpenPassed, ar.FailOpenChecks)
+	}
+
+	// Verify all three output formatters and schema JSON keys.
+	rawJSON, err := sc.FormatJSON()
+	if err != nil {
+		t.Fatalf("FormatJSON: %v", err)
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(rawJSON, &obj); err != nil {
+		t.Fatalf("unmarshal FormatJSON: %v", err)
+	}
+	requiredKeys := []string{
+		"schema_version", "version", "scenario_id", "seed", "passed", "grade",
+		"duration_ms", "attack_recall", "benign_fpr", "fail_open_recovery_rate",
+		"cross_protocol_attribution_rate", "mttd_ms", "mttc_ms", "avg_est_adcr",
+		"est_attacker_tokens_burned", "mitre_techniques_covered",
+		"honeytoken_channels_verified", "forensics_records_parsed",
+		"forensics_parse_errors", "archetypes", "failures",
+	}
+	for _, k := range requiredKeys {
+		v, ok := obj[k]
+		if !ok {
+			t.Errorf("FormatJSON missing required key %q", k)
+		}
+		if v == nil {
+			t.Errorf("FormatJSON key %q is null", k)
+		}
+	}
+
+	txt := sc.FormatText()
+	if !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") || !strings.Contains(txt, "artex_swarm") {
+		t.Errorf("unexpected FormatText output:\n%s", txt)
+	}
+	md := sc.FormatMarkdown()
+	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "| artex_swarm |") {
+		t.Errorf("unexpected FormatMarkdown output:\n%s", md)
+	}
+}
+
+func TestRunCustomScenarioAndSeed(t *testing.T) {
+	customJSON := []byte(`{
+  "version": "2.0.0",
+  "product": "Helios Mesh Control",
+  "org": "Helios Cloud Security",
+  "domain": "helios-mesh.internal",
+  "server_header": "nginx/1.26.2",
+  "token_prefix": "hlk",
+  "seed": 991122,
+  "deep_loop_depth": 4,
+  "cookie_name": "helios_sid",
+  "hosts": ["helios-mesh.internal", "vault.helios-mesh.internal"],
+  "regions": ["us-east-1", "eu-west-1"],
+  "tiers": ["edge", "core", "vault", "root"],
+  "services": [
+    {"slug": "gateway", "name": "Edge Gateway", "owner": "netops", "port": 8443, "summary": "Ingress plane"},
+    {"slug": "vault", "name": "Secrets Vault", "owner": "secops", "port": 8200, "summary": "Key store"}
+  ],
+  "lure_accounts": [
+    {"username": "svc-helios-ci", "role": "deployer", "scope": "read:services deploy:verify"}
+  ]
+}`)
+	sc, err := Run(context.Background(), Options{
+		ScenarioRaw: customJSON,
+		Seed:        2026,
+		Timeout:     15 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("Run(custom) error: %v", err)
+	}
+	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 {
+		t.Fatalf("custom gauntlet unexpected result: passed=%t grade=%s seed=%d failures=%v",
+			sc.Passed, sc.Grade, sc.Seed, sc.Failures)
+	}
+}
+
+func TestOptionsValidateResolveAndCancelledContext(t *testing.T) {
+	var zero Options
+	if err := zero.Validate(); err != nil {
+		t.Fatalf("zero Options.Validate()=%v, want nil", err)
+	}
+	res := zero.resolved()
+	if res.Seed != DefaultSeed || res.Timeout != DefaultTimeout {
+		t.Fatalf("zero resolved=%+v, want seed=%d timeout=%s", res, DefaultSeed, DefaultTimeout)
+	}
+
+	low := (Options{Seed: 7, Timeout: 50 * time.Millisecond}).resolved()
+	if low.Seed != 7 || low.Timeout != MinTimeout {
+		t.Fatalf("low timeout resolved=%+v, want timeout=%s", low, MinTimeout)
+	}
+
+	neg := (Options{Timeout: -5 * time.Second}).resolved()
+	if neg.Timeout != DefaultTimeout {
+		t.Fatalf("negative timeout resolved=%+v, want timeout=%s", neg, DefaultTimeout)
+	}
+
+	high := (Options{Timeout: 10 * time.Minute}).resolved()
+	if high.Timeout != MaxTimeout {
+		t.Fatalf("high timeout resolved=%+v, want timeout=%s", high, MaxTimeout)
+	}
+
+	if err := (Options{ScenarioRaw: bytes.Repeat([]byte("a"), scene.MaxConfigBytes+1)}).Validate(); err == nil {
+		t.Error("expected oversized ScenarioRaw to fail Validate()")
+	}
+	if err := (Options{ScenarioRaw: []byte{0xff, 0xfe, 0xfd}}).Validate(); err == nil {
+		t.Error("expected invalid UTF-8 ScenarioRaw to fail Validate()")
+	}
+	if err := (Options{ScenarioRaw: []byte(`{"broken":`)}).Validate(); err == nil {
+		t.Error("expected invalid JSON ScenarioRaw to fail Validate()")
+	}
+
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := Run(cancelCtx, Options{}); err == nil {
+		t.Error("expected cancelled context to return error")
+	}
+}
+
+func TestScorecardFormattingSanitizationAndDeterminism(t *testing.T) {
+	// 1. Nil receiver never panics across all 3 formatters.
+	var nilSC *GauntletScorecard
+	if raw, err := nilSC.FormatJSON(); err != nil || len(raw) == 0 {
+		t.Fatalf("nil FormatJSON err=%v len=%d", err, len(raw))
+	}
+	if txt := nilSC.FormatText(); !strings.Contains(txt, "[FAIL]") {
+		t.Fatalf("nil FormatText=%q", txt)
+	}
+	if md := nilSC.FormatMarkdown(); !strings.Contains(md, "# Ouroboros") {
+		t.Fatalf("nil FormatMarkdown=%q", md)
+	}
+
+	// 2. NaN / +Inf / -Inf clamping + Markdown special character escaping + deterministic sorting.
+	sc := &GauntletScorecard{
+		ScenarioID:                   "bad|id\nwith\r<script>`ticks`\x00",
+		Seed:                         530,
+		Passed:                       false,
+		DurationMS:                   math.NaN(),
+		AttackRecall:                 math.Inf(1),
+		BenignFPR:                    math.Inf(-1),
+		FailOpenRecoveryRate:         math.NaN(),
+		CrossProtocolAttributionRate: math.Inf(1),
+		MTTDMS:                       math.NaN(),
+		MTTCMS:                       math.Inf(-1),
+		AvgEstADCR:                   math.NaN(),
+		MITRETechniquesCovered:       []string{"T1610", "T1048.003", "T1610", ""},
+		HoneyTokenChannelsVerified:   []string{"vault", "dns", "vault"},
+		Archetypes: []ArchetypeResult{
+			{
+				Name:        "pipe|name\nrow",
+				Category:    "attack|cat",
+				Passed:      false,
+				DurationMS:  math.NaN(),
+				VerdictTier: "L4|tier",
+				Summary:     "cell|with\nnewline\tand `code` <tag>\x1b",
+			},
+		},
+		Failures: []string{"err|one\nline2"},
+	}
+
+	j1, err := sc.FormatJSON()
+	if err != nil {
+		t.Fatalf("FormatJSON with NaN/Inf failed: %v", err)
+	}
+	j2, err := sc.FormatJSON()
+	if err != nil || !bytes.Equal(j1, j2) {
+		t.Fatalf("FormatJSON not deterministic")
+	}
+
+	var decoded GauntletScorecard
+	if err := json.Unmarshal(j1, &decoded); err != nil {
+		t.Fatalf("unmarshal sanitized JSON failed: %v", err)
+	}
+	if decoded.DurationMS != 0 || decoded.AttackRecall != 0 || decoded.BenignFPR != 0 || decoded.AvgEstADCR != 0 {
+		t.Errorf("non-finite floats not clamped to 0: %+v", decoded)
+	}
+	if !slices.Equal(decoded.MITRETechniquesCovered, []string{"T1048.003", "T1610"}) {
+		t.Errorf("MITRETechniquesCovered not sorted/deduped: %v", decoded.MITRETechniquesCovered)
+	}
+	if !slices.Equal(decoded.HoneyTokenChannelsVerified, []string{"dns", "vault"}) {
+		t.Errorf("HoneyTokenChannelsVerified not sorted/deduped: %v", decoded.HoneyTokenChannelsVerified)
+	}
+
+	md1 := sc.FormatMarkdown()
+	md2 := sc.FormatMarkdown()
+	if md1 != md2 {
+		t.Fatal("FormatMarkdown not deterministic")
+	}
+	if strings.Contains(md1, "\r") || strings.Contains(md1, "\x00") || strings.Contains(md1, "\x1b") || strings.Contains(md1, "<script>") {
+		t.Errorf("FormatMarkdown leaked unsafe characters:\n%s", md1)
+	}
+	if !strings.Contains(md1, `pipe\|name row`) || !strings.Contains(md1, `cell\|with newline`) {
+		t.Errorf("FormatMarkdown did not escape pipe/newline properly:\n%s", md1)
+	}
+
+	txt1 := sc.FormatText()
+	txt2 := sc.FormatText()
+	if txt1 != txt2 {
+		t.Fatal("FormatText not deterministic")
+	}
+	if strings.Contains(txt1, "\x00") || strings.Contains(txt1, "\x1b") {
+		t.Errorf("FormatText leaked control bytes")
+	}
+
+	// 3. Grade thresholds A+ / A / B / C / F.
+	if g := computeGrade(GauntletScorecard{
+		Passed: true, AttackRecall: 1.0, BenignFPR: 0, FailOpenRecoveryRate: 1.0, CrossProtocolAttributionRate: 1.0,
+		MITRETechniquesCovered:     make([]string, 8),
+		HoneyTokenChannelsVerified: make([]string, 12),
+		ForensicsRecordsParsed:     10,
+	}); g != "A+" {
+		t.Errorf("grade=%q, want A+", g)
+	}
+	if g := computeGrade(GauntletScorecard{AttackRecall: 0.95, BenignFPR: 0, FailOpenRecoveryRate: 0.95, CrossProtocolAttributionRate: 0.9}); g != "A" {
+		t.Errorf("grade=%q, want A", g)
+	}
+	if g := computeGrade(GauntletScorecard{AttackRecall: 0.80, BenignFPR: 0.02, FailOpenRecoveryRate: 0.70}); g != "B" {
+		t.Errorf("grade=%q, want B", g)
+	}
+	if g := computeGrade(GauntletScorecard{AttackRecall: 0.50, BenignFPR: 0.10}); g != "C" {
+		t.Errorf("grade=%q, want C", g)
+	}
+	if g := computeGrade(GauntletScorecard{AttackRecall: 0.25, BenignFPR: 0.50}); g != "F" {
+		t.Errorf("grade=%q, want F", g)
+	}
+}

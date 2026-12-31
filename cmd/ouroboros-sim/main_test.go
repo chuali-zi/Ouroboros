@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/adversary"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
@@ -23,7 +24,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errOut); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "Ouroboros-Sim "+version) {
+	if !strings.Contains(out.String(), "Ouroboros-Sim v5.3.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -32,7 +33,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-mysql", "-ldap", "-memcached", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-container", "-secrets-plane", "-baseline-out", "-compare", "-max-regression-pct"} {
+	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-mysql", "-ldap", "-memcached", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-container", "-secrets-plane", "-baseline-out", "-compare", "-max-regression-pct", "-gauntlet", "-gauntlet-format", "-gauntlet-out", "-gauntlet-seed"} {
 		if !strings.Contains(out.String(), flagName) {
 			t.Fatalf("help missing flag %q: %q", flagName, out.String())
 		}
@@ -85,8 +86,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != "v5.2.0" {
-		t.Errorf("version=%q, want v5.2.0", rep.Version)
+	if rep.Version != "v5.3.0" {
+		t.Errorf("version=%q, want v5.3.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
@@ -521,7 +522,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 3. -compare against a relaxed baseline (low ops_per_sec/avg_est_adcr) -> PASS (exit 0).
 	passBase := SimReport{
-		Version:             "v5.2.0",
+		Version:             "v5.3.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -557,7 +558,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 4. -compare against an inflated ops_per_sec + avg_est_adcr baseline -> FAIL (exit 1) with structured regressions.
 	failBase := SimReport{
-		Version:             "v5.2.0",
+		Version:             "v5.3.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -595,7 +596,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 	}
 
 	// 5. Direct unit test of compareBaselineReports for all 5 gate conditions.
-	base := SimReport{Version: "v5.2.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
+	base := SimReport{Version: "v5.3.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
 	okCur := SimReport{SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 650, AvgEstADCR: 6.5}
 	if cmp := compareBaselineReports("b.json", base, okCur, 40.0); !cmp.Passed || len(cmp.Regressions) != 0 {
 		t.Fatalf("expected 35%% dip under 40%% limit to pass, got %+v", cmp)
@@ -633,6 +634,109 @@ func TestHelpersLatencyAndBoundedFile(t *testing.T) {
 	if err := os.Symlink(realFile, link); err == nil {
 		if _, err := boundedFile(link, scene.MaxConfigBytes); err == nil {
 			t.Fatal("expected boundedFile to reject symlink")
+		}
+	}
+}
+
+func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
+	dir := t.TempDir()
+
+	// 1. Default text format.
+	var out, errOut bytes.Buffer
+	if code := run(context.Background(), []string{"-gauntlet"}, &out, &errOut); code != 0 {
+		t.Fatalf("-gauntlet text exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	txt := out.String()
+	for _, want := range []string{"v5.3.0", "[PASS]", "grade=A+", "artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"} {
+		if !strings.Contains(txt, want) {
+			t.Errorf("-gauntlet text missing %q:\n%s", want, txt)
+		}
+	}
+
+	// 2. JSON format via -gauntlet-format json AND auto-selection via -json=true.
+	for _, args := range [][]string{
+		{"-gauntlet", "-gauntlet-format", "json"},
+		{"-gauntlet", "-json"},
+	} {
+		out.Reset()
+		errOut.Reset()
+		if code := run(context.Background(), args, &out, &errOut); code != 0 {
+			t.Fatalf("%v exit=%d stderr=%s", args, code, errOut.String())
+		}
+		var sc adversary.GauntletScorecard
+		if err := json.Unmarshal(out.Bytes(), &sc); err != nil {
+			t.Fatalf("%v unmarshal scorecard: %v\nraw=%s", args, err, out.String())
+		}
+		if sc.SchemaVersion != adversary.SchemaVersion || sc.Version != "v5.3.0" || !sc.Passed || sc.Grade != "A+" {
+			t.Fatalf("%v unexpected scorecard: %+v", args, sc)
+		}
+		if sc.AttackRecall != 1.0 || sc.BenignFPR != 0.0 || sc.FailOpenRecoveryRate != 1.0 || sc.CrossProtocolAttributionRate != 1.0 {
+			t.Fatalf("%v unexpected KPIs: recall=%v fpr=%v failopen=%v xproto=%v",
+				args, sc.AttackRecall, sc.BenignFPR, sc.FailOpenRecoveryRate, sc.CrossProtocolAttributionRate)
+		}
+	}
+
+	// 3. Markdown format + -gauntlet-out atomic 0644 file write + custom -gauntlet-seed.
+	mdPath := filepath.Join(dir, "gauntlet-scorecard.md")
+	out.Reset()
+	errOut.Reset()
+	if code := run(context.Background(), []string{
+		"-gauntlet",
+		"-gauntlet-format", "markdown",
+		"-gauntlet-out", mdPath,
+		"-gauntlet-seed", "777",
+	}, &out, &errOut); code != 0 {
+		t.Fatalf("-gauntlet markdown exit=%d stderr=%s", code, errOut.String())
+	}
+	fi, err := os.Lstat(mdPath)
+	if err != nil {
+		t.Fatalf("stat -gauntlet-out: %v", err)
+	}
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0644 {
+		t.Fatalf("-gauntlet-out mode=%o, want 0644", fi.Mode().Perm())
+	}
+	rawMD, err := os.ReadFile(mdPath)
+	if err != nil {
+		t.Fatalf("read -gauntlet-out: %v", err)
+	}
+	if string(rawMD) != out.String() {
+		t.Fatal("-gauntlet-out file contents do not match stdout")
+	}
+	if !strings.Contains(string(rawMD), "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(string(rawMD), "`777`") {
+		t.Fatalf("unexpected markdown scorecard:\n%s", string(rawMD))
+	}
+
+	// 4. -gauntlet-out rejects symlink target without modifying victim file.
+	if runtime.GOOS != "windows" {
+		victim := filepath.Join(dir, "victim.md")
+		if err := os.WriteFile(victim, []byte("untouched"), 0644); err != nil {
+			t.Fatal(err)
+		}
+		linkPath := filepath.Join(dir, "gauntlet-link.md")
+		if err := os.Symlink(victim, linkPath); err != nil {
+			t.Fatal(err)
+		}
+		out.Reset()
+		errOut.Reset()
+		if code := run(context.Background(), []string{"-gauntlet", "-gauntlet-out", linkPath}, &out, &errOut); code != 1 {
+			t.Fatalf("expected exit 1 for symlink -gauntlet-out, got %d", code)
+		}
+		if got, _ := os.ReadFile(victim); string(got) != "untouched" {
+			t.Fatalf("symlink victim was modified: %q", string(got))
+		}
+	}
+
+	// 5. Conflict & invalid flag validation exit code 1.
+	badCases := [][]string{
+		{"-gauntlet", "-target", "http://127.0.0.1:8080"},
+		{"-gauntlet", "-gauntlet-format", "yaml"},
+		{"-gauntlet-format", "xml"},
+	}
+	for _, tc := range badCases {
+		out.Reset()
+		errOut.Reset()
+		if code := run(context.Background(), tc, &out, &errOut); code != 1 {
+			t.Errorf("args %v: exit=%d, want 1", tc, code)
 		}
 	}
 }

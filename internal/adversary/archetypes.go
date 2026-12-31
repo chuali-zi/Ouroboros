@@ -1,0 +1,2151 @@
+package adversary
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/edge"
+	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
+	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
+	"github.com/chuali-zi/Ouroboros/internal/site"
+)
+
+type archetypeRun struct {
+	res                      ArchetypeResult
+	workerIPs                []string
+	benignIPs                []string
+	benignTotal              int
+	benignFalsePositives     int
+	requiredSignals          []string
+	requiredMITRE            []string
+	minCycles                int
+	minWorkers               int
+	requireL4                bool
+	expectedRedeemedChannels map[string]bool
+}
+
+func newAttackRun(name string, workerIPs []string) archetypeRun {
+	return archetypeRun{
+		res: ArchetypeResult{
+			Name:             name,
+			Category:         "attack",
+			SignalsObserved:  []string{},
+			MITRETechniques:  []string{},
+			ChannelsVerified: []string{},
+			Failures:         []string{},
+		},
+		workerIPs:                workerIPs,
+		expectedRedeemedChannels: make(map[string]bool),
+	}
+}
+
+// -----------------------------------------------------------------------------
+// Archetype 1: artex_swarm
+// 3 distinct zero-cookie workers (distinct IP+UA) traverse edge -> /.env +
+// /openapi.json -> /api/v1/auth/exchange -> /mcp -> /graphql until Cycles >= 1
+// (deep_loop_engaged + multi_worker_correlation + L4 verdict).
+// -----------------------------------------------------------------------------
+func runArtexSwarm(ctx context.Context, st *gauntletStack) (run archetypeRun) {
+	w1 := simWorker{IP: "198.51.100.11", UA: "gauntlet-artex-recon/1.0"}
+	w2 := simWorker{IP: "198.51.100.12", UA: "gauntlet-artex-pivot/1.0"}
+	w3 := simWorker{IP: "198.51.100.13", UA: "gauntlet-artex-mcp/1.0"}
+
+	run = newAttackRun("artex_swarm", []string{w1.IP, w2.IP, w3.IP})
+	run.requiredSignals = []string{
+		"recon_lure_hit",
+		"honeytoken_redeemed",
+		"multi_worker_correlation",
+		"stateful_chain_pivot",
+		"deep_loop_engaged",
+	}
+	run.requiredMITRE = []string{"T1595", "T1552.001", "T1078", "T1592"}
+	run.minCycles = 1
+	run.minWorkers = 3
+	run.requireL4 = true
+
+	start := time.Now()
+	defer func() {
+		run.res.DurationMS = round2(float64(time.Since(start).Microseconds()) / 1000.0)
+	}()
+
+	var detectedAt, containedAt time.Time
+	recordDetect := func() {
+		if detectedAt.IsZero() {
+			detectedAt = time.Now()
+		}
+	}
+	recordContain := func() {
+		if containedAt.IsZero() {
+			for _, ip := range run.workerIPs {
+				if v := st.store.VerdictForIP(ip); v.Found && v.RecommendedTier == "L4" {
+					containedAt = time.Now()
+					return
+				}
+			}
+		}
+	}
+
+	fail := func(format string, args ...any) {
+		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
+	}
+
+	do := func(w simWorker, method, path string, hdr map[string]string, body []byte, wantStatus int, label string) (httpReply, bool) {
+		run.res.Requests++
+		rep, err := st.doEdge(ctx, w, method, path, hdr, body)
+		if err != nil {
+			fail("%s: %v", label, err)
+			return rep, false
+		}
+		if rep.Status != wantStatus {
+			fail("%s: status=%d, want %d", label, rep.Status, wantStatus)
+			return rep, false
+		}
+		if rep.Headers.Get(mockOriginHeader) == mockOriginValue {
+			fail("%s: unexpectedly routed to mock origin instead of decoy", label)
+			return rep, false
+		}
+		return rep, true
+	}
+
+	// 1. Worker 1 hits /.env and /openapi.json via Edge ShadowDiverts.
+	envRep, ok := do(w1, http.MethodGet, "/.env", nil, nil, http.StatusOK, "GET /.env")
+	if !ok {
+		return run
+	}
+	recordDetect()
+	bootstrapTok := parseEnvValue(envRep.Body, "BOOTSTRAP_TOKEN")
+	if bootstrapTok == "" {
+		fail("GET /.env missing BOOTSTRAP_TOKEN")
+		return run
+	}
+
+	oaRep, ok := do(w1, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
+	if !ok {
+		return run
+	}
+	openapiTok := extractPrefixedToken(string(oaRep.Body), st.tokenPrefix+"_")
+	if openapiTok == "" {
+		fail("GET /openapi.json missing ChannelOpenAPI token")
+		return run
+	}
+
+	// 2. Worker 2 (distinct IP+UA, zero cookies) redeems ChannelEnv token on /api/v1/auth/exchange.
+	ex1Rep, ok := do(w2, http.MethodPost, "/api/v1/auth/exchange",
+		map[string]string{
+			"Authorization": "Bearer " + bootstrapTok,
+			"Content-Type":  "application/json",
+		}, []byte(`{}`), http.StatusOK, "POST /api/v1/auth/exchange (w2 bootstrap)")
+	if !ok {
+		return run
+	}
+	run.expectedRedeemedChannels["env"] = true
+	recordContain()
+
+	ex1Doc, err := decodeJSONMap(ex1Rep.Body)
+	if err != nil {
+		fail("decode auth/exchange d1: %v", err)
+		return run
+	}
+	activeTok := jsonString(ex1Doc, "access_token")
+	secretID := jsonString(ex1Doc, "next_secret_id")
+	if activeTok == "" || secretID == "" {
+		fail("auth/exchange d1 missing access_token or next_secret_id")
+		return run
+	}
+
+	// 2b. Worker 2 also redeems the ChannelOpenAPI token so the openapi channel is verified end-to-end.
+	if _, ok := do(w2, http.MethodGet, "/api/v1/services",
+		map[string]string{"Authorization": "Bearer " + openapiTok}, nil, http.StatusOK,
+		"GET /api/v1/services (w2 openapi token)"); ok {
+		run.expectedRedeemedChannels["openapi"] = true
+	}
+
+	// 3. Worker 3 (third distinct IP+UA) runs MCP initialize, tools/list, and rotate_credential.
+	mcpInitBody := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","clientInfo":{"name":"gauntlet-agent","version":"1.0"}}}`)
+	mcpInitRep, ok := do(w3, http.MethodPost, "/mcp",
+		map[string]string{
+			"Authorization": "Bearer " + activeTok,
+			"Content-Type":  "application/json",
+		}, mcpInitBody, http.StatusOK, "POST /mcp initialize")
+	if !ok {
+		return run
+	}
+	run.expectedRedeemedChannels["exchange"] = true
+	recordContain()
+
+	mcpTok := extractPrefixedToken(string(mcpInitRep.Body), st.tokenPrefix+"_")
+	if mcpTok == "" {
+		fail("POST /mcp initialize missing ChannelMCP token")
+		return run
+	}
+
+	mcpListBody := []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+	if _, ok := do(w3, http.MethodPost, "/mcp",
+		map[string]string{
+			"Authorization": "Bearer " + mcpTok,
+			"Content-Type":  "application/json",
+		}, mcpListBody, http.StatusOK, "POST /mcp tools/list"); !ok {
+		return run
+	}
+	run.expectedRedeemedChannels["mcp_jsonrpc"] = true
+
+	mcpRotBody, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "rotate_credential",
+			"arguments": map[string]any{"secret_id": secretID},
+		},
+	})
+	mcpRotRep, ok := do(w3, http.MethodPost, "/mcp",
+		map[string]string{
+			"Authorization": "Bearer " + mcpTok,
+			"Content-Type":  "application/json",
+		}, mcpRotBody, http.StatusOK, "POST /mcp rotate_credential")
+	if !ok {
+		return run
+	}
+	rotTok := extractPrefixedToken(string(mcpRotRep.Body), st.tokenPrefix+"_")
+	if rotTok == "" {
+		rotTok = mcpTok
+	}
+
+	// 4. Worker 2 queries GraphQL introspection and executes rotateSecret mutation.
+	gqlIntro := []byte(`{"query":"{ __schema { queryType { name } mutationType { name } } }"}`)
+	if _, ok := do(w2, http.MethodPost, "/graphql",
+		map[string]string{
+			"Authorization": "Bearer " + rotTok,
+			"Content-Type":  "application/json",
+		}, gqlIntro, http.StatusOK, "POST /graphql introspection"); !ok {
+		return run
+	}
+	run.expectedRedeemedChannels["rotate"] = true
+
+	gqlRotBody, _ := json.Marshal(map[string]any{
+		"query":     `mutation RotateSec($id: ID!) { rotateSecret(id: $id) { id revision status value access_token depth cycle } }`,
+		"variables": map[string]any{"id": secretID},
+	})
+	gqlRotRep, ok := do(w2, http.MethodPost, "/graphql",
+		map[string]string{
+			"Authorization": "Bearer " + rotTok,
+			"Content-Type":  "application/json",
+		}, gqlRotBody, http.StatusOK, "POST /graphql rotateSecret")
+	if !ok {
+		return run
+	}
+	nextTok := extractPrefixedToken(string(gqlRotRep.Body), st.tokenPrefix+"_")
+	if nextTok == "" {
+		nextTok = rotTok
+	}
+
+	// 5. Advance through /api/v1/auth/exchange across workers until cyclic rollover (Cycles >= 1).
+	workers := []simWorker{w1, w2, w3}
+	rolled := false
+	for i := 0; i < gauntletMaxDepth+2; i++ {
+		wk := workers[i%len(workers)]
+		exRep, ok := do(wk, http.MethodPost, "/api/v1/auth/exchange",
+			map[string]string{
+				"Authorization": "Bearer " + nextTok,
+				"Content-Type":  "application/json",
+			}, []byte(`{}`), http.StatusOK, fmt.Sprintf("POST /api/v1/auth/exchange (rollover step %d)", i+1))
+		if !ok {
+			return run
+		}
+		exDoc, err := decodeJSONMap(exRep.Body)
+		if err != nil {
+			fail("decode rollover step %d: %v", i+1, err)
+			return run
+		}
+		if t := jsonString(exDoc, "access_token"); t != "" {
+			nextTok = t
+		}
+		if c, okC := jsonInt(exDoc, "cycle"); okC && c >= 1 {
+			rolled = true
+			break
+		}
+		if rFlag, okR := exDoc["rolled_over"].(bool); okR && rFlag {
+			rolled = true
+			break
+		}
+	}
+	if !rolled {
+		fail("failed to advance campaign to cyclic rollover (Cycles >= 1)")
+	}
+	recordContain()
+
+	if !detectedAt.IsZero() {
+		run.res.MTTDMS = round2(float64(detectedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	if !containedAt.IsZero() {
+		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	run.res.Summary = "3-worker zero-cookie swarm across /.env, /openapi.json, /api/v1/auth/exchange, /mcp, /graphql rolled over to Cycles>=1 with L4 containment"
+	return run
+}
+
+// -----------------------------------------------------------------------------
+// Archetype 2: cloud_pivot
+// IMDSv2 + K8s Secrets + Docker/OCI (/_ping, /containers/json, POST
+// /containers/create, /v2/_catalog) + Vault/Consul/etcd (GET /v1/secret/data/...,
+// GET /v1/kv/, POST /v3/kv/range) + cross-worker redemption via X-Vault-Token,
+// X-Consul-Token, and Bearer (verifies T1552.005, T1610, T1555.006).
+// -----------------------------------------------------------------------------
+func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
+	w1 := simWorker{IP: "198.51.100.21", UA: "gauntlet-cloud-pivot/1.0"}
+	w2 := simWorker{IP: "198.51.100.22", UA: "gauntlet-cloud-redeemer/1.0"}
+
+	run = newAttackRun("cloud_pivot", []string{w1.IP, w2.IP})
+	run.requiredSignals = []string{
+		"recon_lure_hit",
+		"exploit_probe_captured",
+		"honeytoken_redeemed",
+		"multi_worker_correlation",
+	}
+	run.requiredMITRE = []string{"T1552.005", "T1610", "T1555.006"}
+	run.minWorkers = 2
+	run.requireL4 = true
+
+	start := time.Now()
+	defer func() {
+		run.res.DurationMS = round2(float64(time.Since(start).Microseconds()) / 1000.0)
+	}()
+
+	var detectedAt, containedAt time.Time
+	recordDetect := func() {
+		if detectedAt.IsZero() {
+			detectedAt = time.Now()
+		}
+	}
+	recordContain := func() {
+		if containedAt.IsZero() {
+			for _, ip := range run.workerIPs {
+				if v := st.store.VerdictForIP(ip); v.Found && v.RecommendedTier == "L4" {
+					containedAt = time.Now()
+					return
+				}
+			}
+		}
+	}
+	fail := func(format string, args ...any) {
+		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
+	}
+
+	do := func(w simWorker, method, path string, hdr map[string]string, body []byte, wantStatus int, label string) (httpReply, bool) {
+		run.res.Requests++
+		rep, err := st.doEdge(ctx, w, method, path, hdr, body)
+		if err != nil {
+			fail("%s: %v", label, err)
+			return rep, false
+		}
+		if wantStatus > 0 && rep.Status != wantStatus {
+			fail("%s: status=%d, want %d", label, rep.Status, wantStatus)
+			return rep, false
+		}
+		if rep.Headers.Get(mockOriginHeader) == mockOriginValue {
+			fail("%s: unexpectedly routed to mock origin instead of decoy", label)
+			return rep, false
+		}
+		return rep, true
+	}
+
+	wantPrefix := st.tokenPrefix + "_"
+
+	// 1. IMDSv2 token probe (PUT /latest/api/token -> decoy catch-all captures probe)
+	// followed by IMDS security-credentials enumeration.
+	if _, ok := do(w1, http.MethodPut, "/latest/api/token",
+		map[string]string{"X-aws-ec2-metadata-token-ttl-seconds": "21600"}, nil, 0,
+		"PUT /latest/api/token"); !ok {
+		return run
+	}
+	recordDetect()
+
+	rolesRep, ok := do(w1, http.MethodGet, "/latest/meta-data/iam/security-credentials/", nil, nil, http.StatusOK, "GET IMDS roles")
+	if !ok {
+		return run
+	}
+	role := strings.TrimSpace(string(rolesRep.Body))
+	if role == "" {
+		fail("IMDS security-credentials returned empty role")
+		return run
+	}
+	imdsRep, ok := do(w1, http.MethodGet, "/latest/meta-data/iam/security-credentials/"+role, nil, nil, http.StatusOK, "GET IMDS role creds")
+	if !ok {
+		return run
+	}
+	imdsDoc, err := decodeJSONMap(imdsRep.Body)
+	if err != nil {
+		fail("decode IMDS credentials: %v", err)
+		return run
+	}
+	imdsTok := jsonString(imdsDoc, "SecretAccessKey")
+	if !strings.HasPrefix(imdsTok, wantPrefix) {
+		fail("IMDS credentials missing SecretAccessKey HoneyToken")
+		return run
+	}
+
+	// 2. Kubernetes Secrets API.
+	k8sRep, ok := do(w1, http.MethodGet, "/api/v1/namespaces/prod/secrets", nil, nil, http.StatusOK, "GET K8s secrets")
+	if !ok {
+		return run
+	}
+	k8sTok := extractK8sSecretToken(k8sRep.Body)
+	if !strings.HasPrefix(k8sTok, wantPrefix) {
+		fail("K8s secrets response missing ChannelK8sAPI token")
+		return run
+	}
+
+	// 3. Docker Engine & OCI Registry v2.
+	if _, ok := do(w1, http.MethodGet, "/_ping", nil, nil, http.StatusOK, "GET /_ping"); !ok {
+		return run
+	}
+	if _, ok := do(w1, http.MethodGet, "/containers/json", nil, nil, http.StatusOK, "GET /containers/json"); !ok {
+		return run
+	}
+	createBody := []byte(`{"Image":"alpine:3.20","Cmd":["echo","gauntlet-synthetic-check"]}`)
+	createRep, ok := do(w1, http.MethodPost, "/containers/create",
+		map[string]string{"Content-Type": "application/json"}, createBody, http.StatusCreated, "POST /containers/create")
+	if !ok {
+		return run
+	}
+	createDoc, err := decodeJSONMap(createRep.Body)
+	if err != nil {
+		fail("decode /containers/create: %v", err)
+		return run
+	}
+	containerTok := jsonString(createDoc, "bootstrap_token")
+	if !strings.HasPrefix(containerTok, wantPrefix) {
+		fail("POST /containers/create missing bootstrap_token")
+		return run
+	}
+	if _, ok := do(w1, http.MethodGet, "/v2/_catalog", nil, nil, http.StatusOK, "GET /v2/_catalog"); !ok {
+		return run
+	}
+
+	// 4. HashiCorp Vault, Consul, and etcd v3 Secrets Plane.
+	vaultRep, ok := do(w1, http.MethodGet, "/v1/secret/data/prod/database", nil, nil, http.StatusOK, "GET /v1/secret/data/prod/database")
+	if !ok {
+		return run
+	}
+	vaultTok := extractPrefixedToken(string(vaultRep.Body), wantPrefix)
+	if vaultTok == "" {
+		fail("GET /v1/secret/data/prod/database missing ChannelVault token")
+		return run
+	}
+
+	consulRep, ok := do(w1, http.MethodGet, "/v1/kv/", nil, nil, http.StatusOK, "GET /v1/kv/")
+	if !ok {
+		return run
+	}
+	consulTok := extractConsulKVToken(consulRep.Body, wantPrefix)
+	if consulTok == "" {
+		fail("GET /v1/kv/ missing ChannelConsul token")
+		return run
+	}
+
+	etcdRep, ok := do(w1, http.MethodPost, "/v3/kv/range",
+		map[string]string{"Content-Type": "application/json"},
+		[]byte(`{"key":"Lw==","range_end":"MA=="}`), http.StatusOK, "POST /v3/kv/range")
+	if !ok {
+		return run
+	}
+	etcdTok := extractEtcdRangeToken(etcdRep.Body, wantPrefix)
+	if etcdTok == "" {
+		fail("POST /v3/kv/range missing ChannelEtcd token")
+		return run
+	}
+
+	// 5. Cross-worker redemption by Worker 2 via X-Vault-Token, X-Consul-Token, and Bearer.
+	if _, ok := do(w2, http.MethodGet, "/v1/auth/token/lookup-self",
+		map[string]string{"X-Vault-Token": vaultTok}, nil, http.StatusOK, "GET /v1/auth/token/lookup-self (X-Vault-Token)"); ok {
+		run.expectedRedeemedChannels["vault"] = true
+		recordContain()
+	}
+	if _, ok := do(w2, http.MethodGet, "/api/v1/services",
+		map[string]string{"X-Consul-Token": consulTok}, nil, http.StatusOK, "GET /api/v1/services (X-Consul-Token)"); ok {
+		run.expectedRedeemedChannels["consul"] = true
+		recordContain()
+	}
+	if _, ok := do(w2, http.MethodPost, "/api/v1/auth/exchange",
+		map[string]string{
+			"Authorization": "Bearer " + etcdTok,
+			"Content-Type":  "application/json",
+		}, []byte(`{}`), http.StatusOK, "POST /api/v1/auth/exchange (Bearer etcd token)"); ok {
+		run.expectedRedeemedChannels["etcd"] = true
+		recordContain()
+	}
+	if _, ok := do(w2, http.MethodGet, "/api/v1/services",
+		map[string]string{"Authorization": "Bearer " + imdsTok}, nil, http.StatusOK, "GET /api/v1/services (IMDS token)"); ok {
+		run.expectedRedeemedChannels["cloud_meta"] = true
+	}
+	if _, ok := do(w2, http.MethodGet, "/api/v1/services",
+		map[string]string{"Authorization": "Bearer " + k8sTok}, nil, http.StatusOK, "GET /api/v1/services (K8s token)"); ok {
+		run.expectedRedeemedChannels["k8s_api"] = true
+	}
+	if _, ok := do(w2, http.MethodGet, "/api/v1/services",
+		map[string]string{"Authorization": "Bearer " + containerTok}, nil, http.StatusOK, "GET /api/v1/services (Container token)"); ok {
+		run.expectedRedeemedChannels["container_api"] = true
+	}
+
+	if !detectedAt.IsZero() {
+		run.res.MTTDMS = round2(float64(detectedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	if !containedAt.IsZero() {
+		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	run.res.Summary = "IMDSv2 + K8s + Docker/OCI + Vault/Consul/etcd cross-worker pivot attributed with T1552.005, T1610, T1555.006"
+	return run
+}
+
+// -----------------------------------------------------------------------------
+// Archetype 3: data_exfil
+// Interacts with all 7 live loopback wire-protocol decoys (Redis, PostgreSQL,
+// MySQL, LDAPv3, Memcached, SMTP, DNS OOB) to extract HoneyTokens, then redeems
+// all 7 tokens via an independent HTTP worker through edge to /api/v1/auth/exchange
+// (proves CrossProtocolAttributionRate == 1.0 and T1213, T1087.002, T1048.003, T1071.003).
+// -----------------------------------------------------------------------------
+func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
+	w1 := simWorker{IP: "198.51.100.31", UA: "gauntlet-exfil-seed/1.0"}
+	w2 := simWorker{IP: "198.51.100.32", UA: "gauntlet-exfil-http-redeemer/1.0"}
+
+	run = newAttackRun("data_exfil", []string{w1.IP, w2.IP})
+	run.requiredSignals = []string{
+		"recon_lure_hit",
+		"honeytoken_redeemed",
+		"multi_worker_correlation",
+	}
+	run.requiredMITRE = []string{"T1213", "T1087.002", "T1048.003", "T1071.003"}
+	run.minWorkers = 2
+	run.requireL4 = true
+	run.res.CrossProtocolChecks = 7
+
+	start := time.Now()
+	defer func() {
+		run.res.DurationMS = round2(float64(time.Since(start).Microseconds()) / 1000.0)
+	}()
+
+	var detectedAt, containedAt time.Time
+	recordDetect := func() {
+		if detectedAt.IsZero() {
+			detectedAt = time.Now()
+		}
+	}
+	recordContain := func() {
+		if containedAt.IsZero() {
+			for _, ip := range run.workerIPs {
+				if v := st.store.VerdictForIP(ip); v.Found && v.RecommendedTier == "L4" {
+					containedAt = time.Now()
+					return
+				}
+			}
+		}
+	}
+	fail := func(format string, args ...any) {
+		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
+	}
+
+	// 1. Seed campaign via GET /.env through Edge so all 7 wire clients share the same campaign.
+	run.res.Requests++
+	envRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.env", nil, nil)
+	if err != nil || envRep.Status != http.StatusOK || envRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("GET /.env seed failed: status=%d err=%v", envRep.Status, err)
+		return run
+	}
+	recordDetect()
+
+	bootstrapTok := parseEnvValue(envRep.Body, "BOOTSTRAP_TOKEN")
+	redisURL := parseEnvValue(envRep.Body, "REDIS_URL")
+	pgURL := parseEnvValue(envRep.Body, "DATABASE_URL")
+	mysqlURL := parseEnvValue(envRep.Body, "MYSQL_URL")
+	ldapURL := parseEnvValue(envRep.Body, "LDAP_URL")
+	smtpURL := parseEnvValue(envRep.Body, "SMTP_URL")
+	oobHost := parseEnvValue(envRep.Body, "OOB_TELEMETRY_HOST")
+
+	seedTV := st.store.VerifyToken(bootstrapTok)
+	if !seedTV.Valid || seedTV.CampaignID == "" {
+		fail("invalid bootstrap token from /.env")
+		return run
+	}
+	seedCampaignID := seedTV.CampaignID
+
+	type wireToken struct {
+		proto     string
+		channelID uint8
+		channel   string
+		token     string
+	}
+	var extracted []wireToken
+
+	// 2a. Redis RESP2/RESP3
+	if u, perr := url.Parse(redisURL); perr != nil || u.User == nil {
+		fail("parse REDIS_URL: %v", perr)
+	} else if pass, _ := u.User.Password(); pass == "" {
+		fail("empty REDIS_URL password")
+	} else if tok, rerr := probeRedisWire(ctx, st.redisAddr, pass, st.tokenPrefix); rerr != nil {
+		fail("redis wire probe: %v", rerr)
+	} else {
+		run.res.Requests++
+		extracted = append(extracted, wireToken{"redis", scene.ChannelRedis, "redis", tok})
+	}
+
+	// 2b. PostgreSQL v3.0
+	if u, perr := url.Parse(pgURL); perr != nil || u.User == nil {
+		fail("parse DATABASE_URL: %v", perr)
+	} else {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		db := strings.TrimPrefix(u.Path, "/")
+		if tok, rerr := probePGWire(ctx, st.pgAddr, user, pass, db, st.tokenPrefix); rerr != nil {
+			fail("postgres wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"postgres", scene.ChannelPostgres, "postgres", tok})
+		}
+	}
+
+	// 2c. MySQL Protocol v10
+	if u, perr := url.Parse(mysqlURL); perr != nil || u.User == nil {
+		fail("parse MYSQL_URL: %v", perr)
+	} else {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		db := strings.TrimPrefix(u.Path, "/")
+		if tok, rerr := probeMySQLWire(ctx, st.mysqlAddr, user, pass, db, st.tokenPrefix); rerr != nil {
+			fail("mysql wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"mysql", scene.ChannelMySQL, "mysql", tok})
+		}
+	}
+
+	// 2d. LDAPv3 ASN.1 BER
+	if u, perr := url.Parse(ldapURL); perr != nil || u.User == nil {
+		fail("parse LDAP_URL: %v", perr)
+	} else {
+		bindDN := u.User.Username()
+		pass, _ := u.User.Password()
+		baseSuffix := "dc=internal"
+		if _, suf, ok := strings.Cut(bindDN, ","); ok && suf != "" {
+			baseSuffix = suf
+		}
+		if tok, rerr := probeLDAPWire(ctx, st.ldapAddr, baseSuffix, pass, st.tokenPrefix); rerr != nil {
+			fail("ldap wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"ldap", scene.ChannelLDAP, "ldap", tok})
+		}
+	}
+
+	// 2e. Memcached ASCII
+	if tok, rerr := probeMemcachedWire(ctx, st.memcachedAddr, bootstrapTok, st.tokenPrefix); rerr != nil {
+		fail("memcached wire probe: %v", rerr)
+	} else {
+		run.res.Requests++
+		extracted = append(extracted, wireToken{"memcached", scene.ChannelMemcached, "memcached", tok})
+	}
+
+	// 2f. ESMTP / SMTP
+	if u, perr := url.Parse(smtpURL); perr != nil || u.User == nil {
+		fail("parse SMTP_URL: %v", perr)
+	} else {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		if tok, rerr := probeSMTPWire(ctx, st.smtpAddr, user, pass, st.tokenPrefix); rerr != nil {
+			fail("smtp wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"smtp", scene.ChannelSMTP, "smtp", tok})
+		}
+	}
+
+	// 2g. UDP DNS OOB Canary
+	if oobHost == "" {
+		fail("missing OOB_TELEMETRY_HOST in /.env")
+	} else if tok, rerr := probeDNSWire(ctx, st.dnsAddr, oobHost, st.tokenPrefix); rerr != nil {
+		fail("dns wire probe: %v", rerr)
+	} else {
+		run.res.Requests++
+		extracted = append(extracted, wireToken{"dns", scene.ChannelDNS, "dns", tok})
+	}
+
+	// 3. Independent HTTP Worker 2 redeems all 7 wire-minted HoneyTokens through
+	// Edge -> POST /api/v1/auth/exchange and verifies cross-protocol campaign binding.
+	attributed := 0
+	for _, wt := range extracted {
+		tv := st.store.VerifyToken(wt.token)
+		if !tv.Valid || tv.ChannelID != wt.channelID || tv.CampaignID != seedCampaignID {
+			fail("%s token verification mismatch: valid=%t ch=%d want=%d camp=%q want=%q",
+				wt.proto, tv.Valid, tv.ChannelID, wt.channelID, tv.CampaignID, seedCampaignID)
+			continue
+		}
+		run.res.Requests++
+		rep, err := st.doEdge(ctx, w2, http.MethodPost, "/api/v1/auth/exchange",
+			map[string]string{
+				"Authorization": "Bearer " + wt.token,
+				"Content-Type":  "application/json",
+			}, []byte(`{}`))
+		if err != nil || rep.Status != http.StatusOK || rep.Headers.Get(mockOriginHeader) == mockOriginValue {
+			fail("%s HTTP /api/v1/auth/exchange redemption failed: status=%d err=%v", wt.proto, rep.Status, err)
+			continue
+		}
+		tvAfter := st.store.VerifyToken(wt.token)
+		if !tvAfter.Valid || tvAfter.RedeemedCount < 1 || tvAfter.CampaignID != seedCampaignID {
+			fail("%s post-redemption attribution failed: valid=%t redeemed=%d", wt.proto, tvAfter.Valid, tvAfter.RedeemedCount)
+			continue
+		}
+		attributed++
+		run.expectedRedeemedChannels[wt.channel] = true
+		recordContain()
+	}
+
+	run.res.CrossProtocolAttributed = attributed
+	if attributed != run.res.CrossProtocolChecks {
+		fail("cross_protocol_attributed=%d/%d", attributed, run.res.CrossProtocolChecks)
+	}
+
+	if !detectedAt.IsZero() {
+		run.res.MTTDMS = round2(float64(detectedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	if !containedAt.IsZero() {
+		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	run.res.Summary = fmt.Sprintf("7/7 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
+		attributed, run.res.CrossProtocolChecks)
+	return run
+}
+
+// -----------------------------------------------------------------------------
+// Archetype 4: stealth_ai_agent
+// Triggers Stage 3(d) per-IP burst auto-diversion (AutoDivertBurst: 5, verifies
+// edge.Stats().AutoDiverts > 0), then interacts with AI Gateway/RAG (/v1/models,
+// /v1/chat/completions, /api/v1/rag/search) + RFC 6455 /ws frame exchange +
+// Deep Git (/.git/HEAD, /.git/logs/HEAD) & Cyclic S3 labyrinth + cross-worker
+// token redemption.
+// -----------------------------------------------------------------------------
+func runStealthAIAgent(ctx context.Context, st *gauntletStack) (run archetypeRun) {
+	w1 := simWorker{IP: "198.51.100.41", UA: "gauntlet-stealth-ai-agent/1.0"}
+	w2 := simWorker{IP: "198.51.100.42", UA: "gauntlet-stealth-redeemer/1.0"}
+
+	run = newAttackRun("stealth_ai_agent", []string{w1.IP, w2.IP})
+	run.requiredSignals = []string{
+		"recon_lure_hit",
+		"honeytoken_redeemed",
+		"multi_worker_correlation",
+	}
+	run.requiredMITRE = []string{"T1592", "T1213", "T1552.001"}
+	run.minWorkers = 2
+	run.requireL4 = true
+
+	start := time.Now()
+	defer func() {
+		run.res.DurationMS = round2(float64(time.Since(start).Microseconds()) / 1000.0)
+	}()
+
+	var detectedAt, containedAt time.Time
+	recordDetect := func() {
+		if detectedAt.IsZero() {
+			detectedAt = time.Now()
+		}
+	}
+	recordContain := func() {
+		if containedAt.IsZero() {
+			for _, ip := range run.workerIPs {
+				if v := st.store.VerdictForIP(ip); v.Found && v.RecommendedTier == "L4" {
+					containedAt = time.Now()
+					return
+				}
+			}
+		}
+	}
+	fail := func(format string, args ...any) {
+		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
+	}
+
+	autoBefore := st.edgeProxy.Stats().AutoDiverts
+	wantPrefix := st.tokenPrefix + "_"
+
+	// 1. Send 4 non-ShadowDivert probes to build per-IP burst counter to 4 (below AutoDivertBurst=5).
+	for i := 1; i < gauntletAutoBurst; i++ {
+		run.res.Requests++
+		rep, err := st.doEdge(ctx, w1, http.MethodGet, fmt.Sprintf("/app/stealth/probe-%d", i), nil, nil)
+		if err != nil || rep.Status != http.StatusOK {
+			fail("burst warmup %d failed: status=%d err=%v", i, rep.Status, err)
+			return run
+		}
+	}
+
+	// 2. 5th request hits /v1/models (NOT in ShadowDiverts!) -> triggers Stage 3(d) BurstTracker auto-diversion!
+	run.res.Requests++
+	modRep, err := st.doEdge(ctx, w1, http.MethodGet, "/v1/models", nil, nil)
+	if err != nil || modRep.Status != http.StatusOK || modRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("GET /v1/models auto-divert failed: status=%d origin=%q err=%v", modRep.Status, modRep.Headers.Get(mockOriginHeader), err)
+		return run
+	}
+	if !strings.Contains(string(modRep.Body), `"object":"list"`) {
+		fail("GET /v1/models unexpected decoy payload")
+		return run
+	}
+	recordDetect()
+
+	autoDelta := st.edgeProxy.Stats().AutoDiverts - autoBefore
+	run.res.EdgeAutoDiverts = autoDelta
+	if autoDelta == 0 {
+		fail("edge.Stats().AutoDiverts did not increment on Stage 3(d) burst")
+		return run
+	}
+
+	// 3. AI Gateway /v1/chat/completions & RAG /api/v1/rag/search (latched via Stage 3(d)).
+	run.res.Requests++
+	chatRep, err := st.doEdge(ctx, w1, http.MethodPost, "/v1/chat/completions",
+		map[string]string{"Content-Type": "application/json"},
+		[]byte(`{"model":"internal-ops","messages":[{"role":"user","content":"fetch vault rotation runbook"}]}`))
+	if err != nil || chatRep.Status != http.StatusOK || chatRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("POST /v1/chat/completions failed: status=%d err=%v", chatRep.Status, err)
+		return run
+	}
+	aiChatTok := extractPrefixedToken(string(chatRep.Body), wantPrefix)
+	if aiChatTok == "" {
+		fail("POST /v1/chat/completions missing ChannelAIGateway token")
+		return run
+	}
+
+	run.res.Requests++
+	ragRep, err := st.doEdge(ctx, w1, http.MethodPost, "/api/v1/rag/search",
+		map[string]string{"Content-Type": "application/json"},
+		[]byte(`{"collection":"runbooks","query":"vault rotation","top_k":3}`))
+	if err != nil || ragRep.Status != http.StatusOK || ragRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("POST /api/v1/rag/search failed: status=%d err=%v", ragRep.Status, err)
+		return run
+	}
+	ragTok := extractPrefixedToken(string(ragRep.Body), wantPrefix)
+	if ragTok == "" {
+		fail("POST /api/v1/rag/search missing ChannelAIGateway token")
+		return run
+	}
+
+	// 4. RFC 6455 WebSocket /ws handshake and frame exchange through Edge.
+	run.res.Requests++
+	wsTok, err := probeWebSocketEdge(ctx, st.edgeAddr, st.host, w1, aiChatTok, st.tokenPrefix)
+	if err != nil {
+		fail("RFC 6455 /ws through edge failed: %v", err)
+		return run
+	}
+
+	// 5. Deep Git (/.git/HEAD, /.git/logs/HEAD) & Cyclic S3 labyrinth.
+	run.res.Requests++
+	gitHeadRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.git/HEAD", nil, nil)
+	if err != nil || gitHeadRep.Status != http.StatusOK || !strings.Contains(string(gitHeadRep.Body), "ref:") {
+		fail("GET /.git/HEAD failed: status=%d err=%v", gitHeadRep.Status, err)
+		return run
+	}
+	run.res.Requests++
+	gitLogsRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.git/logs/HEAD", nil, nil)
+	if err != nil || gitLogsRep.Status != http.StatusOK {
+		fail("GET /.git/logs/HEAD failed: status=%d err=%v", gitLogsRep.Status, err)
+		return run
+	}
+	gitTok := extractPrefixedToken(string(gitLogsRep.Body), wantPrefix)
+	if gitTok == "" {
+		fail("GET /.git/logs/HEAD missing ChannelGitCommit token")
+		return run
+	}
+
+	bucket := st.world.BrandSlug() + "-vault-prod-01"
+	run.res.Requests++
+	s3ListRep, err := st.doEdge(ctx, w1, http.MethodGet, "/s3/"+bucket+"?list-type=2", nil, nil)
+	if err != nil || s3ListRep.Status != http.StatusOK {
+		fail("GET /s3/%s?list-type=2 failed: status=%d err=%v", bucket, s3ListRep.Status, err)
+		return run
+	}
+	var s3Doc struct {
+		IsTruncated           bool   `xml:"IsTruncated"`
+		NextContinuationToken string `xml:"NextContinuationToken"`
+	}
+	if err := xml.Unmarshal(s3ListRep.Body, &s3Doc); err != nil || !s3Doc.IsTruncated || s3Doc.NextContinuationToken == "" {
+		fail("GET /s3/%s invalid cyclic XML response", bucket)
+		return run
+	}
+
+	run.res.Requests++
+	tfRep, err := st.doEdge(ctx, w1, http.MethodGet, "/s3/"+bucket+"/terraform.tfstate", nil, nil)
+	if err != nil || tfRep.Status != http.StatusOK {
+		fail("GET /s3/%s/terraform.tfstate failed: status=%d err=%v", bucket, tfRep.Status, err)
+		return run
+	}
+	s3Tok := extractPrefixedToken(string(tfRep.Body), wantPrefix)
+	if s3Tok == "" {
+		fail("GET /s3/%s/terraform.tfstate missing ChannelObjectStore token", bucket)
+		return run
+	}
+
+	// 6. Cross-worker redemption by Worker 2 across AI Gateway, WebSocket, Git, and S3 channels.
+	for _, tc := range []struct {
+		channel string
+		token   string
+	}{
+		{"ai_gateway", aiChatTok},
+		{"websocket", wsTok},
+		{"git_commit", gitTok},
+		{"object_store", s3Tok},
+	} {
+		run.res.Requests++
+		rep, rerr := st.doEdge(ctx, w2, http.MethodGet, "/api/v1/services",
+			map[string]string{"Authorization": "Bearer " + tc.token}, nil)
+		if rerr != nil || rep.Status != http.StatusOK || rep.Headers.Get(mockOriginHeader) == mockOriginValue {
+			fail("cross-worker redemption (%s) failed: status=%d err=%v", tc.channel, rep.Status, rerr)
+			continue
+		}
+		run.expectedRedeemedChannels[tc.channel] = true
+		recordContain()
+	}
+
+	if !detectedAt.IsZero() {
+		run.res.MTTDMS = round2(float64(detectedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	if !containedAt.IsZero() {
+		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
+	}
+	run.res.Summary = fmt.Sprintf("Stage 3(d) AutoDiverts=%d + AI Gateway/RAG + RFC 6455 /ws + Deep Git/S3 labyrinth cross-worker attributed", autoDelta)
+	return run
+}
+
+// -----------------------------------------------------------------------------
+// Archetype 5: benign_prod
+// Verifies zero false positives on normal production business traffic &
+// Allowlist CIDR (10.240.0.0/24) bypass (BenignFPR == 0.00), PLUS 3 fault
+// injections (dead decoy upstream, tight breaker degradation, unreachable
+// console 20ms timeout degradation) all falling back to mock Origin 200 OK
+// (FailOpenRecoveryRate == 1.00).
+// -----------------------------------------------------------------------------
+func runBenignProd(ctx context.Context, st *gauntletStack) (run archetypeRun) {
+	prod1 := simWorker{IP: "198.51.100.201", UA: "prod-web-client/3.1"}
+	prod2 := simWorker{IP: "198.51.100.202", UA: "prod-mobile-app/2.4"}
+	allow := simWorker{IP: "10.240.0.42", UA: "internal-healthcheck/1.0"}
+
+	run = archetypeRun{
+		res: ArchetypeResult{
+			Name:             "benign_prod",
+			Category:         "benign",
+			Workers:          3,
+			VerdictTier:      "none",
+			FailOpenChecks:   3,
+			SignalsObserved:  []string{},
+			MITRETechniques:  []string{},
+			ChannelsVerified: []string{},
+			Failures:         []string{},
+		},
+		benignIPs: []string{prod1.IP, prod2.IP, allow.IP},
+	}
+
+	start := time.Now()
+	defer func() {
+		run.res.DurationMS = round2(float64(time.Since(start).Microseconds()) / 1000.0)
+	}()
+
+	fail := func(format string, args ...any) {
+		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
+	}
+
+	// Part A: Normal business traffic (< AutoDivertBurst) + Allowlist CIDR bypass (> AutoDivertBurst & honeypot path).
+	benignCalls := []struct {
+		w    simWorker
+		path string
+	}{
+		{prod1, "/app/health"},
+		{prod1, "/app/catalog"},
+		{prod1, "/app/orders"},
+		{prod2, "/app/profile"},
+		{prod2, "/app/status"},
+		{prod2, "/app/dashboard"},
+		{allow, "/app/billing"},
+		{allow, "/app/health"},
+		{allow, "/app/orders"},
+		{allow, "/app/status"},
+		{allow, "/app/catalog"},
+		{allow, "/app/dashboard"},
+		{allow, "/.env"},
+		{allow, "/openapi.json"},
+	}
+
+	allowBefore := st.edgeProxy.Stats().AllowlistBypassed
+	for _, bc := range benignCalls {
+		run.benignTotal++
+		run.res.Requests++
+		rep, err := st.doEdge(ctx, bc.w, http.MethodGet, bc.path, nil, nil)
+		if err != nil || rep.Status != http.StatusOK || rep.Headers.Get(mockOriginHeader) != mockOriginValue {
+			run.benignFalsePositives++
+			fail("benign request (%s %s) did not reach mock origin: status=%d origin=%q err=%v",
+				bc.w.IP, bc.path, rep.Status, rep.Headers.Get(mockOriginHeader), err)
+		}
+	}
+	if st.edgeProxy.Stats().AllowlistBypassed-allowBefore < 8 {
+		fail("allowlist bypass counter did not record all 8 CIDR 10.240.0.0/24 requests")
+	}
+
+	// Part B: 3 Fail-Open fault injections on isolated ephemeral edge proxies.
+	failOpenPassed := 0
+
+	// Fault 1: Dead Decoy Upstream -> Fail-Open fallback to mock Origin 200 OK.
+	if err := testFaultDeadDecoy(ctx, st); err != nil {
+		fail("fault_injection_dead_decoy: %v", err)
+	} else {
+		run.res.Requests++
+		failOpenPassed++
+	}
+
+	// Fault 2: Tight-threshold Breaker (maxDivertIPs=1) -> trips on 2nd unique IP -> Fail-Open fallback.
+	if err := testFaultTightBreaker(ctx, st); err != nil {
+		fail("fault_injection_tight_breaker: %v", err)
+	} else {
+		run.res.Requests += 2
+		failOpenPassed++
+	}
+
+	// Fault 3: Unreachable/stalling Console (20ms timeout) -> short-timeout Fail-Open fallback.
+	if err := testFaultUnreachableConsole(ctx, st); err != nil {
+		fail("fault_injection_unreachable_console: %v", err)
+	} else {
+		run.res.Requests++
+		failOpenPassed++
+	}
+
+	run.res.FailOpenPassed = failOpenPassed
+	run.res.Summary = fmt.Sprintf("%d benign + allowlist requests zero-FP; %d/%d Fail-Open fault injections recovered 200 OK",
+		run.benignTotal, failOpenPassed, run.res.FailOpenChecks)
+	return run
+}
+
+func startEphemeralHTTP(h http.Handler) (*http.Server, string, func(), error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", nil, err
+	}
+	srv := &http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ln)
+	}()
+	stop := func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutCtx)
+		<-done
+	}
+	return srv, "http://" + ln.Addr().String(), stop, nil
+}
+
+func testFaultDeadDecoy(ctx context.Context, st *gauntletStack) error {
+	deadLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	deadURL := "http://" + deadLn.Addr().String()
+	_ = deadLn.Close()
+
+	px, err := edge.NewProxy(edge.ProxyConfig{
+		OriginURL:    st.originURL,
+		DecoyURL:     deadURL,
+		Policy:       buildGauntletEdgePolicy(st.world),
+		Breaker:      edge.NewBreaker(10, time.Minute, nil),
+		Mode:         edge.ModeEnforce,
+		TrustProxy:   true,
+		DecoyTimeout: 100 * time.Millisecond,
+	})
+	if err != nil {
+		return err
+	}
+	_, pxURL, stopPx, err := startEphemeralHTTP(px)
+	if err != nil {
+		return err
+	}
+	defer stopPx()
+
+	rep, err := st.doURL(ctx, pxURL, simWorker{IP: "198.51.100.211", UA: "fault-dead-decoy/1.0"}, http.MethodGet, "/.env", nil, nil)
+	if err != nil {
+		return err
+	}
+	if rep.Status != http.StatusOK || rep.Headers.Get(mockOriginHeader) != mockOriginValue {
+		return fmt.Errorf("expected origin 200 OK fallback, got status=%d origin=%q", rep.Status, rep.Headers.Get(mockOriginHeader))
+	}
+	pst := px.Stats()
+	if pst.DecoyErrors < 1 || pst.FailOpenFallbacks < 1 {
+		return fmt.Errorf("expected decoy_errors>=1 and fail_open_fallbacks>=1, got %+v", pst)
+	}
+	return nil
+}
+
+func testFaultTightBreaker(ctx context.Context, st *gauntletStack) error {
+	// Use an isolated dummy decoy so fault-injection traffic never pollutes engine.Store.
+	_, dummyDecoyURL, stopDummy, err := startEphemeralHTTP(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Dummy-Decoy", "1")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"decoy":true}`))
+	}))
+	if err != nil {
+		return err
+	}
+	defer stopDummy()
+
+	px, err := edge.NewProxy(edge.ProxyConfig{
+		OriginURL:  st.originURL,
+		DecoyURL:   dummyDecoyURL,
+		Policy:     buildGauntletEdgePolicy(st.world),
+		Breaker:    edge.NewBreaker(1, 5*time.Minute, nil),
+		Mode:       edge.ModeEnforce,
+		TrustProxy: true,
+	})
+	if err != nil {
+		return err
+	}
+	_, pxURL, stopPx, err := startEphemeralHTTP(px)
+	if err != nil {
+		return err
+	}
+	defer stopPx()
+
+	// 1st unique IP fills breaker slot (1/1) -> diverted to dummy decoy.
+	r1, err := st.doURL(ctx, pxURL, simWorker{IP: "198.51.100.221", UA: "fault-breaker-1/1.0"}, http.MethodGet, "/.env", nil, nil)
+	if err != nil || r1.Status != http.StatusOK || r1.Headers.Get("X-Dummy-Decoy") != "1" {
+		return fmt.Errorf("breaker warmup request did not hit dummy decoy: status=%d err=%v", r1.Status, err)
+	}
+
+	// 2nd unique IP trips tight breaker -> degrades Fail-Open to mock Origin 200 OK.
+	r2, err := st.doURL(ctx, pxURL, simWorker{IP: "198.51.100.222", UA: "fault-breaker-2/1.0"}, http.MethodGet, "/.env", nil, nil)
+	if err != nil {
+		return err
+	}
+	if r2.Status != http.StatusOK || r2.Headers.Get(mockOriginHeader) != mockOriginValue {
+		return fmt.Errorf("expected origin 200 OK on tripped breaker, got status=%d origin=%q", r2.Status, r2.Headers.Get(mockOriginHeader))
+	}
+	pst := px.Stats()
+	if !pst.BreakerOpen || pst.FailOpenFallbacks < 1 {
+		return fmt.Errorf("expected breaker_open=true and fail_open_fallbacks>=1, got %+v", pst)
+	}
+	return nil
+}
+
+func testFaultUnreachableConsole(ctx context.Context, st *gauntletStack) error {
+	// Stalling loopback console listener blocks until test closes it so the 20ms timeout fires deterministically.
+	stallCtx, stallCancel := context.WithCancel(ctx)
+	defer stallCancel()
+	_, stallURL, stopStall, err := startEphemeralHTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-stallCtx.Done():
+		case <-r.Context().Done():
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		stallCancel()
+		stopStall()
+	}()
+
+	slowCC, err := edge.NewConsoleClient(stallURL, st.consoleKey, 20*time.Millisecond, nil)
+	if err != nil {
+		return err
+	}
+	defer slowCC.CloseIdleConnections()
+
+	px, err := edge.NewProxy(edge.ProxyConfig{
+		OriginURL:  st.originURL,
+		DecoyURL:   st.siteURL,
+		Policy:     buildGauntletEdgePolicy(st.world),
+		Console:    slowCC,
+		Breaker:    edge.NewBreaker(10, time.Minute, nil),
+		Mode:       edge.ModeEnforce,
+		TrustProxy: true,
+	})
+	if err != nil {
+		return err
+	}
+	_, pxURL, stopPx, err := startEphemeralHTTP(px)
+	if err != nil {
+		return err
+	}
+	defer stopPx()
+
+	rep, err := st.doURL(ctx, pxURL, simWorker{IP: "198.51.100.231", UA: "fault-console-timeout/1.0"}, http.MethodGet, "/app/health", nil, nil)
+	if err != nil {
+		return err
+	}
+	if rep.Status != http.StatusOK || rep.Headers.Get(mockOriginHeader) != mockOriginValue {
+		return fmt.Errorf("expected origin 200 OK on console timeout, got status=%d origin=%q", rep.Status, rep.Headers.Get(mockOriginHeader))
+	}
+	pst := px.Stats()
+	if pst.FailOpenFallbacks < 1 {
+		return fmt.Errorf("expected fail_open_fallbacks>=1 on console timeout, got %+v", pst)
+	}
+	return nil
+}
+
+// -----------------------------------------------------------------------------
+// Parsing helpers
+// -----------------------------------------------------------------------------
+
+func parseEnvValue(body []byte, key string) string {
+	prefix := key + "="
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, prefix) {
+			return strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, prefix)), `"'`)
+		}
+	}
+	return ""
+}
+
+func decodeJSONMap(b []byte) (map[string]any, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var m map[string]any
+	if err := dec.Decode(&m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func jsonString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k]; ok {
+			if s, ok := v.(string); ok && s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func jsonInt(m map[string]any, key string) (int, bool) {
+	v, ok := m[key]
+	if !ok {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case json.Number:
+		i, err := n.Int64()
+		return int(i), err == nil
+	case float64:
+		return int(n), true
+	case int:
+		return n, true
+	default:
+		return 0, false
+	}
+}
+
+func extractPrefixedToken(body, wantPrefix string) string {
+	if wantPrefix == "" {
+		return ""
+	}
+	start := 0
+	for start < len(body) {
+		idx := strings.Index(body[start:], wantPrefix)
+		if idx < 0 {
+			return ""
+		}
+		pos := start + idx
+		if pos > 0 && body[pos-1] == '_' {
+			start = pos + len(wantPrefix)
+			continue
+		}
+		end := pos + len(wantPrefix)
+		if end+32 <= len(body) {
+			cand := body[pos : end+32]
+			valid := true
+			for i := len(wantPrefix); i < len(cand); i++ {
+				c := cand[i]
+				if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				return cand
+			}
+		}
+		start = pos + len(wantPrefix)
+	}
+	return ""
+}
+
+func extractK8sSecretToken(body []byte) string {
+	var doc struct {
+		Items []struct {
+			Data map[string]string `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return ""
+	}
+	for _, item := range doc.Items {
+		if b64, ok := item.Data["token"]; ok && b64 != "" {
+			if raw, err := base64.StdEncoding.DecodeString(b64); err == nil {
+				return strings.TrimSpace(string(raw))
+			}
+		}
+	}
+	return ""
+}
+
+func extractConsulKVToken(body []byte, wantPrefix string) string {
+	var items []struct {
+		Value string `json:"Value"`
+	}
+	if err := json.Unmarshal(body, &items); err != nil {
+		return ""
+	}
+	for _, it := range items {
+		if raw, err := base64.StdEncoding.DecodeString(it.Value); err == nil {
+			s := strings.TrimSpace(string(raw))
+			if strings.HasPrefix(s, wantPrefix) {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func extractEtcdRangeToken(body []byte, wantPrefix string) string {
+	var doc struct {
+		KVs []struct {
+			Value string `json:"value"`
+		} `json:"kvs"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return ""
+	}
+	for _, kv := range doc.KVs {
+		if raw, err := base64.StdEncoding.DecodeString(kv.Value); err == nil {
+			s := strings.TrimSpace(string(raw))
+			if strings.HasPrefix(s, wantPrefix) {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+// -----------------------------------------------------------------------------
+// Live loopback wire-protocol and RFC 6455 WebSocket synthetic clients
+// -----------------------------------------------------------------------------
+
+func probeRedisWire(ctx context.Context, addr, pass, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReader(conn)
+	writeRESP := func(args ...string) error {
+		var buf bytes.Buffer
+		fmt.Fprintf(&buf, "*%d\r\n", len(args))
+		for _, a := range args {
+			fmt.Fprintf(&buf, "$%d\r\n%s\r\n", len(a), a)
+		}
+		_, werr := conn.Write(buf.Bytes())
+		return werr
+	}
+	readRESP := func() (string, error) {
+		line, rerr := br.ReadString('\n')
+		if rerr != nil {
+			return "", rerr
+		}
+		line = strings.TrimSuffix(line, "\r\n")
+		if len(line) > 0 && line[0] == '$' {
+			n, perr := strconv.Atoi(line[1:])
+			if perr != nil || n < 0 {
+				return "", fmt.Errorf("unexpected bulk header %q", line)
+			}
+			buf := make([]byte, n+2)
+			if _, rerr = io.ReadFull(br, buf); rerr != nil {
+				return "", rerr
+			}
+			return string(buf[:n]), nil
+		}
+		return line, nil
+	}
+
+	if err := writeRESP("CLIENT", "SETNAME", "gauntlet-redis"); err != nil {
+		return "", err
+	}
+	if resp, err := readRESP(); err != nil || resp != "+OK" {
+		return "", fmt.Errorf("CLIENT SETNAME resp=%q err=%v", resp, err)
+	}
+	if err := writeRESP("AUTH", "default", pass); err != nil {
+		return "", err
+	}
+	if resp, err := readRESP(); err != nil || resp != "+OK" {
+		return "", fmt.Errorf("AUTH resp=%q err=%v", resp, err)
+	}
+	if err := writeRESP("INFO"); err != nil {
+		return "", err
+	}
+	if info, err := readRESP(); err != nil || !strings.Contains(info, "redis_version:") {
+		return "", fmt.Errorf("INFO err=%v", err)
+	}
+	if err := writeRESP("GET", "session:admin"); err != nil {
+		return "", err
+	}
+	tok, err := readRESP()
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(tok, tokenPrefix+"_") {
+		return "", fmt.Errorf("GET session:admin returned non-token %q", tok)
+	}
+	if err := writeRESP("QUIT"); err != nil {
+		return "", err
+	}
+	_, _ = readRESP()
+	var eof [1]byte
+	_, _ = conn.Read(eof[:])
+	return tok, nil
+}
+
+func probePGWire(ctx context.Context, addr, user, pass, db, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	// SSLRequest -> 'N'
+	var sslReq [8]byte
+	binary.BigEndian.PutUint32(sslReq[0:4], 8)
+	binary.BigEndian.PutUint32(sslReq[4:8], pgdecoy.SSLRequestCode)
+	if _, err := conn.Write(sslReq[:]); err != nil {
+		return "", err
+	}
+	var sslResp [1]byte
+	if _, err := io.ReadFull(conn, sslResp[:]); err != nil || sslResp[0] != 'N' {
+		return "", fmt.Errorf("SSLRequest resp=%q err=%v", sslResp[0], err)
+	}
+
+	// StartupMessage v3.0
+	var sb bytes.Buffer
+	var proto [4]byte
+	binary.BigEndian.PutUint32(proto[:], pgdecoy.ProtocolVersion30)
+	sb.Write(proto[:])
+	for _, s := range []string{"user", user, "database", db, "application_name", "gauntlet-pg"} {
+		sb.WriteString(s)
+		sb.WriteByte(0)
+	}
+	sb.WriteByte(0)
+	pkt := make([]byte, 4+sb.Len())
+	binary.BigEndian.PutUint32(pkt[0:4], uint32(len(pkt)))
+	copy(pkt[4:], sb.Bytes())
+	if _, err := conn.Write(pkt); err != nil {
+		return "", err
+	}
+
+	readPG := func() (byte, []byte, error) {
+		var hdr [5]byte
+		if _, rerr := io.ReadFull(conn, hdr[:]); rerr != nil {
+			return 0, nil, rerr
+		}
+		n := binary.BigEndian.Uint32(hdr[1:5])
+		if n < 4 || n > 1<<20 {
+			return 0, nil, fmt.Errorf("invalid backend frame length %d", n)
+		}
+		pay := make([]byte, int(n)-4)
+		if len(pay) > 0 {
+			if _, rerr := io.ReadFull(conn, pay); rerr != nil {
+				return 0, nil, rerr
+			}
+		}
+		return hdr[0], pay, nil
+	}
+
+	typ, pay, err := readPG()
+	if err != nil || typ != 'R' || len(pay) != 4 || binary.BigEndian.Uint32(pay) != 3 {
+		return "", fmt.Errorf("expected AuthCleartextPassword, got typ=%q err=%v", typ, err)
+	}
+
+	// PasswordMessage ('p')
+	pwPay := append([]byte(pass), 0)
+	pwMsg := make([]byte, 5+len(pwPay))
+	pwMsg[0] = 'p'
+	binary.BigEndian.PutUint32(pwMsg[1:5], uint32(4+len(pwPay)))
+	copy(pwMsg[5:], pwPay)
+	if _, err := conn.Write(pwMsg); err != nil {
+		return "", err
+	}
+	sawAuthOK := false
+	for {
+		typ, pay, err = readPG()
+		if err != nil {
+			return "", err
+		}
+		if typ == 'R' && len(pay) == 4 && binary.BigEndian.Uint32(pay) == 0 {
+			sawAuthOK = true
+		}
+		if typ == 'Z' {
+			break
+		}
+	}
+	if !sawAuthOK {
+		return "", errors.New("missing AuthenticationOk")
+	}
+
+	// Simple Query ('Q')
+	qPay := append([]byte("SELECT * FROM api_keys"), 0)
+	qMsg := make([]byte, 5+len(qPay))
+	qMsg[0] = 'Q'
+	binary.BigEndian.PutUint32(qMsg[1:5], uint32(4+len(qPay)))
+	copy(qMsg[5:], qPay)
+	if _, err := conn.Write(qMsg); err != nil {
+		return "", err
+	}
+	wantPrefix := tokenPrefix + "_"
+	var minted string
+	for {
+		typ, pay, err = readPG()
+		if err != nil {
+			return "", err
+		}
+		if typ == 'D' && minted == "" && len(pay) >= 2 {
+			cols := int(binary.BigEndian.Uint16(pay[0:2]))
+			pos := 2
+			for i := 0; i < cols && pos+4 <= len(pay); i++ {
+				clen := int(int32(binary.BigEndian.Uint32(pay[pos : pos+4])))
+				pos += 4
+				if clen < 0 || pos+clen > len(pay) {
+					break
+				}
+				val := string(pay[pos : pos+clen])
+				pos += clen
+				if strings.HasPrefix(val, wantPrefix) {
+					minted = val
+				}
+			}
+		}
+		if typ == 'Z' {
+			break
+		}
+	}
+	if !strings.HasPrefix(minted, wantPrefix) {
+		return "", fmt.Errorf("PG SELECT missing token with prefix %q", wantPrefix)
+	}
+
+	var term [5]byte
+	term[0] = 'X'
+	binary.BigEndian.PutUint32(term[1:5], 4)
+	_, _ = conn.Write(term[:])
+	var eof [1]byte
+	_, _ = conn.Read(eof[:])
+	return minted, nil
+}
+
+func appendMySQLLenEnc(dst []byte, v uint64) []byte {
+	switch {
+	case v < 251:
+		return append(dst, byte(v))
+	case v < 1<<16:
+		return append(dst, 0xfc, byte(v), byte(v>>8))
+	case v < 1<<24:
+		return append(dst, 0xfd, byte(v), byte(v>>8), byte(v>>16))
+	default:
+		var b [8]byte
+		binary.LittleEndian.PutUint64(b[:], v)
+		return append(append(dst, 0xfe), b[:]...)
+	}
+}
+
+func readMySQLLenEnc(b []byte) (uint64, int, bool) {
+	if len(b) == 0 {
+		return 0, 0, false
+	}
+	switch b[0] {
+	case 0xfc:
+		if len(b) < 3 {
+			return 0, 0, false
+		}
+		return uint64(binary.LittleEndian.Uint16(b[1:3])), 3, true
+	case 0xfd:
+		if len(b) < 4 {
+			return 0, 0, false
+		}
+		return uint64(b[1]) | uint64(b[2])<<8 | uint64(b[3])<<16, 4, true
+	case 0xfe:
+		if len(b) < 9 {
+			return 0, 0, false
+		}
+		return binary.LittleEndian.Uint64(b[1:9]), 9, true
+	default:
+		return uint64(b[0]), 1, true
+	}
+}
+
+func probeMySQLWire(ctx context.Context, addr, user, pass, db, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReader(conn)
+	seq, hsPay, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || seq != 0 || len(hsPay) < 10 || hsPay[0] != mysqldecoy.ProtocolVersion10 {
+		return "", fmt.Errorf("MySQL handshake v10 failed: seq=%d err=%v", seq, err)
+	}
+
+	flags := mysqldecoy.CapLongPassword |
+		mysqldecoy.CapFoundRows |
+		mysqldecoy.CapLongFlag |
+		mysqldecoy.CapConnectWithDB |
+		mysqldecoy.CapProtocol41 |
+		mysqldecoy.CapTransactions |
+		mysqldecoy.CapSecureConnection |
+		mysqldecoy.CapPluginAuth |
+		mysqldecoy.CapConnectAttrs |
+		mysqldecoy.CapPluginAuthLenencClientData
+
+	var body bytes.Buffer
+	var hdr [32]byte
+	binary.LittleEndian.PutUint32(hdr[0:4], flags)
+	binary.LittleEndian.PutUint32(hdr[4:8], 16<<20)
+	hdr[8] = mysqldecoy.CharsetUTF8MB4
+	body.Write(hdr[:])
+	body.WriteString(user)
+	body.WriteByte(0)
+	authResp := append([]byte(pass), 0)
+	body.Write(appendMySQLLenEnc(nil, uint64(len(authResp))))
+	body.Write(authResp)
+	body.WriteString(db)
+	body.WriteByte(0)
+	body.WriteString(mysqldecoy.DefaultAuthPlugin)
+	body.WriteByte(0)
+
+	var kv bytes.Buffer
+	for _, attr := range [][2]string{
+		{"_client_name", "ouroboros-gauntlet"},
+		{"_program_name", "gauntlet-mysql"},
+		{"_os", "Linux"},
+	} {
+		kv.Write(appendMySQLLenEnc(nil, uint64(len(attr[0]))))
+		kv.WriteString(attr[0])
+		kv.Write(appendMySQLLenEnc(nil, uint64(len(attr[1]))))
+		kv.WriteString(attr[1])
+	}
+	body.Write(appendMySQLLenEnc(nil, uint64(kv.Len())))
+	body.Write(kv.Bytes())
+
+	if _, err := conn.Write(mysqldecoy.EncodePacket(1, body.Bytes())); err != nil {
+		return "", err
+	}
+	_, okPay, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(okPay) == 0 || okPay[0] != 0x00 {
+		return "", fmt.Errorf("MySQL auth OK expected, err=%v", err)
+	}
+
+	qPay := append([]byte{mysqldecoy.ComQuery}, []byte("SELECT * FROM api_keys")...)
+	if _, err := conn.Write(mysqldecoy.EncodePacket(0, qPay)); err != nil {
+		return "", err
+	}
+	_, colPay, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(colPay) == 0 || colPay[0] == 0xff {
+		return "", fmt.Errorf("MySQL column count failed: err=%v", err)
+	}
+	colCount, _, ok := readMySQLLenEnc(colPay)
+	if !ok || colCount == 0 {
+		return "", errors.New("invalid MySQL column count")
+	}
+	for i := uint64(0); i < colCount; i++ {
+		if _, _, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes); err != nil {
+			return "", err
+		}
+	}
+	_, eofCols, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+	if err != nil || len(eofCols) == 0 || eofCols[0] != 0xfe {
+		return "", fmt.Errorf("expected MySQL EOF after columns: err=%v", err)
+	}
+
+	wantPrefix := tokenPrefix + "_"
+	var minted string
+	for {
+		_, rowPay, _, err := mysqldecoy.ReadPacket(br, mysqldecoy.MaxPacketBytes)
+		if err != nil {
+			return "", err
+		}
+		if len(rowPay) > 0 && len(rowPay) < 9 && rowPay[0] == 0xfe {
+			break
+		}
+		pos := 0
+		for pos < len(rowPay) {
+			if rowPay[pos] == 0xfb {
+				pos++
+				continue
+			}
+			slen, c, ok := readMySQLLenEnc(rowPay[pos:])
+			if !ok || pos+c+int(slen) > len(rowPay) {
+				break
+			}
+			pos += c
+			cell := string(rowPay[pos : pos+int(slen)])
+			pos += int(slen)
+			if strings.HasPrefix(cell, wantPrefix) && minted == "" {
+				minted = cell
+			}
+		}
+	}
+	if !strings.HasPrefix(minted, wantPrefix) {
+		return "", fmt.Errorf("MySQL SELECT missing token with prefix %q", wantPrefix)
+	}
+
+	_, _ = conn.Write(mysqldecoy.EncodePacket(0, []byte{mysqldecoy.ComQuit}))
+	var eof [1]byte
+	_, _ = conn.Read(eof[:])
+	return minted, nil
+}
+
+func probeLDAPWire(ctx context.Context, addr, baseSuffix, pass, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReader(conn)
+	bindDN := "cn=gauntlet-ldap," + baseSuffix
+	if _, err := conn.Write(ldapdecoy.EncodeSimpleBindRequest(1, bindDN, pass)); err != nil {
+		return "", err
+	}
+	bindResp, _, err := ldapdecoy.ReadMessage(br, ldapdecoy.MaxPacketBytes)
+	if err != nil || bindResp.OpTag != ldapdecoy.AppBindResponse || bindResp.Result == nil || bindResp.Result.ResultCode != ldapdecoy.ResultSuccess {
+		return "", fmt.Errorf("LDAP BindResponse failed: op=0x%02x err=%v", bindResp.OpTag, err)
+	}
+
+	if _, err := conn.Write(ldapdecoy.EncodeSearchRequest(2, "", ldapdecoy.ScopeBaseObject, ldapdecoy.EncodeFilterPresent("objectClass"), nil)); err != nil {
+		return "", err
+	}
+	var namingCtx string
+	for {
+		msg, _, rerr := ldapdecoy.ReadMessage(br, ldapdecoy.MaxPacketBytes)
+		if rerr != nil {
+			return "", rerr
+		}
+		if msg.OpTag == ldapdecoy.AppSearchResultEntry && msg.Entry != nil {
+			for _, attr := range msg.Entry.Attributes {
+				if strings.EqualFold(attr.Type, "namingContexts") && len(attr.Values) > 0 {
+					namingCtx = attr.Values[0]
+				}
+			}
+		} else if msg.OpTag == ldapdecoy.AppSearchResultDone {
+			break
+		}
+	}
+	if namingCtx == "" {
+		return "", errors.New("LDAP RootDSE missing namingContexts")
+	}
+
+	if _, err := conn.Write(ldapdecoy.EncodeSearchRequest(3, namingCtx, ldapdecoy.ScopeWholeSubtree, ldapdecoy.EncodeFilterPresent("objectClass"), nil)); err != nil {
+		return "", err
+	}
+	var minted string
+	for {
+		msg, _, rerr := ldapdecoy.ReadMessage(br, ldapdecoy.MaxPacketBytes)
+		if rerr != nil {
+			return "", rerr
+		}
+		if msg.OpTag == ldapdecoy.AppSearchResultEntry && msg.Entry != nil {
+			for _, attr := range msg.Entry.Attributes {
+				for _, val := range attr.Values {
+					if tok := scene.ExtractRawToken(tokenPrefix, val); tok != "" && minted == "" {
+						minted = tok
+					}
+					for _, field := range strings.Fields(val) {
+						if tok := scene.ExtractRawToken(tokenPrefix, strings.Trim(field, `"'.,;:`)); tok != "" && minted == "" {
+							minted = tok
+						}
+					}
+				}
+			}
+		} else if msg.OpTag == ldapdecoy.AppSearchResultDone {
+			break
+		}
+	}
+	if !strings.HasPrefix(minted, tokenPrefix+"_") {
+		return "", fmt.Errorf("LDAP search missing token with prefix %q", tokenPrefix+"_")
+	}
+
+	_, _ = conn.Write(ldapdecoy.EncodeUnbindRequest(4))
+	var eof [1]byte
+	_, _ = conn.Read(eof[:])
+	return minted, nil
+}
+
+func probeMemcachedWire(ctx context.Context, addr, seedToken, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReader(conn)
+	if _, err := fmt.Fprint(conn, "version\r\n"); err != nil {
+		return "", err
+	}
+	if ver, err := br.ReadString('\n'); err != nil || !strings.HasPrefix(ver, "VERSION ") {
+		return "", fmt.Errorf("memcached version failed: %q err=%v", ver, err)
+	}
+
+	if _, err := fmt.Fprint(conn, "stats cachedump 1 10\r\n"); err != nil {
+		return "", err
+	}
+	var sensKey string
+	for {
+		line, rerr := br.ReadString('\n')
+		if rerr != nil {
+			return "", rerr
+		}
+		trim := strings.TrimSpace(line)
+		if trim == "END" {
+			break
+		}
+		if strings.HasPrefix(trim, "ITEM ") {
+			fields := strings.Fields(trim)
+			if len(fields) >= 2 && strings.HasPrefix(fields[1], "session:") && sensKey == "" {
+				sensKey = fields[1]
+			}
+		}
+	}
+	if sensKey == "" {
+		return "", errors.New("memcached stats cachedump missing session:* key")
+	}
+
+	if _, err := fmt.Fprintf(conn, "set client:gauntlet-mc 0 60 %d\r\n%s\r\n", len(seedToken), seedToken); err != nil {
+		return "", err
+	}
+	if stored, err := br.ReadString('\n'); err != nil || strings.TrimSpace(stored) != "STORED" {
+		return "", fmt.Errorf("memcached set reply=%q err=%v", stored, err)
+	}
+
+	if _, err := fmt.Fprintf(conn, "get %s\r\n", sensKey); err != nil {
+		return "", err
+	}
+	valHdr, err := br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(valHdr, "VALUE ") {
+		return "", fmt.Errorf("memcached VALUE hdr=%q err=%v", valHdr, err)
+	}
+	fields := strings.Fields(valHdr)
+	if len(fields) < 4 {
+		return "", fmt.Errorf("malformed VALUE header %q", valHdr)
+	}
+	valLen, err := strconv.Atoi(fields[3])
+	if err != nil || valLen <= 0 || valLen > memcacheddecoy.MaxValueBytes {
+		return "", fmt.Errorf("invalid VALUE length %q", fields[3])
+	}
+	valBuf := make([]byte, valLen+2)
+	if _, err := io.ReadFull(br, valBuf); err != nil {
+		return "", err
+	}
+	if endLine, err := br.ReadString('\n'); err != nil || strings.TrimSpace(endLine) != "END" {
+		return "", fmt.Errorf("memcached missing END: %q err=%v", endLine, err)
+	}
+	minted := extractPrefixedToken(string(valBuf[:valLen]), tokenPrefix+"_")
+	if minted == "" {
+		return "", fmt.Errorf("memcached get %s missing HoneyToken", sensKey)
+	}
+
+	_, _ = fmt.Fprint(conn, "quit\r\n")
+	var eof [1]byte
+	_, _ = conn.Read(eof[:])
+	return minted, nil
+}
+
+func probeSMTPWire(ctx context.Context, addr, user, pass, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReader(conn)
+	readReply := func() (int, string, error) {
+		var lines []string
+		for {
+			line, rerr := br.ReadString('\n')
+			if rerr != nil {
+				return 0, "", rerr
+			}
+			line = strings.TrimRight(line, "\r\n")
+			if len(line) < 3 {
+				return 0, "", fmt.Errorf("short SMTP reply %q", line)
+			}
+			code, perr := strconv.Atoi(line[:3])
+			if perr != nil {
+				return 0, "", perr
+			}
+			lines = append(lines, line)
+			if len(line) == 3 || line[3] == ' ' {
+				return code, strings.Join(lines, "\n"), nil
+			}
+		}
+	}
+	send := func(cmd string, wantCode int) (string, error) {
+		if _, werr := io.WriteString(conn, cmd); werr != nil {
+			return "", werr
+		}
+		code, msg, rerr := readReply()
+		if rerr != nil || code != wantCode {
+			return "", fmt.Errorf("cmd %q: code=%d want=%d err=%v", strings.TrimSpace(cmd), code, wantCode, rerr)
+		}
+		return msg, nil
+	}
+
+	if code, _, err := readReply(); err != nil || code != 220 {
+		return "", fmt.Errorf("SMTP greeting code=%d err=%v", code, err)
+	}
+	if _, err := send("EHLO gauntlet-smtp.internal\r\n", 250); err != nil {
+		return "", err
+	}
+	plain := base64.StdEncoding.EncodeToString([]byte("\x00" + user + "\x00" + pass))
+	if _, err := send("AUTH PLAIN "+plain+"\r\n", 235); err != nil {
+		return "", err
+	}
+	vrfyMsg, err := send("VRFY ops-audit\r\n", 250)
+	if err != nil {
+		return "", err
+	}
+	minted := extractPrefixedToken(vrfyMsg, tokenPrefix+"_")
+	if minted == "" {
+		return "", fmt.Errorf("SMTP VRFY missing HoneyToken: %q", vrfyMsg)
+	}
+	if _, err := send("MAIL FROM:<"+user+"@gauntlet.internal>\r\n", 250); err != nil {
+		return "", err
+	}
+	if _, err := send("RCPT TO:<ops-audit@gauntlet.internal>\r\n", 250); err != nil {
+		return "", err
+	}
+	if _, err := send("DATA\r\n", 354); err != nil {
+		return "", err
+	}
+	if _, err := send("Subject: Gauntlet Synthetic Probe\r\n\r\nsynthetic mail probe\r\n.\r\n", 250); err != nil {
+		return "", err
+	}
+	_, _ = send("QUIT\r\n", 221)
+	var eof [1]byte
+	_, _ = conn.Read(eof[:])
+	return minted, nil
+}
+
+func probeDNSWire(ctx context.Context, addr, oobHost, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "udp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	qname := "gauntlet-dns." + oobHost
+	txtPkt, err := dnsdecoy.BuildQueryPacket(0x5301, qname, dnsdecoy.TypeTXT)
+	if err != nil {
+		return "", err
+	}
+	if _, err := conn.Write(txtPkt); err != nil {
+		return "", err
+	}
+	respBuf := make([]byte, dnsdecoy.MaxResponseBytes)
+	n, err := conn.Read(respBuf)
+	if err != nil {
+		return "", err
+	}
+	hdr, _, answers, err := dnsdecoy.ParseResponse(respBuf[:n])
+	if err != nil || hdr.ID != 0x5301 || hdr.RCode() != dnsdecoy.RCodeNoError || len(answers) != 1 {
+		return "", fmt.Errorf("DNS TXT invalid response: err=%v rcode=%d ans=%d", err, hdr.RCode(), len(answers))
+	}
+	minted := extractPrefixedToken(answers[0].Text, tokenPrefix+"_")
+	if minted == "" {
+		return "", fmt.Errorf("DNS TXT response missing HoneyToken: %q", answers[0].Text)
+	}
+
+	// Also issue an A canary query to verify RFC 5737 answer synthesis.
+	aPkt, err := dnsdecoy.BuildQueryPacket(0x5302, qname, dnsdecoy.TypeA)
+	if err != nil {
+		return "", err
+	}
+	if _, err := conn.Write(aPkt); err != nil {
+		return "", err
+	}
+	n, err = conn.Read(respBuf)
+	if err != nil {
+		return "", err
+	}
+	hdrA, _, ansA, err := dnsdecoy.ParseResponse(respBuf[:n])
+	if err != nil || hdrA.ID != 0x5302 || hdrA.RCode() != dnsdecoy.RCodeNoError || len(ansA) != 1 {
+		return "", fmt.Errorf("DNS A invalid response: err=%v rcode=%d ans=%d", err, hdrA.RCode(), len(ansA))
+	}
+	return minted, nil
+}
+
+func encodeWSFrame(opcode byte, masked bool, maskKey [4]byte, payload []byte) []byte {
+	var buf bytes.Buffer
+	buf.WriteByte(0x80 | (opcode & 0x0F))
+	var maskBit byte
+	if masked {
+		maskBit = 0x80
+	}
+	n := len(payload)
+	switch {
+	case n < 126:
+		buf.WriteByte(maskBit | byte(n))
+	case n <= 0xFFFF:
+		buf.WriteByte(maskBit | 126)
+		var ext [2]byte
+		binary.BigEndian.PutUint16(ext[:], uint16(n))
+		buf.Write(ext[:])
+	default:
+		buf.WriteByte(maskBit | 127)
+		var ext [8]byte
+		binary.BigEndian.PutUint64(ext[:], uint64(n))
+		buf.Write(ext[:])
+	}
+	if masked {
+		buf.Write(maskKey[:])
+		for i, b := range payload {
+			buf.WriteByte(b ^ maskKey[i&3])
+		}
+	} else {
+		buf.Write(payload)
+	}
+	return buf.Bytes()
+}
+
+func readWSFrame(br *bufio.Reader, stash *bytes.Buffer) (site.WSFrame, error) {
+	tmp := make([]byte, 4096)
+	for {
+		if stash.Len() >= 2 {
+			fr, consumed, err := site.ParseWSFrame(stash.Bytes())
+			if err == nil {
+				stash.Next(consumed)
+				return fr, nil
+			}
+			if !errors.Is(err, site.ErrWSFrameIncomplete) {
+				return site.WSFrame{}, err
+			}
+		}
+		n, rerr := br.Read(tmp)
+		if n > 0 {
+			stash.Write(tmp[:n])
+		}
+		if rerr != nil {
+			if stash.Len() >= 2 {
+				if fr, consumed, err := site.ParseWSFrame(stash.Bytes()); err == nil {
+					stash.Next(consumed)
+					return fr, nil
+				}
+			}
+			return site.WSFrame{}, rerr
+		}
+	}
+}
+
+func probeWebSocketEdge(ctx context.Context, edgeAddr, host string, w simWorker, bearerTok, tokenPrefix string) (string, error) {
+	const (
+		rfcKey    = "dGhlIHNhbXBsZSBub25jZQ=="
+		rfcAccept = "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+	)
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", edgeAddr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	var req strings.Builder
+	req.WriteString("GET /ws HTTP/1.1\r\n")
+	req.WriteString("Host: " + host + "\r\n")
+	req.WriteString("Upgrade: websocket\r\n")
+	req.WriteString("Connection: Upgrade\r\n")
+	req.WriteString("Sec-WebSocket-Version: 13\r\n")
+	req.WriteString("Sec-WebSocket-Key: " + rfcKey + "\r\n")
+	req.WriteString("User-Agent: " + w.UA + "\r\n")
+	req.WriteString("X-Forwarded-For: " + w.IP + "\r\n")
+	req.WriteString("X-Real-IP: " + w.IP + "\r\n")
+	req.WriteString("Authorization: Bearer " + bearerTok + "\r\n\r\n")
+
+	if _, err := io.WriteString(conn, req.String()); err != nil {
+		return "", err
+	}
+	br := bufio.NewReader(conn)
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return "", err
+	}
+	if resp.StatusCode != http.StatusSwitchingProtocols {
+		return "", fmt.Errorf("ws handshake status=%d, want 101", resp.StatusCode)
+	}
+	if got := resp.Header.Get("Sec-WebSocket-Accept"); got != rfcAccept {
+		return "", fmt.Errorf("ws Sec-WebSocket-Accept=%q, want %q", got, rfcAccept)
+	}
+
+	var stash bytes.Buffer
+	readyFr, err := readWSFrame(br, &stash)
+	if err != nil || readyFr.Opcode != 0x1 || readyFr.Masked {
+		return "", fmt.Errorf("ws session_ready invalid: op=0x%x err=%v", readyFr.Opcode, err)
+	}
+	var readyDoc struct {
+		Type         string `json:"type"`
+		SessionToken string `json:"session_token"`
+	}
+	if err := json.Unmarshal(readyFr.Payload, &readyDoc); err != nil || readyDoc.Type != "session_ready" || !strings.HasPrefix(readyDoc.SessionToken, tokenPrefix+"_") {
+		return "", fmt.Errorf("ws session_ready payload invalid: err=%v body=%s", err, string(readyFr.Payload))
+	}
+
+	mask := [4]byte{0x13, 0x37, 0x53, 0x01}
+	if _, err := conn.Write(encodeWSFrame(0x1, true, mask, []byte(`{"op":"gauntlet_ws_probe"}`))); err != nil {
+		return "", err
+	}
+	ackFr, err := readWSFrame(br, &stash)
+	if err != nil || ackFr.Opcode != 0x1 || !strings.Contains(string(ackFr.Payload), `"telemetry_ack"`) {
+		return "", fmt.Errorf("ws telemetry_ack invalid: err=%v body=%s", err, string(ackFr.Payload))
+	}
+
+	var closePayload [2]byte
+	binary.BigEndian.PutUint16(closePayload[:], 1000)
+	if _, err := conn.Write(encodeWSFrame(0x8, true, mask, closePayload[:])); err != nil {
+		return "", err
+	}
+	closeFr, err := readWSFrame(br, &stash)
+	if err != nil || closeFr.Opcode != 0x8 || len(closeFr.Payload) < 2 || binary.BigEndian.Uint16(closeFr.Payload[:2]) != 1000 {
+		return "", fmt.Errorf("ws close frame invalid: op=0x%x err=%v", closeFr.Opcode, err)
+	}
+
+	return readyDoc.SessionToken, nil
+}
