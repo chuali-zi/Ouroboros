@@ -63,10 +63,10 @@ func boolToGauge(b bool) int64 {
 	return 0
 }
 
-// RenderMetrics renders a single point-in-time Proxy Stats snapshot as the 17
+// RenderMetrics renders a single point-in-time Proxy Stats snapshot as the 20
 // frozen Prometheus 0.0.4 edge metric families.
 func RenderMetrics(st Stats) []byte {
-	buf := make([]byte, 0, 4096)
+	buf := make([]byte, 0, 5120)
 
 	// 1. ouroboros_edge_info
 	buf = appendEdgeMetricHeader(buf, "ouroboros_edge_info", "Static build version and enforcement mode of ouroboros-edge.", "gauge")
@@ -123,6 +123,15 @@ func RenderMetrics(st Stats) []byte {
 
 	// 17. ouroboros_edge_burst_tracked_ips
 	buf = appendEdgeIntMetric(buf, "ouroboros_edge_burst_tracked_ips", "Current number of active source IPs tracked by the per-IP burst detector.", "gauge", int64(st.BurstTrackedIPs))
+
+	// 18. ouroboros_edge_bundle_revision
+	buf = appendEdgeUintMetric(buf, "ouroboros_edge_bundle_revision", "Monotonic revision of the currently active signed policy bundle (0 if none applied).", "gauge", st.BundleRevision)
+
+	// 19. ouroboros_edge_bundle_pulls_total
+	buf = appendEdgeUintMetric(buf, "ouroboros_edge_bundle_pulls_total", "Total remote signed policy bundle pull attempts executed by the edge puller.", "counter", st.BundlePulls)
+
+	// 20. ouroboros_edge_bundle_rejections_total
+	buf = appendEdgeUintMetric(buf, "ouroboros_edge_bundle_rejections_total", "Total signed policy bundles rejected due to signature, digest, expiry, rollback, size, or policy errors.", "counter", st.BundleRejections)
 
 	return buf
 }

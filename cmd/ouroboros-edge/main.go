@@ -1,4 +1,4 @@
-// Command ouroboros-edge runs the Ouroboros v5.3.0 pure-Go Fail-Open L1-L4
+// Command ouroboros-edge runs the Ouroboros v6.0.0 pure-Go Fail-Open L1-L4
 // Shadow-Diversion and Virtual-Patching Reverse Proxy.
 package main
 
@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 	"github.com/chuali-zi/Ouroboros/internal/server"
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
@@ -27,8 +28,8 @@ import (
 
 const version = edge.Version
 
-const usage = `ouroboros-edge — Ouroboros v5.3.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
-  ouroboros-edge serve -origin <url> -decoy <url[,url...]> [-listen 127.0.0.1:8000] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-plan <file|dir>] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-tarpit-min 0s] [-tarpit-max 0s] [-auto-divert-burst 0] [-auto-divert-window 10s] [-auto-divert-ttl 60s] [-admin off]
+const usage = `ouroboros-edge — Ouroboros v6.0.0 Pure-Go Fail-Open L1-L4 Shadow-Diversion Reverse Proxy
+  ouroboros-edge serve -origin <url> -decoy <url[,url...]> [-listen 127.0.0.1:8000] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-plan <file|dir>] [-policy-url <url> -policy-key-file <file>] [-policy-poll 30s] [-console <url> -key-file <file>] [-mode enforce|alert-only] [-tarpit-min 0s] [-tarpit-max 0s] [-auto-divert-burst 0] [-auto-divert-window 10s] [-auto-divert-ttl 60s] [-admin off]
   ouroboros-edge check -plan <defense-plan.json|dir> [-allowlist <cidrs>]
   ouroboros-edge version
 Use a subcommand with -h for detailed flags.
@@ -127,6 +128,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	originURL := fs.String("origin", "", "production application origin URL (http:// or https://)")
 	decoyURL := fs.String("decoy", "", "comma-separated Ouroboros decoy upstream URL(s) (1..16 http:// or https://)")
 	planPath := fs.String("plan", "", "optional path to defense-plan.json or bridge output directory")
+	policyURL := fs.String("policy-url", "", "optional remote signed policy bundle URL (http:// or https://, paired with -policy-key-file)")
+	policyKeyFile := fs.String("policy-key-file", "", "path to owner-only (0600) HMAC key file for -policy-url (required when -policy-url is set)")
+	policyPoll := fs.Duration("policy-poll", edge.DefaultBundlePollInterval, "polling interval for remote signed policy bundle updates (1s..24h)")
 	consoleURL := fs.String("console", "", "optional Ouroboros Console loopback URL (e.g. http://127.0.0.1:8081)")
 	keyFile := fs.String("key-file", "", "path to owner-only (0600) Console bearer key file (required when -console is set)")
 	tokenPrefix := fs.String("token-prefix", "", "optional HoneyToken prefix override (2..8 lowercase alnum)")
@@ -213,6 +217,22 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stderr, "ouroboros-edge serve: -auto-divert-ttl must be between %s and %s\n", edge.MinAutoDivertTTL, edge.MaxAutoDivertTTL)
 		return 2
 	}
+	trimmedPolicyURL := strings.TrimSpace(*policyURL)
+	trimmedPolicyKeyFile := strings.TrimSpace(*policyKeyFile)
+	if (trimmedPolicyURL != "") != (trimmedPolicyKeyFile != "") {
+		fmt.Fprintln(stderr, "ouroboros-edge serve: -policy-url and -policy-key-file must be provided together")
+		return 2
+	}
+	if *policyPoll < edge.MinBundlePollInterval || *policyPoll > edge.MaxBundlePollInterval {
+		fmt.Fprintf(stderr, "ouroboros-edge serve: -policy-poll must be between %s and %s\n", edge.MinBundlePollInterval, edge.MaxBundlePollInterval)
+		return 2
+	}
+	if trimmedPolicyURL != "" {
+		if _, err := edge.ValidateBundleURL(trimmedPolicyURL); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-edge serve: -policy-url: %v\n", err)
+			return 2
+		}
+	}
 	if strings.TrimSpace(*consoleURL) != "" && strings.TrimSpace(*keyFile) == "" {
 		fmt.Fprintln(stderr, "ouroboros-edge serve: -key-file is required when -console is set")
 		return 2
@@ -272,6 +292,15 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		}
 	}
 
+	var policyKey []byte
+	if trimmedPolicyURL != "" {
+		policyKey, err = bundle.LoadKeyFile(trimmedPolicyKeyFile)
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-edge serve: -policy-key-file: %v\n", err)
+			return 1
+		}
+	}
+
 	var consoleClient *edge.ConsoleClient
 	stopSSE := func() {}
 	if strings.TrimSpace(*consoleURL) != "" {
@@ -310,6 +339,57 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err != nil {
 		fmt.Fprintf(stderr, "ouroboros-edge serve: %v\n", err)
 		return 1
+	}
+
+	var bgStderrMu sync.Mutex
+	logStderr := func(format string, a ...any) {
+		bgStderrMu.Lock()
+		defer bgStderrMu.Unlock()
+		fmt.Fprintf(stderr, format, a...)
+	}
+
+	var puller *edge.BundlePuller
+	if trimmedPolicyURL != "" {
+		puller, err = edge.NewBundlePuller(edge.BundlePullerConfig{
+			URL:          trimmedPolicyURL,
+			Key:          policyKey,
+			Proxy:        proxy,
+			PollInterval: *policyPoll,
+			OnEvent: func(event string, pullErr error) {
+				switch event {
+				case "applied":
+					st := proxy.Stats()
+					activePol := proxy.Policy()
+					vp, sd := 0, 0
+					if activePol != nil {
+						vp = len(activePol.VirtualPatches)
+						sd = len(activePol.ShadowDiverts)
+					}
+					logStderr("ouroboros-edge bundle: status=applied rev=%d reloads=%d virtual_patches=%d shadow_diverts=%d\n",
+						st.BundleRevision, st.PolicyReloads, vp, sd)
+				case "rejected":
+					st := proxy.Stats()
+					msg := ""
+					if pullErr != nil {
+						msg = pullErr.Error()
+					}
+					logStderr("ouroboros-edge bundle: status=rejected rev=%d rejections=%d err=%q\n",
+						st.BundleRevision, st.BundleRejections, msg)
+				case "error":
+					st := proxy.Stats()
+					msg := ""
+					if pullErr != nil {
+						msg = pullErr.Error()
+					}
+					logStderr("ouroboros-edge bundle: status=error rev=%d errors=%d err=%q\n",
+						st.BundleRevision, st.PolicyReloadErrors, msg)
+				}
+			},
+		})
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-edge serve: -policy-url: %v\n", err)
+			return 1
+		}
 	}
 
 	publicLn, err := server.Listen(*listen)
@@ -373,8 +453,14 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 
 	stopReload := func() {}
 	if trimmedPlan != "" {
-		stopReload = startSIGHUPReloader(ctx, proxy, trimmedPlan, stderr)
+		stopReload = startSIGHUPReloader(ctx, proxy, trimmedPlan, logStderr)
 		defer stopReload()
+	}
+
+	stopPuller := func() {}
+	if puller != nil {
+		stopPuller = puller.Start(ctx)
+		defer stopPuller()
 	}
 
 	fmt.Fprintf(stdout, "ouroboros-edge %s · mode=%s · vp_status=%d · max_divert_ips=%d\n",
@@ -404,6 +490,9 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintf(stdout, "Policy: %s (virtual_patches=%d shadow_diverts=%d)\n",
 			firstNonEmpty(pol.RunID, pol.SchemaVersion), len(pol.VirtualPatches), len(pol.ShadowDiverts))
 	}
+	if puller != nil {
+		fmt.Fprintf(stdout, "Policy Bundle: %s (poll=%s)\n", trimmedPolicyURL, *policyPoll)
+	}
 	if consoleClient != nil {
 		fmt.Fprintf(stdout, "Console: %s (timeout=%s, SSE active)\n", strings.TrimSpace(*consoleURL), *verdictTimeout)
 	}
@@ -415,6 +504,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	}
 
 	runErr := server.Run(ctx, nil, endpoints...)
+	stopPuller()
 	stopReload()
 	stopSSE()
 	if runErr != nil {
@@ -424,7 +514,7 @@ func runServe(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	return 0
 }
 
-func startSIGHUPReloader(parent context.Context, proxy *edge.Proxy, planPath string, stderr io.Writer) func() {
+func startSIGHUPReloader(parent context.Context, proxy *edge.Proxy, planPath string, logf func(string, ...any)) func() {
 	reloadCtx, cancel := context.WithCancel(parent)
 	hupCh := make(chan os.Signal, 1)
 	signal.Notify(hupCh, syscall.SIGHUP)
@@ -439,7 +529,7 @@ func startSIGHUPReloader(parent context.Context, proxy *edge.Proxy, planPath str
 			case <-hupCh:
 				if err := proxy.ReloadPolicyFile(planPath); err != nil {
 					st := proxy.Stats()
-					fmt.Fprintf(stderr, "ouroboros-edge reload: status=error path=%q errors=%d err=%q\n",
+					logf("ouroboros-edge reload: status=error path=%q errors=%d err=%q\n",
 						planPath, st.PolicyReloadErrors, err.Error())
 					continue
 				}
@@ -450,7 +540,7 @@ func startSIGHUPReloader(parent context.Context, proxy *edge.Proxy, planPath str
 					vp = len(pol.VirtualPatches)
 					sd = len(pol.ShadowDiverts)
 				}
-				fmt.Fprintf(stderr, "ouroboros-edge reload: status=ok path=%q reloads=%d virtual_patches=%d shadow_diverts=%d\n",
+				logf("ouroboros-edge reload: status=ok path=%q reloads=%d virtual_patches=%d shadow_diverts=%d\n",
 					planPath, st.PolicyReloads, vp, sd)
 			}
 		}

@@ -10,6 +10,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -168,6 +170,9 @@ func BenchmarkEdgeRenderMetrics(b *testing.B) {
 		TarpitTotalMS:      4500,
 		AutoDiverts:        120,
 		BurstTrackedIPs:    18,
+		BundleRevision:     42,
+		BundlePulls:        1024,
+		BundleRejections:   3,
 	}
 
 	b.ReportAllocs()
@@ -288,6 +293,49 @@ func BenchmarkEdgeBurstObserve(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		now = now.Add(time.Millisecond)
 		sink = bt.Observe(ips[i&63])
+	}
+	_ = sink
+}
+
+func BenchmarkEdgeBundleVerifyAndApply(b *testing.B) {
+	key := []byte("bench-edge-bundle-verify-apply-key-0123456789abcdef")
+	now := time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC)
+	planRaw := []byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "bench-bundle-plan",
+		"allowlist": ["10.0.0.0/24"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/api/v2/orders","param":"filter","exploit_pattern":"(?i)(union\\s+select|or\\s+1=1)"},
+				{"finding_id":"VP-2","disposition":"accepted","action_class":"virtual_patch","route_path":"/api/v2/users","param":"q","exploit_pattern":"(?i)<script"},
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/debug/config","vuln_type":"secret_leak"}
+			]
+		}
+	}`)
+	scenRaw := []byte(`{"token_prefix":"hlk"}`)
+	_, signedRaw, err := bundle.Sign(planRaw, key, bundle.SignOptions{
+		Revision:      1,
+		Issuer:        "ouroboros-bridge",
+		ScenarioBytes: scenRaw,
+		IssuedAt:      now,
+		TTL:           time.Hour,
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	proxy := newBenchMemProxy(b, newBenchEdgePolicy(b))
+	verifyNow := now.Add(time.Minute)
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink BundleApplyResult
+	for i := 0; i < b.N; i++ {
+		proxy.bundleRevision.Store(0)
+		res, err := proxy.ApplyBundleBytes(signedRaw, key, verifyNow)
+		if err != nil {
+			b.Fatal(err)
+		}
+		sink = res
 	}
 	_ = sink
 }

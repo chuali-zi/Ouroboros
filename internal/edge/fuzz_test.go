@@ -1,13 +1,18 @@
 package edge
 
 import (
+	"bytes"
+	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 )
 
 func FuzzEdgePolicyLoad(f *testing.F) {
@@ -223,5 +228,143 @@ func FuzzEdgeBurstTracker(f *testing.F) {
 			t.Fatalf("final TrackedCount=%d out of range [0, %d]", n, effMax)
 		}
 		assertBurstTrackerInvariants(t, bt)
+	})
+}
+
+func FuzzEdgeBundleApply(f *testing.F) {
+	key := []byte("fuzz-edge-bundle-apply-hmac-key-0123456789abcdef")
+	wrongKey := []byte("fuzz-edge-wrong-apply-hmac-key-fedcba9876543210!")
+	fixedNow := time.Date(2026, 12, 31, 8, 0, 0, 0, time.UTC)
+
+	validPlan := []byte(`{
+		"schema_version": "defense-plan-v1.0",
+		"run_id": "fuzz-plan",
+		"allowlist": ["127.0.0.1/32"],
+		"uafg": {
+			"findings": [
+				{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":"/api/items","param":"q","exploit_pattern":"(?i)union\\s+select"},
+				{"finding_id":"SD-1","disposition":"accepted","action_class":"shadow_divert","route_path":"/debug/env","vuln_type":"secret_leak"}
+			]
+		}
+	}`)
+	validScenario := []byte(`{"token_prefix":"fuz"}`)
+	badPlan := []byte(`{"schema_version":"defense-plan-v1.0","uafg":{"findings":[{"finding_id":"BAD","disposition":"accepted","action_class":"virtual_patch","route_path":"/x","exploit_pattern":"[bad"}]}}`)
+
+	f.Add([]byte(``), false, uint8(0))
+	f.Add([]byte(`{}`), false, uint8(0))
+	f.Add([]byte{0xff, 0xfe, 0x00, '{', '}'}, false, uint8(0))
+
+	if _, raw1, err := bundle.Sign(validPlan, key, bundle.SignOptions{Revision: 1, IssuedAt: fixedNow, TTL: time.Hour}); err == nil {
+		f.Add(raw1, false, uint8(0))
+		f.Add(raw1, false, uint8(1))
+		f.Add(raw1, true, uint8(0))
+		tampered := append([]byte(nil), raw1...)
+		if len(tampered) > 10 {
+			tampered[len(tampered)-2] ^= 0x01
+		}
+		f.Add(tampered, false, uint8(0))
+	}
+	if _, raw2, err := bundle.Sign(validPlan, key, bundle.SignOptions{Revision: 2, ScenarioBytes: validScenario, IssuedAt: fixedNow, TTL: time.Hour}); err == nil {
+		f.Add(raw2, false, uint8(1))
+		f.Add(raw2, false, uint8(3))
+	}
+	if _, rawExp, err := bundle.Sign(validPlan, key, bundle.SignOptions{Revision: 3, IssuedAt: fixedNow.Add(-2 * time.Hour), TTL: 30 * time.Minute}); err == nil {
+		f.Add(rawExp, false, uint8(0))
+	}
+	if _, rawBadPlan, err := bundle.Sign(badPlan, key, bundle.SignOptions{Revision: 4, IssuedAt: fixedNow, TTL: time.Hour}); err == nil {
+		f.Add(rawBadPlan, false, uint8(0))
+	}
+
+	basePol, err := LoadPolicyBytes(validPlan)
+	if err != nil {
+		f.Fatalf("LoadPolicyBytes basePol: %v", err)
+	}
+	noopRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(nil)),
+			Request:    r,
+		}, nil
+	})
+	var proxyPool sync.Pool
+
+	f.Fuzz(func(t *testing.T, raw []byte, useWrongKey bool, preRev uint8) {
+		var proxy *Proxy
+		if v := proxyPool.Get(); v != nil {
+			proxy = v.(*Proxy)
+		} else {
+			p, err := NewProxy(ProxyConfig{
+				OriginURL:       "http://origin.internal:9000",
+				DecoyURL:        "http://decoy.internal:8080",
+				Policy:          basePol,
+				OriginTransport: noopRT,
+				DecoyTransport:  noopRT,
+			})
+			if err != nil {
+				t.Fatalf("NewProxy: %v", err)
+			}
+			proxy = p
+		}
+		defer proxyPool.Put(proxy)
+
+		proxy.policy.Store(basePol)
+		initRev := uint64(preRev % 5)
+		proxy.bundleRevision.Store(initRev)
+
+		activeKey := key
+		if useWrongKey {
+			activeKey = wrongKey
+		}
+
+		beforePol := proxy.Policy()
+		beforeRev := proxy.BundleRevision()
+		beforeStats := proxy.Stats()
+
+		res, err := proxy.ApplyBundleBytes(raw, activeKey, fixedNow)
+		afterStats := proxy.Stats()
+		if err != nil {
+			if proxy.Policy() != beforePol {
+				t.Fatalf("Fail-Safe violated: policy pointer changed on error %v", err)
+			}
+			if proxy.BundleRevision() != beforeRev {
+				t.Fatalf("Fail-Safe violated: revision changed from %d to %d on error %v", beforeRev, proxy.BundleRevision(), err)
+			}
+			if afterStats.BundleRejections != beforeStats.BundleRejections+1 {
+				t.Fatalf("BundleRejections=%d, want %d", afterStats.BundleRejections, beforeStats.BundleRejections+1)
+			}
+			if afterStats.PolicyReloadErrors != beforeStats.PolicyReloadErrors+1 {
+				t.Fatalf("PolicyReloadErrors=%d, want %d", afterStats.PolicyReloadErrors, beforeStats.PolicyReloadErrors+1)
+			}
+			if afterStats.PolicyReloads != beforeStats.PolicyReloads {
+				t.Fatalf("PolicyReloads changed on error: %d -> %d", beforeStats.PolicyReloads, afterStats.PolicyReloads)
+			}
+			return
+		}
+
+		if res.Revision <= beforeRev {
+			t.Fatalf("accepted non-monotonic revision %d <= %d", res.Revision, beforeRev)
+		}
+		if proxy.BundleRevision() != res.Revision {
+			t.Fatalf("BundleRevision=%d != res.Revision=%d", proxy.BundleRevision(), res.Revision)
+		}
+		pol := proxy.Policy()
+		if pol == nil || pol.SchemaVersion == "" {
+			t.Fatalf("accepted nil policy or empty schema_version")
+		}
+		if res.BundleID == "" || res.KeyID != bundle.KeyID(activeKey) || len(res.PolicySHA256) != 64 || len(res.RawSHA256) != 64 {
+			t.Fatalf("malformed BundleApplyResult: %+v", res)
+		}
+		if afterStats.BundleRejections != beforeStats.BundleRejections || afterStats.PolicyReloads != beforeStats.PolicyReloads+1 {
+			t.Fatalf("unexpected stats after apply: before=%+v after=%+v", beforeStats, afterStats)
+		}
+
+		// Re-applying the exact same bundle immediately must fail with ErrRollback and keep state unchanged.
+		if _, err2 := proxy.ApplyBundleBytes(raw, activeKey, fixedNow); !errors.Is(err2, bundle.ErrRollback) {
+			t.Fatalf("immediate replay got err=%v, want ErrRollback", err2)
+		}
+		if proxy.Policy() != pol || proxy.BundleRevision() != res.Revision {
+			t.Fatal("Fail-Safe violated on immediate rollback replay")
+		}
 	})
 }

@@ -1,8 +1,8 @@
-// Package edge implements Ouroboros v5.3.0 ouroboros-edge: a pure-Go,
+// Package edge implements Ouroboros v6.0.0 ouroboros-edge: a pure-Go,
 // stdlib-only, Fail-Open L1-L4 shadow-diversion and surgical virtual-patching
-// reverse proxy backed by defense-plan.json, multi-decoy consistent-hash pools,
-// adaptive L3/L4 tarpit, per-IP burst auto-diversion, and the Ouroboros Console
-// verdict bus (HTTP RPC + SSE).
+// reverse proxy backed by defense-plan.json, signed policy bundle distribution,
+// multi-decoy consistent-hash pools, adaptive L3/L4 tarpit, per-IP burst
+// auto-diversion, and the Ouroboros Console verdict bus (HTTP RPC + SSE).
 package edge
 
 import (
@@ -28,7 +28,7 @@ import (
 
 const (
 	// Version is the semantic version of ouroboros-edge.
-	Version = "v5.3.0"
+	Version = "v6.0.0"
 
 	// MaxPolicyBytes caps a loaded defense-plan.json document at 8 MiB.
 	MaxPolicyBytes = 8 << 20
@@ -280,13 +280,20 @@ func readRegularFileBounded(path string, limit int64) ([]byte, error) {
 
 func extractSiblingTokenPrefix(path string) string {
 	b, err := readRegularFileBounded(path, scene.MaxConfigBytes)
-	if err != nil || !utf8.Valid(b) {
+	if err != nil {
+		return ""
+	}
+	return extractScenarioTokenPrefix(b)
+}
+
+func extractScenarioTokenPrefix(raw []byte) string {
+	if len(raw) == 0 || len(raw) > scene.MaxConfigBytes || !utf8.Valid(raw) {
 		return ""
 	}
 	var partial struct {
 		TokenPrefix string `json:"token_prefix"`
 	}
-	if err := json.Unmarshal(b, &partial); err != nil {
+	if err := json.Unmarshal(raw, &partial); err != nil {
 		return ""
 	}
 	pfx := strings.TrimSpace(partial.TokenPrefix)

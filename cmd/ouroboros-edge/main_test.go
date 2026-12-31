@@ -28,9 +28,11 @@ import (
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 )
@@ -59,13 +61,19 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v5.3.0") {
+	if !strings.Contains(out.String(), "ouroboros-edge v6.0.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
 	// help / empty args
 	out.Reset()
-	if code := run(context.Background(), nil, &out, &errBuf); code != 0 || !strings.Contains(out.String(), "ouroboros-edge serve") || !strings.Contains(out.String(), "-auto-divert-burst") {
+	if code := run(context.Background(), nil, &out, &errBuf); code != 0 ||
+		!strings.Contains(out.String(), "ouroboros-edge serve") ||
+		!strings.Contains(out.String(), "v6.0.0") ||
+		!strings.Contains(out.String(), "-auto-divert-burst") ||
+		!strings.Contains(out.String(), "-policy-url") ||
+		!strings.Contains(out.String(), "-policy-key-file") ||
+		!strings.Contains(out.String(), "-policy-poll") {
 		t.Fatalf("empty args help failed: code=%d out=%q", code, out.String())
 	}
 
@@ -100,6 +108,12 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-window", "6m"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-ttl", "500ms"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-auto-divert-ttl", "2h"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-policy-url", "http://127.0.0.1:9443/federation/bundle"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-policy-key-file", "/tmp/bundle.key"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-policy-url", "ftp://127.0.0.1:9443/federation/bundle", "-policy-key-file", "/tmp/bundle.key"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-policy-url", "http://", "-policy-key-file", "/tmp/bundle.key"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-policy-poll", "500ms"},
+		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-policy-poll", "25h"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-console", "http://127.0.0.1:8081"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-key-file", "/tmp/x"},
 		{"serve", "-origin", "http://127.0.0.1:9000", "-decoy", "http://127.0.0.1:8080", "-tls-listen", "127.0.0.1:0", "-tls-cert", "/tmp/a.crt"},
@@ -136,7 +150,7 @@ func TestCheckSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check dir exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v5.3.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
+	if !strings.Contains(out.String(), "ouroboros-edge v6.0.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
 		t.Fatalf("unexpected check output: %q", out.String())
 	}
 
@@ -381,7 +395,7 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		t.Fatalf("admin metrics status=%d ct=%q", mResp.StatusCode, mResp.Header.Get("Content-Type"))
 	}
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.3.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.0.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_requests_total 3\n") ||
 		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(mText, "ouroboros_edge_policy_reloads_total 0\n") ||
@@ -389,7 +403,10 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 0\n") ||
 		!strings.Contains(mText, "ouroboros_edge_tarpit_ms_total 0\n") ||
 		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 0\n") ||
-		!strings.Contains(mText, "ouroboros_edge_burst_tracked_ips 0\n") {
+		!strings.Contains(mText, "ouroboros_edge_burst_tracked_ips 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_bundle_revision 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_bundle_pulls_total 0\n") ||
+		!strings.Contains(mText, "ouroboros_edge_bundle_rejections_total 0\n") {
 		t.Fatalf("unexpected live admin metrics:\n%s", mText)
 	}
 
@@ -980,7 +997,7 @@ func TestServeMultiDecoyPoolAndTarpitCLI(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	_ = mResp.Body.Close()
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.3.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.0.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 1\n") ||
 		!strings.Contains(mText, fmt.Sprintf("ouroboros_edge_tarpit_ms_total %d\n", st.TarpitTotalMS)) ||
 		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 0\n") ||
@@ -1283,7 +1300,7 @@ func TestServeAutoDivertBurstCLI(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	_ = mResp.Body.Close()
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v5.3.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.0.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 2\n") ||
 		!strings.Contains(mText, "ouroboros_edge_burst_tracked_ips 1\n") {
 		cancel()
@@ -1299,4 +1316,390 @@ func TestServeAutoDivertBurstCLI(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve auto-divert did not shut down cleanly")
 	}
+}
+
+func TestPolicyKeyFilePermissionsAndSymlinkValidation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX 0600 permission check is non-Windows")
+	}
+
+	tmp := t.TempDir()
+	validKey := "ouroboros-edge-policy-bundle-key-0123456789abcdef"
+
+	// 0644 policy key file must be rejected with exit code 1 and never leak key.
+	widePath := filepath.Join(tmp, "wide-bundle.key")
+	if err := os.WriteFile(widePath, []byte(validKey+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	code := run(context.Background(), []string{
+		"serve",
+		"-origin", "http://127.0.0.1:19000",
+		"-decoy", "http://127.0.0.1:18080",
+		"-policy-url", "http://127.0.0.1:19443/federation/bundle",
+		"-policy-key-file", widePath,
+	}, &out, &errBuf)
+	if code != 1 || !strings.Contains(errBuf.String(), "0600") {
+		t.Fatalf("expected exit 1 and 0600 error for 0644 policy key file, got code=%d stderr=%q", code, errBuf.String())
+	}
+	if strings.Contains(errBuf.String(), validKey) || strings.Contains(out.String(), validKey) {
+		t.Fatal("policy key leaked in CLI output")
+	}
+
+	// Symlink policy key file must be rejected with exit code 1.
+	goodPath := filepath.Join(tmp, "good-bundle.key")
+	if err := os.WriteFile(goodPath, []byte(validKey+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	symPath := filepath.Join(tmp, "link-bundle.key")
+	if err := os.Symlink(goodPath, symPath); err != nil {
+		t.Fatal(err)
+	}
+	errBuf.Reset()
+	code = run(context.Background(), []string{
+		"serve",
+		"-origin", "http://127.0.0.1:19000",
+		"-decoy", "http://127.0.0.1:18080",
+		"-policy-url", "http://127.0.0.1:19443/federation/bundle",
+		"-policy-key-file", symPath,
+	}, &out, &errBuf)
+	if code != 1 || !strings.Contains(errBuf.String(), "symlink") {
+		t.Fatalf("expected exit 1 and symlink error, got code=%d stderr=%q", code, errBuf.String())
+	}
+}
+
+func TestServePolicyURLPureAndFallbackWithRealFederationHub(t *testing.T) {
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("origin-ok"))
+	}))
+	defer originSrv.Close()
+
+	decoySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "decoy")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("decoy-ok"))
+	}))
+	defer decoySrv.Close()
+
+	fedKey := []byte("ouroboros-v60-fed-shared-key-0123456789abcdef")
+	bundleKey := []byte("ouroboros-v60-bundle-hmac-key-0123456789abcdef")
+
+	makePlan := func(runID, route string) []byte {
+		return []byte(fmt.Sprintf(`{
+			"schema_version": "defense-plan-v1.0",
+			"run_id": %q,
+			"uafg": {
+				"findings": [
+					{"finding_id":"VP-1","disposition":"accepted","action_class":"virtual_patch","route_path":%q,"param":"q","exploit_pattern":"(?i)evil"}
+				]
+			}
+		}`, runID, route))
+	}
+
+	tmpDir := t.TempDir()
+	keyPath := filepath.Join(tmpDir, "bundle.key")
+	if err := os.WriteFile(keyPath, append(append([]byte(nil), bundleKey...), '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	waitReady := func(t *testing.T, outBuf *syncBuffer, cancel context.CancelFunc) (string, string) {
+		t.Helper()
+		var listenURL, adminURL string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			text := outBuf.String()
+			for _, line := range strings.Split(text, "\n") {
+				if strings.HasPrefix(line, "Listen: ") {
+					listenURL = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "Listen: ")), "/")
+				}
+				if strings.HasPrefix(line, "Admin (loopback-only): ") {
+					adminURL = strings.TrimSpace(strings.TrimPrefix(line, "Admin (loopback-only): "))
+				}
+			}
+			if listenURL != "" && adminURL != "" && strings.Contains(text, "Fail-Open edge proxy ready") {
+				return listenURL, adminURL
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		cancel()
+		t.Fatalf("serve did not become ready: out=%q", outBuf.String())
+		return "", ""
+	}
+
+	getStats := func(t *testing.T, adminURL string) edge.Stats {
+		t.Helper()
+		resp, err := http.Get(adminURL)
+		if err != nil {
+			t.Fatalf("GET %s: %v", adminURL, err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status=%d body=%s", adminURL, resp.StatusCode, string(body))
+		}
+		var st edge.Stats
+		if err := json.Unmarshal(body, &st); err != nil {
+			t.Fatalf("decode stats: %v", err)
+		}
+		return st
+	}
+
+	doProxy := func(t *testing.T, listenURL, path string) int {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, listenURL+path, nil)
+		req.Header.Set("X-Forwarded-For", "198.51.100.77")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", path, err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+
+	t.Run("pure_policy_url_unblocked_startup_and_hot_switch", func(t *testing.T) {
+		hub, err := federation.NewHub(federation.Config{
+			NodeID:    "fed-node-1",
+			SharedKey: fedKey,
+		})
+		if err != nil {
+			t.Fatalf("federation.NewHub: %v", err)
+		}
+		if err := hub.SetBundleAuthKey(bundleKey); err != nil {
+			t.Fatalf("SetBundleAuthKey: %v", err)
+		}
+		hubSrv := httptest.NewServer(hub.Handler())
+		defer hubSrv.Close()
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var outBuf, errBuf syncBuffer
+		doneCh := make(chan int, 1)
+		go func() {
+			doneCh <- run(ctx, []string{
+				"serve",
+				"-listen", "127.0.0.1:0",
+				"-admin", "127.0.0.1:0",
+				"-origin", originSrv.URL,
+				"-decoy", decoySrv.URL,
+				"-policy-url", hubSrv.URL + federation.BundlePath,
+				"-policy-key-file", keyPath,
+				"-policy-poll", "1s",
+				"-trust-proxy",
+				"-allowlist", "",
+			}, &outBuf, &errBuf)
+		}()
+
+		// 1. Even with no bundle published on hub (404), edge starts immediately Fail-Open.
+		listenURL, adminURL := waitReady(t, &outBuf, cancel)
+		if !strings.Contains(outBuf.String(), "Policy Bundle: ") {
+			cancel()
+			t.Fatalf("missing Policy Bundle banner line: %s", outBuf.String())
+		}
+		if code := doProxy(t, listenURL, "/api/v1/secret?q=evil"); code != http.StatusOK {
+			cancel()
+			t.Fatalf("Fail-Open before bundle publish: got %d, want 200", code)
+		}
+
+		// Wait for initial pull attempt (404 -> policy_reload_errors >= 1, bundle_rejections == 0).
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			st := getStats(t, adminURL)
+			if st.BundlePulls >= 1 && st.PolicyReloadErrors >= 1 {
+				if st.BundleRevision != 0 || st.BundleRejections != 0 {
+					cancel()
+					t.Fatalf("unexpected pre-publish stats: %+v", st)
+				}
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+
+		// 2. Publish signed rev 1 bundle to real federation.Hub -> edge pulls via HMAC auth and enforces /api/v1/secret.
+		b1, raw1, err := bundle.Sign(makePlan("hub-rev-1", "/api/v1/secret"), bundleKey, bundle.SignOptions{
+			Revision: 1,
+			Issuer:   "ouroboros-bridge",
+			TTL:      time.Hour,
+		})
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if err := hub.SetBundleBytes(raw1, b1.Revision, b1.BundleID); err != nil {
+			cancel()
+			t.Fatalf("hub.SetBundleBytes rev1: %v", err)
+		}
+
+		deadline = time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			if getStats(t, adminURL).BundleRevision == 1 {
+				break
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		if st := getStats(t, adminURL); st.BundleRevision != 1 || st.BundleRejections != 0 {
+			cancel()
+			t.Fatalf("expected bundle_revision=1 after hub publish, got %+v (stderr=%s)", st, errBuf.String())
+		}
+		if code := doProxy(t, listenURL, "/api/v1/secret?q=evil"); code != http.StatusForbidden {
+			cancel()
+			t.Fatalf("after rev1: /api/v1/secret?q=evil got %d, want 403", code)
+		}
+		if code := doProxy(t, listenURL, "/api/v2/admin?q=evil"); code != http.StatusOK {
+			cancel()
+			t.Fatalf("after rev1: /api/v2/admin?q=evil got %d, want 200", code)
+		}
+
+		// Verify live /edge/metrics reflects v6.0.0 and bundle_revision 1.
+		metricsURL := strings.TrimSuffix(adminURL, "/edge/stats") + "/edge/metrics"
+		mResp, err := http.Get(metricsURL)
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		mBody, _ := io.ReadAll(mResp.Body)
+		_ = mResp.Body.Close()
+		mText := string(mBody)
+		if !strings.Contains(mText, `ouroboros_edge_info{version="v6.0.0",mode="enforce"} 1`) ||
+			!strings.Contains(mText, "ouroboros_edge_bundle_revision 1\n") ||
+			!strings.Contains(mText, "ouroboros_edge_bundle_rejections_total 0\n") {
+			cancel()
+			t.Fatalf("unexpected live bundle metrics:\n%s", mText)
+		}
+
+		// 3. Publish signed rev 2 bundle -> edge hot-switches enforcement atomically.
+		b2, raw2, err := bundle.Sign(makePlan("hub-rev-2", "/api/v2/admin"), bundleKey, bundle.SignOptions{
+			Revision: 2,
+			Issuer:   "ouroboros-bridge",
+			TTL:      time.Hour,
+		})
+		if err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		if err := hub.SetBundleBytes(raw2, b2.Revision, b2.BundleID); err != nil {
+			cancel()
+			t.Fatalf("hub.SetBundleBytes rev2: %v", err)
+		}
+
+		deadline = time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			if getStats(t, adminURL).BundleRevision == 2 {
+				break
+			}
+			time.Sleep(30 * time.Millisecond)
+		}
+		if st := getStats(t, adminURL); st.BundleRevision != 2 || st.BundleRejections != 0 {
+			cancel()
+			t.Fatalf("expected bundle_revision=2, got %+v", st)
+		}
+		if code := doProxy(t, listenURL, "/api/v1/secret?q=evil"); code != http.StatusOK {
+			cancel()
+			t.Fatalf("after rev2: /api/v1/secret?q=evil got %d, want 200", code)
+		}
+		if code := doProxy(t, listenURL, "/api/v2/admin?q=evil"); code != http.StatusForbidden {
+			cancel()
+			t.Fatalf("after rev2: /api/v2/admin?q=evil got %d, want 403", code)
+		}
+
+		// Verify zero HMAC key leakage in CLI output.
+		if strings.Contains(outBuf.String(), string(bundleKey)) || strings.Contains(errBuf.String(), string(bundleKey)) {
+			cancel()
+			t.Fatal("bundle HMAC key leaked in CLI output")
+		}
+		if hub.ClusterSummary().AuthFailures != 0 {
+			cancel()
+			t.Fatalf("real federation.Hub reported authFailures=%d, want 0", hub.ClusterSummary().AuthFailures)
+		}
+
+		cancel()
+		select {
+		case code := <-doneCh:
+			if code != 0 {
+				t.Fatalf("expected exit 0, got %d (stderr=%s)", code, errBuf.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("serve pure -policy-url did not shut down cleanly")
+		}
+	})
+
+	t.Run("plan_fallback_plus_policy_url_override", func(t *testing.T) {
+		hub, err := federation.NewHub(federation.Config{
+			NodeID:    "fed-node-2",
+			SharedKey: bundleKey,
+		})
+		if err != nil {
+			t.Fatalf("federation.NewHub: %v", err)
+		}
+		b1, raw1, err := bundle.Sign(makePlan("remote-override", "/remote-override"), bundleKey, bundle.SignOptions{
+			Revision: 1,
+			TTL:      time.Hour,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := hub.SetBundleBytes(raw1, b1.Revision, b1.BundleID); err != nil {
+			t.Fatal(err)
+		}
+		hubSrv := httptest.NewServer(hub.Handler())
+		defer hubSrv.Close()
+
+		localPlan := filepath.Join(tmpDir, "local-fallback.json")
+		if err := os.WriteFile(localPlan, makePlan("local-fallback", "/local-only"), 0644); err != nil {
+			t.Fatal(err)
+		}
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var outBuf, errBuf syncBuffer
+		doneCh := make(chan int, 1)
+		go func() {
+			doneCh <- run(ctx, []string{
+				"serve",
+				"-listen", "127.0.0.1:0",
+				"-admin", "127.0.0.1:0",
+				"-origin", originSrv.URL,
+				"-decoy", decoySrv.URL,
+				"-plan", localPlan,
+				"-policy-url", hubSrv.URL + federation.BundlePath,
+				"-policy-key-file", keyPath,
+				"-policy-poll", "1s",
+				"-trust-proxy",
+				"-allowlist", "",
+			}, &outBuf, &errBuf)
+		}()
+
+		listenURL, adminURL := waitReady(t, &outBuf, cancel)
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			if getStats(t, adminURL).BundleRevision == 1 {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if st := getStats(t, adminURL); st.BundleRevision != 1 {
+			cancel()
+			t.Fatalf("remote signed bundle did not override local plan: %+v", st)
+		}
+		if code := doProxy(t, listenURL, "/remote-override?q=evil"); code != http.StatusForbidden {
+			cancel()
+			t.Fatalf("remote override rule not enforced: got %d, want 403", code)
+		}
+		if code := doProxy(t, listenURL, "/local-only?q=evil"); code != http.StatusOK {
+			cancel()
+			t.Fatalf("local fallback rule should be superseded by remote bundle: got %d, want 200", code)
+		}
+
+		cancel()
+		select {
+		case code := <-doneCh:
+			if code != 0 {
+				t.Fatalf("expected exit 0, got %d (stderr=%s)", code, errBuf.String())
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("serve plan+policy-url did not shut down cleanly")
+		}
+	})
 }

@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
@@ -89,6 +90,20 @@ type Stats struct {
 	TarpitTotalMS      uint64 `json:"tarpit_total_ms"`
 	AutoDiverts        uint64 `json:"auto_diverts"`
 	BurstTrackedIPs    int    `json:"burst_tracked_ips"`
+	BundleRevision     uint64 `json:"bundle_revision"`
+	BundlePulls        uint64 `json:"bundle_pulls"`
+	BundleRejections   uint64 `json:"bundle_rejections"`
+}
+
+// BundleApplyResult describes a signed policy bundle verified and atomically
+// activated by Proxy.ApplyBundleBytes.
+type BundleApplyResult struct {
+	BundleID     string `json:"bundle_id"`
+	Revision     uint64 `json:"revision"`
+	Issuer       string `json:"issuer"`
+	KeyID        string `json:"key_id"`
+	PolicySHA256 string `json:"policy_sha256"`
+	RawSHA256    string `json:"raw_sha256"`
 }
 
 // ReloadResponse is returned as JSON by POST /edge/reload on a successful
@@ -167,6 +182,9 @@ type Proxy struct {
 	policyReloads      atomic.Uint64
 	policyReloadErrors atomic.Uint64
 	lastReloadUnix     atomic.Int64
+	bundleRevision     atomic.Uint64
+	bundlePulls        atomic.Uint64
+	bundleRejections   atomic.Uint64
 }
 
 type ctxKeyClientIP struct{}
@@ -653,6 +671,91 @@ func (p *Proxy) ReloadPolicyFile(path string) error {
 	return nil
 }
 
+// BundleRevision returns the monotonic revision of the most recently applied
+// signed policy bundle (0 if no signed bundle has been applied yet).
+func (p *Proxy) BundleRevision() uint64 {
+	if p == nil {
+		return 0
+	}
+	return p.bundleRevision.Load()
+}
+
+func (p *Proxy) incBundlePulls() {
+	if p != nil {
+		p.bundlePulls.Add(1)
+	}
+}
+
+func (p *Proxy) incBundleRejections() {
+	if p != nil {
+		p.bundleRejections.Add(1)
+	}
+}
+
+func (p *Proxy) incPolicyReloadErrors() {
+	if p != nil {
+		p.policyReloadErrors.Add(1)
+	}
+}
+
+// ApplyBundleBytes verifies raw as a signed policy distribution bundle using
+// key at time now, enforces strict monotonic anti-rollback (revision > current
+// bundle revision), compiles the embedded defense-plan policy (extracting
+// token_prefix from any embedded scenario payload when policy token_prefix is
+// unset), and atomically activates the new policy under reloadMu.
+//
+// Fail-Safe invariant: on any verification, expiration, rollback, or policy
+// compilation failure, the active policy and bundle revision remain completely
+// untouched, while bundle_rejections and policy_reload_errors are incremented.
+func (p *Proxy) ApplyBundleBytes(raw, key []byte, now time.Time) (BundleApplyResult, error) {
+	if p == nil {
+		return BundleApplyResult{}, errors.New("edge proxy: nil proxy")
+	}
+	if now.IsZero() {
+		now = p.now()
+	}
+
+	p.reloadMu.Lock()
+	defer p.reloadMu.Unlock()
+
+	curRev := p.bundleRevision.Load()
+	verified, err := bundle.Verify(raw, bundle.VerifyOptions{
+		Key:           key,
+		Now:           now,
+		MinRevision:   curRev,
+		StrictGreater: true,
+	})
+	if err != nil {
+		p.bundleRejections.Add(1)
+		p.policyReloadErrors.Add(1)
+		return BundleApplyResult{}, err
+	}
+
+	pol, err := LoadPolicyBytes(verified.PolicyBytes)
+	if err != nil {
+		p.bundleRejections.Add(1)
+		p.policyReloadErrors.Add(1)
+		return BundleApplyResult{}, err
+	}
+	if pol.TokenPrefix == "" && len(verified.ScenarioBytes) > 0 {
+		if pfx := extractScenarioTokenPrefix(verified.ScenarioBytes); pfx != "" {
+			pol.TokenPrefix = pfx
+		}
+	}
+
+	p.ReloadPolicy(pol)
+	p.bundleRevision.Store(verified.Bundle.Revision)
+
+	return BundleApplyResult{
+		BundleID:     verified.Bundle.BundleID,
+		Revision:     verified.Bundle.Revision,
+		Issuer:       verified.Bundle.Issuer,
+		KeyID:        verified.Bundle.KeyID,
+		PolicySHA256: verified.Bundle.PolicySHA256,
+		RawSHA256:    verified.RawSHA256,
+	}, nil
+}
+
 func (p *Proxy) effectiveTokenPrefix(pol *Policy) string {
 	if p == nil {
 		return ""
@@ -847,6 +950,9 @@ func (p *Proxy) Stats() Stats {
 		TarpitTotalMS:      p.tarpitTotalMS.Load(),
 		AutoDiverts:        p.autoDiverts.Load(),
 		BurstTrackedIPs:    p.burst.TrackedCount(),
+		BundleRevision:     p.bundleRevision.Load(),
+		BundlePulls:        p.bundlePulls.Load(),
+		BundleRejections:   p.bundleRejections.Load(),
 	}
 }
 
