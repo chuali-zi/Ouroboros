@@ -1,6 +1,6 @@
 # Ouroboros v5.3.0 自主攻击演练场与纯 SVG 攻击拓扑图谱手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
 本文档是 **Ouroboros v5.3.0** 两大核心架构演进支柱的权威工程参考手册。文中所有结构体字段、路由、错误码、限流与 ETag 机制、CLI 参数、安全红线与真机实测数据均逐字核验自仓库 Go 1.22 纯标准库源码（全仓 **29/29 有测试覆盖 Go 包**、**5 枚零依赖 CLI**、**30 通道**、**60 Core + 17 Edge = 77 OpenMetrics 族 / 83 序列**、**30 条 Prometheus 告警**、**13 项 MITRE ATT&CK**、**28 个原生 Go `func Fuzz*`（跨 19 包）**、**20 包 59 项微基准**，零第三方 `require`，零 CGO，零 `os/exec`）：
 
@@ -339,11 +339,12 @@ Ouroboros v5.3.0 在落地上述两大支柱的同时，严格坚守以下底层
 
 ## 5. 相关文档
 
-- 全仓 **20 包 / 59 项微基准**、`ouroboros-sim v5.3.0` 18 项专项快测与 `-gauntlet` 5 原型实测计分卡详见 [量化性能基准报告](benchmarks.md)。
+- **v6.0.0 后续演进：纯 Go 零依赖签名策略分发包（`internal/bundle`）、联邦集群指挥面（`/federation/bundle` + `/control/cluster` + Console UI v6.0）与边缘远程防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
+- 全仓最新 **21 包 / 61 项微基准**、`ouroboros-sim` 18 项专项快测与 `-gauntlet` 5 原型实测计分卡详见 [量化性能基准报告](benchmarks.md)。
 - HashiCorp Vault / Consul / etcd v3 云密钥控制面（`C6`）、Edge Stage 3(d) Per-IP 突发自动分流与 `ouroboros-bridge drift` 漂移审计详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
 - `ouroboros-sim` 全参数说明、CI/CD 基线回归闸门与 `ouroboros-bridge` 编排详见 [Bridge 与 Sim 指南](bridge.md)。
-- 主动防御 7 大评估指标（M1–M7）、16 步 ARTEX 回放剧本与全仓 **28 项原生 Go Fuzz（跨 19 包）**清单详见 [主动防御评估体系](evaluation.md)。
-- Console UI v5.3、60 Core + 17 Edge = 77 OpenMetrics 族（83 序列）与 30 条 Prometheus 告警详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- 系统三级锁序、有界内存常量与 **29/29 Go 包**架构契约详见 [系统架构与包契约](architecture.md)。
+- 主动防御 7 大评估指标（M1–M7）、16 步 ARTEX 回放剧本与全仓原生 Go Fuzz 清单详见 [主动防御评估体系](evaluation.md)。
+- Console UI、OpenMetrics 与 Prometheus 告警详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 系统三级锁序、有界内存常量与无环 Import DAG 架构契约详见 [系统架构与包契约](architecture.md)。
 - 离线 13 项 MITRE ATT&CK 取证引擎与联邦裁决总线详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - 严格安全边界、CSP 防护与合规声明详见 [安全边界与合规](../SECURITY.md)。
