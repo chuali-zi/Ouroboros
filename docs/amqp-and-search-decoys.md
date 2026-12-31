@@ -1,6 +1,6 @@
 # Ouroboros v6.1.0 AMQP 0-9-1 消息队列诱饵、合成搜索集群诱饵与全栈观测升级手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
 本文档是 **Ouroboros v6.1.0** 三大核心架构演进支柱的权威工程参考手册。文中全部常量、结构体字段、状态机转换、安全边界、路由规范、ATT&CK 映射、OpenMetrics 指标、Prometheus 告警规则与真机实测数据均 1:1 核验自仓库 Go 1.22 纯标准库源码（全仓 **31/31 有测试覆盖 Go 包**、**5 枚零依赖 CLI (`v6.1.0`)**、**32 HoneyToken 通道**、**62 Core (68 序列) + 20 Edge (20 序列) = 82 OpenMetrics 族 / 88 序列**、**34 条 Prometheus 告警**、**14 项 MITRE ATT&CK**、**32 个原生 Go `func Fuzz*`（跨 21 包）**、**22 包 / 63 项微基准**、**`ouroboros-sim` 20 项专项**与 **`adversary` 8 有线诱饵演练场**，零第三方 `require`，零 CGO，零 `os/exec`）：
 
@@ -296,11 +296,12 @@ go test -fuzz=FuzzSearchDecoyRequest -fuzztime=5s ./internal/site
 
 ## 6. 相关文档
 
+- **v6.2.0 后续演进：纯 Go 7 格式离线金丝雀诱饵资产生成器（`internal/canary`, 第 32 包 + Channel 33）与 OASIS TAXII 2.1 只读威胁情报服务端（`GET /control/taxii2/*` + Console UI v6.2）**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - [产品总览与快速上手](../README.md)
-- [安全边界、隔离与 32 Fuzz 目标声明](../SECURITY.md)
-- [量化性能基准与攻防成本实测报告（v6.1.0，22 包 63 项微基准）](benchmarks.md)
+- [安全边界、隔离与 34 Fuzz 目标声明](../SECURITY.md)
+- [量化性能基准与攻防成本实测报告（v6.2.0，23 包 65 项微基准）](benchmarks.md)
 - [签名策略分发包、集群指挥面与边缘防回滚热更新手册（v6.0.0）](signed-bundles-and-cluster-plane.md)
 - [自主攻击演练场与纯 SVG 攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)
 - [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)
-- [可观测性、Console UI v6.1、34 条 Prometheus 告警与生产编排手册](observability-and-deploy.md)
-- [系统架构、31/31 有测 Go 包与无环 Import DAG](architecture.md)
+- [可观测性、Console UI v6.2、34 条 Prometheus 告警与生产编排手册](observability-and-deploy.md)
+- [系统架构、32/32 有测 Go 包与无环 Import DAG](architecture.md)

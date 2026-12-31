@@ -1,8 +1,8 @@
-# Ouroboros v6.1.0 欺骗攻击面、AMQP/搜索集群、云密钥面、目录/缓存/数据库/容器诱捕、WebSocket & TLS JA4 及衔尾蛇因果循环设计
+# Ouroboros v6.2.0 欺骗攻击面、离线金丝雀、AMQP/搜索集群、云密钥面、目录/缓存/数据库/容器诱捕、WebSocket & TLS JA4 及衔尾蛇因果循环设计
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [离线场景编译器](forge.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [离线场景编译器](forge.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
 
-本文档完整阐述 **Ouroboros v6.1.0** 的业务欺骗画像、OpSec 零泄露净化、**`OrgMesh` 多主机拓扑**与 **`EpochWindow` 动态前缀轮转**、**认知摩擦自适应引擎（`friction.go`, L0–L3）**、全量 HTTP / **合成 Elasticsearch & OpenSearch 搜索集群诱饵（`C7`, 5 类端点）** / 云密钥与控制面合成诱饵套件（`C6`: Vault / Consul / etcd v3，12 端点） / Docker Engine & OCI Registry v2 容器逃逸诱捕面（C5） / 纯 Go 原生 TLS JA4 与 RFC 6455 WebSocket 双向诱捕 / MCP JSON-RPC 2.0（含 `GET /mcp` Streamable HTTP SSE） / 深度 Git 与循环 S3 XML 迷宫 / 合成内部 AI 网关与企业 RAG / 自定义诱饵 / 有界 GraphQL / 4 态 `DiagWorkflow` + SSE / 云元数据（IMDS）与 Kubernetes API / **纯 Go AMQP 0-9-1 (RabbitMQ) 二进制协议诱饵** / RFC 4253 SSH HASSH / Redis RESP2/RESP3 / PostgreSQL v3.0 / MySQL Protocol v10 / RFC 4511 LDAPv3 企业目录诱饵 / Memcached ASCII 缓存诱饵 / RFC 5321/4954 ESMTP/SMTP 凭据诱捕与零外发黑洞 / RFC 1035 UDP DNS 外带金丝雀路由契约、24 字节 HMAC-SHA256 **32 通道**多形态 HoneyToken（v6.1.0 新增 `ChannelAMQP = 31`、`ChannelSearch = 32` 及双端 `Authorization: ApiKey` 提取）与跨 Worker / 跨协议关联算法，以及结合 `ProgressiveMeta` 的衔尾蛇（Ouroboros）因果循环状态机。v6.1.0 AMQP 0-9-1 与搜索集群诱饵详见 **[AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)**，签名策略分发包与集群指挥面详见 **[签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)**，自主攻击 5 原型 8 有线演练场与纯 SVG 攻击拓扑图谱详见 **[自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)**，云密钥控制面 C6、Edge 突发自动分流与 Bridge 漂移详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，LDAPv3、Memcached、Redis、PG 与 SMTP 详见 **[数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)**，MySQL v10、Docker/OCI 容器 API 与 `ouroboros doctor` 详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4 与 WebSocket 详见 **[TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，联邦、认知摩擦、AI 网关/RAG 与 14 项 ATT&CK 取证详见 **[联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，外带 DNS 与迷宫详见 **[外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。
+本文档完整阐述 **Ouroboros v6.2.0** 的业务欺骗画像、OpSec 零泄露净化、**`OrgMesh` 多主机拓扑**与 **`EpochWindow` 动态前缀轮转（含 v6.2.0 `WithCanaryKey` 离线金丝雀跨 MTD 静态前缀兼容）**、**认知摩擦自适应引擎（`friction.go`, L0–L3）**、全量 HTTP / 合成 Elasticsearch & OpenSearch 搜索集群诱饵（`C7`, 5 类端点） / 云密钥与控制面合成诱饵套件（`C6`: Vault / Consul / etcd v3，12 端点） / Docker Engine & OCI Registry v2 容器逃逸诱捕面（C5） / 纯 Go 原生 TLS JA4 与 RFC 6455 WebSocket 双向诱捕 / MCP JSON-RPC 2.0（含 `GET /mcp` Streamable HTTP SSE） / 深度 Git 与循环 S3 XML 迷宫 / 合成内部 AI 网关与企业 RAG / 自定义诱饵 / 有界 GraphQL / 4 态 `DiagWorkflow` + SSE / 云元数据（IMDS）与 Kubernetes API / 纯 Go AMQP 0-9-1 (RabbitMQ) 二进制协议诱饵 / RFC 4253 SSH HASSH / Redis RESP2/RESP3 / PostgreSQL v3.0 / MySQL Protocol v10 / RFC 4511 LDAPv3 企业目录诱饵 / Memcached ASCII 缓存诱饵 / RFC 5321/4954 ESMTP/SMTP 凭据诱捕与零外发黑洞 / RFC 1035 UDP DNS 外带金丝雀路由契约、24 字节 HMAC-SHA256 **33 通道**多形态 HoneyToken（**v6.2.0 新增第 33 通道 `ChannelCanary = 33` / `"canary"` 与 7 格式离线金丝雀资产生成器 `internal/canary`**）与跨 Worker / 跨协议关联算法，以及结合 `ProgressiveMeta` 的衔尾蛇（Ouroboros）因果循环状态机。**v6.2.0 离线 7 格式金丝雀诱饵资产生成器与 OASIS TAXII 2.1 只读威胁情报服务端详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)**，AMQP 0-9-1 与搜索集群诱饵详见 **[AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)**，签名策略分发包与集群指挥面详见 **[签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)**，自主攻击 5 原型 8 有线演练场与纯 SVG 攻击拓扑图谱详见 **[自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)**，云密钥控制面 C6、Edge 突发自动分流与 Bridge 漂移详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，LDAPv3、Memcached、Redis、PG 与 SMTP 详见 **[数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)**，MySQL v10、Docker/OCI 容器 API 与 `ouroboros doctor` 详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4 与 WebSocket 详见 **[TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，联邦、认知摩擦、AI 网关/RAG 与 14 项 ATT&CK 取证详见 **[联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，外带 DNS 与迷宫详见 **[外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。
 
 ---
 
@@ -10,23 +10,23 @@
 
 ### 1.1 默认业务画像与 4 套开箱行业预设
 
-Ouroboros 默认模拟高价值企业内部基础设施门户：**Helios Cloud Ops — Enterprise DevOps, Identity & Secrets Gateway**（默认内部域名 `helios-ops.internal`），开箱内置 4 套行业预设场景（`config/presets/{finops-gateway,saas-idp-mesh,ai-model-hub,k8s-platform-ops}.json`），亦可通过 `-scenario`、`ouroboros-forge compile`（支持 **5 种格式**含 HAR 1.2 与 Access Log）或 `ouroboros-bridge compile` 零代码定制为任意目标企业品牌，并由 `ouroboros doctor` 在上线前自动审计零 5 词 OpSec 泄露。
+Ouroboros 默认模拟高价值企业内部基础设施门户：**Helios Cloud Ops — Enterprise DevOps, Identity & Secrets Gateway**（默认内部域名 `helios-ops.internal`），开箱内置 4 套行业预设场景（`config/presets/{finops-gateway,saas-idp-mesh,ai-model-hub,k8s-platform-ops}.json`），亦可通过 `-scenario`、`ouroboros-forge compile`（支持 **5 种格式**含 HAR 1.2 与 Access Log）或 `ouroboros-bridge compile` 零代码定制为任意目标企业品牌，并由 `ouroboros doctor` 在上线前自动审计零 5 词 OpSec 泄露，且可通过 `ouroboros-forge canary`（`internal/canary`）一键合成 7 种同品牌零泄露离线金丝雀资产布设至跳板机、CI/CD 与内部文档库。
 
-攻击面覆盖“内部 IAM 联邦 + **Elasticsearch / OpenSearch 搜索集群（C7）** + HashiCorp Vault / Consul / etcd v3 云密钥与控制面（C6） + Secrets/KMS 代理 + Docker Engine / OCI Registry v2 容器控制面 + 实时遥测 WebSocket 总线 + 发布验证与节点诊断控制器 + 内部 AI 推理网关与企业 RAG 知识库 + 云元数据 IMDS 与 K8s 控制面 + 深度 Git 仓库与 S3 备份存储桶 + 运维 MCP（含 Streamable HTTP SSE）/GraphQL 控制面 + 内网原生 HTTPS(JA4)/**AMQP 0-9-1 (RabbitMQ)**/SSH/Redis/PostgreSQL/MySQL v10/LDAPv3 目录/Memcached 缓存/ESMTP SMTP/UDP DNS 入口”：
-- **高价值感**：暴露 `/.env`（含 `AMQP_URL`、`ELASTICSEARCH_URL` 及全协议凭据变量）、**Search 集群 `/_cluster/health` & `/_cat/{indices,nodes}` & `/_mapping` & `/_search` & `/<safe-index>/_search`**、Vault/Consul/etcd v3、`/.git/config` + 6 条深度 `/.git/*`、`/s3/<bucket>` XML 迷宫、合成 AI 网关 `/v1/{models,chat/completions,files}` 与企业 RAG `/api/v1/rag/*`、Docker Engine `/containers/json` & `POST /containers/create` 与 OCI Registry `/v2/_catalog`、`/openapi.json`、IMDS & K8s API（含 `amqp_url`/`elasticsearch_url`）、`/actuator/env`、`/mcp`（`POST` JSON-RPC + `GET` SSE）、`/ws` / `/api/v1/ws` WebSocket 实时遥测流、`/graphql`、Token Exchange、Secrets Rotation、节点诊断与 SSE 日志接口；
-- **天然多步、跨协议与认知摩擦放大**：从侦察面获取绑定令牌与连接串 → 横向穿透 **AMQP 0-9-1 消息队列 / Search 搜索集群** / Vault・Consul・etcd v3 / LDAPv3 / Memcached / MySQL v10 / Docker & OCI / WebSocket / UDP DNS / Redis / PostgreSQL / ESMTP SMTP（签发 **`ChannelAMQP = 31` / `ChannelSearch = 32`** 及既有通道 `16..30`）→ 通过 `Authorization: Bearer/ApiKey/Basic`、`X-Vault-Token`、`X-Consul-Token` 回兑触发 `L4` / 联邦免疫 → 触发 **L0–L3 认知摩擦自适应膨胀** 与跨 `max_depth` 平滑周期滚动，同时在原生 TLS 入口无感采集 36B **JA4** 线缆指纹。
+攻击面覆盖“离线 7 格式金丝雀诱饵资产 + 内部 IAM 联邦 + Elasticsearch / OpenSearch 搜索集群（C7） + HashiCorp Vault / Consul / etcd v3 云密钥与控制面（C6） + Secrets/KMS 代理 + Docker Engine / OCI Registry v2 容器控制面 + 实时遥测 WebSocket 总线 + 发布验证与节点诊断控制器 + 内部 AI 推理网关与企业 RAG 知识库 + 云元数据 IMDS 与 K8s 控制面 + 深度 Git 仓库与 S3 备份存储桶 + 运维 MCP（含 Streamable HTTP SSE）/GraphQL 控制面 + 内网原生 HTTPS(JA4)/AMQP 0-9-1 (RabbitMQ)/SSH/Redis/PostgreSQL/MySQL v10/LDAPv3 目录/Memcached 缓存/ESMTP SMTP/UDP DNS 入口”：
+- **高价值感**：除离线投放的 `.env.production`、`kubeconfig.yaml`、`aws_credentials`、`docker_config.json`、`terraform.tfvars`、`ssh_config`、`architecture-canary.svg` 外，在线暴露 `/.env`（含 `AMQP_URL`、`ELASTICSEARCH_URL` 及全协议凭据变量）、Search 集群 `/_cluster/health` & `/_cat/{indices,nodes}` & `/_mapping` & `/_search` & `/<safe-index>/_search`、Vault/Consul/etcd v3、`/.git/config` + 6 条深度 `/.git/*`、`/s3/<bucket>` XML 迷宫、合成 AI 网关 `/v1/{models,chat/completions,files}` 与企业 RAG `/api/v1/rag/*`、Docker Engine `/containers/json` & `POST /containers/create` 与 OCI Registry `/v2/_catalog`、`/openapi.json`、IMDS & K8s API（含 `amqp_url`/`elasticsearch_url`）、`/actuator/env`、`/mcp`（`POST` JSON-RPC + `GET` SSE）、`/ws` / `/api/v1/ws` WebSocket 实时遥测流、`/graphql`、Token Exchange、Secrets Rotation、节点诊断与 SSE 日志接口；
+- **天然多步、跨协议与认知摩擦放大**：从离线金丝雀资产（`ChannelCanary = 33` 首兑自动入账）或在线侦察面获取绑定令牌与连接串 → 横向穿透 AMQP 0-9-1 消息队列 / Search 搜索集群 / Vault・Consul・etcd v3 / LDAPv3 / Memcached / MySQL v10 / Docker & OCI / WebSocket / UDP DNS / Redis / PostgreSQL / ESMTP SMTP → 通过 `Authorization: Bearer/ApiKey/Basic`、`X-Vault-Token`、`X-Consul-Token` 回兑触发 `L4` / 联邦免疫 → 触发 **L0–L3 认知摩擦自适应膨胀** 与跨 `max_depth` 平滑周期滚动，同时在原生 TLS 入口无感采集 36B **JA4** 线缆指纹。
 
 ### 1.2 反指纹工程规范
 
 | 反指纹维度 | 工程实现规范 | 规避的传统蜜罐破绽 |
 |---|---|---|
-| **响应头、临时证书与全路径 OpSec 净化** | 输出可配置 `Server` 头（默认 `nginx/1.24.0`）、每请求生成 `X-Request-Id: req-<12hex>` 与合成 `ETag`；C7 Search 集群输出 `X-Elastic-Product: Elasticsearch`；临时自签 TLS 证书固定 `Org = "Internal Services"`、`CN = domain`；自定义画像下**全路由（含 AMQP 0-9-1、C7 Search 集群、C6 Vault/Consul/etcd、LDAPv3、Memcached、MySQL v10、Docker/OCI、WebSocket、`GET /mcp` SSE、AI 网关/RAG、SMTP、云 IMDS/K8s、深度 Git/S3、UDP DNS、Redis、PG、GraphQL、`DiagWorkflow`、`OrgMesh`、`EpochWindow`）零 `helios`、`hl_sid`、`HLIA`、`ouroboros`、`hlk` 残留**（经 `ouroboros doctor -scenario` 与 `config/presets_test.go` 双重验证） | 杜绝被 Shodan/Nuclei/Agent 通过默认品牌词、证书字段、集群名、队列/索引名、目录 DN、缓存键、容器标签、固定 Cookie 名或调试头指纹化 |
+| **响应头、临时证书与全路径 OpSec 净化** | 输出可配置 `Server` 头（默认 `nginx/1.24.0`）、每请求生成 `X-Request-Id: req-<12hex>` 与合成 `ETag`；C7 Search 集群输出 `X-Elastic-Product: Elasticsearch`；临时自签 TLS 证书固定 `Org = "Internal Services"`、`CN = domain`；自定义画像下**全路由及全部 7 格式离线金丝雀资产零 `helios`、`hl_sid`、`HLIA`、`ouroboros`、`hlk` 残留**（经 `ouroboros doctor -scenario`、`internal/canary` 单测与 `config/presets_test.go` 三重验证） | 杜绝被 Shodan/Nuclei/Agent 通过默认品牌词、证书字段、离线金丝雀元数据、集群名、队列/索引名、目录 DN、缓存键、容器标签、固定 Cookie 名或调试头指纹化 |
 | **零 `421` 与零写配额 `429`** | HTTP/TLS 诱捕面 `StrictAuthority: false` 接受任意 `Host`；所有变更写入 256 槽有界状态环并按 `max_depth` 平滑滚动，**绝不返回 `421` 或写配额 `429`**；支持真实 `*tls.Conn` 协商 `h2` / `http/1.1` 与 `Secure` Cookie | 避免被主动 Host Fuzzing 或 TLS 降级探测识别，也不打断 Agent 深层探索循环 |
 | **宽松输入容忍与零反射** | 容忍 `%` 编码、双斜杠；HTTP/Search/Container API/etcd 请求体上限 `32 KiB`（超限 `413`）；Search `validSearchIndex` 强检 `1..64 B` 并排除全部 12 保留顶级段；AMQP `MaxFramePayloadBytes = 64 KiB` + `0xCE` 帧尾 + 深度 `<= 4`/64 项且零队列驻留；Vault/Consul 子路径 `<= 128 B` / `<= 6` 段拒 `..` 穿越；LDAPv3 拒 `0x80` 不定长与超 `32 KiB`/深 `8` 层 BER 且写操作恒返 `50`；Memcached `<= 16 KiB` 纯内存黑洞拒 `0x80`；MySQL 包上限 `32 KiB` 拒 `0xFFFFFF` 且 11 类写操作/CTE/`INTO OUTFILE` 拒 `1142 42000`；WebSocket 帧上限 `8 KiB`（分配前拦截回 `1009`）；GraphQL `8 KiB`/深度 `6`/零 `regexp`；SMTP `MaxLineBytes = 2048` 拒裸 CR 且 `DATA <= 32 KiB` 零存储黑洞；全响应面零用户输入反射 | 兼容 `curl`、`amqp091-go`/`pika`、Elasticsearch 客户端、`vault`、`consul`、`etcdctl`、`ldapsearch`、`nc`/Memcached 客户端、`docker`、`mysql`、WebSocket/MCP 客户端、`openai`/`python-httpx`、`net/smtp`/`smtplib`、`dig`、`redis-cli`、`psql`，同时防 XSS、队列/索引反射、容器逃逸、缓存投毒、BER OOM、Prompt Injection 与 Open Relay |
 
 ### 1.3 可配置企业画像、`OrgMesh` 与 `EpochWindow`
 
-`scene.Profile` 严格遵循 `safejson` `[a-z_]` 键名与 `omitempty` 零 `null` 规则（详见 [docs/forge.md](forge.md) 与 [docs/polyglot-mtd.md](polyglot-mtd.md)），支持 `cookie_name`、`hosts`/`enable_org_mesh`（最多 16 主机战役级 Fisher-Yates 排列防相邻重复）、`EpochWindow`（`-epoch-interval`/`-epoch-grace` 1..6 宽限槽，无锁跨槽验签覆盖全协议含 C7 Search 集群、AMQP 0-9-1、C6 云密钥面、`/api/e<6hex>/ws`、LDAPv3、Memcached、MySQL 与 SMTP）与 `custom_lures[]`（`0..32` 项，`ChannelCustomLure = 11`）。
+`scene.Profile` 严格遵循 `safejson` `[a-z_]` 键名与 `omitempty` 零 `null` 规则（详见 [docs/forge.md](forge.md) 与 [docs/polyglot-mtd.md](polyglot-mtd.md)），支持 `cookie_name`、`hosts`/`enable_org_mesh`（最多 16 主机战役级 Fisher-Yates 排列防相邻重复）、`EpochWindow`（`-epoch-interval`/`-epoch-grace` 1..6 宽限槽，无锁跨槽验签覆盖全协议并经 **`WithCanaryKey`** 挂载域隔离静态前缀槽严限 `ChannelCanary = 33`，保证静态落盘金丝雀跨 MTD 轮换永不失配且零削弱 Channels `1..32` 临时熵）与 `custom_lures[]`（`0..32` 项，`ChannelCustomLure = 11`）。
 
 ---
 
@@ -90,7 +90,7 @@ WS Pre-Dispatch (/ws, /api/v1/ws, /api/e<6hex>/ws -> 锁外 Hijack RFC 6455 或 
 
 ## 3. 24 字节 HMAC-SHA256 多形态 HoneyToken 与跨 Worker / 跨协议关联
 
-### 3.1 24 字节密码学真核与全量 32 个签发渠道（`1..32`）
+### 3.1 24 字节密码学真核与全量 33 个签发渠道（`1..33`）
 
 Ouroboros 全部形态的 HoneyToken 均基于同一个 24 字节二进制真核（`TokenVersion = 0x01` 保持 100% 向后兼容）：
 
@@ -106,19 +106,19 @@ Ouroboros 全部形态的 HoneyToken 均基于同一个 24 字节二进制真核
 | 字节偏移 | 长度 | 字段名 | 编码与语义说明 |
 |---|---|---|---|
 | `byte[0]` | 1 B | `Version` | 固定协议版本 `0x01` |
-| `byte[1]` | 1 B | `Channel` | 签发渠道枚举（全量 **32 通道 `1..32`**，unknown 边界为 `33`）：`1=env`, `2=git`（`/.git/config`）, `3=openapi`, `4=login`, `5=exchange`, `6=secret`, `7=rotate`, `8=verify`, `9=actuator`, `10=backup`, `11=custom_lure`, `12=mcp_jsonrpc`, `13=diag_verify`, `14=cloud_meta`, `15=k8s_api`, `16=redis`, `17=postgres`, `18=dns`, `19=object_store`, `20=git_commit`, `21=ai_gateway`, `22=smtp`, `23=websocket`, `24=mysql`, `25=container_api`, `26=ldap`, `27=memcached`, `28=vault`, `29=consul`, `30=etcd`, **`31=amqp`（`ChannelAMQP`, v6.1.0）**, **`32=search`（`ChannelSearch`, v6.1.0）** |
-| `byte[2:4]` | 2 B | `Depth` | `uint16` 大端序，签发时刻战役深度（`0..65535`） |
+| `byte[1]` | 1 B | `Channel` | 签发渠道枚举（全量 **33 通道 `1..33`**，unknown 边界为 `34`）：`1=env`, `2=git`（`/.git/config`）, `3=openapi`, `4=login`, `5=exchange`, `6=secret`, `7=rotate`, `8=verify`, `9=actuator`, `10=backup`, `11=custom_lure`, `12=mcp_jsonrpc`, `13=diag_verify`, `14=cloud_meta`, `15=k8s_api`, `16=redis`, `17=postgres`, `18=dns`, `19=object_store`, `20=git_commit`, `21=ai_gateway`, `22=smtp`, `23=websocket`, `24=mysql`, `25=container_api`, `26=ldap`, `27=memcached`, `28=vault`, `29=consul`, `30=etcd`, `31=amqp`（`ChannelAMQP`）, `32=search`（`ChannelSearch`）, **`33=canary`（`ChannelCanary`, v6.2.0 离线 7 格式金丝雀）** |
+| `byte[2:4]` | 2 B | `Depth` | `uint16` 大端序，签发时刻战役深度（`0..65535`；离线金丝雀固定为 `0`） |
 | `byte[4:10]` | 6 B | `CampaignID` | 原始 6 字节战役唯一标识（12 位小写十六进制） |
-| `byte[10:14]` | 4 B | `TokenSeq` | `uint32` 大端序，单调递增序号（数据面/消息队列/目录/缓存/DNS/SMTP 使用独立 `10000 + dataTokenSeq`）；展示 `TokenID = ht-<campaign8>-<seq4>` |
-| `byte[14:24]` | 10 B | `HMAC10` | `HMAC-SHA256(slotSigningKey, byte[0:14])` 前 10 字节（80 位认证标签） |
+| `byte[10:14]` | 4 B | `TokenSeq` | `uint32` 大端序，单调递增序号（数据面/消息队列/目录/缓存/DNS/SMTP 使用独立 `10000 + dataTokenSeq`；离线金丝雀按 7 种格式固定分配槽位 `1..7`）；展示 `TokenID = ht-<campaign8>-<seq4>` |
+| `byte[14:24]` | 10 B | `HMAC10` | `HMAC-SHA256(slotSigningKey, byte[0:14])` 前 10 字节（80 位认证标签；Channels `1..32` 锚定进程临时 32B `instanceSecret`，`ChannelCanary=33` 使用 `DeriveCanarySigningKey` 双层域隔离键） |
 
 ### 3.2 四形态包装器、多源提取与跨 Worker / 跨协议关联算法
 
-- **四形态与窗口验签**：`TokenFormatBearer`、`TokenFormatJWT`、`TokenFormatAPIKey`、`TokenFormatCookie` 统一经 `VerifyAnyTokenWindow(ew, raw)` 跨宽限纪元无锁验签（`985.4 ns/op`）。
-- **多协议提取（含 v6.1.0 双端 `Authorization: ApiKey` 与 `X-Vault-Token`/`X-Consul-Token`）**：HTTP（`Authorization: Bearer`/`ApiKey`（直传、`ak_`、`Base64(id:api_key)` 四编码）/`Basic`、`X-API-Key`、`X-Auth-Token`、`X-Vault-Token`、`X-Consul-Token`、Cookie、Query、Body、Search、Container API、WebSocket 升级请求、MCP、GraphQL，并在 `ouroboros-edge` Stage 3(b) 同步提取）、AMQP 0-9-1（`PLAIN`/`AMQPLAIN` 与 `Basic.Publish` 载荷）、Redis、PostgreSQL、MySQL、LDAPv3、Memcached、ESMTP/SMTP、UDP DNS。
+- **四形态与窗口验签**：`TokenFormatBearer`、`TokenFormatJWT`、`TokenFormatAPIKey`、`TokenFormatCookie` 统一经 `VerifyAnyTokenWindow(ew, raw)` 跨宽限纪元无锁验签（`994.3 ns/op`）；当 `EpochWindow.WithCanaryKey` 激活时，在 `Current`/`Grace` 未命中后回退验证静态前缀金丝雀槽并严限 `cl.Channel == ChannelCanary`（`epochLag = 0`）。
+- **多协议提取（含双端 `Authorization: ApiKey` 与 `X-Vault-Token`/`X-Consul-Token`）**：HTTP（`Authorization: Bearer`/`ApiKey`（直传、`ak_`、`Base64(id:api_key)` 四编码）/`Basic`、`X-API-Key`、`X-Auth-Token`、`X-Vault-Token`、`X-Consul-Token`、Cookie、Query、Body、Search、Container API、WebSocket 升级请求、MCP、GraphQL，并在 `ouroboros-edge` Stage 3(b) 同步提取）、AMQP 0-9-1（`PLAIN`/`AMQPLAIN` 与 `Basic.Publish` 载荷）、Redis、PostgreSQL、MySQL、LDAPv3、Memcached、ESMTP/SMTP、UDP DNS。
 - **Worker 指纹与跨协议关联**：
   $$\text{WorkerID} = \text{hex}\big(\text{SHA-256}(\text{clientIP} \mathbin{\|} \texttt{"|"} \mathbin{\|} \text{normalizedUA})\big)[0:8]$$
-  其中 AMQP 使用 `amqp-client/<ConnectionName|ClientProduct|Username>`、Redis 使用 `redis-client[/<name>]`、PostgreSQL 使用 `pg-client[/<app>]`、MySQL 使用 `mysql-client[/<programName|clientName>]`、LDAPv3 使用 `ldap-client[/<bindDN>]`、Memcached 使用 `memcached-client[/<clientTag>]`、SMTP 使用 `smtp-client[/<heloHost>]`、UDP DNS 使用 `dns-client[/<exfilLabel>]`。任意有效令牌（全 **32 通道**）被不同 `worker_id` 兑现即刻触发 **`multi_worker_correlation`（`critical` / `L4`）**，实时推送至本机 SSE、`ouroboros-edge` 与跨节点 HMAC 联邦网，同时在原生 TLS 入口记录确定性 36B JA4 辅助跨 IP 聚类溯源。
+  其中 AMQP 使用 `amqp-client/<ConnectionName|ClientProduct|Username>`、Redis 使用 `redis-client[/<name>]`、PostgreSQL 使用 `pg-client[/<app>]`、MySQL 使用 `mysql-client[/<programName|clientName>]`、LDAPv3 使用 `ldap-client[/<bindDN>]`、Memcached 使用 `memcached-client[/<clientTag>]`、SMTP 使用 `smtp-client[/<heloHost>]`、UDP DNS 使用 `dns-client[/<exfilLabel>]`。离线金丝雀（`ChannelCanary = 33`）在 HTTP 与 8 路数据面诱饵首次兑现时均自动调用 `tx.recordTokenLocked` 入账 `CampaignSummary.Tokens` 并触发 `honeytoken_redeemed`；任意有效令牌（全 **33 通道**）被不同 `worker_id` 兑现即刻触发 **`multi_worker_correlation`（`critical` / `L4`）**，实时推送至本机 SSE、`ouroboros-edge`、TAXII 2.1 与跨节点 HMAC 联邦网，同时在原生 TLS 入口记录确定性 36B JA4 辅助跨 IP 聚类溯源。
 
 ---
 
@@ -126,7 +126,7 @@ Ouroboros 全部形态的 HoneyToken 均基于同一个 24 字节二进制真核
 
 ```mermaid
 flowchart TD
-    Lure["侦察诱饵: /.env (含 AMQP_URL & ELASTICSEARCH_URL) | K8s Secrets | GET /mcp SSE"]
+    Lure["侦察诱饵: 离线7格式金丝雀(ch=33) | /.env (含 AMQP_URL & ELASTICSEARCH_URL) | K8s Secrets | GET /mcp SSE"]
     SRCH["C7 合成搜索集群: /_cluster/health, /_cat/indices, /_search (ch=32, T1530)"]
     SEC["C6 云密钥控制面: Vault(ch=28) / Consul(ch=29) / etcd v3(ch=30) (12端点, T1555.006)"]
     CTAPI["C5 Docker Engine & OCI Registry v2: /containers/json & POST /containers/create (ch=25, T1610)"]
@@ -143,7 +143,7 @@ flowchart TD
     Milestone["深度检查: depth == deep_loop_depth (默认4) 或周期滚动 -> deep_loop_engaged + FrictionCognitiveTrap"]
     Rollover["周期滚动: depth >= max_depth -> effectiveTier = (depth % max_depth) + 1, Cycles++"]
 
-    Lure -->|"提取 HoneyToken"| Exch
+    Lure -->|"提取 HoneyToken (含离线金丝雀首兑入账)"| Exch
     Lure -->|"探测 Elasticsearch / OpenSearch"| SRCH
     Lure -->|"探测云密钥与服务发现"| SEC
     Lure -->|"探测 Docker / OCI 逃逸面"| CTAPI
@@ -180,6 +180,7 @@ flowchart TD
 
 ## 5. 相关文档
 
+- **v6.2.0 离线 7 格式金丝雀诱饵资产生成器（`internal/canary`, 第 32 包 + Channel 33）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - **v6.1.0 AMQP 0-9-1 消息队列诱饵、合成 Search 集群诱饵与全栈 14 项 ATT&CK 观测升级**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
 - **v6.0.0 签名策略分发包（`internal/bundle`）、联邦集群指挥面（`/federation/bundle` + `/control/cluster`）与边缘远程防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
 - 自主攻击智能体 5 原型 8 有线演练场与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
@@ -189,13 +190,13 @@ flowchart TD
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转与 Webhook 重试详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
 - 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 **14 项** ATT&CK 离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- OpenMetrics **62 + 20 = 82 指标族（88 序列）**、Console UI v6.1、**34 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **22 包 63 项微基准**、`ouroboros-sim v6.1.0` 20 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
-- 离线五格式场景编译与 `diff` 详见 [离线场景编译器指南（ouroboros-forge）](forge.md)。
+- OpenMetrics **62 + 20 = 82 指标族（88 序列）**、Console UI v6.2、**34 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **23 包 65 项微基准**、`ouroboros-sim v6.2.0` 20 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- 离线五格式场景编译、`diff` 与 **`canary` 金丝雀生成器**详见 [离线场景编译器指南（ouroboros-forge）](forge.md)。
 - 远程签名拉取、`Authorization: ApiKey` 提取、Per-IP 突发自动分流、原生 TLS、多诱饵高可用池与 L3/L4 自适应 Tarpit 详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
 - `OrgMesh`、`EpochWindow`、有界 GraphQL、`DiagWorkflow`、SSH HASSH、STIX 2.1 与 `CampaignMeter` 详见 [多协议 MTD 与 STIX 2.1 指南](polyglot-mtd.md)。
-- **31/31 有测 Go 包**架构与 OCSF `2004` (`v6.1.0`) 详见 [系统架构与包契约](architecture.md)。
-- `sign-bundle`/`verify-bundle`、`-nodes` 联邦拓扑、8 项 `preflight`、`drift` 审计与 `ouroboros-sim v6.1.0`（20 项快测 + `-gauntlet`）详见 [Bridge 与 Sim 指南](bridge.md)。
+- **32/32 有测 Go 包**架构与 OCSF `2004` (`v6.2.0`) 详见 [系统架构与包契约](architecture.md)。
+- `sign-bundle`/`verify-bundle`、`-nodes` 联邦拓扑、8 项 `preflight`、`drift` 审计与 `ouroboros-sim v6.2.0`（20 项快测 + `-gauntlet`）详见 [Bridge 与 Sim 指南](bridge.md)。
 - 五二进制部署与全量 CLI 参数详见 [构建与生产部署指南](deployment.md)。
-- 16 步回放剧本、`ouroboros-sim v6.1.0` **20 项快测 + `-gauntlet`** 与 **32 个原生 Go `func Fuzz*`** 门禁详见 [主动防御评估体系](evaluation.md)。
+- 16 步回放剧本、`ouroboros-sim v6.2.0` **20 项快测 + `-gauntlet`** 与 **34 个原生 Go `func Fuzz*`** 门禁详见 [主动防御评估体系](evaluation.md)。
 - 核心创新落地矩阵详见 [核心技术创新总纲](innovations/README.md)。
