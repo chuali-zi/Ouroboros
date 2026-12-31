@@ -24,11 +24,11 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v6.1.0"
+const version = "v6.2.0"
 
 const maxBaselineBytes = 4 << 20
 
-const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark, Regression & Adversary Gauntlet Harness
+const usage = `Ouroboros-Sim — Ouroboros v6.2.0 Pure-Go Multi-Worker Defensive Benchmark, Regression & Adversary Gauntlet Harness
   ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-mysql=true] [-ldap=true] [-memcached=true] [-dns=true] [-labyrinth=true] [-ai-gateway=true] [-federation=true] [-smtp=true] [-tls=true] [-ws=true] [-container=true] [-secrets-plane=true] [-amqp=true] [-search-decoy=true] [-baseline-out <file>] [-compare <file>] [-max-regression-pct 40.0] [-json] [-target <http://...>]
   ouroboros-sim -gauntlet [-scenario <path>] [-gauntlet-format text|json|markdown] [-gauntlet-out <file>] [-gauntlet-seed 530] [-json]
   ouroboros-sim version

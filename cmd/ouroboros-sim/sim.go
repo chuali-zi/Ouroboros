@@ -104,7 +104,7 @@ type SimConfig struct {
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v6.1 regression defaults.
+// DefaultSimConfig returns the canonical v6.2 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,

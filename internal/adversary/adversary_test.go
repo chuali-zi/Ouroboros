@@ -29,8 +29,8 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.SchemaVersion != SchemaVersion {
 		t.Errorf("schema_version=%q, want %q", sc.SchemaVersion, SchemaVersion)
 	}
-	if Version != "v6.1.0" {
-		t.Errorf("Version constant=%q, want v6.1.0", Version)
+	if Version != "v6.2.0" {
+		t.Errorf("Version constant=%q, want v6.2.0", Version)
 	}
 	if sc.Version != Version {
 		t.Errorf("version=%q, want %q", sc.Version, Version)

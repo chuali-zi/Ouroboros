@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v6.1.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v6.2.0 active-defense decoy server,
 // its isolated loopback-only observer console (with cluster control plane),
 // optional native TLS/JA4 listener, optional HMAC verdict federation & signed
 // policy bundle distribution, pre-deployment doctor auditor, and offline
@@ -31,6 +31,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/amqpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/bundle"
+	"github.com/chuali-zi/Ouroboros/internal/canary"
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/doctor"
@@ -50,10 +51,10 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v6.1.0"
+const version = "v6.2.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
@@ -165,7 +166,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
 	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen string
-	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile string
+	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile, canaryKeyFile string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
 		flags.StringVar(&tlsListen, "tls-listen", "", "optional native HTTPS/WSS + passive TLS JA4 decoy listen address (e.g. 0.0.0.0:8443, empty=off)")
@@ -188,6 +189,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&nodeID, "node-id", "", "optional federation node ID (default: <slug>-<host>-<worldID[:6]>)")
 		flags.StringVar(&bundleFile, "bundle-file", "", "optional signed policy bundle JSON file for /federation/bundle distribution & /control/cluster")
 		flags.StringVar(&bundleKeyFile, "bundle-key-file", "", "optional owner-only (0600) HMAC key file for -bundle-file (defaults to -fed-key-file)")
+		flags.StringVar(&canaryKeyFile, "canary-key-file", "", "optional owner-only (0600) HMAC shared key file for offline canary tokens (32..128B; empty=scenario_derived)")
 	}
 
 	if err := flags.Parse(args[1:]); err != nil {
@@ -266,6 +268,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	fedKeyFile = strings.TrimSpace(fedKeyFile)
 	bundleFile = strings.TrimSpace(bundleFile)
 	bundleKeyFile = strings.TrimSpace(bundleKeyFile)
+	canaryKeyFile = strings.TrimSpace(canaryKeyFile)
 
 	var fedPeers []string
 	if strings.TrimSpace(fedPeersRaw) != "" {
@@ -295,10 +298,11 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 
 	var (
-		storeRef  atomic.Pointer[engine.Store]
-		fedHub    *federation.Hub
-		fedKey    []byte
-		bundlePub *bundlePublisher
+		storeRef     atomic.Pointer[engine.Store]
+		fedHub       *federation.Hub
+		fedKey       []byte
+		canarySecret []byte
+		bundlePub    *bundlePublisher
 	)
 	var opts engine.Options
 	opts.LogFormat = *logFormat
@@ -306,6 +310,15 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	opts.LogMaxBackups = *logMaxBackups
 	opts.WebhookURL = *webhookURL
 	opts.WebhookSecret = *webhookSecret
+
+	if canaryKeyFile != "" {
+		canarySecret, err = canary.LoadCanaryKeyFile(canaryKeyFile)
+		if err != nil {
+			return &exitError{code: 2, err: fmt.Errorf("load -canary-key-file: %w", err)}
+		}
+		defer clear(canarySecret)
+		opts.CanarySecret = canarySecret
+	}
 
 	if fedEnabled {
 		if fedKeyFile == "" {
@@ -374,6 +387,10 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		opts.LogTarget = *logPath
 	}
 	store, err := engine.New(w, l, opts)
+	if len(canarySecret) > 0 {
+		clear(canarySecret)
+		opts.CanarySecret = nil
+	}
 	if err != nil {
 		if opts.LogCloser != nil {
 			_ = opts.LogCloser.Close()
@@ -816,6 +833,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if l.EpochInterval > 0 {
 		fmt.Fprintf(out, "Epoch MTD: interval=%s grace=%d\n", l.EpochInterval, l.EpochGrace)
+	}
+	if canaryKeyFile != "" {
+		fmt.Fprintln(out, "Canary Key Mode: explicit_hmac (0600 shared key loaded)")
 	}
 	if *logPath != "" {
 		if *logMaxBytes > 0 {

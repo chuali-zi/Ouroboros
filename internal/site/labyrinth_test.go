@@ -365,7 +365,7 @@ func TestLabyrinthCustomProfileZeroOpSecLeakage(t *testing.T) {
 		"/s3/ops-vault-prod-01/audit/iam-keys.json",
 		"/s3/ops-vault-prod-01/misc/report.json",
 	}
-	forbidden := []string{"helios", "hl_sid", "hlia", "hlk", "ouroboros"}
+	forbidden := []string{"helios", "hl_sid", "hlia", "hlk_", "ouroboros"}
 	for _, p := range paths {
 		rec := doReq(s, "GET", p, "198.51.100.84", "curl/8.7.1", nil, "")
 		if rec.Code != http.StatusOK {

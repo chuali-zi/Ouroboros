@@ -24,6 +24,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -35,9 +36,11 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/amqpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
 	"github.com/chuali-zi/Ouroboros/internal/bundle"
+	"github.com/chuali-zi/Ouroboros/internal/canary"
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/doctor"
+	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
@@ -60,7 +63,8 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v6.1.0"},
+		{"help", true, `[-canary-key-file ""]`},
+		{"version", true, "Ouroboros v6.2.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -96,6 +100,7 @@ func TestCommandLine(t *testing.T) {
 		{"serve -listen 127.0.0.1:0 -console off -fed-key-file missing.key", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -bundle-key-file missing.key", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -bundle-file missing.bundle.json", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -canary-key-file missing-canary.key", false, ""},
 		{"doctor", false, ""},
 		{"unknown", false, ""},
 		{"check -unknown", false, ""},
@@ -535,7 +540,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v6.1.0"`,
+		`ouroboros_info{version="v6.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -558,7 +563,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v6.1.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v6.2.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -779,7 +784,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v6.1.0"`,
+		`ouroboros_info{version="v6.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -821,7 +826,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v6.1.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v6.2.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1026,14 +1031,14 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ouroboros_smtp_probes_total 1\n",
-		`ouroboros_info{version="v6.1.0"`,
+		`ouroboros_info{version="v6.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v6.1.0 log.
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v6.2.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -1049,7 +1054,7 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v6.1.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
+	for _, want := range []string{`"v6.2.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1706,7 +1711,7 @@ func TestServeTLSJA4WebSocketAndLogRotationEndToEnd(t *testing.T) {
 		}
 	}
 	combined := combinedBuf.String()
-	for _, want := range []string{`"v6.1.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
+	for _, want := range []string{`"v6.2.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("combined rotated OCSF logs missing %s", want)
 		}
@@ -2068,7 +2073,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v\nraw=%s", err, docOut.String())
 	}
-	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v6.1.0" || docRep.FailCount != 0 {
+	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v6.2.0" || docRep.FailCount != 0 {
 		t.Fatalf("unexpected doctor report: %+v", docRep)
 	}
 	var sawLivePass bool
@@ -2118,14 +2123,14 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_mysql_probes_total 1\n",
 		"ouroboros_container_api_probes_total 2\n",
-		`ouroboros_info{version="v6.1.0"`,
+		`ouroboros_info{version="v6.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v6.1.0 log.
+	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v6.2.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2141,7 +2146,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v6.1.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
+	for _, want := range []string{`"v6.2.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -2203,7 +2208,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" || ldapAddr == "" || memcachedAddr == "" {
 		cancel()
-		t.Fatalf("failed to parse v6.1.0 startup addresses:\n%s", out.String())
+		t.Fatalf("failed to parse v6.2.0 startup addresses:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -2505,14 +2510,14 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		"-live-console", obsBase,
 		"-json",
 	}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v6.1.0 live pass failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v6.2.0 live pass failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v", err)
 	}
-	if !docRep.Passed || docRep.Version != "v6.1.0" || docRep.FailCount != 0 {
-		t.Fatalf("unexpected v6.1.0 doctor report: %+v", docRep)
+	if !docRep.Passed || docRep.Version != "v6.2.0" || docRep.FailCount != 0 {
+		t.Fatalf("unexpected v6.2.0 doctor report: %+v", docRep)
 	}
 
 	// 7. Verify /control/metrics exposes 62 families with ldap=1 and memcached=1.
@@ -2537,14 +2542,14 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_ldap_probes_total 1\n",
 		"ouroboros_memcached_probes_total 1\n",
-		`ouroboros_info{version="v6.1.0"`,
+		`ouroboros_info{version="v6.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v6.1.0 log.
+	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v6.2.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2560,7 +2565,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v6.1.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
+	for _, want := range []string{`"v6.2.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -2612,7 +2617,7 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" {
 		cancel()
-		t.Fatalf("failed to parse v6.1.0 startup banner:\n%s", out.String())
+		t.Fatalf("failed to parse v6.2.0 startup banner:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -2717,11 +2722,11 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 	// 3. Live `ouroboros doctor` against the running 62-family console.
 	var docOut bytes.Buffer
 	if err := run(ctx, []string{"doctor", "-key-file", keyFile, "-live-console", obsBase, "-json"}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v6.1.0 live check failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v6.2.0 live check failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
-	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil || !docRep.Passed || docRep.Version != "v6.1.0" {
-		t.Fatalf("unexpected v6.1.0 doctor report: err=%v rep=%+v", err, docRep)
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil || !docRep.Passed || docRep.Version != "v6.2.0" {
+		t.Fatalf("unexpected v6.2.0 doctor report: err=%v rep=%+v", err, docRep)
 	}
 
 	// 4. Verify /control/metrics exposes 62 families with vault=2, consul=1, etcd=1.
@@ -2741,7 +2746,7 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 		"ouroboros_vault_probes_total 2\n",
 		"ouroboros_consul_probes_total 1\n",
 		"ouroboros_etcd_probes_total 1\n",
-		`ouroboros_info{version="v6.1.0"`,
+		`ouroboros_info{version="v6.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -3003,7 +3008,7 @@ func TestServeBundleCLIValidationAndStandaloneCluster(t *testing.T) {
 			cancel()
 			t.Fatalf("unmarshal ClusterState: %v", err)
 		}
-		if st.SchemaVersion != console.ClusterSchemaVersion || st.Build != "v6.1.0" || st.NodeID != "standalone-bndl-node" {
+		if st.SchemaVersion != console.ClusterSchemaVersion || st.Build != "v6.2.0" || st.NodeID != "standalone-bndl-node" {
 			t.Errorf("unexpected standalone header fields: %+v", st)
 		}
 		if st.Federation.Enabled || st.Federation.Peers == nil || len(st.Federation.Peers) != 0 {
@@ -3272,7 +3277,7 @@ func TestServeSignedBundleClusterPlaneSIGHUPAndDoctorV600EndToEnd(t *testing.T) 
 	}
 	if obsBase == "" || fedAddr == "" || fedAddr == "off" {
 		cancel()
-		t.Fatalf("failed to parse v6.1.0 startup addresses:\n%s", out.String())
+		t.Fatalf("failed to parse v6.2.0 startup addresses:\n%s", out.String())
 	}
 	banner := out.String()
 	if !strings.Contains(banner, "Signed Bundle: id="+rev1Meta.BundleID+" rev=1 key_id="+rev1Meta.KeyID) {
@@ -3388,7 +3393,7 @@ func TestServeSignedBundleClusterPlaneSIGHUPAndDoctorV600EndToEnd(t *testing.T) 
 	if err := json.Unmarshal(cBody1, &st1); err != nil {
 		t.Fatalf("unmarshal ClusterState rev1: %v", err)
 	}
-	if st1.SchemaVersion != console.ClusterSchemaVersion || st1.Build != "v6.1.0" || st1.NodeID != "node-v60-bundle" {
+	if st1.SchemaVersion != console.ClusterSchemaVersion || st1.Build != "v6.2.0" || st1.NodeID != "node-v60-bundle" {
 		t.Fatalf("unexpected cluster identity: %+v", st1)
 	}
 	if !st1.Federation.Enabled || st1.Federation.NodeID != "node-v60-bundle" || st1.Federation.ListenAddr != fedAddr || st1.Federation.AuthFailures < 2 || st1.Federation.Peers == nil {
@@ -3522,7 +3527,7 @@ func TestServeSignedBundleClusterPlaneSIGHUPAndDoctorV600EndToEnd(t *testing.T) 
 		}
 	}
 
-	// 6. Run `ouroboros doctor` with ALL 8 targets (including -bundle-file & -bundle-key-file) against live v6.1.0 console -> 8/8 PASS!
+	// 6. Run `ouroboros doctor` with ALL 8 targets (including -bundle-file & -bundle-key-file) against live v6.2.0 console -> 8/8 PASS!
 	var docOut bytes.Buffer
 	if err := run(ctx, []string{
 		"doctor",
@@ -3544,8 +3549,8 @@ func TestServeSignedBundleClusterPlaneSIGHUPAndDoctorV600EndToEnd(t *testing.T) 
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal 8-check doctor JSON: %v\nraw=%s", err, docOut.String())
 	}
-	if !docRep.Passed || docRep.Version != "v6.1.0" || len(docRep.Checks) != 8 || docRep.PassCount != 8 || docRep.WarnCount != 0 || docRep.FailCount != 0 {
-		t.Fatalf("expected 8/8 PASS v6.1.0 doctor report, got %+v\nraw=%s", docRep, docOut.String())
+	if !docRep.Passed || docRep.Version != "v6.2.0" || len(docRep.Checks) != 8 || docRep.PassCount != 8 || docRep.WarnCount != 0 || docRep.FailCount != 0 {
+		t.Fatalf("expected 8/8 PASS v6.2.0 doctor report, got %+v\nraw=%s", docRep, docOut.String())
 	}
 	if docRep.Checks[7].Name != "signed_bundle_audit" || !docRep.Checks[7].Passed || docRep.Checks[7].Severity != doctor.SeverityPass {
 		t.Fatalf("unexpected 8th doctor check: %+v", docRep.Checks[7])
@@ -3793,7 +3798,7 @@ func TestServeAMQPSearchDoctorAndForensicsV610EndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" || amqpAddr == "" {
 		cancel()
-		t.Fatalf("failed to parse v6.1.0 startup addresses:\n%s", out.String())
+		t.Fatalf("failed to parse v6.2.0 startup addresses:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -4122,7 +4127,7 @@ func TestServeAMQPSearchDoctorAndForensicsV610EndToEnd(t *testing.T) {
 		t.Fatalf("expected cross-worker correlations >= 1 in /control/metrics, got %d", correlationsVal)
 	}
 	for _, want := range []string{
-		`ouroboros_info{version="v6.1.0"`,
+		`ouroboros_info{version="v6.2.0"`,
 		"ouroboros_amqp_probes_total 1\n",
 		"ouroboros_search_probes_total 3\n",
 	} {
@@ -4145,25 +4150,25 @@ func TestServeAMQPSearchDoctorAndForensicsV610EndToEnd(t *testing.T) {
 		"-live-console", obsBase,
 		"-json",
 	}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v6.1.0 7-check live pass failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v6.2.0 7-check live pass failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal 7-check doctor JSON: %v\nraw=%s", err, docOut.String())
 	}
-	if !docRep.Passed || docRep.Version != "v6.1.0" || len(docRep.Checks) != 7 || docRep.PassCount != 7 || docRep.WarnCount != 0 || docRep.FailCount != 0 {
-		t.Fatalf("expected 7/7 PASS v6.1.0 doctor report, got %+v\nraw=%s", docRep, docOut.String())
+	if !docRep.Passed || docRep.Version != "v6.2.0" || len(docRep.Checks) != 7 || docRep.PassCount != 7 || docRep.WarnCount != 0 || docRep.FailCount != 0 {
+		t.Fatalf("expected 7/7 PASS v6.2.0 doctor report, got %+v\nraw=%s", docRep, docOut.String())
 	}
 	if docRep.Checks[6].Name != "live_console_probe" || !docRep.Checks[6].Passed || !strings.Contains(docRep.Checks[6].Detail, "62") {
 		t.Fatalf("unexpected live_console_probe check: %+v", docRep.Checks[6])
 	}
 	for _, sec := range []string{consoleKey, fedSecret} {
 		if strings.Contains(docOut.String(), sec) {
-			t.Fatalf("secret leaked in v6.1.0 doctor output")
+			t.Fatalf("secret leaked in v6.2.0 doctor output")
 		}
 	}
 
-	// 7. Graceful shutdown flushes OCSF v6.1.0 telemetry log cleanly.
+	// 7. Graceful shutdown flushes OCSF v6.2.0 telemetry log cleanly.
 	cancel()
 	select {
 	case err := <-done:
@@ -4179,7 +4184,7 @@ func TestServeAMQPSearchDoctorAndForensicsV610EndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v6.1.0"`, `"amqp_decoy"`, `"/amqp/publish"`, `"AMQP"`, `"search_query"`, `"search_cluster_health"`} {
+	for _, want := range []string{`"v6.2.0"`, `"amqp_decoy"`, `"/amqp/publish"`, `"AMQP"`, `"search_query"`, `"search_cluster_health"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -4227,5 +4232,764 @@ func TestServeAMQPSearchDoctorAndForensicsV610EndToEnd(t *testing.T) {
 		if !strings.Contains(sigmaText, want) {
 			t.Errorf("forensics sigma output missing %s", want)
 		}
+	}
+}
+
+func TestServeCanaryOfflineToOnlineMTDAndTAXII2V620EndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	bridgeDir, planPath, _ := buildTestDefensePlanBytes(t, dir)
+
+	presetPath := filepath.Join("..", "..", "config", "presets", "saas-idp-mesh.json")
+	presetRaw, err := os.ReadFile(presetPath)
+	if err != nil {
+		t.Fatalf("read preset %s: %v", presetPath, err)
+	}
+	world, err := scene.Compile(presetRaw)
+	if err != nil {
+		t.Fatalf("scene.Compile(saas-idp-mesh.json): %v", err)
+	}
+
+	// 1. Offline canary generation (scenario_derived default mode) -> 7 assets, zero 5 OpSec markers.
+	defaultPack, err := canary.Generate(world, canary.Options{
+		CampaignLabel: "idp-canary-e2e",
+	})
+	if err != nil {
+		t.Fatalf("canary.Generate(default): %v", err)
+	}
+	if len(defaultPack.Artifacts) != 7 {
+		t.Fatalf("expected 7 canary artifacts, got %d", len(defaultPack.Artifacts))
+	}
+	if defaultPack.Manifest.SchemaVersion != canary.SchemaVersion ||
+		defaultPack.Manifest.Version != "v6.2.0" ||
+		defaultPack.Manifest.KeyMode != canary.KeyModeScenarioDerived ||
+		defaultPack.Manifest.ChannelID != scene.ChannelCanary ||
+		defaultPack.Manifest.Channel != "canary" {
+		t.Fatalf("unexpected default canary manifest: %+v", defaultPack.Manifest)
+	}
+
+	packDir := filepath.Join(dir, "canary-pack-default")
+	if err := canary.WritePack(packDir, defaultPack); err != nil {
+		t.Fatalf("canary.WritePack: %v", err)
+	}
+
+	forbiddenOpSec := []string{"ouroboros", "helios", "hlk", "hl_sid", "hlia"}
+	for _, art := range defaultPack.Artifacts {
+		diskBytes, err := os.ReadFile(filepath.Join(packDir, art.Entry.Filename))
+		if err != nil {
+			t.Fatalf("read written canary artifact %s: %v", art.Entry.Filename, err)
+		}
+		if !bytes.Equal(diskBytes, art.Content) {
+			t.Fatalf("artifact %s on disk differs from in-memory content", art.Entry.Filename)
+		}
+		low := strings.ToLower(string(diskBytes))
+		for _, marker := range forbiddenOpSec {
+			if strings.Contains(low, marker) {
+				t.Fatalf("canary artifact %s leaked forbidden OpSec marker %q", art.Entry.Filename, marker)
+			}
+		}
+	}
+
+	// Extract ChannelCanary (33) tokens from real on-disk .env.production, kubeconfig.yaml, and docker_config.json.
+	extractEnvToken := func(content []byte) string {
+		t.Helper()
+		for _, line := range strings.Split(string(content), "\n") {
+			if strings.HasPrefix(line, "VAULT_TOKEN=") {
+				return strings.TrimSpace(strings.TrimPrefix(line, "VAULT_TOKEN="))
+			}
+		}
+		t.Fatalf("VAULT_TOKEN not found in .env.production:\n%s", string(content))
+		return ""
+	}
+	extractKubeToken := func(content []byte) string {
+		t.Helper()
+		for _, line := range strings.Split(string(content), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "token:") {
+				val := strings.TrimSpace(strings.TrimPrefix(trimmed, "token:"))
+				unq, err := strconv.Unquote(val)
+				if err != nil {
+					t.Fatalf("unquote kubeconfig token %q: %v", val, err)
+				}
+				return unq
+			}
+		}
+		t.Fatalf("token field not found in kubeconfig.yaml:\n%s", string(content))
+		return ""
+	}
+	extractDockerCreds := func(content []byte) (basicAuth, rawTok, apiKey string) {
+		t.Helper()
+		var doc struct {
+			Auths map[string]struct {
+				Auth string `json:"auth"`
+			} `json:"auths"`
+			HttpHeaders map[string]string `json:"HttpHeaders"`
+		}
+		if err := json.Unmarshal(content, &doc); err != nil {
+			t.Fatalf("unmarshal docker_config.json: %v", err)
+		}
+		entry, ok := doc.Auths["registry."+world.Domain()]
+		if !ok || entry.Auth == "" {
+			t.Fatalf("missing registry auth entry in docker_config.json: %+v", doc.Auths)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(entry.Auth)
+		if err != nil {
+			t.Fatalf("decode docker auth base64: %v", err)
+		}
+		_, pass, hasColon := strings.Cut(string(decoded), ":")
+		if !hasColon || pass == "" {
+			t.Fatalf("unexpected docker basic credentials %q", string(decoded))
+		}
+		return entry.Auth, pass, strings.TrimSpace(doc.HttpHeaders["X-API-Key"])
+	}
+
+	envBytes, err := os.ReadFile(filepath.Join(packDir, ".env.production"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	kubeBytes, err := os.ReadFile(filepath.Join(packDir, "kubeconfig.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dockerBytes, err := os.ReadFile(filepath.Join(packDir, "docker_config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	envTok := extractEnvToken(envBytes)
+	kubeTok := extractKubeToken(kubeBytes)
+	dockerBasicAuth, dockerTok, dockerAPIKey := extractDockerCreds(dockerBytes)
+
+	prefix := world.TokenPrefix() + "_"
+	if !strings.HasPrefix(envTok, prefix) || !strings.HasPrefix(kubeTok, prefix) ||
+		!strings.HasPrefix(dockerTok, prefix) || !strings.HasPrefix(dockerAPIKey, "ak_"+prefix) {
+		t.Fatalf("unexpected extracted canary tokens: env=%q kube=%q docker=%q apiKey=%q", envTok, kubeTok, dockerTok, dockerAPIKey)
+	}
+	if envArt, ok := defaultPack.ArtifactByFormat(canary.FormatEnv); !ok || envArt.RawToken != envTok {
+		t.Fatalf("extracted .env.production token mismatch: got %q want %q", envTok, envArt.RawToken)
+	}
+	if kubeArt, ok := defaultPack.ArtifactByFormat(canary.FormatKubeconfig); !ok || kubeArt.RawToken != kubeTok {
+		t.Fatalf("extracted kubeconfig.yaml token mismatch: got %q want %q", kubeTok, kubeArt.RawToken)
+	}
+	if dockerArt, ok := defaultPack.ArtifactByFormat(canary.FormatDocker); !ok || dockerArt.RawToken != dockerTok || dockerArt.APIKey != dockerAPIKey {
+		t.Fatalf("extracted docker_config.json token mismatch: got (%q, %q) want (%q, %q)", dockerTok, dockerAPIKey, dockerArt.RawToken, dockerArt.APIKey)
+	}
+
+	// Prepare keys and clean PEM TLS cert/key for live doctor 7/7 verification.
+	const (
+		consoleKey = "V62CanaryTAXIIConsoleKeyNeverLeak0123456789AB"
+		fedSecret  = "V62CanaryTAXIIFedKeyNeverLeak0123456789ABCDEF"
+	)
+	consoleKeyFile := filepath.Join(dir, "console.key")
+	fedKeyFile := filepath.Join(dir, "fed.key")
+	logFile := filepath.Join(dir, "v62-e2e.ocsf.jsonl")
+	for p, val := range map[string]string{
+		consoleKeyFile: consoleKey + "\n",
+		fedKeyFile:     fedSecret + "\n",
+	} {
+		if err := os.WriteFile(p, []byte(val), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowUTC := time.Now().UTC()
+	certTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(62001),
+		Subject: pkix.Name{
+			CommonName:   "sso-edge.vanguard-idp.internal",
+			Organization: []string{"Vanguard Enterprise Identity Platform"},
+		},
+		NotBefore:             nowUTC.Add(-time.Hour),
+		NotAfter:              nowUTC.Add(30 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		DNSNames:              []string{"sso-edge.vanguard-idp.internal"},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, certTmpl, certTmpl, &leafKey.PublicKey, leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCertFile := filepath.Join(dir, "vanguard.crt")
+	tlsKeyFile := filepath.Join(dir, "vanguard.key")
+	if err := os.WriteFile(tlsCertFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tlsKeyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	doHTTP := func(method, urlStr, xff, ua string, hdrs map[string]string, body string, wantCode int) (*http.Response, []byte) {
+		t.Helper()
+		var bodyRdr io.Reader
+		if body != "" {
+			bodyRdr = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, urlStr, bodyRdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		if ua != "" {
+			req.Header.Set("User-Agent", ua)
+		}
+		for k, v := range hdrs {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, urlStr, err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != wantCode {
+			t.Fatalf("%s %s: status=%d want=%d body=%s", method, urlStr, resp.StatusCode, wantCode, string(raw))
+		}
+		return resp, raw
+	}
+
+	startLiveServer := func(extraArgs ...string) (targetBase, obsBase string, outBuf *syncBuffer, cancel func(), done <-chan error) {
+		t.Helper()
+		buf := &syncBuffer{}
+		ctx, cancelFn := context.WithCancel(context.Background())
+		doneCh := make(chan error, 1)
+		args := []string{
+			"serve",
+			"-scenario", presetPath,
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-key-file", consoleKeyFile,
+			"-epoch-interval", "1h",
+			"-epoch-grace", "2",
+			"-trust-proxy",
+			"-delay-min", "0s",
+			"-delay-max", "0s",
+		}
+		args = append(args, extraArgs...)
+		go func() {
+			doneCh <- run(ctx, args, buf)
+		}()
+
+		var tURL, oURL string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			text := buf.String()
+			if strings.Contains(text, "Synthetic active-defense decoy only.") {
+				for _, line := range strings.Split(text, "\n") {
+					switch {
+					case strings.HasPrefix(line, "Target: "):
+						tURL = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+					case strings.HasPrefix(line, "Observer (loopback-only): "):
+						oURL, _, _ = strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): ")), "#")
+					}
+				}
+				break
+			}
+			select {
+			case err := <-doneCh:
+				cancelFn()
+				t.Fatalf("live serve exited early: err=%v out=\n%s", err, buf.String())
+			default:
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if tURL == "" || oURL == "" {
+			cancelFn()
+			t.Fatalf("failed to parse v6.2.0 startup addresses:\n%s", buf.String())
+		}
+		return strings.TrimRight(tURL, "/"), strings.TrimRight(oURL, "/"), buf, cancelFn, doneCh
+	}
+
+	// Start live MTD-enabled server in default scenario_derived mode (no -canary-key-file).
+	base, obsBase, srvOut, cancelSrv, srvDone := startLiveServer("-log", logFile, "-log-format", "ocsf")
+	defer cancelSrv()
+
+	banner := srvOut.String()
+	for _, want := range []string{"Ouroboros v6.2.0", "Epoch MTD: interval=1h0m0s grace=2"} {
+		if !strings.Contains(banner, want) {
+			t.Fatalf("serve startup banner missing %q:\n%s", want, banner)
+		}
+	}
+
+	// 1b. Redeem offline canary tokens extracted from .env.production, kubeconfig.yaml, and docker_config.json over HTTP under active MTD!
+	doHTTP(http.MethodGet, base+"/api/v1/services", "198.51.100.71", "curl/8.8.0",
+		map[string]string{"Authorization": "Bearer " + envTok}, "", http.StatusOK)
+
+	doHTTP(http.MethodPost, base+"/api/v1/auth/exchange", "198.51.100.72", "kubectl/v1.31.0",
+		map[string]string{
+			"Authorization": "Bearer " + kubeTok,
+			"Content-Type":  "application/json",
+		}, `{}`, http.StatusOK)
+
+	doHTTP(http.MethodGet, base+"/api/v1/services", "198.51.100.73", "docker/27.3.1",
+		map[string]string{"Authorization": "Basic " + dockerBasicAuth}, "", http.StatusOK)
+
+	doHTTP(http.MethodGet, base+"/api/v1/services", "198.51.100.74", "docker-cli/27.3.1",
+		map[string]string{"X-API-Key": dockerAPIKey}, "", http.StatusOK)
+
+	// 1c. Verify all 3 canary tokens via POST /control/verify-token.
+	verifyCanaryToken := func(obs, rawTok string, wantValid, wantRedeemed bool) engine.TokenVerification {
+		t.Helper()
+		_, vtBody := doHTTP(http.MethodPost, obs+"/control/verify-token", "", "",
+			map[string]string{
+				"Authorization": "Bearer " + consoleKey,
+				"Content-Type":  "application/json",
+			}, `{"token":"`+rawTok+`"}`, http.StatusOK)
+		var tv engine.TokenVerification
+		if err := json.Unmarshal(vtBody, &tv); err != nil {
+			t.Fatalf("unmarshal verify-token: %v body=%s", err, string(vtBody))
+		}
+		if tv.Valid != wantValid || tv.Redeemed != wantRedeemed {
+			t.Fatalf("verify-token(%q): got valid=%v redeemed=%v (want %v/%v), full=%+v",
+				rawTok, tv.Valid, tv.Redeemed, wantValid, wantRedeemed, tv)
+		}
+		if wantValid {
+			if tv.ChannelID != scene.ChannelCanary || tv.Channel != "canary" || tv.EpochLag != 0 {
+				t.Fatalf("verify-token(%q): want channel_id=33 channel=canary epoch_lag=0, got %+v", rawTok, tv)
+			}
+			if wantRedeemed && tv.RedeemedCount < 1 {
+				t.Fatalf("verify-token(%q): expected redeemed_count >= 1, got %+v", rawTok, tv)
+			}
+		}
+		return tv
+	}
+
+	tvEnv := verifyCanaryToken(obsBase, envTok, true, true)
+	tvKube := verifyCanaryToken(obsBase, kubeTok, true, true)
+	tvDocker := verifyCanaryToken(obsBase, dockerTok, true, true)
+	if tvDocker.RedeemedCount < 2 {
+		t.Fatalf("expected docker canary token redeemed >= 2 times (Basic + X-API-Key), got %+v", tvDocker)
+	}
+	if tvEnv.CampaignID != defaultPack.Manifest.CampaignID ||
+		tvKube.CampaignID != defaultPack.Manifest.CampaignID ||
+		tvDocker.CampaignID != defaultPack.Manifest.CampaignID {
+		t.Fatalf("canary campaign IDs mismatch: env=%q kube=%q docker=%q want=%q",
+			tvEnv.CampaignID, tvKube.CampaignID, tvDocker.CampaignID, defaultPack.Manifest.CampaignID)
+	}
+
+	// 1d. Verify GET /control/attack-graph projects channel:canary and MITRE T1552.001 (+ T1078).
+	_, graphBody := doHTTP(http.MethodGet, obsBase+"/control/attack-graph", "", "soc-ui/6.2",
+		map[string]string{"Authorization": "Bearer " + consoleKey}, "", http.StatusOK)
+	var graph console.AttackGraph
+	if err := json.Unmarshal(graphBody, &graph); err != nil {
+		t.Fatalf("unmarshal /control/attack-graph: %v\nbody=%s", err, string(graphBody))
+	}
+	if graph.SchemaVersion != console.AttackGraphSchemaVersion {
+		t.Fatalf("unexpected attack-graph schema_version %q", graph.SchemaVersion)
+	}
+	nodeByID := make(map[string]console.AttackGraphNode, len(graph.Nodes))
+	for _, n := range graph.Nodes {
+		nodeByID[n.ID] = n
+	}
+	if chNode, ok := nodeByID["channel:canary"]; !ok || chNode.Kind != "channel" {
+		t.Fatalf("attack-graph missing channel:canary node; nodes=%+v", graph.Nodes)
+	}
+	if mNode, ok := nodeByID["mitre:T1552.001"]; !ok || mNode.Kind != "mitre" {
+		t.Fatalf("attack-graph missing mitre:T1552.001 node; nodes=%+v", graph.Nodes)
+	}
+	if m1078, ok := nodeByID["mitre:T1078"]; !ok || m1078.Kind != "mitre" {
+		t.Fatalf("attack-graph missing mitre:T1078 node; nodes=%+v", graph.Nodes)
+	}
+	var sawCanaryToT1552 bool
+	for _, e := range graph.Edges {
+		if e.Source == "channel:canary" && e.Target == "mitre:T1552.001" {
+			sawCanaryToT1552 = true
+			break
+		}
+	}
+	if !sawCanaryToT1552 {
+		t.Fatalf("attack-graph missing channel:canary -> mitre:T1552.001 edge; edges=%+v", graph.Edges)
+	}
+
+	// 3. OASIS TAXII 2.1 all 5 endpoints on live console.
+	// 3a. Unauthenticated requests -> strictly 401 with zero leakage (no ETag, no 404/406/304).
+	for _, tc := range []struct {
+		path string
+		hdrs map[string]string
+	}{
+		{console.TAXIIDiscoveryPath, nil},
+		{console.TAXIIDiscoveryPath, map[string]string{"Accept": "text/xml"}},
+		{console.TAXIICollectionsPath + "unknown-unauth-id/", nil},
+		{console.TAXIICollectionsPath + console.TAXIIVerdictsCollectionID + "/objects/?limit=1", map[string]string{"If-None-Match": `W/"probe"`}},
+	} {
+		resp, _ := doHTTP(http.MethodGet, obsBase+tc.path, "", "taxii-unauth/1.0", tc.hdrs, "", http.StatusUnauthorized)
+		if etag := resp.Header.Get("ETag"); etag != "" {
+			t.Fatalf("unauthenticated TAXII %s leaked ETag %q", tc.path, etag)
+		}
+	}
+
+	// 3b. Explicitly incompatible Accept headers -> 406 Not Acceptable (with TAXII error JSON).
+	for _, badAccept := range []string{"text/xml", "application/taxii+json;version=2.0"} {
+		resp, errBody := doHTTP(http.MethodGet, obsBase+console.TAXIIDiscoveryPath, "", "taxii-client/2.1",
+			map[string]string{
+				"Authorization": "Bearer " + consoleKey,
+				"Accept":        badAccept,
+			}, "", http.StatusNotAcceptable)
+		if gotCT := resp.Header.Get("Content-Type"); gotCT != console.TAXIIMediaType {
+			t.Fatalf("406 Accept=%q Content-Type=%q, want %q", badAccept, gotCT, console.TAXIIMediaType)
+		}
+		var tErr console.TAXIIError
+		if err := json.Unmarshal(errBody, &tErr); err != nil || tErr.HTTPStatus != "406" {
+			t.Fatalf("unexpected 406 TAXIIError: err=%v body=%s", err, string(errBody))
+		}
+	}
+
+	taxiiHdrs := map[string]string{
+		"Authorization": "Bearer " + consoleKey,
+		"Accept":        console.TAXIIMediaType,
+	}
+
+	// Endpoint 1: Discovery GET /control/taxii2/
+	discResp, discBody := doHTTP(http.MethodGet, obsBase+console.TAXIIDiscoveryPath, "", "taxii-client/2.1", taxiiHdrs, "", http.StatusOK)
+	if gotCT := discResp.Header.Get("Content-Type"); gotCT != console.TAXIIMediaType {
+		t.Fatalf("Discovery Content-Type=%q, want %q", gotCT, console.TAXIIMediaType)
+	}
+	var disc console.TAXIIDiscovery
+	if err := json.Unmarshal(discBody, &disc); err != nil || disc.Default != console.TAXIIAPIRootPath || !slices.Contains(disc.APIRoots, console.TAXIIAPIRootPath) {
+		t.Fatalf("unexpected TAXII Discovery: err=%v disc=%+v", err, disc)
+	}
+
+	// Endpoint 2: API Root GET /control/taxii2/api/
+	rootResp, rootBody := doHTTP(http.MethodGet, obsBase+disc.Default, "", "taxii-client/2.1", taxiiHdrs, "", http.StatusOK)
+	if gotCT := rootResp.Header.Get("Content-Type"); gotCT != console.TAXIIMediaType {
+		t.Fatalf("API Root Content-Type=%q, want %q", gotCT, console.TAXIIMediaType)
+	}
+	var apiRoot console.TAXIIAPIRoot
+	if err := json.Unmarshal(rootBody, &apiRoot); err != nil ||
+		!slices.Contains(apiRoot.Versions, console.TAXIIMediaType) ||
+		apiRoot.MaxContentLength != console.TAXIIMaxContentLength {
+		t.Fatalf("unexpected TAXII API Root: err=%v root=%+v", err, apiRoot)
+	}
+
+	// Endpoint 3: Collections GET /control/taxii2/api/collections/
+	colsResp, colsBody := doHTTP(http.MethodGet, obsBase+console.TAXIICollectionsPath, "", "taxii-client/2.1", taxiiHdrs, "", http.StatusOK)
+	if gotCT := colsResp.Header.Get("Content-Type"); gotCT != console.TAXIIMediaType {
+		t.Fatalf("Collections Content-Type=%q, want %q", gotCT, console.TAXIIMediaType)
+	}
+	var cols console.TAXIICollections
+	if err := json.Unmarshal(colsBody, &cols); err != nil || len(cols.Collections) != 1 {
+		t.Fatalf("unexpected TAXII Collections: err=%v cols=%+v", err, cols)
+	}
+	verdictCol := cols.Collections[0]
+	if verdictCol.ID != console.TAXIIVerdictsCollectionID ||
+		verdictCol.Alias != console.TAXIIVerdictsCollectionAlias ||
+		!verdictCol.CanRead || verdictCol.CanWrite ||
+		!slices.Contains(verdictCol.MediaTypes, engine.STIXMediaType) {
+		t.Fatalf("unexpected TAXII verdicts collection: %+v", verdictCol)
+	}
+
+	// Endpoint 4: Collection Detail (unknown ID -> 404, known ID -> 200)
+	notFoundResp, notFoundBody := doHTTP(http.MethodGet, obsBase+console.TAXIICollectionsPath+"00000000-0000-0000-0000-000000000000/", "", "taxii-client/2.1", taxiiHdrs, "", http.StatusNotFound)
+	if gotCT := notFoundResp.Header.Get("Content-Type"); gotCT != console.TAXIIMediaType {
+		t.Fatalf("Collection Detail 404 Content-Type=%q, want %q", gotCT, console.TAXIIMediaType)
+	}
+	var nfErr console.TAXIIError
+	if err := json.Unmarshal(notFoundBody, &nfErr); err != nil || nfErr.HTTPStatus != "404" {
+		t.Fatalf("unexpected Collection Detail 404 TAXIIError: err=%v body=%s", err, string(notFoundBody))
+	}
+
+	colDetailResp, colDetailBody := doHTTP(http.MethodGet, obsBase+console.TAXIICollectionsPath+verdictCol.ID+"/", "", "taxii-client/2.1", taxiiHdrs, "", http.StatusOK)
+	if gotCT := colDetailResp.Header.Get("Content-Type"); gotCT != console.TAXIIMediaType {
+		t.Fatalf("Collection Detail Content-Type=%q, want %q", gotCT, console.TAXIIMediaType)
+	}
+	var colDetail console.TAXIICollection
+	if err := json.Unmarshal(colDetailBody, &colDetail); err != nil || colDetail.ID != verdictCol.ID || !colDetail.CanRead || colDetail.CanWrite {
+		t.Fatalf("unexpected Collection Detail: err=%v col=%+v", err, colDetail)
+	}
+
+	// Endpoint 5: Collection Objects GET /control/taxii2/api/collections/<id>/objects/
+	objectsURL := obsBase + console.TAXIICollectionsPath + verdictCol.ID + "/objects/"
+	objsResp, objsBody := doHTTP(http.MethodGet, objectsURL, "", "taxii-client/2.1", taxiiHdrs, "", http.StatusOK)
+	if gotCT := objsResp.Header.Get("Content-Type"); gotCT != console.TAXIIMediaType {
+		t.Fatalf("Collection Objects Content-Type=%q, want %q", gotCT, console.TAXIIMediaType)
+	}
+	objsETag := objsResp.Header.Get("ETag")
+	dateFirst := objsResp.Header.Get("X-TAXII-Date-Added-First")
+	dateLast := objsResp.Header.Get("X-TAXII-Date-Added-Last")
+	if !strings.HasPrefix(objsETag, `W/"taxii2-v1-`) || dateFirst == "" || dateLast == "" {
+		t.Fatalf("missing TAXII Objects headers: ETag=%q First=%q Last=%q", objsETag, dateFirst, dateLast)
+	}
+	tFirst, err := time.Parse(time.RFC3339Nano, dateFirst)
+	if err != nil {
+		t.Fatalf("invalid X-TAXII-Date-Added-First %q: %v", dateFirst, err)
+	}
+	tLast, err := time.Parse(time.RFC3339Nano, dateLast)
+	if err != nil || tLast.Before(tFirst) {
+		t.Fatalf("invalid X-TAXII-Date-Added-Last %q (first=%q): %v", dateLast, dateFirst, err)
+	}
+
+	var fullEnv console.TAXIIEnvelope
+	if err := json.Unmarshal(objsBody, &fullEnv); err != nil || len(fullEnv.Objects) < 2 {
+		t.Fatalf("unexpected TAXII Objects envelope: err=%v count=%d body=%s", err, len(fullEnv.Objects), string(objsBody))
+	}
+	var sawCanaryDecoyLabel bool
+	allIDs := make([]string, 0, len(fullEnv.Objects))
+	for _, obj := range fullEnv.Objects {
+		allIDs = append(allIDs, obj.ID)
+		if slices.Contains(obj.Labels, "canary-decoy") {
+			sawCanaryDecoyLabel = true
+		}
+	}
+	if !sawCanaryDecoyLabel {
+		t.Fatalf("TAXII Objects STIX 2.1 payload missing canary-decoy label: %+v", fullEnv.Objects)
+	}
+
+	// Conditional If-None-Match -> 304 Not Modified with empty body.
+	notModResp, notModBody := doHTTP(http.MethodGet, objectsURL, "", "taxii-client/2.1",
+		map[string]string{
+			"Authorization": "Bearer " + consoleKey,
+			"Accept":        console.TAXIIMediaType,
+			"If-None-Match": objsETag,
+		}, "", http.StatusNotModified)
+	if len(notModBody) != 0 || notModResp.Header.Get("ETag") != objsETag {
+		t.Fatalf("unexpected 304 response: len=%d etag=%q want=%q", len(notModBody), notModResp.Header.Get("ETag"), objsETag)
+	}
+
+	// Deterministic pagination via limit=1 & next cursor (plus paginated ETag 304).
+	var pagedIDs []string
+	cursor := ""
+	for page := 0; page < len(allIDs)+2; page++ {
+		pageURL := objectsURL + "?limit=1"
+		if cursor != "" {
+			pageURL += "&next=" + cursor
+		}
+		pResp, pBody := doHTTP(http.MethodGet, pageURL, "", "taxii-client/2.1", taxiiHdrs, "", http.StatusOK)
+		if pResp.Header.Get("Content-Type") != console.TAXIIMediaType {
+			t.Fatalf("paged TAXII page %d Content-Type=%q", page, pResp.Header.Get("Content-Type"))
+		}
+		if pResp.Header.Get("X-TAXII-Date-Added-First") == "" || pResp.Header.Get("X-TAXII-Date-Added-Last") == "" {
+			t.Fatalf("paged TAXII page %d missing X-TAXII-Date-Added headers", page)
+		}
+		if page == 0 {
+			pETag := pResp.Header.Get("ETag")
+			if pETag == "" || pETag == objsETag {
+				t.Fatalf("expected distinct query-scoped ETag for ?limit=1, got %q (full=%q)", pETag, objsETag)
+			}
+			p304Resp, p304Body := doHTTP(http.MethodGet, pageURL, "", "taxii-client/2.1",
+				map[string]string{
+					"Authorization": "Bearer " + consoleKey,
+					"Accept":        console.TAXIIMediaType,
+					"If-None-Match": pETag,
+				}, "", http.StatusNotModified)
+			if len(p304Body) != 0 || p304Resp.Header.Get("ETag") != pETag {
+				t.Fatalf("unexpected paginated 304 response: len=%d etag=%q want=%q", len(p304Body), p304Resp.Header.Get("ETag"), pETag)
+			}
+		}
+		var env console.TAXIIEnvelope
+		if err := json.Unmarshal(pBody, &env); err != nil || len(env.Objects) != 1 {
+			t.Fatalf("paged TAXII page %d: err=%v len=%d body=%s", page, err, len(env.Objects), string(pBody))
+		}
+		pagedIDs = append(pagedIDs, env.Objects[0].ID)
+		if !env.More {
+			if env.Next != "" {
+				t.Fatalf("last page has more=false but next=%q", env.Next)
+			}
+			break
+		}
+		if env.Next == "" {
+			t.Fatalf("page %d has more=true but empty next", page)
+		}
+		cursor = env.Next
+	}
+	if !slices.Equal(pagedIDs, allIDs) {
+		t.Fatalf("paginated TAXII object IDs mismatch:\n got: %v\nwant: %v", pagedIDs, allIDs)
+	}
+
+	// Read-only method enforcement (405 + Allow: GET) and strict query validation (400).
+	postResp, _ := doHTTP(http.MethodPost, obsBase+console.TAXIIDiscoveryPath, "", "taxii-client/2.1", taxiiHdrs, `{}`, http.StatusMethodNotAllowed)
+	if allow := postResp.Header.Get("Allow"); allow != http.MethodGet {
+		t.Fatalf("POST /control/taxii2/ Allow=%q, want GET", allow)
+	}
+	doHTTP(http.MethodGet, objectsURL+"?unknown=1", "", "taxii-client/2.1", taxiiHdrs, "", http.StatusBadRequest)
+
+	// 4. Verify live OpenMetrics (62 families / 68 series, v6.2.0) and `ouroboros doctor -live-console` (7/7 PASS).
+	_, mBody := doHTTP(http.MethodGet, obsBase+"/control/metrics", "", "prom/2.0",
+		map[string]string{"Authorization": "Bearer " + consoleKey}, "", http.StatusOK)
+	mText := string(mBody)
+	typeLines, seriesLines := 0, 0
+	for _, line := range strings.Split(mText, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(trimmed, "# TYPE ") {
+			typeLines++
+		} else if !strings.HasPrefix(trimmed, "#") {
+			seriesLines++
+		}
+	}
+	if typeLines != 62 || seriesLines != 68 || !strings.Contains(mText, `ouroboros_info{version="v6.2.0"`) {
+		t.Fatalf("unexpected /control/metrics: families=%d series=%d hasV620=%v", typeLines, seriesLines, strings.Contains(mText, `ouroboros_info{version="v6.2.0"`))
+	}
+
+	var docOut bytes.Buffer
+	if err := run(context.Background(), []string{
+		"doctor",
+		"-scenario", presetPath,
+		"-key-file", consoleKeyFile,
+		"-fed-key-file", fedKeyFile,
+		"-tls-cert", tlsCertFile,
+		"-tls-key", tlsKeyFile,
+		"-plan", planPath,
+		"-dir", bridgeDir,
+		"-live-console", obsBase,
+		"-json",
+	}, &docOut); err != nil {
+		t.Fatalf("ouroboros doctor v6.2.0 7-check live pass failed: err=%v out=%s", err, docOut.String())
+	}
+	var docRep doctor.Report
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
+		t.Fatalf("unmarshal v6.2.0 doctor JSON: %v\nraw=%s", err, docOut.String())
+	}
+	if !docRep.Passed || docRep.Version != "v6.2.0" || len(docRep.Checks) != 7 || docRep.PassCount != 7 || docRep.WarnCount != 0 || docRep.FailCount != 0 {
+		t.Fatalf("expected 7/7 PASS v6.2.0 doctor report, got %+v\nraw=%s", docRep, docOut.String())
+	}
+	if docRep.Checks[6].Name != "live_console_probe" || !docRep.Checks[6].Passed || !strings.Contains(docRep.Checks[6].Detail, "62") {
+		t.Fatalf("unexpected live_console_probe check: %+v", docRep.Checks[6])
+	}
+
+	// Shut down Phase 1 server cleanly and verify OCSF v6.2.0 log flush.
+	cancelSrv()
+	select {
+	case err := <-srvDone:
+		if err != nil {
+			t.Fatalf("default serve shutdown error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for default serve graceful shutdown")
+	}
+	ocsfRaw, err := os.ReadFile(logFile)
+	if err != nil || !strings.Contains(string(ocsfRaw), `"v6.2.0"`) {
+		t.Fatalf("OCSF log missing v6.2.0: err=%v", err)
+	}
+
+	// 2. Hardened shared-key isolation (-canary-key-file): startup exit code 2 + explicit HMAC interop & rejection.
+	canaryKeyA := []byte("V62HardenedCanarySharedSecretAlphaNeverLeak0123456789")
+	canaryKeyB := []byte("V62HardenedCanarySharedSecretBravoDifferent9876543210")
+
+	canaryKeyAFile := filepath.Join(dir, "canary-a.key")
+	if err := os.WriteFile(canaryKeyAFile, append(append([]byte(nil), canaryKeyA...), '\n'), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shortKeyFile := filepath.Join(dir, "canary-short.key")
+	if err := os.WriteFile(shortKeyFile, []byte("too-short-key-16\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	longKeyFile := filepath.Join(dir, "canary-long.key")
+	if err := os.WriteFile(longKeyFile, []byte(strings.Repeat("x", 136)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	badKeyCases := []struct {
+		name string
+		path string
+	}{
+		{"missing", filepath.Join(dir, "does-not-exist-canary.key")},
+		{"directory", dir},
+		{"too-short", shortKeyFile},
+		{"too-long", longKeyFile},
+	}
+	if runtime.GOOS != "windows" {
+		perm644File := filepath.Join(dir, "canary-0644.key")
+		if err := os.WriteFile(perm644File, append(append([]byte(nil), canaryKeyA...), '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		symlinkFile := filepath.Join(dir, "canary-symlink.key")
+		if err := os.Symlink(canaryKeyAFile, symlinkFile); err != nil {
+			t.Fatal(err)
+		}
+		badKeyCases = append(badKeyCases,
+			struct{ name, path string }{"perm-0644", perm644File},
+			struct{ name, path string }{"symlink", symlinkFile},
+		)
+	}
+
+	for _, tc := range badKeyCases {
+		var badOut bytes.Buffer
+		ctxBad, cancelBad := context.WithCancel(context.Background())
+		cancelBad()
+		err := run(ctxBad, []string{
+			"serve",
+			"-scenario", presetPath,
+			"-listen", "127.0.0.1:0",
+			"-console", "off",
+			"-canary-key-file", tc.path,
+		}, &badOut)
+		if err == nil || exitCodeOf(err) != 2 {
+			t.Fatalf("-canary-key-file (%s) expected exit code 2, got code=%d err=%v", tc.name, exitCodeOf(err), err)
+		}
+		if strings.Contains(badOut.String(), string(canaryKeyA)) || strings.Contains(err.Error(), string(canaryKeyA)) {
+			t.Fatalf("-canary-key-file (%s) leaked secret in output/error", tc.name)
+		}
+	}
+
+	packA, err := canary.Generate(world, canary.Options{
+		CampaignLabel: "idp-canary-explicit-a",
+		ExplicitKey:   canaryKeyA,
+	})
+	if err != nil {
+		t.Fatalf("canary.Generate(keyA): %v", err)
+	}
+	if packA.Manifest.KeyMode != canary.KeyModeExplicitHMAC {
+		t.Fatalf("expected explicit_hmac key_mode for packA, got %q", packA.Manifest.KeyMode)
+	}
+	packB, err := canary.Generate(world, canary.Options{
+		CampaignLabel: "idp-canary-explicit-b",
+		ExplicitKey:   canaryKeyB,
+	})
+	if err != nil {
+		t.Fatalf("canary.Generate(keyB): %v", err)
+	}
+	packAEnv, _ := packA.ArtifactByFormat(canary.FormatEnv)
+	packBEnv, _ := packB.ArtifactByFormat(canary.FormatEnv)
+
+	baseHard, obsHard, hardOut, cancelHard, hardDone := startLiveServer("-canary-key-file", canaryKeyAFile)
+	defer cancelHard()
+
+	hardBanner := hardOut.String()
+	if !strings.Contains(hardBanner, "Canary Key Mode: explicit_hmac") {
+		t.Fatalf("hardened serve banner missing explicit_hmac indicator:\n%s", hardBanner)
+	}
+	if strings.Contains(hardBanner, string(canaryKeyA)) {
+		t.Fatalf("hardened serve banner leaked canary secret!")
+	}
+
+	// Matching explicit key (packA) succeeds over HTTP under MTD and verifies as valid+redeemed ChannelCanary (33).
+	doHTTP(http.MethodGet, baseHard+"/api/v1/services", "203.0.113.81", "curl/8.8.0",
+		map[string]string{"Authorization": "Bearer " + packAEnv.RawToken}, "", http.StatusOK)
+	verifyCanaryToken(obsHard, packAEnv.RawToken, true, true)
+
+	// Wrong explicit key (packB) is rejected on HTTP auth exchange (401) and verify-token reports valid=false.
+	doHTTP(http.MethodPost, baseHard+"/api/v1/auth/exchange", "203.0.113.82", "curl/8.8.0",
+		map[string]string{
+			"Authorization": "Bearer " + packBEnv.RawToken,
+			"Content-Type":  "application/json",
+		}, `{}`, http.StatusUnauthorized)
+	verifyCanaryToken(obsHard, packBEnv.RawToken, false, false)
+
+	// Default scenario_derived token (envTok from Phase 1) is also rejected when -canary-key-file is active.
+	verifyCanaryToken(obsHard, envTok, false, false)
+
+	cancelHard()
+	select {
+	case err := <-hardDone:
+		if err != nil {
+			t.Fatalf("hardened serve shutdown error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for hardened serve graceful shutdown")
+	}
+	if strings.Contains(hardOut.String(), string(canaryKeyA)) {
+		t.Fatalf("hardened serve output leaked canary secret after shutdown")
 	}
 }

@@ -26,7 +26,7 @@ metadata:
     app.kubernetes.io/name: ouroboros
     app.kubernetes.io/component: decoy
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v6.1.0
+    app.kubernetes.io/version: v6.2.0
 spec:
   replicas: 1
   selector:
@@ -39,7 +39,7 @@ spec:
         app.kubernetes.io/name: ouroboros
         app.kubernetes.io/component: decoy
         app.kubernetes.io/part-of: ouroboros
-        app.kubernetes.io/version: v6.1.0
+        app.kubernetes.io/version: v6.2.0
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -83,7 +83,7 @@ spec:
               memory: 32Mi
       containers:
         - name: ouroboros
-          image: ouroboros:v6.1.0
+          image: ouroboros:v6.2.0
           imagePullPolicy: IfNotPresent
           args:
             - "serve"
@@ -110,21 +110,21 @@ spec:
             - "-"
             - "-log-format"
             - "ocsf"
-            # Optional v6.1.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; prepare 0600 tls.key via initContainer):
+            # Optional v6.2.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; prepare 0600 tls.key via initContainer):
             # - "-tls-listen"
             # - "0.0.0.0:8443"
             # - "-tls-cert"
             # - "/run/ouroboros-key/tls.crt"
             # - "-tls-key"
             # - "/run/ouroboros-key/tls.key"
-            # Optional v6.1.0 bounded 24/7 log file rotation (mount writable emptyDir/PVC at /var/log/ouroboros and set -log to file path):
+            # Optional v6.2.0 bounded 24/7 log file rotation (mount writable emptyDir/PVC at /var/log/ouroboros and set -log to file path):
             # - "-log"
             # - "/var/log/ouroboros/telemetry.jsonl"
             # - "-log-max-bytes"
             # - "52428800"
             # - "-log-max-backups"
             # - "5"
-            # Optional v6.1.0 MySQL v10, LDAPv3, Memcached, ESMTP/SMTP & AMQP 0-9-1 decoys (disabled by default):
+            # Optional v6.2.0 MySQL v10, LDAPv3, Memcached, ESMTP/SMTP & AMQP 0-9-1 decoys (disabled by default):
             # - "-mysql-listen"
             # - "0.0.0.0:3306"
             # - "-ldap-listen"
@@ -135,7 +135,7 @@ spec:
             # - "0.0.0.0:2525"
             # - "-amqp-listen"
             # - "0.0.0.0:5672"
-            # Optional v6.1.0 cross-node HMAC federation & signed policy bundle hosting (prepare 0600 fed.key/bundle.key via initContainer):
+            # Optional v6.2.0 cross-node HMAC federation & signed policy bundle hosting (prepare 0600 fed.key/bundle.key via initContainer):
             # - "-fed-listen"
             # - "0.0.0.0:8444"
             # - "-fed-peers"
@@ -148,6 +148,9 @@ spec:
             # - "/etc/ouroboros/policy-bundle.json"
             # - "-bundle-key-file"
             # - "/run/ouroboros-key/bundle.key"
+            # Optional v6.2.0 hardened HMAC shared key for offline HoneyToken Canary verification (prepare 0600 canary.key via initContainer; omit for scenario-derived deterministic mode):
+            # - "-canary-key-file"
+            # - "/run/ouroboros-key/canary.key"
           ports:
             - name: http-decoy
               containerPort: 8080

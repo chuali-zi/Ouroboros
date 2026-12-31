@@ -235,7 +235,9 @@ func (b *BundlePuller) CloseIdleConnections() {
 //   - Always increments proxy bundle_pulls.
 //   - HTTP 304 Not Modified returns (false, {}, nil) without error.
 //   - Network errors or non-200 HTTP statuses increment policy_reload_errors
-//     (never bundle_rejections) and preserve the active policy.
+//     (never bundle_rejections) and preserve the active policy; caller context
+//     cancellation (ctx.Err() != nil, distinct from per-request fetchTimeout)
+//     returns the error without incrementing policy_reload_errors.
 //   - HTTP 200 OK reads up to bundle.MaxBundleBytes+1 bytes; oversized bodies
 //     increment bundle_rejections + policy_reload_errors.
 //   - HTTP 200 OK whose raw SHA-256 matches the currently applied bundle returns
@@ -258,9 +260,11 @@ func (b *BundlePuller) PullOnce(ctx context.Context) (applied bool, res BundleAp
 
 	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, b.urlStr, nil)
 	if err != nil {
-		b.proxy.incPolicyReloadErrors()
 		wrapErr := fmt.Errorf("edge bundle puller: build request: %w", err)
-		b.emit("error", wrapErr)
+		if ctx.Err() == nil {
+			b.proxy.incPolicyReloadErrors()
+			b.emit("error", wrapErr)
+		}
 		return false, BundleApplyResult{}, wrapErr
 	}
 	req.Header.Set("Accept", "application/json")
@@ -274,9 +278,11 @@ func (b *BundlePuller) PullOnce(ctx context.Context) (applied bool, res BundleAp
 
 	resp, err := b.client.Do(req)
 	if err != nil {
-		b.proxy.incPolicyReloadErrors()
 		wrapErr := fmt.Errorf("edge bundle puller: fetch %s: %w", b.redactedURL, err)
-		b.emit("error", wrapErr)
+		if ctx.Err() == nil {
+			b.proxy.incPolicyReloadErrors()
+			b.emit("error", wrapErr)
+		}
 		return false, BundleApplyResult{}, wrapErr
 	}
 	defer resp.Body.Close()
@@ -302,9 +308,11 @@ func (b *BundlePuller) PullOnce(ctx context.Context) (applied bool, res BundleAp
 
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, bundle.MaxBundleBytes+1))
 	if err != nil {
-		b.proxy.incPolicyReloadErrors()
 		readErr := fmt.Errorf("edge bundle puller: read %s: %w", b.redactedURL, err)
-		b.emit("error", readErr)
+		if ctx.Err() == nil {
+			b.proxy.incPolicyReloadErrors()
+			b.emit("error", readErr)
+		}
 		return false, BundleApplyResult{}, readErr
 	}
 	if len(raw) > bundle.MaxBundleBytes {
