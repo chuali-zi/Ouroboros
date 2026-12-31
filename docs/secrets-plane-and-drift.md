@@ -1,12 +1,12 @@
 # Ouroboros v5.2.0 云密钥控制面诱饵、Edge 突发自动分流与 Bridge 策略漂移审计手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v5.2.0** 引入的三大核心架构支柱的权威工程参考手册（在当前 **v6.0.0** 中已进一步与 `internal/bundle` 签名策略分发包、联邦托管、Console UI v6.0 集群指挥面及 Edge 远程防回滚热更新全栈联动）。文中所有路由、协议字段、通道枚举、算法不变量、结构体 Schema、CLI 参数、退出码、OpenMetrics 族名与 Prometheus 告警规则均逐字核验自仓库 Go 1.22 纯标准库源码（全仓现已达 **30/30 有测试覆盖 Go 包**，零第三方 `require`，零 CGO，零 `os/exec`）：
+本文档是 **Ouroboros v5.2.0** 引入的三大核心架构支柱的权威工程参考手册（在当前 **v6.1.0** 中已进一步与 `internal/amqpdecoy`、C7 Search 集群诱饵、`internal/bundle` 签名策略分发包、联邦托管、Console UI v6.1 集群指挥面及 Edge 远程防回滚热更新全栈联动）。文中所有路由、协议字段、通道枚举、算法不变量、结构体 Schema、CLI 参数、退出码、OpenMetrics 族名与 Prometheus 告警规则均逐字核验自仓库 Go 1.22 纯标准库源码（全仓现已达 **31/31 有测试覆盖 Go 包**，零第三方 `require`，零 CGO，零 `os/exec`）：
 
-1. **云密钥与控制面合成诱饵套件（`C6`: HashiCorp Vault / HashiCorp Consul / etcd v3 HTTP/JSON Gateway，`internal/site/secrets_plane.go`）**：12 条零反射、零真实后端、100% 世界品牌化合成端点；3 个新 HoneyToken 通道（**`ChannelVault = 28`**、**`ChannelConsul = 29`**、**`ChannelEtcd = 30`**，全仓共 **30 通道**）；`Site` 与 `Edge` 双端同步支持 **`X-Vault-Token` / `X-Consul-Token`** 跨面提取与回兑；与 `C4`（`ai_gateway`）、`C5`（`container_decoy`）及 4 套行业预设 `custom_lures` 数学零碰撞；MITRE ATT&CK 第 13 项 **`T1555.006`** 离线取证与防误归类（精准收窄 `T1213` / `ai_gateway` 的 `/v1/` 宽前缀）；Core OpenMetrics 扩充至 **60 族 / 66 序列**，并接入 Console UI 16 格态势条与纯 SVG 攻击拓扑图谱；
-2. **`ouroboros-edge` Per-IP 自适应侦察突发自动分流（`internal/edge/burst.go`）**：单扁平 `sync.Mutex` 侵入式双向链表 O(1) LRU（上限 **`MaxBurstTrackedIPs = 4096`**，淘汰复用节点）+ **`math/bits.Mul64` 128 位精确双窗线性衰减滑窗计数器**（零浮点误差、零 64 位溢出、稳态热路径 v6.0.0 实测 **`36.25 ns/op, 0 B/op, 0 allocs/op`**）；Stage 1 Allowlist 绝对免疫 + `alert-only` 免疫 + Fail-Open `Breaker.AllowDivert` 安全闸门；新增 `-auto-divert-burst` / `-auto-divert-window` / `-auto-divert-ttl` 与 Edge OpenMetrics `#16`/`#17`（v6.0.0 现已扩展至 **20 族 / 20 序列**）；
-3. **`ouroboros-bridge drift` 策略漂移与高价值覆盖率 CI 审计（`internal/bridge/drift.go`）**：严格遵守无环 Import DAG（零 `internal/edge` 导入）、全路径 `os.Lstat` 拒符号链接 + `os.SameFile` + 有界读取（plan `<= 8 MiB`、scenario `<= 32 KiB`）；输出确定性 **`ouroboros-drift-v1`** JSON 与文本审计报告；执行非根 `/` 高价值覆盖判定、VP+SD 规则重叠检测与治理 `fixed`/`retired`/`expired` 滞留审计，提供标准 CI 退出码 **`0`/`1`/`2`**（v6.0.0 实测 `BenchmarkBridgeDrift` **`375.00 µs/op`**）。
+1. **云密钥与控制面合成诱饵套件（`C6`: HashiCorp Vault / HashiCorp Consul / etcd v3 HTTP/JSON Gateway，`internal/site/secrets_plane.go`）**：12 条零反射、零真实后端、100% 世界品牌化合成端点；3 个新 HoneyToken 通道（**`ChannelVault = 28`**、**`ChannelConsul = 29`**、**`ChannelEtcd = 30`**，v6.1.0 全仓现共 **32 通道**）；`Site` 与 `Edge` 双端同步支持 **`X-Vault-Token` / `X-Consul-Token`** 跨面提取与回兑；与 `C4`（`ai_gateway`）、`C5`（`container_decoy`）、`C7`（`search_decoy`）及 4 套行业预设 `custom_lures` 数学零碰撞；MITRE ATT&CK 第 13 项 **`T1555.006`** 离线取证与防误归类（精准收窄 `T1213` / `ai_gateway` 的 `/v1/` 宽前缀）；Core OpenMetrics 当时扩至 60 族（v6.1.0 现已扩至 **62 族 / 68 序列**），并接入 Console UI 态势条与纯 SVG 攻击拓扑图谱；
+2. **`ouroboros-edge` Per-IP 自适应侦察突发自动分流（`internal/edge/burst.go`）**：单扁平 `sync.Mutex` 侵入式双向链表 O(1) LRU（上限 **`MaxBurstTrackedIPs = 4096`**，淘汰复用节点）+ **`math/bits.Mul64` 128 位精确双窗线性衰减滑窗计数器**（零浮点误差、零 64 位溢出、稳态热路径 v6.1.0 实测 **`36.76 ns/op, 0 B/op, 0 allocs/op`**）；Stage 1 Allowlist 绝对免疫 + `alert-only` 免疫 + Fail-Open `Breaker.AllowDivert` 安全闸门；新增 `-auto-divert-burst` / `-auto-divert-window` / `-auto-divert-ttl` 与 Edge OpenMetrics `#16`/`#17`（现已扩展至 **20 族 / 20 序列**）；
+3. **`ouroboros-bridge drift` 策略漂移与高价值覆盖率 CI 审计（`internal/bridge/drift.go`）**：严格遵守无环 Import DAG（零 `internal/edge` 导入）、全路径 `os.Lstat` 拒符号链接 + `os.SameFile` + 有界读取（plan `<= 8 MiB`、scenario `<= 32 KiB`）；输出确定性 **`ouroboros-drift-v1`** JSON 与文本审计报告；执行非根 `/` 高价值覆盖判定、VP+SD 规则重叠检测与治理 `fixed`/`retired`/`expired` 滞留审计，提供标准 CI 退出码 **`0`/`1`/`2`**（v6.1.0 实测 `BenchmarkBridgeDrift` **`347.30 µs/op`**）。
 
 ---
 
@@ -338,7 +338,7 @@ Policy Drift Audit: CRITICAL DRIFT DETECTED
 GitHub Actions / CI 门禁流水线集成示例（串联 `preflight` + `drift` + `doctor` + `ouroboros-sim -compare`）：
 
 ```yaml
-- name: Ouroboros v6.0.0 Defense Policy Gate
+- name: Ouroboros v6.1.0 Defense Policy Gate
   run: |
     ./ouroboros-bridge preflight -dir ./out/defense -governance ./governance.json -json > preflight.json
     ./ouroboros-bridge drift \
@@ -354,26 +354,27 @@ GitHub Actions / CI 门禁流水线集成示例（串联 `preflight` + `drift` +
 
 ## 5. 全量验证、Fuzz 目标与性能摘要
 
-- **单元与竞态回归**：`go test -race -count=1 ./...` 覆盖全部 **30/30** Go 包（含 `internal/site/secrets_plane_test.go`、`internal/edge/burst_test.go`、`internal/bridge/drift_test.go`、`internal/adversary/` `cloud_pivot` 演练验证及 `cmd/ouroboros/main_test.go` 端到端 60 族 Doctor + `T1555.006` 取证测试）；
-- **核心原生 Go Fuzz 目标（全仓 30 个，跨 20 包）**：
+- **单元与竞态回归**：`go test -race -count=1 ./...` 覆盖全部 **31/31** Go 包（含 `internal/site/secrets_plane_test.go`、`internal/edge/burst_test.go`、`internal/bridge/drift_test.go`、`internal/adversary/` `cloud_pivot` 演练验证及 `cmd/ouroboros/main_test.go` 端到端 62 族 Doctor + `T1555.006` 取证测试）；
+- **核心原生 Go Fuzz 目标（全仓 32 个，跨 21 包）**：
   - `FuzzEdgeBurstTracker`（Fuzz #25，`internal/edge/fuzz_test.go`）：模糊测试随机 IP、窗口推进与 LRU 淘汰序列，持续断言双向链表与哈希表严格一致；
   - `FuzzSecretsPlaneRequest`（Fuzz #26，`internal/site/fuzz_test.go`）：模糊测试 12 条 Vault/Consul/etcd 路由的方法、子路径穿越、超界 JSON 与非法 Base64，断言零崩溃、零输入反射与零 OpSec 5 词泄露；
-- **三项核心微基准真机实测（v6.0.0 全仓 21 包 61 项）**（详见 [量化性能基准报告](benchmarks.md)）：
-  - `BenchmarkEdgeBurstObserve-4`：**`36.25 ns/op`, `0 B/op`, `0 allocs/op`**；
-  - `BenchmarkSiteSecretsPlane-4`：**`30,115 ns/op` (`30.12 µs`), `16,483 B/op`, `226 allocs/op`**；
-  - `BenchmarkBridgeDrift-4`：**`374,996 ns/op` (`375.00 µs`), `68,013 B/op`, `1,558 allocs/op`**；
-- **`ouroboros-sim v6.0.0` 回归与演练验证**：18 项快测 `-secrets-plane=true` 全开实测 `1,248` 请求 `0` 失败、`5,353.30 req/s`、`signal_recall = 1.0`、`correlation_accuracy = 1.0`、`avg_est_adcr = 4,392.48×`、`secrets_plane_checks_passed = 16/16`；`-gauntlet` 中 `cloud_pivot` 原型同步实网演练 Vault/Consul/etcd 全链路与 `T1555.006` 离线取证核验。
+- **三项核心微基准真机实测（v6.1.0 全仓 22 包 63 项）**（详见 [量化性能基准报告](benchmarks.md)）：
+  - `BenchmarkEdgeBurstObserve-4`：**`36.76 ns/op`, `0 B/op`, `0 allocs/op`**；
+  - `BenchmarkSiteSecretsPlane-4`：**`31,234 ns/op` (`31.23 µs`), `16,479 B/op`, `226 allocs/op`**；
+  - `BenchmarkBridgeDrift-4`：**`347,295 ns/op` (`347.30 µs`), `68,020 B/op`, `1,558 allocs/op`**；
+- **`ouroboros-sim v6.1.0` 回归与演练验证**：20 项快测 `-secrets-plane=true` 全开实测 `1,328` 请求 `0` 失败、`5,327.98 req/s`、`signal_recall = 1.0`、`correlation_accuracy = 1.0`、`avg_est_adcr = 4,320.54×`、`secrets_plane_checks_passed = 16/16`；`-gauntlet` 中 `cloud_pivot` 原型同步实网演练 Vault/Consul/etcd + Search 集群全链路与 `T1555.006`/`T1530` 离线取证核验。
 
 ---
 
 ## 6. 相关文档
 
-- **v6.0.0 签名策略分发包（`internal/bundle`）、联邦集群指挥面（`/federation/bundle` + `/control/cluster` + Console UI v6.0）与边缘远程防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
-- 自主攻击智能体 5 原型对抗演练场（`cloud_pivot` 端到端实测）与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
-- 全量 **21 包 61 项微基准**、`ouroboros-sim v6.0.0` 18 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
-- Edge 四阶段管线、远程签名策略拉取、16 节点一致性哈希池、L3/L4 Tarpit 与 **20 族** OpenMetrics 详见 [Fail-Open 边缘代理指南](edge-proxy.md)。
+- **v6.1.0 AMQP 0-9-1 消息队列诱饵、C7 合成 Search 集群诱饵与第 14 项 ATT&CK `T1530`**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
+- **v6.0.0 签名策略分发包（`internal/bundle`）、联邦集群指挥面（`/federation/bundle` + `/control/cluster`）与边缘远程防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
+- 自主攻击智能体 5 原型 8 有线对抗演练场（`cloud_pivot` 端到端实测）与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- 全量 **22 包 63 项微基准**、`ouroboros-sim v6.1.0` 20 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- Edge 四阶段管线、远程签名策略拉取、`Authorization: ApiKey` 提取、16 节点一致性哈希池、L3/L4 Tarpit 与 **20 族** OpenMetrics 详见 [Fail-Open 边缘代理指南](edge-proxy.md)。
 - `ouroboros-bridge` `compile`/`diff`/`preflight`/`drift`/`sign-bundle`/`verify-bundle`/`feedback` 与 `ouroboros-sim` 完整命令参考详见 [Bridge 与 Sim 指南](bridge.md)。
-- 离线取证 **13 项 MITRE ATT&CK（含 `T1555.006`）**与联邦裁决网详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
-- **60 Core + 20 Edge = 80 族（86 序列）** OpenMetrics、Console UI v6.0 与 **32 条 Prometheus 告警**详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **30 通道 HoneyToken**、全路由契约与因果状态机详见 [欺骗面与因果循环设计](deception-design.md)。
-- 安全边界、OpSec 零泄露与全仓 **30 个原生 Go `func Fuzz*`** 详见 [安全边界与合规](../SECURITY.md)。
+- 离线取证 **14 项 MITRE ATT&CK（含 `T1555.006` 与 `T1530`）**与联邦裁决网详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- **62 Core + 20 Edge = 82 族（88 序列）** OpenMetrics、Console UI v6.1 与 **34 条 Prometheus 告警**详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **32 通道 HoneyToken**、全路由契约与因果状态机详见 [欺骗面与因果循环设计](deception-design.md)。
+- 安全边界、OpSec 零泄露与全仓 **32 个原生 Go `func Fuzz*`** 详见 [安全边界与合规](../SECURITY.md)。
