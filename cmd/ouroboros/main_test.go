@@ -53,7 +53,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v5.2.0"},
+		{"version", true, "Ouroboros v5.3.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -524,7 +524,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v5.2.0"`,
+		`ouroboros_info{version="v5.3.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -547,7 +547,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.2.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v5.3.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -768,7 +768,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v5.2.0"`,
+		`ouroboros_info{version="v5.3.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -810,7 +810,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.2.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v5.3.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1015,14 +1015,14 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ouroboros_smtp_probes_total 1\n",
-		`ouroboros_info{version="v5.2.0"`,
+		`ouroboros_info{version="v5.3.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.2.0 log.
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.3.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -1038,7 +1038,7 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.2.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
+	for _, want := range []string{`"v5.3.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1695,7 +1695,7 @@ func TestServeTLSJA4WebSocketAndLogRotationEndToEnd(t *testing.T) {
 		}
 	}
 	combined := combinedBuf.String()
-	for _, want := range []string{`"v5.2.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
+	for _, want := range []string{`"v5.3.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("combined rotated OCSF logs missing %s", want)
 		}
@@ -2057,7 +2057,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v\nraw=%s", err, docOut.String())
 	}
-	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.2.0" || docRep.FailCount != 0 {
+	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.3.0" || docRep.FailCount != 0 {
 		t.Fatalf("unexpected doctor report: %+v", docRep)
 	}
 	var sawLivePass bool
@@ -2107,14 +2107,14 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_mysql_probes_total 1\n",
 		"ouroboros_container_api_probes_total 2\n",
-		`ouroboros_info{version="v5.2.0"`,
+		`ouroboros_info{version="v5.3.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.2.0 log.
+	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.3.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2130,7 +2130,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.2.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
+	for _, want := range []string{`"v5.3.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -2192,7 +2192,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" || ldapAddr == "" || memcachedAddr == "" {
 		cancel()
-		t.Fatalf("failed to parse v5.2.0 startup addresses:\n%s", out.String())
+		t.Fatalf("failed to parse v5.3.0 startup addresses:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -2494,14 +2494,14 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		"-live-console", obsBase,
 		"-json",
 	}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v5.2.0 live pass failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v5.3.0 live pass failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v", err)
 	}
-	if !docRep.Passed || docRep.Version != "v5.2.0" || docRep.FailCount != 0 {
-		t.Fatalf("unexpected v5.2.0 doctor report: %+v", docRep)
+	if !docRep.Passed || docRep.Version != "v5.3.0" || docRep.FailCount != 0 {
+		t.Fatalf("unexpected v5.3.0 doctor report: %+v", docRep)
 	}
 
 	// 7. Verify /control/metrics exposes 60 families with ldap=1 and memcached=1.
@@ -2526,14 +2526,14 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_ldap_probes_total 1\n",
 		"ouroboros_memcached_probes_total 1\n",
-		`ouroboros_info{version="v5.2.0"`,
+		`ouroboros_info{version="v5.3.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v5.2.0 log.
+	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v5.3.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2549,7 +2549,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.2.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
+	for _, want := range []string{`"v5.3.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -2601,7 +2601,7 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" {
 		cancel()
-		t.Fatalf("failed to parse v5.2.0 startup banner:\n%s", out.String())
+		t.Fatalf("failed to parse v5.3.0 startup banner:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -2706,11 +2706,11 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 	// 3. Live `ouroboros doctor` against the running 60-family console.
 	var docOut bytes.Buffer
 	if err := run(ctx, []string{"doctor", "-key-file", keyFile, "-live-console", obsBase, "-json"}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v5.2.0 live check failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v5.3.0 live check failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
-	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil || !docRep.Passed || docRep.Version != "v5.2.0" {
-		t.Fatalf("unexpected v5.2.0 doctor report: err=%v rep=%+v", err, docRep)
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil || !docRep.Passed || docRep.Version != "v5.3.0" {
+		t.Fatalf("unexpected v5.3.0 doctor report: err=%v rep=%+v", err, docRep)
 	}
 
 	// 4. Verify /control/metrics exposes 60 families with vault=2, consul=1, etcd=1.
@@ -2730,7 +2730,7 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 		"ouroboros_vault_probes_total 2\n",
 		"ouroboros_consul_probes_total 1\n",
 		"ouroboros_etcd_probes_total 1\n",
-		`ouroboros_info{version="v5.2.0"`,
+		`ouroboros_info{version="v5.3.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)

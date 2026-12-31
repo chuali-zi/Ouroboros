@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v5.2.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v5.3.0 active-defense decoy server,
 // its isolated loopback-only observer console, optional native TLS/JA4 listener,
 // optional HMAC verdict federation, pre-deployment doctor auditor, and offline
 // campaign forensics analyzer.
@@ -45,7 +45,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v5.2.0"
+const version = "v5.3.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
   ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-log-max-bytes 0] [-log-max-backups 3]

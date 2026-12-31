@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v5.2.0.
-# Every metric name and label strictly matches the frozen v5.2.0 OpenMetrics contract (60 Core + 17 Edge = 77 families).
+# Prometheus alerting rules for Ouroboros v5.3.0.
+# Every metric name and label strictly matches the frozen v5.3.0 OpenMetrics contract (60 Core + 17 Edge = 77 families).
 
 groups:
   - name: ouroboros_active_defense

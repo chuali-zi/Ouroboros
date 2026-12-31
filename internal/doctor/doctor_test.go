@@ -909,7 +909,7 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 	keyPath := writeTestFile(t, dir, "console.key", []byte(testConsoleKey+"\n"), 0o600)
 
 	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 60 metric families (with & without trailing slash).
-	if Version != "v5.2.0" || DefaultExpectedMetricFamilies != 60 {
+	if Version != "v5.3.0" || DefaultExpectedMetricFamilies != 60 {
 		t.Fatalf("unexpected doctor version/families: version=%q families=%d", Version, DefaultExpectedMetricFamilies)
 	}
 	baseURL, _, stop := startMockConsole(t, mockConsoleOpts{
