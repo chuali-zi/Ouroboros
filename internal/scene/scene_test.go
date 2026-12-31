@@ -246,6 +246,8 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelVault, "vault"},
 		{ChannelConsul, "consul"},
 		{ChannelEtcd, "etcd"},
+		{ChannelAMQP, "amqp"},
+		{ChannelSearch, "search"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -304,18 +306,18 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 	if ChannelGit != 2 || ChannelName(ChannelGit) != "git" {
 		t.Fatalf("unexpected existing git channel: id=%d name=%q", ChannelGit, ChannelName(ChannelGit))
 	}
-	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 || ChannelMySQL != 24 || ChannelContainerAPI != 25 || ChannelLDAP != 26 || ChannelMemcached != 27 || ChannelVault != 28 || ChannelConsul != 29 || ChannelEtcd != 30 {
-		t.Fatalf("unexpected v3.2..v5.2 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d mysql=%d container_api=%d ldap=%d memcached=%d vault=%d consul=%d etcd=%d",
-			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket, ChannelMySQL, ChannelContainerAPI, ChannelLDAP, ChannelMemcached, ChannelVault, ChannelConsul, ChannelEtcd)
+	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 || ChannelMySQL != 24 || ChannelContainerAPI != 25 || ChannelLDAP != 26 || ChannelMemcached != 27 || ChannelVault != 28 || ChannelConsul != 29 || ChannelEtcd != 30 || ChannelAMQP != 31 || ChannelSearch != 32 {
+		t.Fatalf("unexpected v3.2..v6.1 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d mysql=%d container_api=%d ldap=%d memcached=%d vault=%d consul=%d etcd=%d amqp=%d search=%d",
+			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket, ChannelMySQL, ChannelContainerAPI, ChannelLDAP, ChannelMemcached, ChannelVault, ChannelConsul, ChannelEtcd, ChannelAMQP, ChannelSearch)
 	}
-	if len(channelNames) != 30 {
-		t.Fatalf("expected 30 registered channels, got %d", len(channelNames))
+	if len(channelNames) != 32 {
+		t.Fatalf("expected 32 registered channels, got %d", len(channelNames))
 	}
-	if ChannelName(31) != "unknown" {
-		t.Fatalf("ChannelName(31)=%q, want unknown", ChannelName(31))
+	if ChannelName(33) != "unknown" {
+		t.Fatalf("ChannelName(33)=%q, want unknown", ChannelName(33))
 	}
-	if _, _, err := EncodeToken("dpp", key, 31, 0, cid, 1); err == nil {
-		t.Fatal("EncodeToken accepted unknown channel 31")
+	if _, _, err := EncodeToken("dpp", key, 33, 0, cid, 1); err == nil {
+		t.Fatal("EncodeToken accepted unknown channel 33")
 	}
 }
 

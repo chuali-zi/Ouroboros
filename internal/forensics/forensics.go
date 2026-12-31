@@ -413,6 +413,13 @@ var mitreCatalog = []mitreSpec{
 		tacticTag: "attack.credential_access",
 		techTag:   "attack.t1555.006",
 	},
+	{
+		id:        "T1530",
+		name:      "Data from Cloud Storage",
+		tactic:    "Collection",
+		tacticTag: "attack.collection",
+		techTag:   "attack.t1530",
+	},
 }
 
 var mitreByID = func() map[string]mitreSpec {
@@ -1614,11 +1621,12 @@ type mitreHit struct {
 	indicator string
 }
 
-// matchMITRE evaluates all 13 deterministic MITRE ATT&CK rules against a single
+// matchMITRE evaluates all 14 deterministic MITRE ATT&CK rules against a single
 // normalized telemetry record and returns hits in canonical catalog order.
 func matchMITRE(rec normalizedRecord) []mitreHit {
 	rk := strings.ToLower(rec.routeKind)
 	method := strings.ToUpper(rec.method)
+	ua := strings.ToLower(rec.userAgent)
 	tokAction := strings.ToLower(rec.tokenAction)
 
 	// Gather normalized lowercase paths (primary path + any signal evidence objects).
@@ -1679,7 +1687,7 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 		hits = append(hits, mitreHit{id: "T1048.003", indicator: ind})
 	}
 	// 7. T1213: Data from Information Repositories
-	if ind, ok := matchT1213(rk, method, paths); ok {
+	if ind, ok := matchT1213(rk, method, ua, paths); ok {
 		hits = append(hits, mitreHit{id: "T1213", indicator: ind})
 	}
 	// 8. T1190: Exploit Public-Facing Application
@@ -1705,6 +1713,10 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 	// 13. T1555.006: Credentials from Password Stores: Cloud Secrets Management Stores (Vault / Consul / etcd)
 	if ind, ok := matchT1555006(rk, paths); ok {
 		hits = append(hits, mitreHit{id: "T1555.006", indicator: ind})
+	}
+	// 14. T1530: Data from Cloud Storage (Elasticsearch / OpenSearch Cluster Decoy)
+	if ind, ok := matchT1530(rk, paths); ok {
+		hits = append(hits, mitreHit{id: "T1530", indicator: ind})
 	}
 
 	return hits
@@ -1810,27 +1822,32 @@ func matchT1048003(rk, method string, paths []string) (string, bool) {
 	return "", false
 }
 
-func matchT1213(rk, method string, paths []string) (string, bool) {
+func matchT1213(rk, method, ua string, paths []string) (string, bool) {
 	if rk == "labyrinth_git" ||
 		strings.HasPrefix(rk, "labyrinth_s3_") ||
 		rk == "redis_decoy" ||
 		rk == "pg_decoy" ||
 		rk == "mysql_decoy" ||
 		rk == "memcached_decoy" ||
+		rk == "amqp_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
 		if p == "/s3" || strings.HasPrefix(p, "/s3/") ||
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
 			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
+			p == "/amqp" || strings.HasPrefix(p, "/amqp/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
 		}
+	}
+	if strings.HasPrefix(ua, "amqp-client/") {
+		return "ua:" + ua, true
 	}
 	return "", false
 }
@@ -1934,6 +1951,58 @@ func matchT1555006(rk string, paths []string) (string, bool) {
 	return "", false
 }
 
+func matchT1530(rk string, paths []string) (string, bool) {
+	if strings.HasPrefix(rk, "search_") {
+		return "route:" + rk, true
+	}
+	for _, p := range paths {
+		if isSearchPath(p) {
+			return "path:" + p, true
+		}
+	}
+	return "", false
+}
+
+func isSearchPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	switch p {
+	case "/_cluster/health", "/_cat/indices", "/_cat/nodes", "/_mapping", "/_search":
+		return true
+	}
+	const searchSuffix = "/_search"
+	if len(p) <= len(searchSuffix)+1 || !strings.HasPrefix(p, "/") || !strings.HasSuffix(p, searchSuffix) {
+		return false
+	}
+	idx := p[1 : len(p)-len(searchSuffix)]
+	return isValidSearchIndex(idx)
+}
+
+func isValidSearchIndex(idx string) bool {
+	if len(idx) < 1 || len(idx) > 64 {
+		return false
+	}
+	if strings.Contains(idx, "..") {
+		return false
+	}
+	switch idx {
+	case "s3", "v1", "v2", "v3", "api", "apis", "latest", "containers", "images", "mcp", "graphql", "ws":
+		return false
+	}
+	c0 := idx[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+		return false
+	}
+	for i := 1; i < len(idx); i++ {
+		c := idx[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func isVaultPath(p string) bool {
 	switch p {
 	case "/v1/sys/health", "/v1/sys/seal-status", "/v1/sys/mounts", "/v1/auth/token/lookup-self", "/v1/secret/data", "/v1/secret/metadata":
@@ -1983,6 +2052,7 @@ func computeOfflineADCR(estClientTokens, eventCount, outboundBytes uint64) float
 func inferProtocol(rec normalizedRecord) string {
 	rk := strings.ToLower(rec.routeKind)
 	lp := stripQueryLower(rec.path)
+	ua := strings.ToLower(rec.userAgent)
 	switch {
 	case rk == "ssh_decoy" || rec.method == "SSH" || lp == "/ssh" || strings.HasPrefix(lp, "/ssh/"):
 		return "ssh"
@@ -1996,6 +2066,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "ldap"
 	case rk == "memcached_decoy" || rec.method == "MEMCACHED" || lp == "/memcached" || strings.HasPrefix(lp, "/memcached/"):
 		return "memcached"
+	case rk == "amqp_decoy" || rec.method == "AMQP" || lp == "/amqp" || strings.HasPrefix(lp, "/amqp/"):
+		return "amqp"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2008,6 +2080,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "consul"
 	case strings.HasPrefix(rk, "etcd_") || isEtcdPath(lp):
 		return "etcd"
+	case strings.HasPrefix(rk, "search_") || isSearchPath(lp):
+		return "search"
 	case strings.HasPrefix(rk, "container_api_") ||
 		lp == "/_ping" ||
 		lp == "/version" ||
@@ -2034,6 +2108,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "mcp"
 	case strings.HasPrefix(rk, "graphql_") || lp == "/graphql":
 		return "graphql"
+	case strings.HasPrefix(ua, "amqp-client/"):
+		return "amqp"
 	case rec.method != "" || lp != "" || rk != "" || rec.rule != "":
 		return "http"
 	default:
@@ -2049,6 +2125,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "mysql_decoy" ||
 		rk == "ldap_decoy" ||
 		rk == "memcached_decoy" ||
+		rk == "amqp_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||
@@ -2060,6 +2137,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		strings.HasPrefix(rk, "vault_") ||
 		strings.HasPrefix(rk, "consul_") ||
 		strings.HasPrefix(rk, "etcd_") ||
+		strings.HasPrefix(rk, "search_") ||
 		rec.tokenAction == "invalid"
 }
 

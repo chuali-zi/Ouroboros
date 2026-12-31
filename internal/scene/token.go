@@ -45,6 +45,8 @@ const (
 	ChannelVault        uint8 = 28
 	ChannelConsul       uint8 = 29
 	ChannelEtcd         uint8 = 30
+	ChannelAMQP         uint8 = 31
+	ChannelSearch       uint8 = 32
 
 	TokenFormatBearer = "bearer"
 	TokenFormatJWT    = "jwt"
@@ -88,6 +90,8 @@ var channelNames = map[uint8]string{
 	ChannelVault:        "vault",
 	ChannelConsul:       "consul",
 	ChannelEtcd:         "etcd",
+	ChannelAMQP:         "amqp",
+	ChannelSearch:       "search",
 }
 
 // ChannelName returns the canonical channel label for a HoneyToken channel ID.
@@ -131,7 +135,7 @@ func FormatTokenID(campaignID string, seq uint32) string {
 
 // EncodeToken mints a signed HoneyToken following the 24-byte binary layout:
 //   - byte[0]:     Version (0x01)
-//   - byte[1]:     Channel (1..30)
+//   - byte[1]:     Channel (1..32)
 //   - byte[2:4]:   uint16 BigEndian Depth (0..65535)
 //   - byte[4:10]:  Raw 6-byte CampaignID (12 lowercase hex chars)
 //   - byte[10:14]: uint32 BigEndian per-campaign TokenSeq

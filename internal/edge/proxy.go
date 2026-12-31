@@ -1146,12 +1146,47 @@ func extractTokenCandidate(r *http.Request, tokenPrefix string) string {
 		return extractGenericTokenCandidate(raw)
 	}
 
-	// 1. Authorization (Bearer, raw, or Basic user:pass).
+	extractAPIKeyPart := func(part string) string {
+		part = strings.TrimSpace(part)
+		if part == "" || len(part) > maxTokenCandidateBytes {
+			return ""
+		}
+		if tok := extract(part); tok != "" {
+			return tok
+		}
+		if strings.HasPrefix(part, "ak_") {
+			if tok := extract(part[3:]); tok != "" {
+				return tok
+			}
+		}
+		return ""
+	}
+
+	// 1. Authorization (Bearer, ApiKey direct/Base64(id:api_key), raw, or Basic user:pass).
 	for _, auth := range r.Header.Values("Authorization") {
 		if tok := extract(auth); tok != "" {
 			return tok
 		}
 		trimmed := strings.TrimSpace(auth)
+		if len(trimmed) > 7 && strings.EqualFold(trimmed[:7], "apikey ") {
+			val := strings.TrimSpace(trimmed[7:])
+			if val != "" && len(val) <= maxTokenCandidateBytes {
+				if tok := extractAPIKeyPart(val); tok != "" {
+					return tok
+				}
+				if dec, ok := decodeBase64Candidate(val); ok {
+					id, secret, hasColon := strings.Cut(string(dec), ":")
+					if hasColon {
+						if tok := extractAPIKeyPart(secret); tok != "" {
+							return tok
+						}
+					}
+					if tok := extractAPIKeyPart(id); tok != "" {
+						return tok
+					}
+				}
+			}
+		}
 		if len(trimmed) > 6 && strings.EqualFold(trimmed[:6], "basic ") {
 			if dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(trimmed[6:])); err == nil {
 				user, pass, hasColon := strings.Cut(string(dec), ":")
@@ -1208,6 +1243,23 @@ func extractTokenCandidate(r *http.Request, tokenPrefix string) string {
 	}
 
 	return ""
+}
+
+func decodeBase64Candidate(s string) ([]byte, bool) {
+	if s == "" || len(s) > maxTokenCandidateBytes {
+		return nil, false
+	}
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.RawURLEncoding,
+		base64.URLEncoding,
+	} {
+		if dec, err := enc.DecodeString(s); err == nil && len(dec) > 0 {
+			return dec, true
+		}
+	}
+	return nil, false
 }
 
 func extractGenericTokenCandidate(raw string) string {

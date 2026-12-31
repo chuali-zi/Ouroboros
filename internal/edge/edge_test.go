@@ -3,6 +3,7 @@ package edge
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,7 +54,7 @@ func newTestDecoyAndConsole(t *testing.T) (*engine.Store, *httptest.Server, *htt
 	decoySrv := httptest.NewServer(site.New(store))
 	t.Cleanup(decoySrv.Close)
 
-	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v6.0.0-test")
+	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v6.1.0-test")
 	if err != nil {
 		t.Fatalf("console.New: %v", err)
 	}
@@ -1701,8 +1702,8 @@ func TestRealConsoleSSESubscriberIntegration(t *testing.T) {
 }
 
 func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
-	if Version != "v6.0.0" {
-		t.Fatalf("Version=%q, want v6.0.0", Version)
+	if Version != "v6.1.0" {
+		t.Fatalf("Version=%q, want v6.1.0", Version)
 	}
 
 	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1916,7 +1917,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	}
 
 	wantSamples := map[string]string{
-		`ouroboros_edge_info{version="v6.0.0",mode="enforce"}`: "1",
+		`ouroboros_edge_info{version="v6.1.0",mode="enforce"}`: "1",
 		"ouroboros_edge_requests_total":                        fmt.Sprintf("%d", st.TotalRequests),
 		"ouroboros_edge_origin_forwarded_total":                fmt.Sprintf("%d", st.OriginForwarded),
 		"ouroboros_edge_shadow_diverted_total":                 fmt.Sprintf("%d", st.ShadowDiverted),
@@ -1960,7 +1961,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		BundlePulls:        14,
 		BundleRejections:   2,
 	}))
-	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v6.0.0",mode="alert-only"} 1`+"\n") ||
+	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v6.1.0",mode="alert-only"} 1`+"\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_policy_reloads_total 2\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_policy_reload_errors_total 3\n") ||
@@ -3525,5 +3526,253 @@ func TestMultiDecoyFailoverAndTarpitConcurrentRace(t *testing.T) {
 	st := proxy.Stats()
 	if st.DecoyPoolSize != 3 || st.ShadowDiverted != 120 || st.FailOpenFallbacks != 0 || st.TarpitTotalMS < 120 {
 		t.Fatalf("unexpected concurrent multi-decoy/tarpit stats: %+v", st)
+	}
+}
+
+func TestAuthorizationApiKeyExtractionAndDiversion(t *testing.T) {
+	rawTok := "hlk_" + strings.Repeat("aB12", 8)
+	akPrefixTok := "ak_" + strings.Repeat("cD34", 8)
+
+	// Force '-' and '_' into URL-safe Base64 output so RawURLEncoding/URLEncoding
+	// paths are deterministically exercised (StdEncoding/RawStdEncoding reject '-','_').
+	rawURLPayload := "id>>>???:ak_" + rawTok
+	b64RawURL := base64.RawURLEncoding.EncodeToString([]byte(rawURLPayload))
+	if !strings.ContainsAny(b64RawURL, "-_") {
+		t.Fatalf("expected URL-safe base64 payload %q to contain '-' or '_'", b64RawURL)
+	}
+	b64PaddedURL := base64.URLEncoding.EncodeToString([]byte(rawURLPayload))
+
+	unitCases := []struct {
+		name   string
+		prefix string
+		auth   string
+		want   string
+	}{
+		{
+			name:   "direct_raw_prefixed",
+			prefix: "hlk",
+			auth:   "ApiKey " + rawTok,
+			want:   rawTok,
+		},
+		{
+			name:   "direct_raw_case_insensitive",
+			prefix: "hlk",
+			auth:   "apikey   " + rawTok,
+			want:   rawTok,
+		},
+		{
+			name:   "direct_ak_prefixed",
+			prefix: "hlk",
+			auth:   "APIKEY ak_" + rawTok,
+			want:   rawTok,
+		},
+		{
+			name:   "direct_ak_generic",
+			prefix: "",
+			auth:   "ApiKey ak_" + rawTok,
+			want:   rawTok,
+		},
+		{
+			name:   "b64_std_id_secret",
+			prefix: "hlk",
+			auth:   "ApiKey " + base64.StdEncoding.EncodeToString([]byte("es-key-01:"+rawTok)),
+			want:   rawTok,
+		},
+		{
+			name:   "b64_std_id_ak_secret",
+			prefix: "hlk",
+			auth:   "ApiKey " + base64.StdEncoding.EncodeToString([]byte("es-key-02:ak_"+rawTok)),
+			want:   rawTok,
+		},
+		{
+			name:   "b64_rawstd_id_ak_secret",
+			prefix: "hlk",
+			auth:   "apikey " + base64.RawStdEncoding.EncodeToString([]byte("es-key-03:ak_"+rawTok)),
+			want:   rawTok,
+		},
+		{
+			name:   "b64_rawurl_id_ak_secret_prefixed",
+			prefix: "hlk",
+			auth:   "ApiKey " + b64RawURL,
+			want:   rawTok,
+		},
+		{
+			name:   "b64_rawurl_id_ak_secret_generic",
+			prefix: "",
+			auth:   "ApiKey " + b64RawURL,
+			want:   rawTok,
+		},
+		{
+			name:   "b64_padded_url_id_ak_secret",
+			prefix: "hlk",
+			auth:   "ApiKey " + b64PaddedURL,
+			want:   rawTok,
+		},
+		{
+			name:   "b64_token_in_left_field",
+			prefix: "hlk",
+			auth:   "ApiKey " + base64.StdEncoding.EncodeToString([]byte("ak_"+rawTok+":meta")),
+			want:   rawTok,
+		},
+		{
+			name:   "b64_no_colon",
+			prefix: "hlk",
+			auth:   "ApiKey " + base64.RawStdEncoding.EncodeToString([]byte("ak_"+rawTok)),
+			want:   rawTok,
+		},
+		{
+			name:   "token_prefix_ak_not_overstripped",
+			prefix: "ak",
+			auth:   "ApiKey " + akPrefixTok,
+			want:   akPrefixTok,
+		},
+		{
+			name:   "token_prefix_ak_with_ak_wrapper",
+			prefix: "ak",
+			auth:   "ApiKey " + base64.StdEncoding.EncodeToString([]byte("key1:ak_"+akPrefixTok)),
+			want:   akPrefixTok,
+		},
+		{
+			name:   "empty_apikey_value",
+			prefix: "hlk",
+			auth:   "ApiKey    ",
+			want:   "",
+		},
+		{
+			name:   "non_token_b64",
+			prefix: "hlk",
+			auth:   "ApiKey " + base64.StdEncoding.EncodeToString([]byte("es-key:not-a-honeytoken")),
+			want:   "",
+		},
+		{
+			name:   "oversized_apikey_rejected",
+			prefix: "hlk",
+			auth:   "ApiKey " + strings.Repeat("A", maxTokenCandidateBytes+64),
+			want:   "",
+		},
+	}
+
+	for _, tc := range unitCases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "http://search.example.test/_search", nil)
+			req.Header.Set("Authorization", tc.auth)
+			got := extractTokenCandidate(req, tc.prefix)
+			if got != tc.want {
+				t.Fatalf("extractTokenCandidate(auth=%q, prefix=%q) = %q, want %q", tc.auth, tc.prefix, got, tc.want)
+			}
+		})
+	}
+
+	// End-to-end verification: ApiKey HoneyToken extraction triggers Console /control/verify-token
+	// and silently shadow-diverts fresh attacker IPs to the decoy while forged keys pass to origin.
+	store, decoySrv, consoleSrv, world := newTestDecoyAndConsole(t)
+
+	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Backend", "prod-origin")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("origin-ok"))
+	}))
+	defer originSrv.Close()
+
+	var mintedToken string
+	_, err := store.Execute(engine.RequestMeta{
+		IP:        "198.51.100.60",
+		UserAgent: "search-lure-worker",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		raw, _, _ := tx.MintLureToken(scene.ChannelEnv, "env-lure", 0)
+		mintedToken = raw
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil || mintedToken == "" {
+		t.Fatalf("failed to mint HoneyToken: err=%v tok=%q", err, mintedToken)
+	}
+
+	consClient, err := NewConsoleClient(consoleSrv.URL, testConsoleKey, 500*time.Millisecond, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer consClient.CloseIdleConnections()
+
+	proxy, err := NewProxy(ProxyConfig{
+		OriginURL:   originSrv.URL,
+		DecoyURL:    decoySrv.URL,
+		Console:     consClient,
+		Mode:        ModeEnforce,
+		TokenPrefix: world.TokenPrefix(),
+		TrustProxy:  true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	edgeSrv := httptest.NewServer(proxy)
+	defer edgeSrv.Close()
+
+	send := func(urlBase, ip, auth string) *http.Response {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, urlBase+"/_search", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Forwarded-For", ip)
+		req.Header.Set("Authorization", auth)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp
+	}
+
+	divertAuths := []struct {
+		name string
+		ip   string
+		auth string
+	}{
+		{"direct", "203.0.113.101", "ApiKey " + mintedToken},
+		{"ak_prefixed", "203.0.113.102", "apikey ak_" + mintedToken},
+		{"b64_std_id_ak", "203.0.113.103", "ApiKey " + base64.StdEncoding.EncodeToString([]byte("es-id-1:ak_"+mintedToken))},
+		{"b64_rawstd_id_raw", "203.0.113.104", "ApiKey " + base64.RawStdEncoding.EncodeToString([]byte("es-id-2:"+mintedToken))},
+		{"b64_rawurl_id_ak", "203.0.113.105", "APIKEY " + base64.RawURLEncoding.EncodeToString([]byte("id>>>???:ak_"+mintedToken))},
+	}
+	for _, tc := range divertAuths {
+		resp := send(edgeSrv.URL, tc.ip, tc.auth)
+		if resp.Header.Get("X-Backend") == "prod-origin" {
+			t.Fatalf("%s: expected ApiKey HoneyToken to divert to decoy, but hit origin", tc.name)
+		}
+	}
+
+	// Forged key matching token shape must fail Console verification and pass through to origin.
+	forged := world.TokenPrefix() + "_" + strings.Repeat("Z", 32)
+	forgedResp := send(edgeSrv.URL, "203.0.113.106", "ApiKey "+base64.StdEncoding.EncodeToString([]byte("es-bad:ak_"+forged)))
+	if forgedResp.Header.Get("X-Backend") != "prod-origin" {
+		t.Fatalf("expected forged ApiKey token to pass through to origin")
+	}
+
+	st := proxy.Stats()
+	if st.ShadowDiverted != 5 || st.OriginForwarded != 1 || st.FailOpenFallbacks != 0 {
+		t.Fatalf("unexpected ApiKey diversion stats: %+v", st)
+	}
+
+	// Also verify generic mode (TokenPrefix unset) auto-detects Base64(id:ak_<tok>).
+	genericProxy, err := NewProxy(ProxyConfig{
+		OriginURL:  originSrv.URL,
+		DecoyURL:   decoySrv.URL,
+		Console:    consClient,
+		Mode:       ModeEnforce,
+		TrustProxy: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	genericSrv := httptest.NewServer(genericProxy)
+	defer genericSrv.Close()
+
+	genResp := send(genericSrv.URL, "203.0.113.107", "ApiKey "+base64.RawURLEncoding.EncodeToString([]byte("id>>>???:ak_"+mintedToken)))
+	if genResp.Header.Get("X-Backend") == "prod-origin" {
+		t.Fatalf("expected generic-mode ApiKey Base64(id:ak_tok) to divert to decoy")
 	}
 }

@@ -214,6 +214,8 @@ type Counters struct {
 	VaultProbes            uint64 `json:"vault_probes,omitempty"`
 	ConsulProbes           uint64 `json:"consul_probes,omitempty"`
 	EtcdProbes             uint64 `json:"etcd_probes,omitempty"`
+	AMQPProbes             uint64 `json:"amqp_probes,omitempty"`
+	SearchProbes           uint64 `json:"search_probes,omitempty"`
 }
 
 type Event struct {
@@ -439,6 +441,8 @@ type Store struct {
 	totalVaultProbes            uint64
 	totalConsulProbes           uint64
 	totalEtcdProbes             uint64
+	totalAMQPProbes             uint64
+	totalSearchProbes           uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -891,6 +895,8 @@ type Tx struct {
 	vaultProbes        uint64
 	consulProbes       uint64
 	etcdProbes         uint64
+	amqpProbes         uint64
+	searchProbes       uint64
 	pending            []pendingSignal
 }
 
@@ -952,6 +958,16 @@ func (tx *Tx) MarkConsulProbe() {
 // MarkEtcdProbe records a synthetic etcd v3 HTTP/JSON gateway decoy interaction.
 func (tx *Tx) MarkEtcdProbe() {
 	tx.etcdProbes++
+}
+
+// MarkAMQPProbe records an AMQP 0-9-1 / RabbitMQ message broker decoy interaction.
+func (tx *Tx) MarkAMQPProbe() {
+	tx.amqpProbes++
+}
+
+// MarkSearchProbe records a synthetic Elasticsearch/OpenSearch cluster decoy interaction.
+func (tx *Tx) MarkSearchProbe() {
+	tx.searchProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1582,6 +1598,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.VaultProbes += tx.vaultProbes
 		s.total.ConsulProbes += tx.consulProbes
 		s.total.EtcdProbes += tx.etcdProbes
+		s.total.AMQPProbes += tx.amqpProbes
+		s.total.SearchProbes += tx.searchProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
@@ -1589,6 +1607,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.totalVaultProbes += tx.vaultProbes
 		s.totalConsulProbes += tx.consulProbes
 		s.totalEtcdProbes += tx.etcdProbes
+		s.totalAMQPProbes += tx.amqpProbes
+		s.totalSearchProbes += tx.searchProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++

@@ -446,3 +446,137 @@ func FuzzSecretsPlaneRequest(f *testing.F) {
 		}
 	})
 }
+
+func FuzzSearchDecoyRequest(f *testing.F) {
+	w, err := scene.Compile(config.Default)
+	if err != nil {
+		f.Fatal(err)
+	}
+	l := engine.Defaults()
+	l.DelayMin = 0
+	l.DelayMax = 0
+	now := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+	store, err := engine.New(w, l, engine.Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("fuzz-search-secret-0123456789abc"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = store.Close() })
+	s := New(store)
+
+	fixedRoutes := []string{
+		"/_cluster/health",
+		"/_cat/indices",
+		"/_cat/indices?format=json",
+		"/_cat/indices?v",
+		"/_cat/nodes",
+		"/_cat/nodes?format=json",
+		"/_mapping",
+		"/_search",
+	}
+	methods := []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodDelete,
+	}
+
+	f.Add(uint8(0), uint8(0), "", "", "")
+	f.Add(uint8(1), uint8(0), "", "", "")
+	f.Add(uint8(2), uint8(0), "", "", "")
+	f.Add(uint8(4), uint8(0), "", "", "")
+	f.Add(uint8(5), uint8(0), "", "", "")
+	f.Add(uint8(6), uint8(0), "", "", "")
+	f.Add(uint8(7), uint8(2), "", `{"query":{"match":{"msg":"FUZZ_SEARCH_REFLECT_X9Z"}}}`, "ApiKey hlk_forged")
+	f.Add(uint8(7), uint8(2), "", `{broken-json`, "apikey ak_hlk_forged")
+	f.Add(uint8(7), uint8(2), "", `["not-an-object"]`, "APIKEY ZXNrZXk6YWtfaGxrX2ZvcmdlZA==")
+	f.Add(uint8(7), uint8(2), "", `{"q":"`+strings.Repeat("A", maxBodyParseBytes+128)+`"}`, "")
+	f.Add(uint8(8), uint8(0), "helios-ops-audit-2026.12", "", "")
+	f.Add(uint8(8), uint8(2), "fuzz-search-reflect-x9z", `{"query":{"match_all":{}}}`, "")
+	f.Add(uint8(8), uint8(0), "../etc/passwd", "", "")
+	f.Add(uint8(8), uint8(0), "_hidden", "", "")
+	f.Add(uint8(8), uint8(0), "s3", "", "")
+	f.Add(uint8(8), uint8(0), "api", "", "")
+	f.Add(uint8(8), uint8(0), strings.Repeat("a", maxSearchIndexBytes+8), "", "")
+
+	totalRoutes := len(fixedRoutes) + 1
+	f.Fuzz(func(t *testing.T, routeIdx, methodIdx uint8, idxName, body, authHdr string) {
+		method := methods[int(methodIdx)%len(methods)]
+		slot := int(routeIdx) % totalRoutes
+		var path string
+		if slot < len(fixedRoutes) {
+			path = fixedRoutes[slot]
+		} else {
+			cleanIdx := strings.Map(func(r rune) rune {
+				if r < 0x21 || r > 0x7e || r == '?' || r == '#' || r == '%' || r == '\\' {
+					return -1
+				}
+				return r
+			}, idxName)
+			if len(cleanIdx) > 160 {
+				cleanIdx = cleanIdx[:160]
+			}
+			path = "/" + cleanIdx + "/_search"
+		}
+		if len(body) > maxBodyParseBytes+256 {
+			body = body[:maxBodyParseBytes+256]
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.90:55558"
+		req.Header.Set("User-Agent", "fuzz-search/1.0")
+		req.Header.Set("Content-Type", "application/json")
+		if authHdr != "" {
+			if len(authHdr) > 256 {
+				authHdr = authHdr[:256]
+			}
+			req.Header.Set("Authorization", authHdr)
+		}
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+
+		normPath := normalizeRoutePath(req.URL.Path)
+		reservedBypass := false
+		if strings.HasSuffix(normPath, "/_search") && len(normPath) > len("/_search")+1 {
+			idxPart := normPath[1 : len(normPath)-len("/_search")]
+			firstSeg, _, _ := strings.Cut(idxPart, "/")
+			if isReservedSearchSegment(strings.ToLower(firstSeg)) {
+				reservedBypass = true
+			}
+		}
+
+		if reservedBypass {
+			if rec.Header().Get("X-Elastic-Product") != "" {
+				t.Fatalf("%s %s reserved top-level segment intercepted by C7", method, path)
+			}
+		} else {
+			switch rec.Code {
+			case http.StatusOK, http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge:
+			default:
+				t.Fatalf("%s %s unexpected status %d: %s", method, path, rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("X-Elastic-Product") != searchProductHeader {
+				t.Fatalf("%s %s missing X-Elastic-Product header (got %q)", method, path, rec.Header().Get("X-Elastic-Product"))
+			}
+		}
+
+		if method != http.MethodHead {
+			respBody := rec.Body.String()
+			if strings.Contains(respBody, "FUZZ_SEARCH_REFLECT_X9Z") || strings.Contains(respBody, "fuzz-search-reflect-x9z") {
+				t.Fatalf("%s %s reflected untrusted input sentinel!", method, path)
+			}
+			if !reservedBypass {
+				isPlainCat := rec.Code == http.StatusOK && (normPath == "/_cat/indices" || normPath == "/_cat/nodes") && !searchWantsJSON(req)
+				if !isPlainCat {
+					var decoded any
+					if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+						t.Fatalf("%s %s returned non-JSON body (%d): %v", method, path, rec.Code, err)
+					}
+				}
+			}
+		}
+	})
+}

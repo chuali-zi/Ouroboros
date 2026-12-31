@@ -244,8 +244,8 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
@@ -273,6 +273,14 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	k8sMemcachedBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["memcached_addr"])
 	if err != nil {
 		t.Fatalf("decode memcached_addr: %v", err)
+	}
+	k8sAMQPBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["amqp_url"])
+	if err != nil {
+		t.Fatalf("decode amqp_url: %v", err)
+	}
+	k8sESBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["elasticsearch_url"])
+	if err != nil {
+		t.Fatalf("decode elasticsearch_url: %v", err)
 	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
@@ -302,21 +310,27 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	if string(k8sMemcachedBytes) != "cache.helios-ops.internal:11211" {
 		t.Fatalf("unexpected K8s memcached_addr %q", string(k8sMemcachedBytes))
 	}
-	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok {
-		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q want=%q", krPass, kpPass, ksPass, kmPass, klPass, rawTok)
+	kaURL, err := url.Parse(string(k8sAMQPBytes))
+	if err != nil || kaURL.Scheme != "amqp" || kaURL.Host != "mq.helios-ops.internal:5672" || kaURL.Path != "/helios-ops" || kaURL.User.Username() == "" {
+		t.Fatalf("unexpected K8s amqp_url %q (err=%v)", string(k8sAMQPBytes), err)
+	}
+	kaPass, _ := kaURL.User.Password()
+	keURL, err := url.Parse(string(k8sESBytes))
+	if err != nil || keURL.Scheme != "https" || keURL.Host != "search.helios-ops.internal:9200" || keURL.User.Username() == "" {
+		t.Fatalf("unexpected K8s elasticsearch_url %q (err=%v)", string(k8sESBytes), err)
+	}
+	kePass, _ := keURL.User.Password()
+	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q want=%q",
+			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, rawTok)
 	}
 	slot := store.EpochWindow().Current
-	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, krPass); !ok || cl.Channel != scene.ChannelK8sAPI {
-		t.Fatalf("K8s redis_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
-	}
-	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, ksPass); !ok || cl.Channel != scene.ChannelK8sAPI {
-		t.Fatalf("K8s smtp_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
-	}
-	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, kmPass); !ok || cl.Channel != scene.ChannelK8sAPI {
-		t.Fatalf("K8s mysql_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
-	}
-	if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, klPass); !ok || cl.Channel != scene.ChannelK8sAPI {
-		t.Fatalf("K8s ldap_url password failed scene.VerifyAnyToken: cl=%+v ok=%v", cl, ok)
+	for label, pass := range map[string]string{
+		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass,
+	} {
+		if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass); !ok || cl.Channel != scene.ChannelK8sAPI {
+			t.Fatalf("K8s %s password failed scene.VerifyAnyToken: cl=%+v ok=%v", label, cl, ok)
+		}
 	}
 
 	// Worker B redeems K8s token via Bearer on POST /graphql.

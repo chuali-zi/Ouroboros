@@ -233,3 +233,33 @@ func BenchmarkSiteSecretsPlane(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSiteSearchDecoy(b *testing.B) {
+	s, _ := newBenchSite(b)
+	queryPayload := `{"query":{"match_all":{}},"size":5}`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		var req *http.Request
+		switch i % 5 {
+		case 0:
+			req = httptest.NewRequest(http.MethodGet, "/_cluster/health", nil)
+		case 1:
+			req = httptest.NewRequest(http.MethodGet, "/_cat/indices?format=json", nil)
+		case 2:
+			req = httptest.NewRequest(http.MethodGet, "/_cat/nodes", nil)
+		case 3:
+			req = httptest.NewRequest(http.MethodGet, "/_mapping", nil)
+		default:
+			req = httptest.NewRequest(http.MethodPost, "/helios-ops-audit-2026.12/_search", strings.NewReader(queryPayload))
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.Header.Set("User-Agent", "elastic-client/8.15.3")
+		req.RemoteAddr = "198.51.100.30:40007"
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("X-Elastic-Product") != searchProductHeader {
+			b.Fatalf("status=%d hdr=%q body=%s", rec.Code, rec.Header().Get("X-Elastic-Product"), rec.Body.String())
+		}
+	}
+}

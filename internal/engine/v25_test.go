@@ -257,8 +257,8 @@ func TestCampaignMeterVHostsAndRecordSSHProbe(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logBuf.String(), `"v6.0.0"`) || !strings.Contains(logBuf.String(), `"ssh_decoy"`) {
-		t.Fatalf("OCSF output missing v6.0.0 or ssh_decoy: %s", logBuf.String())
+	if !strings.Contains(logBuf.String(), `"v6.1.0"`) || !strings.Contains(logBuf.String(), `"ssh_decoy"`) {
+		t.Fatalf("OCSF output missing v6.1.0 or ssh_decoy: %s", logBuf.String())
 	}
 }
 

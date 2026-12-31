@@ -150,7 +150,7 @@ func TestRecordMySQLProbeCrossProtocolL4SSEAndContainerAPISOC(t *testing.T) {
 		t.Fatalf("Container API redemption of ChannelMySQL token failed: err=%v cid=%s", err, cOut.CampaignID)
 	}
 
-	// Verify counters, metrics snapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v6.0.0 output.
+	// Verify counters, metrics snapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v6.1.0 output.
 	snap := store.Snapshot()
 	if snap.Total.MySQLProbes != 1 || snap.Total.ContainerAPIProbes != 1 || snap.Total.Correlations < 2 {
 		t.Fatalf("unexpected totals: %+v", snap.Total)
@@ -214,7 +214,7 @@ func TestRecordMySQLProbeCrossProtocolL4SSEAndContainerAPISOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v6.0.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_create"`} {
+	for _, want := range []string{`"v6.1.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_create"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}

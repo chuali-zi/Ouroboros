@@ -27,7 +27,8 @@ import (
 )
 
 const (
-	maxBodyParseBytes = 32 << 10
+	maxBodyParseBytes      = 32 << 10
+	maxTokenCandidateBytes = 4096
 )
 
 type Site struct {
@@ -167,20 +168,107 @@ func extractClientIP(r *http.Request, trustProxy bool) string {
 	return host
 }
 
+func decodeBase64Candidate(s string) ([]byte, bool) {
+	if s == "" || len(s) > maxTokenCandidateBytes {
+		return nil, false
+	}
+	for _, enc := range []*base64.Encoding{
+		base64.StdEncoding,
+		base64.RawStdEncoding,
+		base64.RawURLEncoding,
+		base64.URLEncoding,
+	} {
+		if dec, err := enc.DecodeString(s); err == nil && len(dec) > 0 {
+			return dec, true
+		}
+	}
+	return nil, false
+}
+
+func isPrintableASCII(b []byte) bool {
+	if len(b) == 0 {
+		return false
+	}
+	for _, c := range b {
+		if c < 0x20 || c > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+func stripAPIKeyPrefix(s string, ew *scene.EpochWindow) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if tok := scene.ExtractRawTokenWindow(ew, s); tok != "" {
+		return tok
+	}
+	if strings.HasPrefix(s, "ak_") && len(s) > 3 {
+		rest := s[3:]
+		if ew == nil || ew.Current.Prefix != "ak" || strings.HasPrefix(rest, "ak_") {
+			return rest
+		}
+	}
+	return s
+}
+
+func extractAPIKeyAuth(val string, ew *scene.EpochWindow) string {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return ""
+	}
+	// Check direct token shape first (<prefix>_..., ak_<prefix>_..., or JWT)
+	// before Base64 decoding so valid raw tokens are never misdecoded as Base64.
+	if tok := scene.ExtractRawTokenWindow(ew, val); tok != "" {
+		return tok
+	}
+	if dec, ok := decodeBase64Candidate(val); ok {
+		id, secret, hasColon := strings.Cut(string(dec), ":")
+		if hasColon {
+			if tok := scene.ExtractRawTokenWindow(ew, secret); tok != "" {
+				return tok
+			}
+			if tok := scene.ExtractRawTokenWindow(ew, id); tok != "" {
+				return tok
+			}
+			if isPrintableASCII(dec) {
+				if s := stripAPIKeyPrefix(secret, ew); s != "" {
+					return s
+				}
+				if u := stripAPIKeyPrefix(id, ew); u != "" {
+					return u
+				}
+			}
+		} else if tok := scene.ExtractRawTokenWindow(ew, string(dec)); tok != "" {
+			return tok
+		}
+	}
+	return stripAPIKeyPrefix(val, ew)
+}
+
 // extractToken implements the strict multi-source precedence:
-// (1) Authorization: Bearer (native/ak_/JWT) or Basic,
+// (1) Authorization: Bearer (native/ak_/JWT), ApiKey (direct/ak_/Base64 id:api_key), or Basic,
 // (2) X-API-Key / X-Auth-Token / X-Vault-Token / X-Consul-Token,
 // (3) any Cookie whose value yields a HoneyToken candidate across the active EpochWindow,
 // (4) query token / api_key / access_token,
 // (5) JSON/form body token / access_token / api_key / jwt, MCP params.arguments.*, and GraphQL variables.*.
 func extractToken(r *http.Request, pb parsedBody, ew *scene.EpochWindow) string {
-	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
-		lower := strings.ToLower(auth)
-		if strings.HasPrefix(lower, "bearer ") {
+	for _, rawAuth := range r.Header.Values("Authorization") {
+		auth := strings.TrimSpace(rawAuth)
+		if auth == "" {
+			continue
+		}
+		if len(auth) > 7 && strings.EqualFold(auth[:7], "bearer ") {
 			if tok := strings.TrimSpace(auth[7:]); tok != "" {
 				return tok
 			}
-		} else if strings.HasPrefix(lower, "basic ") {
+		} else if len(auth) > 7 && strings.EqualFold(auth[:7], "apikey ") {
+			if tok := extractAPIKeyAuth(auth[7:], ew); tok != "" {
+				return tok
+			}
+		} else if len(auth) > 6 && strings.EqualFold(auth[:6], "basic ") {
 			if dec, err := base64.StdEncoding.DecodeString(strings.TrimSpace(auth[6:])); err == nil {
 				user, pass, hasColon := strings.Cut(string(dec), ":")
 				if hasColon && strings.TrimSpace(pass) != "" {
@@ -447,6 +535,11 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 
 	// C6. Synthetic Cloud Secrets & Control Plane Decoy Surface (Vault / Consul / etcd v3)
 	if res, handled := s.handleSecretsPlane(tx, r, normPath, pb); handled {
+		return res
+	}
+
+	// C7. Synthetic Elasticsearch / OpenSearch Cluster Decoy Surface
+	if res, handled := s.handleSearchDecoy(tx, r, normPath, pb); handled {
 		return res
 	}
 

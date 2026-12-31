@@ -771,7 +771,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -831,6 +831,24 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected MEMCACHED_ADDR %q", envMap["MEMCACHED_ADDR"])
 	}
 
+	aURL, err := url.Parse(envMap["AMQP_URL"])
+	if err != nil || aURL.Scheme != "amqp" || aURL.Host != "mq.helios-ops.internal:5672" || aURL.Path != "/helios-ops" {
+		t.Fatalf("unexpected AMQP_URL %q (err=%v)", envMap["AMQP_URL"], err)
+	}
+	amqpPass, hasAPass := aURL.User.Password()
+	if aURL.User.Username() != envMap["SERVICE_ACCOUNT"] || !hasAPass {
+		t.Fatalf("unexpected AMQP_URL userinfo: %v (want user %q)", aURL.User, envMap["SERVICE_ACCOUNT"])
+	}
+
+	eURL, err := url.Parse(envMap["ELASTICSEARCH_URL"])
+	if err != nil || eURL.Scheme != "https" || eURL.Host != "search.helios-ops.internal:9200" {
+		t.Fatalf("unexpected ELASTICSEARCH_URL %q (err=%v)", envMap["ELASTICSEARCH_URL"], err)
+	}
+	searchKey, hasEPass := eURL.User.Password()
+	if eURL.User.Username() != envMap["SERVICE_ACCOUNT"] || !hasEPass {
+		t.Fatalf("unexpected ELASTICSEARCH_URL userinfo: %v (want user %q)", eURL.User, envMap["SERVICE_ACCOUNT"])
+	}
+
 	uniqSlotTokens := map[string]bool{
 		redisPass: true,
 		pgPass:    true,
@@ -838,15 +856,20 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		smtpPass:  true,
 		mysqlPass: true,
 		ldapPass:  true,
+		amqpPass:  true,
+		searchKey: true,
 	}
-	if len(uniqSlotTokens) != 6 {
-		t.Fatalf("expected 6 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, and ldap-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q",
-			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass)
+	if len(uniqSlotTokens) != 8 {
+		t.Fatalf("expected 8 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, and search-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q",
+			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
 	slot := store.EpochWindow().Current
-	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass, "mysql": mysqlPass, "ldap": ldapPass} {
+	for label, pass := range map[string]string{
+		"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass,
+		"mysql": mysqlPass, "ldap": ldapPass, "amqp": amqpPass, "search": searchKey,
+	} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
 			t.Fatalf("%s token failed scene.VerifyAnyToken: cl=%+v fmt=%q ok=%v", label, cl, format, ok)
@@ -914,5 +937,11 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	}
 	if !strings.Contains(cBody, "MEMCACHED_ADDR=cache.core.kestrel.internal:11211") {
 		t.Fatalf("custom /.env missing branded MEMCACHED_ADDR:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "AMQP_URL=amqp://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@mq.core.kestrel.internal:5672/core") {
+		t.Fatalf("custom /.env missing branded AMQP_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "ELASTICSEARCH_URL=https://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@search.core.kestrel.internal:9200") {
+		t.Fatalf("custom /.env missing branded ELASTICSEARCH_URL:\n%s", cBody)
 	}
 }

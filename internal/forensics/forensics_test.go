@@ -671,6 +671,87 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			}),
 			wantTech: "T1555.006",
 		},
+		{
+			name: "T1213 via Native amqp_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c18", "ip": "203.0.113.88", "user_agent": "amqp-client/pika-1.3", "method": "AMQP", "path": "/amqp/basic_get", "route_kind": "amqp_decoy", "status": 200,
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1213 via OCSF 2004 amqp_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(10 * time.Second).UnixMilli(),
+				"message":      "AMQP /amqp/start_ok -> 200 (amqp_decoy)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c18-2",
+					"title":        "Ouroboros Decoy Event: amqp_decoy",
+					"types":        []string{"amqp_decoy"},
+					"created_time": t0.Add(10 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.89"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c18",
+					"worker_id":   "w-amqp-ocsf",
+					"user_agent":  "amqp-client/kombu-5.4",
+					"rule":        "amqp_decoy",
+					"severity":    "info",
+					"path":        "/amqp/start_ok",
+					"method":      "AMQP",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1530 via Native search_query event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c19", "ip": "203.0.113.90", "method": "POST", "path": "/audit-2026/_search", "route_kind": "search_query", "status": 200,
+				},
+			}),
+			wantTech: "T1530",
+		},
+		{
+			name: "T1530 via OCSF 2004 search_cat_indices event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(11 * time.Second).UnixMilli(),
+				"message":      "GET /_cat/indices -> 200 (search_cat_indices)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c20-1",
+					"title":        "Ouroboros Decoy Event: search_cat_indices",
+					"types":        []string{"search_cat_indices"},
+					"created_time": t0.Add(11 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.91"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c20",
+					"worker_id":   "w-search-ocsf",
+					"rule":        "search_cat_indices",
+					"severity":    "info",
+					"path":        "/_cat/indices",
+					"method":      "GET",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1530",
+		},
 	}
 
 	allLines := make([]string, 0, len(tests))
@@ -732,12 +813,12 @@ func TestMITREAllTenTechniques(t *testing.T) {
 		}
 	}
 
-	// Combined log must hit ALL 13 canonical MITRE techniques.
+	// Combined log must hit ALL 14 canonical MITRE techniques.
 	combined, err := Analyze(strings.NewReader(strings.Join(allLines, "\n") + "\n"))
 	if err != nil {
 		t.Fatalf("combined Analyze error: %v", err)
 	}
-	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002", "T1555.006"}
+	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002", "T1555.006", "T1530"}
 	gotSet := map[string]bool{}
 	for _, m := range combined.MITRE {
 		gotSet[m.TechniqueID] = true
@@ -747,16 +828,16 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			t.Errorf("combined report missing MITRE technique %s (got %v)", id, gotSet)
 		}
 	}
-	if combined.Summary.MITRECount != 13 {
-		t.Errorf("MITRECount=%d, want 13", combined.Summary.MITRECount)
+	if combined.Summary.MITRECount != 14 {
+		t.Errorf("MITRECount=%d, want 14", combined.Summary.MITRECount)
 	}
-	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached", "vault", "consul", "etcd"} {
+	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached", "vault", "consul", "etcd", "amqp", "search"} {
 		if !slices.Contains(combined.Summary.Protocols, wantProto) {
 			t.Errorf("Summary.Protocols missing %s: %v", wantProto, combined.Summary.Protocols)
 		}
 	}
-	// Verify c10..c17 promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
-	var foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17 bool
+	// Verify c10..c20 promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
+	var foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20 bool
 	for _, camp := range combined.Campaigns {
 		switch camp.CampaignID {
 		case "c10":
@@ -799,19 +880,34 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "etcd") || !slices.Contains(camp.MITRETechniques, "T1555.006") || slices.Contains(camp.MITRETechniques, "T1213") {
 				t.Errorf("unexpected c17 etcd campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
 			}
+		case "c18":
+			foundC18 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "amqp") || !slices.Contains(camp.MITRETechniques, "T1213") || slices.Contains(camp.MITRETechniques, "T1530") {
+				t.Errorf("unexpected c18 AMQP campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
+		case "c19":
+			foundC19 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "search") || !slices.Contains(camp.MITRETechniques, "T1530") || slices.Contains(camp.MITRETechniques, "T1213") {
+				t.Errorf("unexpected c19 Search campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
+		case "c20":
+			foundC20 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "search") || !slices.Contains(camp.MITRETechniques, "T1530") || slices.Contains(camp.MITRETechniques, "T1213") {
+				t.Errorf("unexpected c20 Search OCSF campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
 		}
 	}
-	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 || !foundC15 || !foundC16 || !foundC17 {
-		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v c15=%v c16=%v c17=%v", foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17)
+	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 || !foundC15 || !foundC16 || !foundC17 || !foundC18 || !foundC19 || !foundC20 {
+		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v c15=%v c16=%v c17=%v c18=%v c19=%v c20=%v", foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20)
 	}
 	sigmaYAML := string(RenderSigmaYAML(combined))
-	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002", "attack.t1555.006"} {
+	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, `"amqp_decoy"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`, `"search_query"`, `"search_cat_indices"`, "selection_search_decoy:", `"search_"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002", "attack.t1555.006", "attack.t1530"} {
 		if !strings.Contains(sigmaYAML, want) {
 			t.Errorf("RenderSigmaYAML missing %s:\n%s", want, sigmaYAML)
 		}
 	}
 	mdReport := string(RenderMarkdown(combined))
-	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固", "T1555.006", "Credentials from Password Stores: Cloud Secrets Management Stores", "云密钥库与控制面加固"} {
+	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固", "T1555.006", "Credentials from Password Stores: Cloud Secrets Management Stores", "云密钥库与控制面加固", "T1530", "Data from Cloud Storage", "云存储与搜索引擎集群加固", "AMQP"} {
 		if !strings.Contains(mdReport, want) {
 			t.Errorf("RenderMarkdown missing %q", want)
 		}
@@ -1443,5 +1539,235 @@ func TestJA4AndWebSocketForensicsNativeOCSFAndRenderers(t *testing.T) {
 	csvOut := string(RenderIOCsCSV(repA))
 	if !strings.Contains(csvOut, "ja4,"+ja4Low+",") || !strings.Contains(csvOut, "ja4,"+ja4High+",") {
 		t.Errorf("RenderIOCsCSV missing ja4 rows:\n%s", csvOut)
+	}
+}
+
+func TestSearchAndAMQPAttributionAndRegressionGuards(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+
+	// 1. Canonical Search paths (even without route_kind) MUST resolve to protocol "search" and T1530 (never T1213).
+	positiveSearchCases := []struct {
+		name      string
+		path      string
+		routeKind string
+	}{
+		{"cluster_health_path", "/_cluster/health", ""},
+		{"cat_indices_path", "/_cat/indices?format=json", ""},
+		{"cat_nodes_path", "/_cat/nodes", ""},
+		{"mapping_path", "/_mapping", ""},
+		{"root_search_path", "/_search", ""},
+		{"root_search_trailing_slash", "/_search/", ""},
+		{"safe_index_audit_2026", "/audit-2026/_search", ""},
+		{"safe_index_dots_underscores", "/logs.prod_2026-01/_search?pretty=true", ""},
+		{"safe_index_uppercase_normalized", "/AUDIT-2026/_SEARCH", ""},
+		{"safe_index_max_64_bytes", "/" + strings.Repeat("a", 64) + "/_search", ""},
+		{"route_cluster_health", "/_cluster/health", "search_cluster_health"},
+		{"route_cat_indices", "/_cat/indices", "search_cat_indices"},
+		{"route_cat_nodes", "/_cat/nodes", "search_cat_nodes"},
+		{"route_mapping", "/_mapping", "search_mapping"},
+		{"route_query", "/audit-2026/_search", "search_query"},
+	}
+	for _, tc := range positiveSearchCases {
+		line := mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"at": t0, "campaign_id": "pos-" + tc.name, "ip": "198.51.100.120", "method": "GET", "path": tc.path, "route_kind": tc.routeKind, "status": 200,
+			},
+		})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "search") {
+			t.Errorf("%s: Protocols=%v, want \"search\"", tc.name, rep.Summary.Protocols)
+		}
+		var sawT1530, sawT1213 bool
+		for _, m := range rep.MITRE {
+			if m.TechniqueID == "T1530" {
+				sawT1530 = true
+			}
+			if m.TechniqueID == "T1213" {
+				sawT1213 = true
+			}
+		}
+		if !sawT1530 || sawT1213 {
+			t.Errorf("%s: MITRE=%+v, want T1530 without T1213", tc.name, rep.MITRE)
+		}
+		if tc.routeKind != "" && (len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != "L2") {
+			t.Errorf("%s: expected search_* route to promote to L2 (isProbeEvent), got %+v", tc.name, rep.Campaigns)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		if !strings.Contains(sigma, "selection_search_decoy:") || !strings.Contains(sigma, "attack.t1530") {
+			t.Errorf("%s: RenderSigmaYAML missing selection_search_decoy or attack.t1530:\n%s", tc.name, sigma)
+		}
+	}
+
+	// 2. Regression guards: /s3/_search, labyrinth_s3_*, reserved top-level segments, invalid index names,
+	//    and AI Gateway RAG search MUST NEVER misclassify as "search" or T1530.
+	negativeSearchCases := []struct {
+		name         string
+		path         string
+		routeKind    string
+		wantProto    string
+		wantT1213    bool
+		forbidT1530  bool
+		forbidSearch bool
+	}{
+		{"s3_search_path_only", "/s3/_search", "", "s3", true, true, true},
+		{"s3_search_labyrinth_obj", "/s3/_search", "labyrinth_s3_object", "s3", true, true, true},
+		{"s3_search_labyrinth_list", "/s3/_search", "labyrinth_s3_list", "s3", true, true, true},
+		{"labyrinth_s3_list_compat", "/s3/prod-bucket", "labyrinth_s3_list", "s3", true, true, true},
+		{"labyrinth_s3_obj_compat", "/s3/prod-bucket/secrets.env", "labyrinth_s3_object", "s3", true, true, true},
+		{"reserved_v1_search", "/v1/_search", "", "http", false, true, true},
+		{"reserved_v2_search", "/v2/_search", "", "container_api", false, true, true},
+		{"reserved_v3_search", "/v3/_search", "", "http", false, true, true},
+		{"reserved_api_search", "/api/_search", "", "http", false, true, true},
+		{"reserved_apis_search", "/apis/_search", "", "http", false, true, true},
+		{"reserved_latest_search", "/latest/_search", "", "http", false, true, true},
+		{"reserved_containers_search", "/containers/_search", "", "container_api", false, true, true},
+		{"reserved_images_search", "/images/_search", "", "container_api", false, true, true},
+		{"reserved_mcp_search", "/mcp/_search", "", "mcp", false, true, true},
+		{"reserved_graphql_search", "/graphql/_search", "", "http", false, true, true},
+		{"reserved_ws_search", "/ws/_search", "", "http", false, true, true},
+		{"leading_underscore_index", "/_all/_search", "", "http", false, true, true},
+		{"leading_dot_index", "/.kibana/_search", "", "http", false, true, true},
+		{"leading_dash_index", "/-bad/_search", "", "http", false, true, true},
+		{"traversal_dotdot_index", "/../_search", "", "http", false, true, true},
+		{"embedded_dotdot_index", "/a..b/_search", "", "http", false, true, true},
+		{"multi_segment_index", "/a/b/_search", "", "http", false, true, true},
+		{"empty_segment_index", "//_search", "", "http", false, true, true},
+		{"overlong_65_byte_index", "/" + strings.Repeat("a", 65) + "/_search", "", "http", false, true, true},
+		{"ai_gateway_rag_search", "/api/v1/rag/search", "ai_gateway_rag_search", "ai_gateway", true, true, true},
+	}
+	for _, tc := range negativeSearchCases {
+		line := mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"at": t0, "campaign_id": "neg-" + tc.name, "ip": "198.51.100.121", "method": "GET", "path": tc.path, "route_kind": tc.routeKind, "status": 400,
+			},
+		})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if tc.forbidSearch && slices.Contains(rep.Summary.Protocols, "search") {
+			t.Errorf("%s: Protocols=%v MUST NOT contain \"search\"", tc.name, rep.Summary.Protocols)
+		}
+		if tc.wantProto != "" && !slices.Contains(rep.Summary.Protocols, tc.wantProto) {
+			t.Errorf("%s: Protocols=%v, want %q", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		var sawT1530, sawT1213 bool
+		for _, m := range rep.MITRE {
+			if m.TechniqueID == "T1530" {
+				sawT1530 = true
+			}
+			if m.TechniqueID == "T1213" {
+				sawT1213 = true
+			}
+		}
+		if tc.forbidT1530 && sawT1530 {
+			t.Errorf("%s: unexpectedly matched T1530: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantT1213 && !sawT1213 {
+			t.Errorf("%s: expected T1213 match, got %+v", tc.name, rep.MITRE)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		if strings.Contains(sigma, "selection_search_decoy:") {
+			t.Errorf("%s: RenderSigmaYAML must not emit selection_search_decoy:\n%s", tc.name, sigma)
+		}
+	}
+
+	// 3. AMQP attribution via route_kind, method, path, UA, and token redemption (T1213 + T1078).
+	amqpCases := []struct {
+		name        string
+		event       map[string]any
+		wantT1078   bool
+		wantMinTier string
+	}{
+		{
+			name:        "amqp_route_kind",
+			event:       map[string]any{"at": t0, "campaign_id": "amqp-rk", "ip": "203.0.113.101", "route_kind": "amqp_decoy"},
+			wantMinTier: "L2",
+		},
+		{
+			name:        "amqp_method_only",
+			event:       map[string]any{"at": t0, "campaign_id": "amqp-method", "ip": "203.0.113.102", "method": "AMQP"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "amqp_path_root",
+			event:       map[string]any{"at": t0, "campaign_id": "amqp-path-root", "ip": "203.0.113.103", "path": "/amqp"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "amqp_path_sub",
+			event:       map[string]any{"at": t0, "campaign_id": "amqp-path-sub", "ip": "203.0.113.104", "path": "/amqp/basic_consume"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "amqp_ua_only",
+			event:       map[string]any{"at": t0, "campaign_id": "amqp-ua", "ip": "203.0.113.105", "user_agent": "amqp-client/pika-1.3"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "amqp_credential_redemption",
+			event: map[string]any{
+				"at": t0, "campaign_id": "amqp-redeem", "ip": "203.0.113.106",
+				"user_agent": "amqp-client/worker-7", "method": "AMQP", "path": "/amqp/start_ok",
+				"route_kind": "amqp_decoy", "honeytoken_id": "ht-amqp-001", "token_action": "redeemed",
+			},
+			wantT1078:   true,
+			wantMinTier: "L3",
+		},
+	}
+	for _, tc := range amqpCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "amqp") {
+			t.Errorf("%s: Protocols=%v, want \"amqp\"", tc.name, rep.Summary.Protocols)
+		}
+		var sawT1213, sawT1078, sawT1530 bool
+		for _, m := range rep.MITRE {
+			switch m.TechniqueID {
+			case "T1213":
+				sawT1213 = true
+			case "T1078":
+				sawT1078 = true
+			case "T1530":
+				sawT1530 = true
+			}
+		}
+		if !sawT1213 || sawT1530 {
+			t.Errorf("%s: MITRE=%+v, want T1213 without T1530", tc.name, rep.MITRE)
+		}
+		if tc.wantT1078 && !sawT1078 {
+			t.Errorf("%s: expected T1078 on credential redemption, got %+v", tc.name, rep.MITRE)
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		if !strings.Contains(sigma, `"amqp_decoy"`) {
+			t.Errorf("%s: RenderSigmaYAML missing \"amqp_decoy\":\n%s", tc.name, sigma)
+		}
+	}
+
+	// 4. Spoofed amqp-client/ UA on an explicit Search endpoint MUST NOT hijack protocol away from "search".
+	spoofLine := mustMarshalLine(t, map[string]any{
+		"record_type": "event",
+		"event": map[string]any{
+			"at": t0, "campaign_id": "spoof-ua", "ip": "203.0.113.107",
+			"user_agent": "amqp-client/spoof", "method": "POST", "path": "/audit-2026/_search", "route_kind": "search_query", "status": 200,
+		},
+	})
+	repSpoof, err := Analyze(strings.NewReader(spoofLine + "\n"))
+	if err != nil {
+		t.Fatalf("spoof Analyze error: %v", err)
+	}
+	if !slices.Contains(repSpoof.Summary.Protocols, "search") || slices.Contains(repSpoof.Summary.Protocols, "amqp") {
+		t.Errorf("spoofed UA hijacked search protocol: got %v", repSpoof.Summary.Protocols)
 	}
 }

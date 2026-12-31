@@ -139,6 +139,8 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	smtpPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "smtp-url", 0)
 	mysqlPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "mysql-url", 0)
 	ldapPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "ldap-url", 0)
+	amqpPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "amqp-url", 0)
+	searchKey, _, _ := tx.MintLureToken(scene.ChannelEnv, "search-url", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -164,6 +166,8 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"MYSQL_URL=mysql://" + svcAccount + ":" + mysqlPass + "@mysql." + w.Domain() + ":3306/" + dbName,
 		"LDAP_URL=ldap://cn=" + svcAccount + ",ou=svc,dc=" + w.BrandSlug() + ",dc=internal:" + ldapPass + "@ldap." + w.Domain() + ":389",
 		"MEMCACHED_ADDR=cache." + w.Domain() + ":11211",
+		"AMQP_URL=amqp://" + svcAccount + ":" + amqpPass + "@mq." + w.Domain() + ":5672/" + w.BrandSlug(),
+		"ELASTICSEARCH_URL=https://" + svcAccount + ":" + searchKey + "@search." + w.Domain() + ":9200",
 		"",
 	}, "\n")
 	return engine.ActionResult{

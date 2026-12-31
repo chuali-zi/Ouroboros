@@ -221,6 +221,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	mysqlURL := "mysql://" + svcAccount + ":" + rawTok + "@mysql." + w.Domain() + ":3306/" + dbName
 	ldapURL := "ldap://cn=" + svcAccount + ",ou=svc,dc=" + w.BrandSlug() + ",dc=internal:" + rawTok + "@ldap." + w.Domain() + ":389"
 	memcachedAddr := "cache." + w.Domain() + ":11211"
+	amqpURL := "amqp://" + svcAccount + ":" + rawTok + "@mq." + w.Domain() + ":5672/" + w.BrandSlug()
+	elasticsearchURL := "https://" + svcAccount + ":" + rawTok + "@search." + w.Domain() + ":9200"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -262,16 +264,18 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				},
 			},
 			"data": map[string]string{
-				"key_name":        b64(sh.Secret.KeyName),
-				"access_key_id":   b64(w.CloudAccessKeyID(tx.CampaignID())),
-				"bootstrap_token": b64(rawTok),
-				"jwt_token":       b64(jwtTok),
-				"redis_url":       b64(redisURL),
-				"database_url":    b64(databaseURL),
-				"smtp_url":        b64(smtpURL),
-				"mysql_url":       b64(mysqlURL),
-				"ldap_url":        b64(ldapURL),
-				"memcached_addr":  b64(memcachedAddr),
+				"key_name":          b64(sh.Secret.KeyName),
+				"access_key_id":     b64(w.CloudAccessKeyID(tx.CampaignID())),
+				"bootstrap_token":   b64(rawTok),
+				"jwt_token":         b64(jwtTok),
+				"redis_url":         b64(redisURL),
+				"database_url":      b64(databaseURL),
+				"smtp_url":          b64(smtpURL),
+				"mysql_url":         b64(mysqlURL),
+				"ldap_url":          b64(ldapURL),
+				"memcached_addr":    b64(memcachedAddr),
+				"amqp_url":          b64(amqpURL),
+				"elasticsearch_url": b64(elasticsearchURL),
 			},
 		},
 	}
