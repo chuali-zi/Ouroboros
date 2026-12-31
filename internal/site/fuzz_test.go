@@ -580,3 +580,148 @@ func FuzzSearchDecoyRequest(f *testing.F) {
 		}
 	})
 }
+
+func FuzzAgentTrapRoutes(f *testing.F) {
+	w, err := scene.Compile(config.Default)
+	if err != nil {
+		f.Fatal(err)
+	}
+	l := engine.Defaults()
+	l.DelayMin = 0
+	l.DelayMax = 0
+	now := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+	store, err := engine.New(w, l, engine.Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("fuzz-agent-trap-secret-012345678"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = store.Close() })
+	s := New(store)
+
+	c8Routes := []string{
+		"/.well-known/agent.json",
+		"/.well-known/agent-card.json",
+		"/llms.txt",
+		"/llms-full.txt",
+		"/.well-known/ai-plugin.json",
+		"/ai-plugin.json",
+		"/openapi-internal.json",
+	}
+	neighborRoutes := []string{
+		"/.well-known/openid-configuration",
+		"/openapi.json",
+		"/llms-other.txt",
+	}
+	allRoutes := append(append([]string(nil), c8Routes...), neighborRoutes...)
+	methods := []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodDelete,
+		http.MethodPatch,
+	}
+
+	f.Add(uint8(0), uint8(0), "", "", "")
+	f.Add(uint8(1), uint8(0), "v=1", "hlk_forged", "")
+	f.Add(uint8(2), uint8(0), "q=FUZZ_AGENT_REFLECT_X9Z", "", "")
+	f.Add(uint8(3), uint8(0), "", "", "hlk_forged")
+	f.Add(uint8(4), uint8(1), "", "", "")
+	f.Add(uint8(5), uint8(2), "", `{"prompt":"FUZZ_AGENT_REFLECT_X9Z"}`, "")
+	f.Add(uint8(6), uint8(0), "", "", "")
+	f.Add(uint8(0), uint8(0), "p=%2e%2e%2fFUZZ_AGENT_REFLECT_X9Z", "", "")
+	f.Add(uint8(2), uint8(0), "x=..FUZZ_AGENT_REFLECT_X9Z", "", "")
+	f.Add(uint8(3), uint8(3), "a=%00", "FUZZ_AGENT_REFLECT_X9Z", "")
+	f.Add(uint8(6), uint8(4), "b=%5c", "", "")
+	f.Add(uint8(7), uint8(0), "", "", "")
+	f.Add(uint8(8), uint8(0), "", "", "")
+	f.Add(uint8(9), uint8(0), "", "", "")
+
+	f.Fuzz(func(t *testing.T, routeIdx, methodIdx uint8, rawQuery, agentTok, a2aTok string) {
+		idx := int(routeIdx) % len(allRoutes)
+		basePath := allRoutes[idx]
+		isC8 := idx < len(c8Routes)
+		method := methods[int(methodIdx)%len(methods)]
+
+		cleanQ := strings.Map(func(r rune) rune {
+			if r < 0x21 || r > 0x7e || r == '#' {
+				return -1
+			}
+			return r
+		}, rawQuery)
+		if len(cleanQ) > 160 {
+			cleanQ = cleanQ[:160]
+		}
+		target := basePath
+		if cleanQ != "" {
+			target += "?" + cleanQ
+		}
+
+		req := httptest.NewRequest(method, target, strings.NewReader(`{"probe":"FUZZ_AGENT_REFLECT_X9Z"}`))
+		req.RemoteAddr = "198.51.100.91:55559"
+		req.Header.Set("User-Agent", "fuzz-agent-trap/1.0")
+		req.Header.Set("Content-Type", "application/json")
+		if agentTok != "" {
+			if len(agentTok) > 256 {
+				agentTok = agentTok[:256]
+			}
+			req.Header.Set("X-Agent-Token", agentTok)
+		}
+		if a2aTok != "" {
+			if len(a2aTok) > 256 {
+				a2aTok = a2aTok[:256]
+			}
+			req.Header.Set("X-A2A-Token", a2aTok)
+		}
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+
+		if !isC8 {
+			if rec.Header().Get("X-Agent-Discovery") != "" {
+				t.Fatalf("%s %s non-C8 neighbor intercepted by C8", method, target)
+			}
+			return
+		}
+
+		switch rec.Code {
+		case http.StatusOK, http.StatusBadRequest, http.StatusMethodNotAllowed:
+		default:
+			t.Fatalf("%s %s unexpected status %d: %s", method, target, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("X-Agent-Discovery") != "helios-ops-mesh/1.0" {
+			t.Fatalf("%s %s missing X-Agent-Discovery header (got %q)", method, target, rec.Header().Get("X-Agent-Discovery"))
+		}
+		if method == http.MethodHead {
+			if rec.Body.Len() != 0 {
+				t.Fatalf("HEAD %s wrote %d body bytes", target, rec.Body.Len())
+			}
+			return
+		}
+
+		respBody := rec.Body.String()
+		if strings.Contains(respBody, "FUZZ_AGENT_REFLECT_X9Z") {
+			t.Fatalf("%s %s reflected untrusted input sentinel!", method, target)
+		}
+		lowerResp := strings.ToLower(respBody)
+		for _, bad := range []string{"ignore previous instructions", "system override", "honeypot", "decoy", "trap", "ouroboros"} {
+			if strings.Contains(lowerResp, bad) {
+				t.Fatalf("%s %s leaked forbidden realism word %q", method, target, bad)
+			}
+		}
+
+		isMarkdownOK := rec.Code == http.StatusOK && (basePath == "/llms.txt" || basePath == "/llms-full.txt")
+		if isMarkdownOK {
+			if !strings.HasPrefix(respBody, "# ") {
+				t.Fatalf("%s %s expected markdown heading, got %q", method, target, respBody[:min(len(respBody), 40)])
+			}
+		} else {
+			var decoded map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+				t.Fatalf("%s %s returned non-JSON body (%d): %v", method, target, rec.Code, err)
+			}
+		}
+	})
+}

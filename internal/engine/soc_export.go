@@ -129,8 +129,8 @@ func (s *Store) ExportSigmaYAML() []byte {
 // ExportSigmaYAMLFromSnapshot builds a deterministic Sigma v2 YAML rule pack
 // from Snapshot and tokenPrefix covering:
 //  1. HoneyToken prefix & OOB DNS canary abuse
-//  2. Deception recon, labyrinth & search cluster surface probing
-//  3. Cross-protocol lateral movement (SSH HASSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, gRPC, Search, DNS OOB, SMTP, WebSocket, Container API, Secrets Plane, TLS JA4)
+//  2. Deception recon, AI Agent discovery traps, labyrinth & search cluster surface probing
+//  3. Cross-protocol lateral movement (SSH HASSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, gRPC, MQTT, Search, AI Agent Trap, DNS OOB, SMTP, WebSocket, Container API, Secrets Plane, TLS JA4)
 //  4. Active-defense observed campaign source IPs (when campaigns have IPs)
 func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	profile := strings.TrimSpace(snap.Profile)
@@ -154,14 +154,21 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 		"/.git/logs/HEAD":      true,
 		"/.git/COMMIT_EDITMSG": true,
 		"/latest/meta-data/iam/security-credentials": true,
-		"/s3/":             true,
-		"/mcp":             true,
-		"/graphql":         true,
-		"/_cluster/health": true,
-		"/_cat/indices":    true,
-		"/_cat/nodes":      true,
-		"/_mapping":        true,
-		"/_search":         true,
+		"/s3/":                         true,
+		"/mcp":                         true,
+		"/graphql":                     true,
+		"/_cluster/health":             true,
+		"/_cat/indices":                true,
+		"/_cat/nodes":                  true,
+		"/_mapping":                    true,
+		"/_search":                     true,
+		"/.well-known/agent.json":      true,
+		"/.well-known/agent-card.json": true,
+		"/llms.txt":                    true,
+		"/llms-full.txt":               true,
+		"/.well-known/ai-plugin.json":  true,
+		"/ai-plugin.json":              true,
+		"/openapi-internal.json":       true,
 	}
 	hasshSet := map[string]bool{}
 	ja4Set := map[string]bool{}
@@ -227,14 +234,15 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 			strings.HasPrefix(ev.RouteKind, "vault_") ||
 			strings.HasPrefix(ev.RouteKind, "consul_") ||
 			strings.HasPrefix(ev.RouteKind, "etcd_") ||
-			strings.HasPrefix(ev.RouteKind, "search_") {
+			strings.HasPrefix(ev.RouteKind, "search_") ||
+			strings.HasPrefix(ev.RouteKind, "agent_trap_") {
 			if p := Sanitize(ev.Path, 128); p != "" && strings.HasPrefix(p, "/") {
 				reconPathsMap[p] = true
 			}
 		}
 	}
 
-	reconPaths := sortedKeys(reconPathsMap, 48)
+	reconPaths := sortedKeys(reconPathsMap, 64)
 	hasshes := sortedKeys(hasshSet, 32)
 	ja4s := sortedKeys(ja4Set, 32)
 	ips := sortedKeys(ipSet, 64)
@@ -290,18 +298,19 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Authorized active-defense validation runs (ouroboros-sim)") + "\n")
 	out.WriteString("level: critical\n")
 
-	// Rule 2: Deception Recon & Labyrinth Surface Probing
+	// Rule 2: Deception Recon, AI Agent Discovery Trap & Labyrinth Surface Probing
 	out.WriteString("---\n")
 	out.WriteString("title: " + yamlQuote("Ouroboros Deception Recon and Labyrinth Surface Probing") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|recon-labyrinth|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects adversary enumeration of high-signal deception recon lures, deep .git artifacts, cloud IMDS, synthetic search cluster APIs, and cyclic S3 XML labyrinth endpoints.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects adversary enumeration of high-signal deception recon lures, AI Agent discovery traps, deep .git artifacts, cloud IMDS, synthetic search cluster APIs, and cyclic S3 XML labyrinth endpoints.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
 	out.WriteString("tags:\n")
 	out.WriteString("  - attack.reconnaissance\n")
 	out.WriteString("  - attack.discovery\n")
+	out.WriteString("  - attack.t1592\n")
 	out.WriteString("  - attack.t1595\n")
 	out.WriteString("logsource:\n")
 	out.WriteString("  category: webserver\n")
@@ -317,16 +326,17 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement, Secrets Plane, Search Collection, Message Broker, gRPC & Container Escape
+	// Rule 3: Cross-Protocol Lateral Movement, Secrets Plane, Search Collection, Message Broker, gRPC, MQTT, AI Agent Trap & Container Escape
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, gRPC, Search, DNS, SMTP, WebSocket, Container API, or Secrets Plane Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, gRPC, MQTT, Search, AI Agent Trap, DNS, SMTP, WebSocket, Container API, or Secrets Plane Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement, cloud secrets store access (Vault/Consul/etcd), search cluster collection (Elasticsearch/OpenSearch), message broker probing (AMQP/RabbitMQ), gRPC/HTTP/2 RPC probing, directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, cloud secrets store access (Vault/Consul/etcd), search cluster collection (Elasticsearch/OpenSearch), message broker probing (AMQP/RabbitMQ), gRPC/HTTP/2 RPC probing, MQTT IoT/OT broker probing, AI Agent cognitive trap discovery, directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
 	out.WriteString("tags:\n")
+	out.WriteString("  - attack.reconnaissance\n")
 	out.WriteString("  - attack.credential_access\n")
 	out.WriteString("  - attack.lateral_movement\n")
 	out.WriteString("  - attack.collection\n")
@@ -340,6 +350,8 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - attack.t1213\n")
 	out.WriteString("  - attack.t1530\n")
 	out.WriteString("  - attack.t1555.006\n")
+	out.WriteString("  - attack.t1592\n")
+	out.WriteString("  - attack.t1595\n")
 	out.WriteString("  - attack.t1610\n")
 	out.WriteString("logsource:\n")
 	out.WriteString("  category: network_connection\n")
@@ -355,6 +367,7 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("      - " + yamlQuote("memcached_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("amqp_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("grpc_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("mqtt_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("dns_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("smtp_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("ws_decoy") + "\n")
@@ -369,6 +382,9 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  selection_search_decoy:\n")
 	out.WriteString("    route_kind|startswith:\n")
 	out.WriteString("      - " + yamlQuote("search_") + "\n")
+	out.WriteString("  selection_agent_trap:\n")
+	out.WriteString("    route_kind|startswith:\n")
+	out.WriteString("      - " + yamlQuote("agent_trap_") + "\n")
 	if len(hasshes) > 0 {
 		out.WriteString("  selection_hassh:\n")
 		out.WriteString("    hassh:\n")
@@ -821,6 +837,9 @@ func protocolFromRouteKind(routeKind, method string) string {
 	if strings.HasPrefix(routeKind, "search_") {
 		return "search"
 	}
+	if strings.HasPrefix(routeKind, "agent_trap_") {
+		return "agent_trap"
+	}
 	switch routeKind {
 	case "ssh_decoy":
 		return "ssh"
@@ -838,6 +857,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "amqp"
 	case "grpc_decoy":
 		return "grpc"
+	case "mqtt_decoy":
+		return "mqtt"
 	case "dns_decoy":
 		return "dns"
 	case "smtp_decoy":
@@ -866,6 +887,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "amqp"
 	case "GRPC":
 		return "grpc"
+	case "MQTT":
+		return "mqtt"
 	case "DNS":
 		return "dns"
 	case "SMTP":
@@ -896,6 +919,8 @@ func protocolFromUA(ua string) string {
 		return "amqp"
 	case strings.HasPrefix(lower, "grpc-") || strings.HasPrefix(lower, "grpcurl"):
 		return "grpc"
+	case strings.HasPrefix(lower, "mqtt-client"):
+		return "mqtt"
 	case strings.HasPrefix(lower, "search-client") || strings.HasPrefix(lower, "elasticsearch") || strings.HasPrefix(lower, "opensearch") || strings.HasPrefix(lower, "elastic-"):
 		return "search"
 	case strings.HasPrefix(lower, "dns-client"):
@@ -923,6 +948,10 @@ func protocolFromChannel(ch string) string {
 		return "amqp"
 	case "grpc":
 		return "grpc"
+	case "mqtt":
+		return "mqtt"
+	case "agent_trap":
+		return "agent_trap"
 	case "search":
 		return "search"
 	case "canary":

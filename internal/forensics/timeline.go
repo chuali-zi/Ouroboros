@@ -1227,9 +1227,9 @@ func resolveKillChainPhase(mitreIDs []string, proto, routeKind, tokenAction, rul
 		return "exfiltration", "Exfiltration"
 	case proto == "smtp" || rk == "smtp_decoy":
 		return "command_and_control", "Command and Control"
-	case proto == "grpc" || proto == "amqp" || proto == "redis" || proto == "postgres" ||
+	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "redis" || proto == "postgres" ||
 		proto == "mysql" || proto == "memcached" || proto == "ai_gateway" ||
-		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy":
+		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy":
 		return "collection", "Collection"
 	case proto == "ssh" || proto == "websocket" || rk == "ssh_decoy" || rk == "ws_decoy":
 		return "lateral_movement", "Lateral Movement"
@@ -1240,6 +1240,8 @@ func resolveKillChainPhase(mitreIDs []string, proto, routeKind, tokenAction, rul
 	case tokenAction == "redeemed" || rule == "honeytoken_redeemed" || rule == "multi_worker_correlation" ||
 		rule == "stateful_chain_pivot" || tokenAction == "invalid" || rule == "exploit_probe_captured":
 		return "initial_access", "Initial Access"
+	case proto == "agent_trap" || strings.HasPrefix(rk, "agent_trap_"):
+		return "reconnaissance", "Reconnaissance"
 	case tokenAction == "issued" || rule == "honeytoken_issued" || proto == "vault" ||
 		proto == "consul" || proto == "etcd" || proto == "canary":
 		return "credential_access", "Credential Access"
@@ -1432,6 +1434,10 @@ func inferChannelFromRecord(routeKind, path, proto string) string {
 		return "canary"
 	case rk == "grpc_decoy" || proto == "grpc":
 		return "grpc"
+	case rk == "mqtt_decoy" || proto == "mqtt":
+		return "mqtt"
+	case strings.HasPrefix(rk, "agent_trap_") || isAgentTrapPath(lp) || proto == "agent_trap":
+		return "agent_trap"
 	case proto == "ssh":
 		return "ssh"
 	case proto == "git":
@@ -1463,6 +1469,10 @@ func channelToProtocol(ch string) string {
 		return "amqp"
 	case "grpc":
 		return "grpc"
+	case "mqtt":
+		return "mqtt"
+	case "agent_trap":
+		return "agent_trap"
 	case "mysql":
 		return "mysql"
 	case "postgres":
@@ -1479,11 +1489,13 @@ func channelToProtocol(ch string) string {
 		return "websocket"
 	case "ai_gateway":
 		return "ai_gateway"
-	case "mcp_jsonrpc":
+	case "mcp_jsonrpc", "mcp":
 		return "mcp"
+	case "graphql":
+		return "graphql"
 	case "git", "git_commit":
 		return "git"
-	case "object_store":
+	case "object_store", "s3":
 		return "s3"
 	case "canary":
 		return "canary"

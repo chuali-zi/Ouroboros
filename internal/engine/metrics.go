@@ -61,6 +61,8 @@ type MetricsSnapshot struct {
 	TotalAMQPProbes             uint64
 	TotalSearchProbes           uint64
 	TotalGRPCProbes             uint64
+	TotalMQTTProbes             uint64
+	TotalAgentTrapProbes        uint64
 	LogRotations                uint64
 	SignalsByRule               map[string]uint64
 	SignalsRetained             uint64
@@ -164,6 +166,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalAMQP := s.totalAMQPProbes
 	totalSearch := s.totalSearchProbes
 	totalGRPC := s.totalGRPCProbes
+	totalMQTT := s.totalMQTTProbes
+	totalAgentTrap := s.totalAgentTrapProbes
 	started := s.started
 	s.mu.Unlock()
 
@@ -207,6 +211,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 		TotalAMQPProbes:             totalAMQP,
 		TotalSearchProbes:           totalSearch,
 		TotalGRPCProbes:             totalGRPC,
+		TotalMQTTProbes:             totalMQTT,
+		TotalAgentTrapProbes:        totalAgentTrap,
 		LogRotations:                lr,
 		SignalsByRule:               sigCopy,
 		SignalsRetained:             signalsRetained,

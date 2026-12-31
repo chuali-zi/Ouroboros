@@ -194,6 +194,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 	campHasAMQP := make(map[string]bool)
 	campHasSearch := make(map[string]bool)
 	campHasGRPC := make(map[string]bool)
+	campHasMQTT := make(map[string]bool)
+	campHasAgentTrap := make(map[string]bool)
 	campJA4s := make(map[string]map[string]bool)
 
 	for _, sig := range snap.Signals.Items {
@@ -249,6 +251,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			campHasAMQP[ev.CampaignID] = true
 		case ev.RouteKind == "grpc_decoy":
 			campHasGRPC[ev.CampaignID] = true
+		case ev.RouteKind == "mqtt_decoy":
+			campHasMQTT[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "container_api_"):
 			campHasContainerAPI[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "ai_gateway"):
@@ -261,6 +265,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			campHasEtcd[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "search_"):
 			campHasSearch[ev.CampaignID] = true
+		case strings.HasPrefix(ev.RouteKind, "agent_trap_"):
+			campHasAgentTrap[ev.CampaignID] = true
 		}
 	}
 
@@ -352,6 +358,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		hasAMQP := campHasAMQP[camp.ID]
 		hasSearch := campHasSearch[camp.ID]
 		hasGRPC := campHasGRPC[camp.ID]
+		hasMQTT := campHasMQTT[camp.ID]
+		hasAgentTrap := campHasAgentTrap[camp.ID]
 		hasCanary := false
 		for _, tok := range camp.Tokens {
 			if tok.Channel == "ai_gateway" {
@@ -393,8 +401,14 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			if tok.Channel == "grpc" {
 				hasGRPC = true
 			}
+			if tok.Channel == "mqtt" {
+				hasMQTT = true
+			}
+			if tok.Channel == "agent_trap" {
+				hasAgentTrap = true
+			}
 		}
-		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC)
+		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC, hasMQTT, hasAgentTrap)
 
 		ja4Set := make(map[string]bool, len(camp.JA4s)+len(campJA4s[camp.ID]))
 		for _, j := range camp.JA4s {
@@ -568,8 +582,8 @@ func stixIndicatorTypes(camp CampaignSummary, maxSev string) []string {
 	return []string{"anomalous-activity"}
 }
 
-func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC bool) []string {
-	labels := make([]string, 0, 20+len(rules))
+func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC, hasMQTT, hasAgentTrap bool) []string {
+	labels := make([]string, 0, 22+len(rules))
 	labels = append(labels, "campaign:"+camp.ID)
 	if camp.State != "" {
 		labels = append(labels, "state:"+camp.State)
@@ -627,6 +641,12 @@ func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, has
 	}
 	if hasGRPC {
 		labels = append(labels, "grpc-decoy")
+	}
+	if hasMQTT {
+		labels = append(labels, "mqtt-decoy")
+	}
+	if hasAgentTrap {
+		labels = append(labels, "agent-trap-decoy")
 	}
 	if len(rules) > 0 {
 		sortedRules := make([]string, 0, len(rules))

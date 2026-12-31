@@ -314,7 +314,7 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		step++
 	}
 	if hasTech["T1213"] || hasTech["T1190"] {
-		fmt.Fprintf(b, "%d. **[信息库与 AI/API 网关防护]**：检测到对 AI 网关、RAG、Git/S3、Redis/PostgreSQL/MySQL/Memcached/AMQP/gRPC 或公网应用探测（`T1213`/`T1190`），收紧内网数据库、缓存、消息队列、gRPC 微服务与 AI 网关鉴权边界并下发离线 Sigma v2 检测规则。\n", step)
+		fmt.Fprintf(b, "%d. **[信息库与 AI/API 网关防护]**：检测到对 AI 网关、RAG、Git/S3、Redis/PostgreSQL/MySQL/Memcached/AMQP/gRPC/MQTT 或公网应用探测（`T1213`/`T1190`），收紧内网数据库、缓存、消息队列、gRPC 微服务、MQTT IoT/OT 代理与 AI 网关鉴权边界并下发离线 Sigma v2 检测规则。\n", step)
 		step++
 	}
 	if hasTech["T1610"] {
@@ -331,6 +331,10 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 	}
 	if hasTech["T1530"] {
 		fmt.Fprintf(b, "%d. **[云存储与搜索引擎集群加固]**：检测到 Elasticsearch / OpenSearch 集群索引枚举与查询探测（`T1530`），禁止集群 REST 端口对公网裸露、强制启用 TLS 与最小权限 API Key / RBAC 认证并轮换疑似暴露检索凭据。\n", step)
+		step++
+	}
+	if slices.Contains(rep.Summary.Protocols, "agent_trap") {
+		fmt.Fprintf(b, "%d. **[AI Agent 发现面与认知诱捕防护]**：检测到对 A2A Agent Card、`llms.txt`、AI 插件清单及内部 OpenAPI 发现面的自动化探测（`T1592`/`T1595`），审计真实生产域名的 `/.well-known/*` 与内部文档暴露边界，并对兑现 `agent_trap` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
 		step++
 	}
 }
@@ -353,6 +357,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 	ja4Set := make(map[string]bool)
 	ipSet := make(map[string]bool)
 	hasSearchDecoy := false
+	hasAgentTrapDecoy := false
 
 	for _, m := range norm.MITRE {
 		if m.TechniqueID == "T1530" {
@@ -363,6 +368,9 @@ func RenderSigmaYAML(rep *Report) []byte {
 	for _, c := range norm.Campaigns {
 		if slices.Contains(c.Protocols, "search") || slices.Contains(c.MITRETechniques, "T1530") {
 			hasSearchDecoy = true
+		}
+		if slices.Contains(c.Protocols, "agent_trap") {
+			hasAgentTrapDecoy = true
 		}
 		for _, tok := range c.HoneyTokens {
 			if tok != "" {
@@ -394,19 +402,27 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.Protocol == "search" || isSearchPath(stripQueryLower(te.Path)) {
 				hasSearchDecoy = true
 			}
+			if te.Protocol == "agent_trap" || isAgentTrapPath(stripQueryLower(te.Path)) {
+				hasAgentTrapDecoy = true
+			}
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 				if strings.HasPrefix(rk, "search_") {
 					hasSearchDecoy = true
 				}
+				if strings.HasPrefix(rk, "agent_trap_") {
+					hasAgentTrapDecoy = true
+				}
 			} else if te.Protocol == "amqp" {
 				lateralProtoSet["amqp_decoy"] = true
 			} else if te.Protocol == "grpc" {
 				lateralProtoSet["grpc_decoy"] = true
+			} else if te.Protocol == "mqtt" {
+				lateralProtoSet["mqtt_decoy"] = true
 			}
 		}
 	}
@@ -554,7 +570,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 	}
 
 	// Rule 3: Cross-Protocol Lateral Movement & Decoy Service Interaction.
-	if len(lateralProtos) > 0 || hasSearchDecoy || len(hasshes) > 0 || len(ja4s) > 0 {
+	if len(lateralProtos) > 0 || hasSearchDecoy || hasAgentTrapDecoy || len(hasshes) > 0 || len(ja4s) > 0 {
 		seed3 := "forensics|sigma|lateral|" + strings.Join(lateralProtos, ",") + "|" + strings.Join(hasshes, ",")
 		if len(ja4s) > 0 {
 			seed3 += "|" + strings.Join(ja4s, ",")
@@ -562,11 +578,14 @@ func RenderSigmaYAML(rep *Report) []byte {
 		if hasSearchDecoy {
 			seed3 += "|search_decoy"
 		}
+		if hasAgentTrapDecoy {
+			seed3 += "|agent_trap_decoy"
+		}
 		out.WriteString("---\n")
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")
@@ -578,6 +597,9 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("  - attack.execution\n")
 		out.WriteString("  - attack.exfiltration\n")
 		out.WriteString("  - attack.lateral_movement\n")
+		if hasAgentTrapDecoy {
+			out.WriteString("  - attack.reconnaissance\n")
+		}
 		out.WriteString("  - attack.t1021.004\n")
 		out.WriteString("  - attack.t1048.003\n")
 		out.WriteString("  - attack.t1071.003\n")
@@ -585,6 +607,10 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("  - attack.t1213\n")
 		out.WriteString("  - attack.t1530\n")
 		out.WriteString("  - attack.t1555.006\n")
+		if hasAgentTrapDecoy {
+			out.WriteString("  - attack.t1592\n")
+			out.WriteString("  - attack.t1595\n")
+		}
 		out.WriteString("  - attack.t1610\n")
 		out.WriteString("logsource:\n")
 		out.WriteString("  category: network_connection\n")
@@ -601,6 +627,11 @@ func RenderSigmaYAML(rep *Report) []byte {
 			out.WriteString("  selection_search_decoy:\n")
 			out.WriteString("    route_kind|startswith:\n")
 			out.WriteString("      - " + yamlQuote("search_") + "\n")
+		}
+		if hasAgentTrapDecoy {
+			out.WriteString("  selection_agent_trap:\n")
+			out.WriteString("    route_kind|startswith:\n")
+			out.WriteString("      - " + yamlQuote("agent_trap_") + "\n")
 		}
 		if len(hasshes) > 0 {
 			out.WriteString("  selection_hassh:\n")

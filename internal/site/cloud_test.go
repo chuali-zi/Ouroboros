@@ -244,8 +244,8 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token + mqtt_url + mqtt_client_id carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token", "mqtt_url", "mqtt_client_id"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
@@ -290,6 +290,14 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode grpc_auth_token: %v", err)
 	}
+	k8sMQTTURLBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["mqtt_url"])
+	if err != nil {
+		t.Fatalf("decode mqtt_url: %v", err)
+	}
+	k8sMQTTClientIDBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["mqtt_client_id"])
+	if err != nil {
+		t.Fatalf("decode mqtt_client_id: %v", err)
+	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
 		t.Fatalf("unexpected K8s redis_url %q (err=%v)", string(k8sRedisBytes), err)
@@ -332,13 +340,21 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected K8s grpc_endpoint %q", string(k8sGRPCEndpointBytes))
 	}
 	k8sGRPCTok := string(k8sGRPCAuthBytes)
-	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok {
-		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q want=%q",
-			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, rawTok)
+	kmqttURL, err := url.Parse(string(k8sMQTTURLBytes))
+	if err != nil || kmqttURL.Scheme != "mqtt" || kmqttURL.Host != "mqtt.helios-ops.internal:1883" || kmqttURL.User.Username() == "" {
+		t.Fatalf("unexpected K8s mqtt_url %q (err=%v)", string(k8sMQTTURLBytes), err)
+	}
+	kmqttPass, _ := kmqttURL.User.Password()
+	if string(k8sMQTTClientIDBytes) != "helios-ops-telemetry-gw-01" {
+		t.Fatalf("unexpected K8s mqtt_client_id %q", string(k8sMQTTClientIDBytes))
+	}
+	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok || kmqttPass != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q mqtt=%q want=%q",
+			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, kmqttPass, rawTok)
 	}
 	slot := store.EpochWindow().Current
 	for label, pass := range map[string]string{
-		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass, "grpc": k8sGRPCTok,
+		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass, "grpc": k8sGRPCTok, "mqtt": kmqttPass,
 	} {
 		if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass); !ok || cl.Channel != scene.ChannelK8sAPI {
 			t.Fatalf("K8s %s password failed scene.VerifyAnyToken: cl=%+v ok=%v", label, cl, ok)
@@ -472,6 +488,14 @@ func TestK8sSecretsGRPCLuresCustomProfileOpSec(t *testing.T) {
 	customTok := string(tokBytes)
 	if !strings.HasPrefix(customTok, "ksk_") || customTok != string(rawTokBytes) || customTok != string(tokBytes2) {
 		t.Fatalf("unexpected custom K8s grpc_auth_token=%q raw=%q repeat=%q", customTok, string(rawTokBytes), string(tokBytes2))
+	}
+	mqttURLBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["mqtt_url"])
+	if err != nil || string(mqttURLBytes) != "mqtt://svc-kestrel-db:"+customTok+"@mqtt.core.kestrel.internal:1883" {
+		t.Fatalf("unexpected custom K8s mqtt_url=%q err=%v", string(mqttURLBytes), err)
+	}
+	mqttCIDBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["mqtt_client_id"])
+	if err != nil || string(mqttCIDBytes) != "core-telemetry-gw-01" {
+		t.Fatalf("unexpected custom K8s mqtt_client_id=%q err=%v", string(mqttCIDBytes), err)
 	}
 	if tv := cStore.VerifyToken(customTok); !tv.Valid || tv.ChannelID != scene.ChannelK8sAPI {
 		t.Fatalf("custom K8s grpc_auth_token failed VerifyToken: %+v", tv)

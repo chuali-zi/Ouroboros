@@ -224,6 +224,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	amqpURL := "amqp://" + svcAccount + ":" + rawTok + "@mq." + w.Domain() + ":5672/" + w.BrandSlug()
 	elasticsearchURL := "https://" + svcAccount + ":" + rawTok + "@search." + w.Domain() + ":9200"
 	grpcEndpoint := "grpc." + w.Domain() + ":50051"
+	mqttURL := "mqtt://" + svcAccount + ":" + rawTok + "@mqtt." + w.Domain() + ":1883"
+	mqttClientID := w.BrandSlug() + "-telemetry-gw-01"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -279,6 +281,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"elasticsearch_url": b64(elasticsearchURL),
 				"grpc_endpoint":     b64(grpcEndpoint),
 				"grpc_auth_token":   b64(rawTok),
+				"mqtt_url":          b64(mqttURL),
+				"mqtt_client_id":    b64(mqttClientID),
 			},
 		},
 	}

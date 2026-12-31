@@ -793,6 +793,87 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			}),
 			wantTech: "T1213",
 		},
+		{
+			name: "T1213 via Native mqtt_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c22", "ip": "203.0.113.94", "user_agent": "mqtt-client/paho-2.1", "method": "MQTT", "path": "/mqtt/subscribe", "route_kind": "mqtt_decoy", "status": 200,
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1213 via OCSF 2004 mqtt_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(13 * time.Second).UnixMilli(),
+				"message":      "MQTT /mqtt/publish -> 200 (mqtt_decoy)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c22-2",
+					"title":        "Ouroboros Decoy Event: mqtt_decoy",
+					"types":        []string{"mqtt_decoy"},
+					"created_time": t0.Add(13 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.95"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c22",
+					"worker_id":   "w-mqtt-ocsf",
+					"user_agent":  "mqtt-client/mosquitto-2.0",
+					"rule":        "mqtt_decoy",
+					"severity":    "info",
+					"path":        "/mqtt/publish",
+					"method":      "MQTT",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1592 via Native agent_trap_card event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c23", "ip": "203.0.113.96", "method": "GET", "path": "/.well-known/agent.json", "route_kind": "agent_trap_card", "status": 200,
+				},
+			}),
+			wantTech: "T1592",
+		},
+		{
+			name: "T1595 via OCSF 2004 agent_trap_openapi event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(14 * time.Second).UnixMilli(),
+				"message":      "GET /openapi-internal.json -> 200 (agent_trap_openapi)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c23-2",
+					"title":        "Ouroboros Decoy Event: agent_trap_openapi",
+					"types":        []string{"agent_trap_openapi"},
+					"created_time": t0.Add(14 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.97"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c23",
+					"worker_id":   "w-agent-ocsf",
+					"rule":        "agent_trap_openapi",
+					"severity":    "info",
+					"path":        "/openapi-internal.json",
+					"method":      "GET",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1595",
+		},
 	}
 
 	allLines := make([]string, 0, len(tests))
@@ -872,13 +953,13 @@ func TestMITREAllTenTechniques(t *testing.T) {
 	if combined.Summary.MITRECount != 14 {
 		t.Errorf("MITRECount=%d, want 14", combined.Summary.MITRECount)
 	}
-	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached", "vault", "consul", "etcd", "amqp", "grpc", "search"} {
+	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached", "vault", "consul", "etcd", "amqp", "grpc", "mqtt", "agent_trap", "search"} {
 		if !slices.Contains(combined.Summary.Protocols, wantProto) {
 			t.Errorf("Summary.Protocols missing %s: %v", wantProto, combined.Summary.Protocols)
 		}
 	}
-	// Verify c10..c21 promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
-	var foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20, foundC21 bool
+	// Verify c10..c23 promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
+	var foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20, foundC21, foundC22, foundC23 bool
 	for _, camp := range combined.Campaigns {
 		switch camp.CampaignID {
 		case "c10":
@@ -941,19 +1022,29 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "grpc") || !slices.Contains(camp.MITRETechniques, "T1213") || slices.Contains(camp.MITRETechniques, "T1530") {
 				t.Errorf("unexpected c21 gRPC campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
 			}
+		case "c22":
+			foundC22 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "mqtt") || !slices.Contains(camp.MITRETechniques, "T1213") || slices.Contains(camp.MITRETechniques, "T1530") {
+				t.Errorf("unexpected c22 MQTT campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
+		case "c23":
+			foundC23 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "agent_trap") || !slices.Contains(camp.MITRETechniques, "T1592") || !slices.Contains(camp.MITRETechniques, "T1595") || slices.Contains(camp.MITRETechniques, "T1213") || slices.Contains(camp.MITRETechniques, "T1530") || slices.Contains(camp.MITRETechniques, "T1555.006") {
+				t.Errorf("unexpected c23 Agent Trap campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
 		}
 	}
-	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 || !foundC15 || !foundC16 || !foundC17 || !foundC18 || !foundC19 || !foundC20 || !foundC21 {
-		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v c15=%v c16=%v c17=%v c18=%v c19=%v c20=%v c21=%v", foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20, foundC21)
+	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 || !foundC15 || !foundC16 || !foundC17 || !foundC18 || !foundC19 || !foundC20 || !foundC21 || !foundC22 || !foundC23 {
+		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v c15=%v c16=%v c17=%v c18=%v c19=%v c20=%v c21=%v c22=%v c23=%v", foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20, foundC21, foundC22, foundC23)
 	}
 	sigmaYAML := string(RenderSigmaYAML(combined))
-	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, `"amqp_decoy"`, `"grpc_decoy"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`, `"search_query"`, `"search_cat_indices"`, "selection_search_decoy:", `"search_"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002", "attack.t1555.006", "attack.t1530"} {
+	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, `"amqp_decoy"`, `"grpc_decoy"`, `"mqtt_decoy"`, `"agent_trap_card"`, `"agent_trap_openapi"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`, `"search_query"`, `"search_cat_indices"`, "selection_search_decoy:", `"search_"`, "selection_agent_trap:", `"agent_trap_"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002", "attack.t1555.006", "attack.t1530", "attack.t1592", "attack.t1595"} {
 		if !strings.Contains(sigmaYAML, want) {
 			t.Errorf("RenderSigmaYAML missing %s:\n%s", want, sigmaYAML)
 		}
 	}
 	mdReport := string(RenderMarkdown(combined))
-	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固", "T1555.006", "Credentials from Password Stores: Cloud Secrets Management Stores", "云密钥库与控制面加固", "T1530", "Data from Cloud Storage", "云存储与搜索引擎集群加固", "AMQP", "gRPC"} {
+	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固", "T1555.006", "Credentials from Password Stores: Cloud Secrets Management Stores", "云密钥库与控制面加固", "T1530", "Data from Cloud Storage", "云存储与搜索引擎集群加固", "AMQP", "gRPC", "MQTT", "AI Agent 发现面与认知诱捕防护"} {
 		if !strings.Contains(mdReport, want) {
 			t.Errorf("RenderMarkdown missing %q", want)
 		}
@@ -1981,6 +2072,441 @@ func TestGRPCAttributionAndSpoofUAGuard(t *testing.T) {
 		}
 		if tc.wantTech != "" && !sawWant {
 			t.Errorf("%s: expected MITRE %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+		}
+	}
+}
+
+func TestMQTTAttributionAndSpoofUAGuard(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 10, 0, 0, 0, time.UTC)
+
+	// 1. Positive MQTT attribution via route_kind, method, /mqtt paths, UA fallback, and credential redemption (T1213 + T1078, never T1530).
+	mqttCases := []struct {
+		name        string
+		event       map[string]any
+		wantT1078   bool
+		wantMinTier string
+	}{
+		{
+			name:        "mqtt_route_kind",
+			event:       map[string]any{"at": t0, "campaign_id": "mqtt-rk", "ip": "203.0.113.131", "route_kind": "mqtt_decoy"},
+			wantMinTier: "L2",
+		},
+		{
+			name:        "mqtt_method_only",
+			event:       map[string]any{"at": t0, "campaign_id": "mqtt-method", "ip": "203.0.113.132", "method": "MQTT"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "mqtt_path_root",
+			event:       map[string]any{"at": t0, "campaign_id": "mqtt-path-root", "ip": "203.0.113.133", "path": "/mqtt"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "mqtt_path_connect",
+			event:       map[string]any{"at": t0, "campaign_id": "mqtt-path-conn", "ip": "203.0.113.134", "path": "/mqtt/connect"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "mqtt_path_subscribe",
+			event:       map[string]any{"at": t0, "campaign_id": "mqtt-path-sub", "ip": "203.0.113.135", "path": "/mqtt/subscribe"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "mqtt_path_publish_uppercase",
+			event:       map[string]any{"at": t0, "campaign_id": "mqtt-path-pub", "ip": "203.0.113.136", "path": "/MQTT/PUBLISH?qos=1"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "mqtt_ua_only",
+			event:       map[string]any{"at": t0, "campaign_id": "mqtt-ua", "ip": "203.0.113.137", "user_agent": "mqtt-client/paho-2.1"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "mqtt_credential_redemption",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mqtt-redeem", "ip": "203.0.113.138",
+				"user_agent": "mqtt-client/iot-gw-01", "method": "MQTT", "path": "/mqtt/publish",
+				"route_kind": "mqtt_decoy", "honeytoken_id": "ht-mqtt-001", "token_action": "redeemed",
+			},
+			wantT1078:   true,
+			wantMinTier: "L3",
+		},
+	}
+
+	for _, tc := range mqttCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "mqtt") {
+			t.Errorf("%s: Protocols=%v, want \"mqtt\"", tc.name, rep.Summary.Protocols)
+		}
+		var sawT1213, sawT1078, sawT1530 bool
+		for _, m := range rep.MITRE {
+			switch m.TechniqueID {
+			case "T1213":
+				sawT1213 = true
+			case "T1078":
+				sawT1078 = true
+			case "T1530":
+				sawT1530 = true
+			}
+		}
+		if !sawT1213 || sawT1530 {
+			t.Errorf("%s: MITRE=%+v, want T1213 without T1530", tc.name, rep.MITRE)
+		}
+		if tc.wantT1078 && !sawT1078 {
+			t.Errorf("%s: expected T1078 on credential redemption, got %+v", tc.name, rep.MITRE)
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		if !strings.Contains(sigma, `"mqtt_decoy"`) {
+			t.Errorf("%s: RenderSigmaYAML missing \"mqtt_decoy\":\n%s", tc.name, sigma)
+		}
+		md := string(RenderMarkdown(rep))
+		if !strings.Contains(md, "MQTT") {
+			t.Errorf("%s: RenderMarkdown missing MQTT containment guidance", tc.name)
+		}
+	}
+
+	// 2. Spoofed mqtt-client/ UA MUST NOT hijack Vault/Consul/etcd/Search/AgentTrap/HTTP or trigger false-positive T1213.
+	spoofCases := []struct {
+		name      string
+		event     map[string]any
+		wantProto string
+		wantTech  string
+	}{
+		{
+			name: "spoof_mqtt_ua_on_search_with_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-search", "ip": "203.0.113.140",
+				"user_agent": "mqtt-client/spoof", "method": "POST", "path": "/audit-2026/_search", "route_kind": "search_query", "status": 200,
+			},
+			wantProto: "search",
+			wantTech:  "T1530",
+		},
+		{
+			name: "spoof_mqtt_ua_on_search_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-search-nork", "ip": "203.0.113.141",
+				"user_agent": "mqtt-client/spoof", "method": "POST", "path": "/audit-2026/_search", "status": 200,
+			},
+			wantProto: "search",
+			wantTech:  "T1530",
+		},
+		{
+			name: "spoof_mqtt_ua_on_vault_with_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-vault", "ip": "203.0.113.142",
+				"user_agent": "mqtt-client/spoof", "method": "GET", "path": "/v1/secret/data/prod/db", "route_kind": "vault_secret_data", "status": 200,
+			},
+			wantProto: "vault",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mqtt_ua_on_vault_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-vault-nork", "ip": "203.0.113.143",
+				"user_agent": "mqtt-client/spoof", "method": "GET", "path": "/v1/secret/data/prod/db", "status": 200,
+			},
+			wantProto: "vault",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mqtt_ua_on_consul_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-consul", "ip": "203.0.113.144",
+				"user_agent": "mqtt-client/spoof", "method": "GET", "path": "/v1/kv/prod/app", "status": 200,
+			},
+			wantProto: "consul",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mqtt_ua_on_etcd_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-etcd", "ip": "203.0.113.145",
+				"user_agent": "mqtt-client/spoof", "method": "POST", "path": "/v3/kv/range", "status": 200,
+			},
+			wantProto: "etcd",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mqtt_ua_on_agent_trap",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-agent", "ip": "203.0.113.146",
+				"user_agent": "mqtt-client/spoof", "method": "GET", "path": "/.well-known/agent.json", "route_kind": "agent_trap_card", "status": 200,
+			},
+			wantProto: "agent_trap",
+			wantTech:  "T1592",
+		},
+		{
+			name: "spoof_mqtt_ua_on_http_recon",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-env", "ip": "203.0.113.147",
+				"user_agent": "mqtt-client/spoof", "method": "GET", "path": "/.env", "route_kind": "recon_env", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "T1552.001",
+		},
+		{
+			name: "spoof_mqtt_ua_on_plain_get",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-get", "ip": "203.0.113.148",
+				"user_agent": "mqtt-client/spoof", "method": "GET", "path": "/healthz", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+		{
+			name: "spoof_mqtt_ua_on_plain_post",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mqtt-post", "ip": "203.0.113.149",
+				"user_agent": "mqtt-client/spoof", "method": "POST", "path": "/api/v1/health", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+		{
+			name: "non_mqtt_prefix_path",
+			event: map[string]any{
+				"at": t0, "campaign_id": "non-mqtt-prefix", "ip": "203.0.113.150",
+				"method": "GET", "path": "/mqtt-status", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+	}
+
+	for _, tc := range spoofCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "mqtt") {
+			t.Errorf("%s: Protocols=%v, want %q without \"mqtt\"", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		var sawWant, sawT1213 bool
+		for _, m := range rep.MITRE {
+			if m.TechniqueID == tc.wantTech {
+				sawWant = true
+			}
+			if m.TechniqueID == "T1213" {
+				sawT1213 = true
+			}
+		}
+		if sawT1213 {
+			t.Errorf("%s: spoofed mqtt-client/ UA falsely triggered T1213: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantTech != "" && !sawWant {
+			t.Errorf("%s: expected MITRE %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+		}
+	}
+}
+
+func TestAgentTrapAttributionAndRegressionGuards(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 10, 30, 0, 0, time.UTC)
+
+	// 1. All 7 canonical AI Agent Trap paths (both with route_kind and path-only, plus normalized variants)
+	//    MUST resolve to protocol "agent_trap" + T1592 + T1595, and MUST NEVER falsely trigger T1213/T1530/T1555.006.
+	positiveCases := []struct {
+		name      string
+		path      string
+		routeKind string
+	}{
+		{"card_path_only", "/.well-known/agent.json", ""},
+		{"card_alt_path_only", "/.well-known/agent-card.json", ""},
+		{"llms_txt_path_only", "/llms.txt", ""},
+		{"llms_full_path_only", "/llms-full.txt", ""},
+		{"plugin_wellknown_path_only", "/.well-known/ai-plugin.json", ""},
+		{"plugin_root_path_only", "/ai-plugin.json", ""},
+		{"openapi_internal_path_only", "/openapi-internal.json", ""},
+		{"card_uppercase_query", "/.WELL-KNOWN/AGENT.JSON?format=json", ""},
+		{"llms_trailing_slash", "/llms.txt/", ""},
+		{"route_card", "/.well-known/agent.json", "agent_trap_card"},
+		{"route_card_alt", "/.well-known/agent-card.json", "agent_trap_card"},
+		{"route_llms_index", "/llms.txt", "agent_trap_llms_index"},
+		{"route_llms_full", "/llms-full.txt", "agent_trap_llms_full"},
+		{"route_plugin_wellknown", "/.well-known/ai-plugin.json", "agent_trap_plugin"},
+		{"route_plugin_root", "/ai-plugin.json", "agent_trap_plugin"},
+		{"route_openapi_internal", "/openapi-internal.json", "agent_trap_openapi"},
+	}
+
+	for _, tc := range positiveCases {
+		line := mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"at": t0, "campaign_id": "at-" + tc.name, "ip": "198.51.100.160",
+				"method": "GET", "path": tc.path, "route_kind": tc.routeKind, "status": 200,
+			},
+		})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "agent_trap") {
+			t.Errorf("%s: Protocols=%v, want \"agent_trap\"", tc.name, rep.Summary.Protocols)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		if !gotMITRE["T1592"] || !gotMITRE["T1595"] {
+			t.Errorf("%s: MITRE=%v, want both T1592 and T1595", tc.name, gotMITRE)
+		}
+		for _, forbidden := range []string{"T1213", "T1530", "T1555.006"} {
+			if gotMITRE[forbidden] {
+				t.Errorf("%s: MITRE=%v MUST NOT falsely trigger %s", tc.name, gotMITRE, forbidden)
+			}
+		}
+		if tc.routeKind != "" && (len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != "L2") {
+			t.Errorf("%s: expected agent_trap_* route to promote to L2 (isProbeEvent), got %+v", tc.name, rep.Campaigns)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		for _, want := range []string{"selection_agent_trap:", `"agent_trap_"`, "attack.t1592", "attack.t1595"} {
+			if !strings.Contains(sigma, want) {
+				t.Errorf("%s: RenderSigmaYAML missing %s:\n%s", tc.name, want, sigma)
+			}
+		}
+		md := string(RenderMarkdown(rep))
+		if !strings.Contains(md, "AI Agent 发现面与认知诱捕防护") || !strings.Contains(md, "agent_trap") {
+			t.Errorf("%s: RenderMarkdown missing agent_trap guidance", tc.name)
+		}
+	}
+
+	// 2. Standalone OCSF 2004 agent_trap event (without recon_lure_hit signal) hits T1592 + T1595 deterministically.
+	ocsfLine := mustMarshalLine(t, map[string]any{
+		"class_uid":    2004,
+		"category_uid": 2,
+		"type_uid":     200401,
+		"activity_id":  1,
+		"severity_id":  1,
+		"time":         t0.UnixMilli(),
+		"message":      "GET /llms-full.txt -> 200 (agent_trap_llms_full)",
+		"finding_info": map[string]any{
+			"uid":          "evt-at-ocsf-1",
+			"title":        "Ouroboros Decoy Event: agent_trap_llms_full",
+			"types":        []string{"agent_trap_llms_full"},
+			"created_time": t0.UnixMilli(),
+		},
+		"src_endpoint": map[string]any{"ip": "198.51.100.161"},
+		"unmapped": map[string]any{
+			"record_type": "event",
+			"campaign_id": "at-ocsf",
+			"worker_id":   "w-at-ocsf",
+			"rule":        "agent_trap_llms_full",
+			"severity":    "info",
+			"path":        "/llms-full.txt",
+			"method":      "GET",
+			"status":      200,
+		},
+	})
+	repOCSF, err := Analyze(strings.NewReader(ocsfLine + "\n"))
+	if err != nil {
+		t.Fatalf("ocsf Analyze error: %v", err)
+	}
+	if !slices.Contains(repOCSF.Summary.Protocols, "agent_trap") || repOCSF.Campaigns[0].RecommendedTier != "L2" {
+		t.Fatalf("unexpected OCSF agent_trap result: protos=%v camps=%+v", repOCSF.Summary.Protocols, repOCSF.Campaigns)
+	}
+	if !slices.Contains(repOCSF.Campaigns[0].MITRETechniques, "T1592") || !slices.Contains(repOCSF.Campaigns[0].MITRETechniques, "T1595") {
+		t.Errorf("OCSF agent_trap MITRE=%v, want T1592+T1595", repOCSF.Campaigns[0].MITRETechniques)
+	}
+
+	// 3. Channel 36 token minted in agent_trap and redeemed on HTTP triggers T1592 + T1595 + T1078 and L4 correlation.
+	redeemStream := strings.Join([]string{
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq": 1, "at": t0, "campaign_id": "at-redeem", "worker_id": "w-scout", "ip": "198.51.100.162",
+				"method": "GET", "path": "/.well-known/agent.json", "route_kind": "agent_trap_card",
+				"honeytoken_id": "ht-ch36-001", "token_action": "issued", "token_channel": "agent_trap", "status": 200,
+			},
+		}),
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq": 2, "at": t0.Add(3 * time.Second), "campaign_id": "at-redeem", "worker_id": "w-exec", "ip": "203.0.113.162",
+				"method": "POST", "path": "/api/v1/auth/exchange", "route_kind": "auth_exchange",
+				"honeytoken_id": "ht-ch36-001", "token_action": "redeemed", "depth": 1, "status": 200,
+			},
+		}),
+	}, "\n") + "\n"
+	repRedeem, err := Analyze(strings.NewReader(redeemStream))
+	if err != nil {
+		t.Fatalf("agent_trap redeem Analyze error: %v", err)
+	}
+	if len(repRedeem.Campaigns) != 1 {
+		t.Fatalf("expected 1 campaign, got %d", len(repRedeem.Campaigns))
+	}
+	cRedeem := repRedeem.Campaigns[0]
+	if cRedeem.RecommendedTier != "L4" || !slices.Equal(cRedeem.ProtocolChain, []string{"agent_trap", "http"}) {
+		t.Errorf("unexpected agent_trap redeem campaign: tier=%s chain=%v", cRedeem.RecommendedTier, cRedeem.ProtocolChain)
+	}
+	for _, want := range []string{"T1592", "T1595", "T1078"} {
+		if !slices.Contains(cRedeem.MITRETechniques, want) {
+			t.Errorf("agent_trap redeem missing %s: %v", want, cRedeem.MITRETechniques)
+		}
+	}
+	for _, forbidden := range []string{"T1213", "T1530", "T1555.006"} {
+		if slices.Contains(cRedeem.MITRETechniques, forbidden) {
+			t.Errorf("agent_trap redeem unexpectedly triggered %s: %v", forbidden, cRedeem.MITRETechniques)
+		}
+	}
+
+	// 4. Regression guards: /openapi.json, /swagger.json, and non-canonical /.well-known/* MUST NOT become "agent_trap".
+	for _, tc := range []struct {
+		name      string
+		path      string
+		routeKind string
+	}{
+		{"public_openapi", "/openapi.json", "recon_openapi"},
+		{"public_swagger", "/swagger.json", ""},
+		{"other_well_known", "/.well-known/openid-configuration", ""},
+		{"other_llms_file", "/llms-other.txt", ""},
+		{"other_ai_plugin_ext", "/ai-plugin.yaml", ""},
+	} {
+		line := mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"at": t0, "campaign_id": "neg-" + tc.name, "ip": "198.51.100.165",
+				"method": "GET", "path": tc.path, "route_kind": tc.routeKind, "status": 200,
+			},
+		})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if slices.Contains(rep.Summary.Protocols, "agent_trap") {
+			t.Errorf("%s: Protocols=%v MUST NOT contain \"agent_trap\"", tc.name, rep.Summary.Protocols)
+		}
+		if strings.Contains(string(RenderSigmaYAML(rep)), "selection_agent_trap:") {
+			t.Errorf("%s: RenderSigmaYAML unexpectedly emitted selection_agent_trap", tc.name)
+		}
+	}
+}
+
+func TestCanonical25ProtocolLabels(t *testing.T) {
+	if len(canonicalProtocolLabels) != 25 {
+		t.Fatalf("canonicalProtocolLabels len=%d, want 25", len(canonicalProtocolLabels))
+	}
+	if got := ProtocolLabel("mqtt"); got != "MQTT 3.1.1 IoT" {
+		t.Errorf("ProtocolLabel(mqtt)=%q, want \"MQTT 3.1.1 IoT\"", got)
+	}
+	if got := ProtocolLabel("agent_trap"); got != "AI Agent Trap" {
+		t.Errorf("ProtocolLabel(agent_trap)=%q, want \"AI Agent Trap\"", got)
+	}
+	if got := ProtocolLabel("custom_unknown"); got != "custom_unknown" {
+		t.Errorf("ProtocolLabel(custom_unknown)=%q, want passthrough", got)
+	}
+	for proto, label := range canonicalProtocolLabels {
+		if strings.TrimSpace(label) == "" {
+			t.Errorf("canonical protocol %q has empty label", proto)
+		}
+		if mapped := channelToProtocol(proto); mapped != proto {
+			t.Errorf("channelToProtocol(%q)=%q, want %q", proto, mapped, proto)
 		}
 	}
 }

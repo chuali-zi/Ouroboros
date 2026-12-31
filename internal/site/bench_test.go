@@ -263,3 +263,28 @@ func BenchmarkSiteSearchDecoy(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkAgentTrapRender(b *testing.B) {
+	s, _ := newBenchSite(b)
+	routes := []string{
+		"/.well-known/agent.json",
+		"/.well-known/agent-card.json",
+		"/llms.txt",
+		"/llms-full.txt",
+		"/.well-known/ai-plugin.json",
+		"/ai-plugin.json",
+		"/openapi-internal.json",
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, routes[i%len(routes)], nil)
+		req.Header.Set("User-Agent", "a2a-discovery-agent/1.0")
+		req.RemoteAddr = "198.51.100.31:40008"
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("X-Agent-Discovery") != "helios-ops-mesh/1.0" {
+			b.Fatalf("route=%s status=%d hdr=%q body=%s", routes[i%len(routes)], rec.Code, rec.Header().Get("X-Agent-Discovery"), rec.Body.String())
+		}
+	}
+}

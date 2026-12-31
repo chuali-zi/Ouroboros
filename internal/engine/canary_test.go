@@ -261,12 +261,12 @@ func TestCanaryOfflineRedemptionHTTPAndDataDecoyFullPipeline(t *testing.T) {
 		t.Fatalf("IOC export missing canary honeytoken_id records: http=%v data=%v items=%+v", sawHTTPCanaryIOC, sawDataCanaryIOC, iocs.Items)
 	}
 
-	// Verify OCSF v6.3.0 output.
+	// Verify OCSF v6.4.0 output.
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logBuf.String(), `"v6.3.0"`) {
-		t.Fatalf("OCSF output missing v6.3.0: %s", logBuf.String())
+	if !strings.Contains(logBuf.String(), `"v6.4.0"`) {
+		t.Fatalf("OCSF output missing v6.4.0: %s", logBuf.String())
 	}
 }
 

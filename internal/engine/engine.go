@@ -218,6 +218,8 @@ type Counters struct {
 	AMQPProbes             uint64 `json:"amqp_probes,omitempty"`
 	SearchProbes           uint64 `json:"search_probes,omitempty"`
 	GRPCProbes             uint64 `json:"grpc_probes,omitempty"`
+	MQTTProbes             uint64 `json:"mqtt_probes,omitempty"`
+	AgentTrapProbes        uint64 `json:"agent_trap_probes,omitempty"`
 }
 
 type Event struct {
@@ -447,6 +449,8 @@ type Store struct {
 	totalAMQPProbes             uint64
 	totalSearchProbes           uint64
 	totalGRPCProbes             uint64
+	totalMQTTProbes             uint64
+	totalAgentTrapProbes        uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -903,6 +907,8 @@ type Tx struct {
 	amqpProbes         uint64
 	searchProbes       uint64
 	grpcProbes         uint64
+	mqttProbes         uint64
+	agentTrapProbes    uint64
 	pending            []pendingSignal
 }
 
@@ -979,6 +985,16 @@ func (tx *Tx) MarkSearchProbe() {
 // MarkGRPCProbe records a gRPC / HTTP/2 wire-protocol decoy interaction.
 func (tx *Tx) MarkGRPCProbe() {
 	tx.grpcProbes++
+}
+
+// MarkMQTTProbe records an MQTT 3.1.1 IoT/OT broker wire-protocol decoy interaction.
+func (tx *Tx) MarkMQTTProbe() {
+	tx.mqttProbes++
+}
+
+// MarkAgentTrapProbe records an AI Agent cognitive trap / A2A / LLMs discovery decoy interaction.
+func (tx *Tx) MarkAgentTrapProbe() {
+	tx.agentTrapProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1626,6 +1642,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.AMQPProbes += tx.amqpProbes
 		s.total.SearchProbes += tx.searchProbes
 		s.total.GRPCProbes += tx.grpcProbes
+		s.total.MQTTProbes += tx.mqttProbes
+		s.total.AgentTrapProbes += tx.agentTrapProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
@@ -1636,6 +1654,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.totalAMQPProbes += tx.amqpProbes
 		s.totalSearchProbes += tx.searchProbes
 		s.totalGRPCProbes += tx.grpcProbes
+		s.totalMQTTProbes += tx.mqttProbes
+		s.totalAgentTrapProbes += tx.agentTrapProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++

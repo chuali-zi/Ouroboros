@@ -142,6 +142,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	amqpPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "amqp-url", 0)
 	searchKey, _, _ := tx.MintLureToken(scene.ChannelEnv, "search-url", 0)
 	grpcAuthTok, _, _ := tx.MintLureToken(scene.ChannelEnv, "grpc-endpoint", 0)
+	mqttPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "mqtt-url", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -171,6 +172,8 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"ELASTICSEARCH_URL=https://" + svcAccount + ":" + searchKey + "@search." + w.Domain() + ":9200",
 		"GRPC_ENDPOINT=grpc." + w.Domain() + ":50051",
 		"GRPC_AUTH_TOKEN=" + grpcAuthTok,
+		"MQTT_URL=mqtt://" + svcAccount + ":" + mqttPass + "@mqtt." + w.Domain() + ":1883",
+		"MQTT_CLIENT_ID=" + w.BrandSlug() + "-telemetry-gw-01",
 		"",
 	}, "\n")
 	return engine.ActionResult{

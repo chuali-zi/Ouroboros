@@ -250,7 +250,7 @@ func extractAPIKeyAuth(val string, ew *scene.EpochWindow) string {
 
 // extractToken implements the strict multi-source precedence:
 // (1) Authorization: Bearer (native/ak_/JWT), ApiKey (direct/ak_/Base64 id:api_key), or Basic,
-// (2) X-API-Key / X-Auth-Token / X-Vault-Token / X-Consul-Token,
+// (2) X-API-Key / X-Auth-Token / X-Agent-Token / X-A2A-Token / X-Vault-Token / X-Consul-Token,
 // (3) any Cookie whose value yields a HoneyToken candidate across the active EpochWindow,
 // (4) query token / api_key / access_token,
 // (5) JSON/form body token / access_token / api_key / jwt, MCP params.arguments.*, and GraphQL variables.*.
@@ -280,7 +280,7 @@ func extractToken(r *http.Request, pb parsedBody, ew *scene.EpochWindow) string 
 			}
 		}
 	}
-	for _, hdr := range []string{"X-API-Key", "X-Auth-Token", "X-Vault-Token", "X-Consul-Token"} {
+	for _, hdr := range []string{"X-API-Key", "X-Auth-Token", "X-Agent-Token", "X-A2A-Token", "X-Vault-Token", "X-Consul-Token"} {
 		if v := strings.TrimSpace(r.Header.Get(hdr)); v != "" {
 			return v
 		}
@@ -540,6 +540,11 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 
 	// C7. Synthetic Elasticsearch / OpenSearch Cluster Decoy Surface
 	if res, handled := s.handleSearchDecoy(tx, r, normPath, pb); handled {
+		return res
+	}
+
+	// C8. AI Agent Cognitive Trap & A2A/LLMs Discovery Decoy Surface
+	if res, handled := s.handleAgentTrap(tx, r, normPath); handled {
 		return res
 	}
 

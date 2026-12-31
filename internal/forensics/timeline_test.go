@@ -794,3 +794,362 @@ func TestBuildTimelineTruncationBound(t *testing.T) {
 		t.Errorf("RenderTimelineMarkdown missing truncation note")
 	}
 }
+
+func TestBuildTimelineMQTTAndAgentTrapPhasesAndLineage(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 14, 30, 0, 0, time.UTC)
+
+	lines := []string{
+		// Step 1: AI Agent Trap discovery mints Channel 36 token ht-agent-36 (Reconnaissance)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-chain",
+				"worker_id":     "w-agent",
+				"ip":            "198.51.100.41",
+				"user_agent":    "python-httpx/0.27.2",
+				"method":        "GET",
+				"path":          "/.well-known/agent.json",
+				"honeytoken_id": "ht-agent-36",
+				"token_action":  "issued",
+				"token_channel": "agent_trap",
+				"route_kind":    "agent_trap_card",
+				"depth":         0,
+				"status":        200,
+				"bytes":         820,
+				"signals":       []string{"recon_lure_hit", "honeytoken_issued"},
+			},
+		}),
+		// Companion signal for seq 1 carrying Chinese channel summary
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           1,
+				"event_seq":     1,
+				"at":            t0.Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-chain",
+				"worker_id":     "w-agent",
+				"ip":            "198.51.100.41",
+				"rule":          "honeytoken_issued",
+				"severity":      "low",
+				"summary":       "已签发 agent_trap 渠道诱饵凭据 ht-agent-36（深度 0）",
+				"honeytoken_id": "ht-agent-36",
+				"depth":         0,
+			},
+		}),
+		// Step 2: MQTT broker probe relays ht-agent-36 (Collection, cross-worker + cross-protocol)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(180 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-chain",
+				"worker_id":     "w-mqtt",
+				"ip":            "203.0.113.42",
+				"user_agent":    "mqtt-client/paho-2.1",
+				"method":        "MQTT",
+				"path":          "/mqtt/connect",
+				"honeytoken_id": "ht-agent-36",
+				"token_action":  "redeemed",
+				"route_kind":    "mqtt_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         256,
+			},
+		}),
+		// Step 3: HTTP worker redeems ht-agent-36 (final hop of agent_trap -> mqtt -> http)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(420 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-chain",
+				"worker_id":     "w-http-agent",
+				"ip":            "203.0.113.43",
+				"user_agent":    "curl/8.7.1",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-agent-36",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         2,
+				"status":        200,
+				"bytes":         310,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 4: MQTT broker mints Channel 35 token ht-mqtt-35 on retained topic subscribe (Collection)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           4,
+				"at":            t0.Add(500 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-chain",
+				"worker_id":     "w-mqtt",
+				"ip":            "203.0.113.42",
+				"user_agent":    "mqtt-client/paho-2.1",
+				"method":        "MQTT",
+				"path":          "/mqtt/subscribe",
+				"honeytoken_id": "ht-mqtt-35",
+				"token_action":  "issued",
+				"route_kind":    "mqtt_decoy",
+				"depth":         2,
+				"status":        200,
+				"bytes":         640,
+			},
+		}),
+		// Step 5: SSH intermediate relay for ht-mqtt-35
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           5,
+				"at":            t0.Add(650 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-chain",
+				"worker_id":     "w-ssh-relay",
+				"ip":            "203.0.113.44",
+				"method":        "SSH",
+				"path":          "/ssh/kexinit",
+				"honeytoken_id": "ht-mqtt-35",
+				"token_action":  "redeemed",
+				"route_kind":    "ssh_decoy",
+				"depth":         3,
+				"status":        200,
+				"bytes":         192,
+			},
+		}),
+		// Step 6: HTTP final redemption for ht-mqtt-35 (mqtt -> ssh -> http)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           6,
+				"at":            t0.Add(900 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-chain",
+				"worker_id":     "w-http-mqtt",
+				"ip":            "203.0.113.45",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-mqtt-35",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         4,
+				"status":        200,
+				"bytes":         384,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 7: Standalone correlation signal without mint event for MQTT Channel 35 -> HTTP
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(1100 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-offline",
+				"worker_id":     "w-http-live",
+				"ip":            "203.0.113.46",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-live (HTTP) 兑现诱饵凭据 ht-mqtt-orphan（渠道 mqtt）",
+				"honeytoken_id": "ht-mqtt-orphan",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-mqtt-origin", "action": "honeytoken_issued", "object": "ht-mqtt-orphan"},
+					{"step": 1, "worker_id": "w-http-live", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+		// Step 8: Standalone correlation signal without mint event for Agent Trap Channel 36 -> HTTP
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(1250 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v64-offline",
+				"worker_id":     "w-http-live-2",
+				"ip":            "203.0.113.47",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-live-2 (HTTP) 兑现诱饵凭据 ht-agent-orphan（渠道 agent_trap）",
+				"honeytoken_id": "ht-agent-orphan",
+				"token_channel": "agent_trap",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-agent-origin", "action": "honeytoken_issued", "object": "ht-agent-orphan"},
+					{"step": 1, "worker_id": "w-http-live-2", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	tl := BuildTimeline(rep)
+
+	// 1. Verify phase classifications: agent_trap -> reconnaissance, mqtt -> collection.
+	if len(tl.Events) != 8 {
+		t.Fatalf("EventCount=%d, want 8", len(tl.Events))
+	}
+	if tl.Events[0].Protocol != "agent_trap" || tl.Events[0].Phase != "reconnaissance" || tl.Events[0].Tactic != "Reconnaissance" || tl.Events[0].Action != "mint" || tl.Events[0].TokenChannel != "agent_trap" {
+		t.Errorf("Events[0] (agent_trap mint) mismatch: %+v", tl.Events[0])
+	}
+	if !slices.Contains(tl.Events[0].MITREIDs, "T1592") || !slices.Contains(tl.Events[0].MITREIDs, "T1595") || slices.Contains(tl.Events[0].MITREIDs, "T1213") {
+		t.Errorf("Events[0] MITREIDs=%v, want T1592+T1595 without T1213", tl.Events[0].MITREIDs)
+	}
+	if tl.Events[1].Protocol != "mqtt" || tl.Events[1].Phase != "collection" || tl.Events[1].Tactic != "Collection" || tl.Events[1].Action != "relay" || !tl.Events[1].CrossWorker || !tl.Events[1].CrossProtocol {
+		t.Errorf("Events[1] (mqtt relay) mismatch: %+v", tl.Events[1])
+	}
+	if !slices.Contains(tl.Events[1].MITREIDs, "T1213") || !slices.Contains(tl.Events[1].MITREIDs, "T1078") || slices.Contains(tl.Events[1].MITREIDs, "T1530") {
+		t.Errorf("Events[1] MITREIDs=%v, want T1213+T1078 without T1530", tl.Events[1].MITREIDs)
+	}
+	if tl.Events[3].Protocol != "mqtt" || tl.Events[3].Phase != "collection" || tl.Events[3].Tactic != "Collection" || tl.Events[3].Action != "mint" || tl.Events[3].TokenChannel != "mqtt" {
+		t.Errorf("Events[3] (mqtt mint) mismatch: %+v", tl.Events[3])
+	}
+
+	// Verify fallback resolveKillChainPhase (when MITRE IDs are empty) aligns identically.
+	if p, tac := resolveKillChainPhase(nil, "mqtt", "mqtt_decoy", "issued", ""); p != "collection" || tac != "Collection" {
+		t.Errorf("fallback mqtt phase=%s/%s, want collection/Collection", p, tac)
+	}
+	if p, tac := resolveKillChainPhase(nil, "agent_trap", "agent_trap_card", "issued", "honeytoken_issued"); p != "reconnaissance" || tac != "Reconnaissance" {
+		t.Errorf("fallback agent_trap phase=%s/%s, want reconnaissance/Reconnaissance", p, tac)
+	}
+
+	// 2. Verify PhaseSummary canonical ordering and protocol membership.
+	phaseByID := make(map[string]PhaseSummaryEntry, len(tl.PhaseSummary))
+	prevIdx := -1
+	for _, ps := range tl.PhaseSummary {
+		phaseByID[ps.Phase] = ps
+		idx := killChainPhaseIndex[ps.Phase]
+		if idx <= prevIdx {
+			t.Errorf("PhaseSummary out of canonical order at %s", ps.Phase)
+		}
+		prevIdx = idx
+	}
+	if ps, ok := phaseByID["reconnaissance"]; !ok || !slices.Contains(ps.Protocols, "agent_trap") || !slices.Contains(ps.MITREIDs, "T1592") || !slices.Contains(ps.MITREIDs, "T1595") {
+		t.Errorf("reconnaissance phase summary mismatch: %+v", ps)
+	}
+	if ps, ok := phaseByID["collection"]; !ok || !slices.Contains(ps.Protocols, "mqtt") || !slices.Contains(ps.MITREIDs, "T1213") || ps.DurationMS != 320 {
+		t.Errorf("collection phase summary mismatch (want mqtt/T1213/dur=320): %+v", ps)
+	}
+
+	// 3. Verify all 4 cross-protocol TokenLineages.
+	linByID := make(map[string]TokenLineage, len(tl.TokenLineages))
+	for _, lin := range tl.TokenLineages {
+		linByID[lin.TokenID] = lin
+	}
+
+	// agent_trap -> mqtt -> http (3 hops: mint -> relay -> redeem)
+	lAgent, ok := linByID["ht-agent-36"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-agent-36: %+v", tl.TokenLineages)
+	}
+	if lAgent.Channel != "agent_trap" || lAgent.MintedBy != "w-agent" || lAgent.MintedProtocol != "agent_trap" ||
+		lAgent.RedeemedBy != "w-http-agent" || lAgent.RedeemedProtocol != "http" ||
+		lAgent.RelayMS != 420 || !lAgent.CrossWorker || !lAgent.CrossProtocol {
+		t.Fatalf("ht-agent-36 lineage mismatch: %+v", lAgent)
+	}
+	if len(lAgent.Hops) != 3 || lAgent.Hops[0].Action != "mint" || lAgent.Hops[0].Protocol != "agent_trap" ||
+		lAgent.Hops[1].Action != "relay" || lAgent.Hops[1].Protocol != "mqtt" ||
+		lAgent.Hops[2].Action != "redeem" || lAgent.Hops[2].Protocol != "http" {
+		t.Fatalf("ht-agent-36 hops mismatch: %+v", lAgent.Hops)
+	}
+
+	// mqtt -> ssh -> http (3 hops: mint -> relay -> redeem)
+	lMQTT, ok := linByID["ht-mqtt-35"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-mqtt-35: %+v", tl.TokenLineages)
+	}
+	if lMQTT.Channel != "mqtt" || lMQTT.MintedBy != "w-mqtt" || lMQTT.MintedProtocol != "mqtt" ||
+		lMQTT.RedeemedBy != "w-http-mqtt" || lMQTT.RedeemedProtocol != "http" ||
+		lMQTT.RelayMS != 400 || !lMQTT.CrossWorker || !lMQTT.CrossProtocol {
+		t.Fatalf("ht-mqtt-35 lineage mismatch: %+v", lMQTT)
+	}
+	if len(lMQTT.Hops) != 3 || lMQTT.Hops[0].Action != "mint" || lMQTT.Hops[0].Protocol != "mqtt" ||
+		lMQTT.Hops[1].Action != "relay" || lMQTT.Hops[1].Protocol != "ssh" ||
+		lMQTT.Hops[2].Action != "redeem" || lMQTT.Hops[2].Protocol != "http" {
+		t.Fatalf("ht-mqtt-35 hops mismatch: %+v", lMQTT.Hops)
+	}
+
+	// Orphan mqtt -> http (without mint event, backfilled via channelToProtocol)
+	lMQTTOrphan, ok := linByID["ht-mqtt-orphan"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-mqtt-orphan")
+	}
+	if lMQTTOrphan.Channel != "mqtt" || lMQTTOrphan.MintedBy != "w-mqtt-origin" || lMQTTOrphan.MintedProtocol != "mqtt" ||
+		lMQTTOrphan.RedeemedBy != "w-http-live" || lMQTTOrphan.RedeemedProtocol != "http" ||
+		!lMQTTOrphan.CrossWorker || !lMQTTOrphan.CrossProtocol {
+		t.Fatalf("ht-mqtt-orphan lineage mismatch: %+v", lMQTTOrphan)
+	}
+
+	// Orphan agent_trap -> http (without mint event, backfilled via channelToProtocol)
+	lAgentOrphan, ok := linByID["ht-agent-orphan"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-agent-orphan")
+	}
+	if lAgentOrphan.Channel != "agent_trap" || lAgentOrphan.MintedBy != "w-agent-origin" || lAgentOrphan.MintedProtocol != "agent_trap" ||
+		lAgentOrphan.RedeemedBy != "w-http-live-2" || lAgentOrphan.RedeemedProtocol != "http" ||
+		!lAgentOrphan.CrossWorker || !lAgentOrphan.CrossProtocol {
+		t.Fatalf("ht-agent-orphan lineage mismatch: %+v", lAgentOrphan)
+	}
+
+	// 4. Verify JSON & Markdown rendering determinism + content + table integrity.
+	rawJSON, err := RenderTimelineJSON(rep)
+	if err != nil {
+		t.Fatalf("RenderTimelineJSON failed: %v", err)
+	}
+	if strings.Contains(string(rawJSON), ": null") {
+		t.Fatalf("RenderTimelineJSON emitted null:\n%s", string(rawJSON))
+	}
+	for _, want := range []string{`"mqtt"`, `"agent_trap"`, `"ht-mqtt-35"`, `"ht-agent-36"`, `"collection"`, `"reconnaissance"`} {
+		if !strings.Contains(string(rawJSON), want) {
+			t.Errorf("RenderTimelineJSON missing %s", want)
+		}
+	}
+
+	md := RenderTimelineMarkdown(rep)
+	for _, want := range []string{
+		"w-agent@agent_trap",
+		"w-mqtt@mqtt",
+		"w-http-agent@http",
+		"w-http-mqtt@http",
+		"ht-agent-36",
+		"ht-mqtt-35",
+		"reconnaissance",
+		"collection",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("RenderTimelineMarkdown missing %q", want)
+		}
+	}
+	var expectedPipes int
+	for _, line := range strings.Split(md, "\n") {
+		if !strings.HasPrefix(line, "| ") {
+			expectedPipes = 0
+			continue
+		}
+		pipes := countUnescapedPipes(line)
+		if expectedPipes == 0 {
+			expectedPipes = pipes
+		} else if pipes != expectedPipes {
+			t.Errorf("broken Markdown table row (got %d unescaped pipes, want %d): %s", pipes, expectedPipes, line)
+		}
+	}
+
+	// 5. Verify deserialized JSON Report fallback preserves mqtt & agent_trap channels/lineages.
+	var roundTripped Report
+	if err := json.Unmarshal(RenderJSON(rep), &roundTripped); err != nil {
+		t.Fatalf("Unmarshal Report JSON failed: %v", err)
+	}
+	tlFB := BuildTimeline(&roundTripped)
+	fbByID := make(map[string]TokenLineage, len(tlFB.TokenLineages))
+	for _, lin := range tlFB.TokenLineages {
+		fbByID[lin.TokenID] = lin
+	}
+	if fb := fbByID["ht-mqtt-35"]; fb.Channel != "mqtt" || fb.MintedProtocol != "mqtt" || fb.RedeemedProtocol != "http" || !fb.CrossProtocol {
+		t.Errorf("fallback ht-mqtt-35 mismatch: %+v", fb)
+	}
+	if fb := fbByID["ht-agent-36"]; fb.Channel != "agent_trap" || fb.MintedProtocol != "agent_trap" || fb.RedeemedProtocol != "http" || !fb.CrossProtocol {
+		t.Errorf("fallback ht-agent-36 mismatch: %+v", fb)
+	}
+}

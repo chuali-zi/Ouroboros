@@ -440,6 +440,46 @@ var mitreByID = func() map[string]mitreSpec {
 	return m
 }()
 
+// canonicalProtocolLabels defines the 25 canonical Ouroboros protocol IDs and
+// their human-readable display labels (aligned with console Attack Graph & Timeline).
+var canonicalProtocolLabels = map[string]string{
+	"vault":         "HashiCorp Vault",
+	"consul":        "HashiCorp Consul",
+	"etcd":          "etcd v3",
+	"search":        "Search / ES",
+	"container_api": "Docker / OCI",
+	"ldap":          "LDAPv3",
+	"memcached":     "Memcached",
+	"amqp":          "AMQP / RabbitMQ",
+	"grpc":          "gRPC / HTTP/2",
+	"mqtt":          "MQTT 3.1.1 IoT",
+	"agent_trap":    "AI Agent Trap",
+	"mysql":         "MySQL v10",
+	"postgres":      "PostgreSQL",
+	"redis":         "Redis RESP",
+	"smtp":          "SMTP / ESMTP",
+	"dns":           "DNS OOB",
+	"ssh":           "SSH / HASSH",
+	"graphql":       "GraphQL",
+	"mcp":           "MCP JSON-RPC",
+	"websocket":     "WebSocket",
+	"ai_gateway":    "AI Gateway",
+	"git":           "Git Labyrinth",
+	"s3":            "S3 Labyrinth",
+	"canary":        "Canary Decoy",
+	"http":          "HTTP / REST",
+}
+
+// ProtocolLabel returns the canonical display label for a normalized protocol ID,
+// falling back to the raw identifier when unrecognized.
+func ProtocolLabel(proto string) string {
+	key := strings.ToLower(strings.TrimSpace(proto))
+	if label, ok := canonicalProtocolLabels[key]; ok {
+		return label
+	}
+	return proto
+}
+
 type mitreAccum struct {
 	spec       mitreSpec
 	count      int
@@ -1819,7 +1859,8 @@ func matchT1595(rk string, paths []string, hasRule func(...string) (string, bool
 	if strings.HasPrefix(rk, "recon_") ||
 		strings.HasPrefix(rk, "labyrinth_") ||
 		strings.HasPrefix(rk, "catch_all") ||
-		strings.HasPrefix(rk, "decoy_") {
+		strings.HasPrefix(rk, "decoy_") ||
+		strings.HasPrefix(rk, "agent_trap_") {
 		return "route:" + rk, true
 	}
 	for _, p := range paths {
@@ -1827,7 +1868,7 @@ func matchT1595(rk string, paths []string, hasRule func(...string) (string, bool
 		case "/.env", "/robots.txt", "/sitemap.xml", "/openapi.json", "/swagger.json", "/actuator":
 			return "path:" + p, true
 		}
-		if strings.HasPrefix(p, "/actuator/") {
+		if strings.HasPrefix(p, "/actuator/") || isAgentTrapPath(p) {
 			return "path:" + p, true
 		}
 	}
@@ -1921,10 +1962,11 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 		rk == "memcached_decoy" ||
 		rk == "amqp_decoy" ||
 		rk == "grpc_decoy" ||
+		rk == "mqtt_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
@@ -1933,6 +1975,7 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
 			p == "/amqp" || strings.HasPrefix(p, "/amqp/") ||
 			p == "/grpc" || strings.HasPrefix(p, "/grpc/") ||
+			p == "/mqtt" || strings.HasPrefix(p, "/mqtt/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
@@ -1942,6 +1985,9 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 		return "ua:" + ua, true
 	}
 	if proto == "grpc" && strings.HasPrefix(ua, "grpc-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "mqtt" && strings.HasPrefix(ua, "mqtt-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false
@@ -1965,7 +2011,7 @@ func matchT1592(rk string, paths []string) (string, bool) {
 	case "recon_openapi", "mcp_initialize", "mcp_tools_list", "graphql_introspection", "ai_gateway_models":
 		return "route:" + rk, true
 	}
-	if strings.HasPrefix(rk, "service_") || strings.HasPrefix(rk, "node_") {
+	if strings.HasPrefix(rk, "service_") || strings.HasPrefix(rk, "node_") || strings.HasPrefix(rk, "agent_trap_") {
 		return "route:" + rk, true
 	}
 	for _, p := range paths {
@@ -1975,7 +2021,8 @@ func matchT1592(rk string, paths []string) (string, bool) {
 		}
 		if strings.HasPrefix(p, "/mcp/") ||
 			strings.HasPrefix(p, "/api/v1/services") ||
-			strings.HasPrefix(p, "/api/v1/nodes/") {
+			strings.HasPrefix(p, "/api/v1/nodes/") ||
+			isAgentTrapPath(p) {
 			return "path:" + p, true
 		}
 	}
@@ -2056,6 +2103,23 @@ func matchT1530(rk string, paths []string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+func isAgentTrapPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	switch p {
+	case "/.well-known/agent.json",
+		"/.well-known/agent-card.json",
+		"/llms.txt",
+		"/llms-full.txt",
+		"/.well-known/ai-plugin.json",
+		"/ai-plugin.json",
+		"/openapi-internal.json":
+		return true
+	}
+	return false
 }
 
 func isSearchPath(p string) bool {
@@ -2165,6 +2229,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "amqp"
 	case rk == "grpc_decoy" || rec.method == "GRPC" || lp == "/grpc" || strings.HasPrefix(lp, "/grpc/"):
 		return "grpc"
+	case rk == "mqtt_decoy" || rec.method == "MQTT" || lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/"):
+		return "mqtt"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2179,6 +2245,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "etcd"
 	case strings.HasPrefix(rk, "search_") || isSearchPath(lp):
 		return "search"
+	case strings.HasPrefix(rk, "agent_trap_") || isAgentTrapPath(lp):
+		return "agent_trap"
 	case strings.HasPrefix(rk, "container_api_") ||
 		lp == "/_ping" ||
 		lp == "/version" ||
@@ -2209,6 +2277,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "amqp"
 	case rk == "" && (rec.method == "" || rec.method == "POST") && strings.HasPrefix(ua, "grpc-client/"):
 		return "grpc"
+	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "mqtt-client/"):
+		return "mqtt"
 	case rec.method != "" || lp != "" || rk != "" || rec.rule != "":
 		return "http"
 	default:
@@ -2226,6 +2296,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "memcached_decoy" ||
 		rk == "amqp_decoy" ||
 		rk == "grpc_decoy" ||
+		rk == "mqtt_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||
@@ -2238,6 +2309,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		strings.HasPrefix(rk, "consul_") ||
 		strings.HasPrefix(rk, "etcd_") ||
 		strings.HasPrefix(rk, "search_") ||
+		strings.HasPrefix(rk, "agent_trap_") ||
 		rec.tokenAction == "invalid"
 }
 
