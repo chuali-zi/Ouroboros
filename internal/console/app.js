@@ -32,6 +32,7 @@ by("version").textContent = init.build;
 by("modes").hidden = offline;
 by("launch").hidden = offline;
 by("exportEvidence").hidden = offline;
+by("openMitigations").hidden = offline;
 by("exportStix").hidden = offline;
 by("exportSigma").hidden = offline;
 by("exportIOCJson").hidden = offline;
@@ -81,6 +82,7 @@ function summary() {
  const grpcProbes = t.grpc_probes || 0;
  const mqttProbes = t.mqtt_probes || 0;
  const agentTrapProbes = t.agent_trap_probes || 0;
+ const socksProbes = t.socks_probes || 0;
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
@@ -94,7 +96,7 @@ function summary() {
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -119,6 +121,7 @@ function summary() {
   ["AMQP / RabbitMQ 诱饵", num(amqpProbes), "AMQP 0-9-1 队列诱捕 · ChannelAMQP", ""],
   ["gRPC / HTTP/2 诱饵", num(grpcProbes), "h2c 反射/健康/RPC 诱捕 · ChannelGRPC", ""],
   ["MQTT 3.1.1 IoT 诱饵", num(mqttProbes), "IoT/OT Broker 线缆诱捕 · ChannelMQTT", ""],
+  ["SOCKS5 内网代理诱饵", num(socksProbes), "RFC 1928/1929 出口代理诱捕 · ChannelSOCKS", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
@@ -212,7 +215,7 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/SOCKS5/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
@@ -223,7 +226,7 @@ function events() {
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "socks_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -305,7 +308,7 @@ function rules() {
   ["MySQL v10 / Docker OCI", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0)],
   ["LDAPv3 / Memcached", num(t.ldap_probes || 0) + " / " + num(t.memcached_probes || 0)],
   ["AMQP / Search / gRPC", num(t.amqp_probes || 0) + " / " + num(t.search_probes || 0) + " / " + num(t.grpc_probes || 0)],
-  ["MQTT / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
+  ["MQTT / SOCKS5 / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.socks_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
   ["云密钥面 (Vault / Consul / etcd)", num(t.vault_probes || 0) + " / " + num(t.consul_probes || 0) + " / " + num(t.etcd_probes || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
@@ -324,11 +327,12 @@ function rules() {
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
   ["SIEM / SOAR 异步导出", siemLabel],
   ["签名事件取证包导出", "GET|HEAD /control/incident-bundle.tar.gz (ouroboros-evidence-v1 · SHA-256/HMAC)"],
+  ["零重构虚拟补丁导出", "GET|HEAD /control/mitigations (nginx · envoy · k8s-netpol · modsec · ETag 304)"],
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["TAXII 2.1 威胁情报服务端", "GET /control/taxii2/ (OASIS TAXII 2.1 只读)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (68 族 / 74 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (70 族 / 76 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
   ["杀伤链与血缘时间线", "GET /control/timeline (ouroboros-timeline-v1 · ETag 304)"],
   ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
@@ -366,6 +370,7 @@ function paint() {
  by("rules").hidden = !data || tab !== "rules";
  by("export").disabled = observing() ? !feed : !data;
  by("exportEvidence").disabled = !liveReady || evidenceExportBusy;
+ by("openMitigations").disabled = !liveReady;
  by("exportStix").disabled = !liveReady;
  by("exportSigma").disabled = !liveReady;
  by("exportIOCJson").disabled = !liveReady;
@@ -775,6 +780,8 @@ function unauthorized() {
  closeMetricsDrawer();
  closeTaxiiDrawer();
  resetTaxiiState();
+ closeMitigationDrawer();
+ resetMitigationState();
  clearLive();
  traffic = counters();
  notice("Bearer 密钥无效或服务已重启，请重新输入终端输出的密钥。");
@@ -790,12 +797,14 @@ function change(m) {
  resetTimelineView();
  resetClusterView();
  resetTaxiiState();
+ resetMitigationState();
  if (mode === "live") {
   connect(key ? "连接中" : "待连接");
  } else {
   stopVerdictStream(true);
   closeMetricsDrawer();
   closeTaxiiDrawer();
+  closeMitigationDrawer();
  }
  render(); refresh();
  if (mode === "live" && key) startVerdictStream();
@@ -895,7 +904,7 @@ const AG_PROTO_LABELS = {
  vault: "HashiCorp Vault", consul: "HashiCorp Consul", etcd: "etcd v3",
  search: "Search / ES", container_api: "Docker / OCI", ldap: "LDAPv3",
  memcached: "Memcached", amqp: "AMQP / RabbitMQ", grpc: "gRPC / HTTP/2",
- mqtt: "MQTT 3.1.1 IoT", agent_trap: "AI Agent Trap",
+ mqtt: "MQTT 3.1.1 IoT", socks5: "SOCKS5 Pivot", agent_trap: "AI Agent Trap",
  mysql: "MySQL v10", postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
  dns: "DNS OOB", ssh: "SSH / HASSH", graphql: "GraphQL",
  mcp: "MCP JSON-RPC", websocket: "WebSocket", ai_gateway: "AI Gateway",
@@ -1073,6 +1082,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "amqp_decoy" || m === "AMQP" || lp === "/amqp" || lp.startsWith("/amqp/")) return "amqp";
  if (rk === "grpc_decoy" || m === "GRPC" || lp === "/grpc" || lp.startsWith("/grpc/")) return "grpc";
  if (rk === "mqtt_decoy" || m === "MQTT" || lp === "/mqtt" || lp.startsWith("/mqtt/")) return "mqtt";
+ if (rk === "socks_decoy" || m === "SOCKS5" || lp === "/socks5" || lp.startsWith("/socks5/")) return "socks5";
  if (rk === "dns_decoy" || m === "DNS" || lp === "/dns" || lp.startsWith("/dns/")) return "dns";
  if (rk === "smtp_decoy" || m === "SMTP" || lp === "/smtp" || lp.startsWith("/smtp/")) return "smtp";
  if (rk === "ws_decoy" || rk === "ws_upgrade_required" || m === "WEBSOCKET" || lp === "/ws" || lp.endsWith("/ws")) return "websocket";
@@ -1093,6 +1103,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "" && ua.startsWith("amqp-client/")) return "amqp";
  if (rk === "" && (m === "" || m === "POST") && ua.startsWith("grpc-client/")) return "grpc";
  if (rk === "" && m === "" && ua.startsWith("mqtt-client/")) return "mqtt";
+ if (rk === "" && m === "" && ua.startsWith("socks5-client/")) return "socks5";
  return "http";
 }
 
@@ -1144,7 +1155,7 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
    p.includes("kubeconfig") || p.includes("iam-keys") || p.includes("terraform.tfstate"))) {
   hits.push("T1552.001");
  }
- if (rk.startsWith("cloud_meta_") || paths.some(p => p.startsWith("/latest/meta-data"))) hits.push("T1552.005");
+ if (rk.startsWith("cloud_meta_") || paths.some(p => p.startsWith("/latest/meta-data") || p === "/socks5/imds" || p.startsWith("/socks5/imds/"))) hits.push("T1552.005");
  if (hasRule("honeytoken_redeemed", "multi_worker_correlation", "stateful_chain_pivot") || ta === "redeemed" || rk === "auth_login" || rk === "auth_exchange") {
   hits.push("T1078");
  }
@@ -1964,7 +1975,7 @@ const endAgDrag = ev => {
 agSvgCanvas.addEventListener("pointerup", endAgDrag);
 agSvgCanvas.addEventListener("pointercancel", endAgDrag);
 document.addEventListener("keydown", ev => {
- if (ev.key === "Escape" && tab === "graph" && by("metricsDrawer").hidden && by("taxiiDrawer").hidden && graphSelectedID) {
+ if (ev.key === "Escape" && tab === "graph" && by("metricsDrawer").hidden && by("taxiiDrawer").hidden && by("mitigationDrawer").hidden && graphSelectedID) {
   selectGraphNode("");
  }
 });
@@ -2630,17 +2641,21 @@ function tlResolvePhase(mitreIDs, proto, rkRaw, tokAction) {
   const info = p ? TL_PHASE_BY_ID[p] : null;
   if (info && info.idx > bestIdx) bestIdx = info.idx;
  }
+ const rk = String(rkRaw || "").toLowerCase();
  if (bestIdx >= 0) {
+  if (proto === "socks5" || rk === "socks_decoy") {
+   const lateral = TL_PHASE_BY_ID["lateral_movement"];
+   if (lateral && bestIdx < lateral.idx) bestIdx = lateral.idx;
+  }
   const spec = TL_PHASES[bestIdx];
   return {phase: spec.phase, tactic: spec.tactic};
  }
- const rk = String(rkRaw || "").toLowerCase();
  if (proto === "dns" || rk === "dns_decoy") return {phase: "exfiltration", tactic: "Exfiltration"};
  if (proto === "smtp" || rk === "smtp_decoy") return {phase: "command_and_control", tactic: "Command and Control"};
  if (["grpc", "amqp", "mqtt", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy" || rk === "mqtt_decoy") {
   return {phase: "collection", tactic: "Collection"};
  }
- if (proto === "ssh" || proto === "websocket" || rk === "ssh_decoy" || rk === "ws_decoy") {
+ if (proto === "ssh" || proto === "websocket" || proto === "socks5" || rk === "ssh_decoy" || rk === "ws_decoy" || rk === "socks_decoy") {
   return {phase: "lateral_movement", tactic: "Lateral Movement"};
  }
  if (proto === "container_api" || rk.startsWith("container_api_")) return {phase: "execution", tactic: "Execution"};
@@ -2673,6 +2688,7 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
  if (rk.startsWith("ai_gateway") || proto === "ai_gateway") return "ai_gateway";
  if (rk === "grpc_decoy" || proto === "grpc") return "grpc";
  if (rk === "mqtt_decoy" || proto === "mqtt") return "mqtt";
+ if (rk === "socks_decoy" || lp === "/socks5" || lp.startsWith("/socks5/") || proto === "socks5") return "socks5";
  if (rk.startsWith("agent_trap_") || agIsAgentTrapPath(lp) || proto === "agent_trap") return "agent_trap";
  if (proto && proto !== "http") return proto;
  return "";
@@ -2681,7 +2697,7 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
 function tlIsProbeRoute(rkRaw) {
  const rk = String(rkRaw || "").toLowerCase();
  return ["mcp_probe", "graphql_probe", "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy",
-  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "dns_decoy", "smtp_decoy",
+  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "dns_decoy", "smtp_decoy",
   "ws_decoy", "ws_upgrade_required"].includes(rk) ||
   rk.startsWith("catch_all") || rk.startsWith("decoy_") || rk.startsWith("container_api_") ||
   rk.startsWith("vault_") || rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("search_") ||
@@ -3505,6 +3521,213 @@ async function exportEvidenceBundle() {
 by("exportEvidence").addEventListener("click", () => { exportEvidenceBundle(); });
 by("siemRefresh").addEventListener("click", () => { fetchClusterState(true); });
 // === END EVIDENCE & SIEM MODULE ===
+
+// === BEGIN MITIGATION EXPORT MODULE ===
+const MITIG_FORMATS = {
+ nginx: {label: "Nginx (geo / map / location)", filename: "ouroboros-mitigation-nginx.conf", contentType: "text/plain; charset=utf-8"},
+ envoy: {label: "Envoy Proxy (RBAC + Route YAML)", filename: "ouroboros-mitigation-envoy.yaml", contentType: "application/yaml; charset=utf-8"},
+ "k8s-netpol": {label: "Kubernetes NetworkPolicy", filename: "ouroboros-mitigation-netpol.yaml", contentType: "application/yaml; charset=utf-8"},
+ modsec: {label: "ModSecurity OWASP CRS (9900001+)", filename: "ouroboros-mitigation-modsec.conf", contentType: "text/plain; charset=utf-8"}
+};
+
+let mitigCtrl = null;
+let mitigETag = "";
+let mitigLastFormat = "";
+let mitigRawText = "";
+let mitigContentType = "text/plain; charset=utf-8";
+let mitigFilename = "ouroboros-mitigation-nginx.conf";
+let mitigRuleCount = "0";
+
+function mgEl(tag, cls, text) {
+ const el = document.createElement(tag);
+ if (cls) el.className = cls;
+ if (text !== undefined) el.textContent = String(text);
+ return el;
+}
+
+function setMitigationStatus(msg) {
+ const box = by("mitigationStatus");
+ if (!box) return;
+ box.hidden = !msg;
+ box.textContent = msg || "";
+}
+
+function resetMitigationState() {
+ if (mitigCtrl) { mitigCtrl.abort(); mitigCtrl = null; }
+ mitigETag = "";
+ mitigLastFormat = "";
+ mitigRawText = "";
+ mitigContentType = "text/plain; charset=utf-8";
+ mitigFilename = "ouroboros-mitigation-nginx.conf";
+ mitigRuleCount = "0";
+ const summaryEl = by("mitigationSummary");
+ if (summaryEl) summaryEl.replaceChildren();
+ const preEl = by("mitigationPre");
+ if (preEl) preEl.textContent = "";
+ const copyBtn = by("mitigationCopy");
+ if (copyBtn) copyBtn.disabled = true;
+ const dlBtn = by("mitigationDownload");
+ if (dlBtn) dlBtn.disabled = true;
+}
+
+function closeMitigationDrawer() {
+ if (mitigCtrl) { mitigCtrl.abort(); mitigCtrl = null; }
+ const drawer = by("mitigationDrawer");
+ if (drawer) drawer.hidden = true;
+ setMitigationStatus("");
+}
+
+function selectedMitigationFormat() {
+ const sel = by("mitigationFormat");
+ const val = sel ? String(sel.value || "") : "nginx";
+ return Object.prototype.hasOwnProperty.call(MITIG_FORMATS, val) ? val : "nginx";
+}
+
+function renderMitigationSummary(info) {
+ const grid = by("mitigationSummary");
+ if (!grid) return;
+ const fmtMeta = MITIG_FORMATS[info.format] || MITIG_FORMATS.nginx;
+ const items = [
+  ["目标格式", info.format + " · " + fmtMeta.label],
+  ["生效规则数", info.ruleCount + " 条 (X-Ouroboros-Mitigation-Rules)"],
+  ["弱校验标签 (ETag)", info.etag || "—"],
+  ["导出文件名 / 状态", info.filename + (info.notModified ? " · 304 Not Modified" : " · 200 OK")]
+ ];
+ const frag = document.createDocumentFragment();
+ for (const [k, v] of items) {
+  const card = mgEl("div", "clusterKVItem");
+  card.append(mgEl("span", "clusterKVKey", k), mgEl("span", "clusterKVVal", v));
+  frag.append(card);
+ }
+ grid.replaceChildren(frag);
+}
+
+async function loadMitigation() {
+ if (offline || mode !== "live" || !key) return;
+ if (mitigCtrl) { mitigCtrl.abort(); mitigCtrl = null; }
+ const ctrl = new AbortController();
+ const timeout = setTimeout(() => ctrl.abort(), 6000);
+ mitigCtrl = ctrl;
+ const isCurrent = () => mitigCtrl === ctrl && mode === "live" && !!key;
+
+ const fmt = selectedMitigationFormat();
+ const fmtMeta = MITIG_FORMATS[fmt] || MITIG_FORMATS.nginx;
+ setMitigationStatus("");
+ const metaEl = by("mitigationMeta");
+ if (metaEl) metaEl.textContent = "编译 /control/mitigations?format=" + fmt + " 中…";
+
+ try {
+  const headers = {Authorization: "Bearer " + key};
+  if (fmt === mitigLastFormat && mitigETag && mitigRawText) {
+   headers["If-None-Match"] = mitigETag;
+  }
+  const response = await fetch("/control/mitigations?format=" + encodeURIComponent(fmt), {
+   headers,
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error",
+   signal: ctrl.signal
+  });
+  if (!isCurrent()) return;
+  if (response.status === 401) { unauthorized(); return; }
+  if (response.status === 429) {
+   setMitigationStatus("虚拟补丁导出触发速率限制 (429)，请 1 秒后重试。");
+   return;
+  }
+  const respFormat = response.headers.get("X-Ouroboros-Mitigation-Format") || fmt;
+  const respRules = response.headers.get("X-Ouroboros-Mitigation-Rules") || mitigRuleCount || "0";
+  const respETag = response.headers.get("ETag") || "";
+  if (response.status === 304 && mitigETag && respETag === mitigETag) {
+   mitigRuleCount = respRules;
+   renderMitigationSummary({
+    format: respFormat,
+    ruleCount: respRules,
+    etag: respETag,
+    filename: mitigFilename,
+    notModified: true
+   });
+   if (metaEl) {
+    metaEl.textContent = "/control/mitigations?format=" + respFormat + " · 304 Not Modified · 核对于 " + stamp(new Date()) + " UTC";
+   }
+   return;
+  }
+  if (!response.ok) throw new Error("mitigation export failed");
+
+  const text = await response.text();
+  if (!isCurrent()) return;
+
+  mitigETag = respETag;
+  mitigLastFormat = respFormat;
+  mitigRawText = text;
+  mitigRuleCount = respRules;
+  mitigContentType = response.headers.get("Content-Type") || fmtMeta.contentType;
+  mitigFilename = fmtMeta.filename;
+
+  const preEl = by("mitigationPre");
+  if (preEl) preEl.textContent = text;
+  const copyBtn = by("mitigationCopy");
+  if (copyBtn) copyBtn.disabled = !text;
+  const dlBtn = by("mitigationDownload");
+  if (dlBtn) dlBtn.disabled = !text;
+
+  renderMitigationSummary({
+   format: respFormat,
+   ruleCount: respRules,
+   etag: respETag,
+   filename: mitigFilename,
+   notModified: false
+  });
+  if (metaEl) {
+   metaEl.textContent = "/control/mitigations?format=" + respFormat + " · " + num(Number(respRules) || 0) + " 条规则 · " + stamp(new Date()) + " UTC";
+  }
+ } catch {
+  if (isCurrent()) {
+   setMitigationStatus("无法拉取零重构虚拟补丁配置，请检查本地观测台连接与 Bearer 密钥。");
+  }
+ } finally {
+  clearTimeout(timeout);
+  if (mitigCtrl === ctrl) mitigCtrl = null;
+ }
+}
+
+by("openMitigations").addEventListener("click", () => {
+ if (offline || mode !== "live" || !key) return;
+ by("mitigationDrawer").hidden = false;
+ loadMitigation();
+});
+by("mitigationFormat").addEventListener("change", () => {
+ loadMitigation();
+});
+by("mitigationRefresh").addEventListener("click", () => {
+ loadMitigation();
+});
+by("mitigationClose").addEventListener("click", closeMitigationDrawer);
+by("mitigationCopy").addEventListener("click", async () => {
+ if (!mitigRawText) return;
+ try {
+  await navigator.clipboard.writeText(mitigRawText);
+  setMitigationStatus("已复制 " + mitigLastFormat + " 虚拟补丁配置到剪贴板。");
+ } catch {
+  setMitigationStatus("当前浏览器上下文不支持自动复制，请直接选中文本框内容复制。");
+ }
+});
+by("mitigationDownload").addEventListener("click", () => {
+ if (!mitigRawText) return;
+ const objURL = URL.createObjectURL(new Blob([mitigRawText], {type: mitigContentType}));
+ const link = document.createElement("a");
+ link.href = objURL;
+ link.download = mitigFilename;
+ link.click();
+ setTimeout(() => URL.revokeObjectURL(objURL), 1000);
+ setMitigationStatus("已下载虚拟补丁配置文件 " + mitigFilename + "。");
+});
+by("mitigationDrawer").addEventListener("click", e => {
+ if (e.target === by("mitigationDrawer")) closeMitigationDrawer();
+});
+document.addEventListener("keydown", e => {
+ if (e.key === "Escape" && !by("mitigationDrawer").hidden) closeMitigationDrawer();
+});
+// === END MITIGATION EXPORT MODULE ===
 
 change(mode);
 if (!offline) {

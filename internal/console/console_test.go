@@ -105,8 +105,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v7.0") || strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
-		t.Fatal("static shell missing OUROBOROS v7.0 or retains stale v6.x version")
+	if !strings.Contains(body, "OUROBOROS v7.1") || strings.Contains(body, "OUROBOROS v7.0") || strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
+		t.Fatal("static shell missing OUROBOROS v7.1 or retains stale v7.0/v6.x version")
 	}
 	pageText := string(page)
 	pageLower := strings.ToLower(pageText)
@@ -148,20 +148,29 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="taxiiPre"`,
 		`id="exportEvidence"`,
 		`下载取证包 (.tar.gz)`,
+		`id="openMitigations"`,
+		`id="mitigationDrawer"`,
+		`id="mitigationFormat"`,
+		`id="mitigationRefresh"`,
+		`id="mitigationCopy"`,
+		`id="mitigationDownload"`,
+		`id="mitigationClose"`,
+		`id="mitigationSummary"`,
+		`id="mitigationPre"`,
 		`id="siemStatusPanel"`,
 		`id="siemStateBadge"`,
 		`id="siemTargetMeta"`,
 		`id="siemRefresh"`,
 		`id="siemStatsGrid"`,
-		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.0</title>",
-		"<span>OUROBOROS v7.0 · 主动防御循环蜜罐只读观测台</span>",
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.1</title>",
+		"<span>OUROBOROS v7.1 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v7.0 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v7.1 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
-	if strings.Contains(scriptText, "65 族 / 71 序列") || strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
+	if strings.Contains(scriptText, "68 族 / 74 序列") || strings.Contains(scriptText, "65 族 / 71 序列") || strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
 		t.Fatal("app.js still contains stale OpenMetrics family/series count")
 	}
 	for _, mustHave := range []string{
@@ -171,11 +180,19 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"/control/cluster",
 		"/control/taxii2/",
 		"/control/incident-bundle.tar.gz",
+		"/control/mitigations",
 		"ouroboros-evidence-v1",
 		"X-Ouroboros-Evidence-SHA256",
 		"X-Ouroboros-Evidence-Signed",
 		"X-Ouroboros-Evidence-Bundle-ID",
+		"X-Ouroboros-Mitigation-Format",
+		"X-Ouroboros-Mitigation-Rules",
 		"exportEvidence",
+		"openMitigations",
+		"mitigationDrawer",
+		"mitigationFormat",
+		"mitigationSummary",
+		"mitigationPre",
 		"siemStatusPanel",
 		"siemStateBadge",
 		"siemTargetMeta",
@@ -216,13 +233,16 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"MQTT 3.1.1 IoT 诱饵",
 		"mqtt_probes",
 		"mqtt_decoy",
+		"SOCKS5 内网代理诱饵",
+		"socks_probes",
+		"socks_decoy",
 		"AI Agent 认知陷阱",
 		"agent_trap_probes",
 		"agent_trap_",
 		"Search / ES 集群诱饵",
 		"search_probes",
 		"search_",
-		"- amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes",
+		"- amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes",
 		"Docker / OCI 容器 API",
 		"container_api_probes",
 		"container_api_",
@@ -242,7 +262,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"68 族 / 74 序列",
+		"70 族 / 76 序列",
 		"T1530",
 		"AG_SEARCH_RESERVED",
 		"agIsSearchPath",
@@ -250,8 +270,11 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"amqp-client/",
 		"grpc-client/",
 		"mqtt-client/",
+		"socks5-client/",
+		"/socks5/imds",
 		`grpc: "gRPC / HTTP/2"`,
 		`mqtt: "MQTT 3.1.1 IoT"`,
+		`socks5: "SOCKS5 Pivot"`,
 		`agent_trap: "AI Agent Trap"`,
 		`c === "grpc"`,
 		`c === "mqtt"`,
@@ -262,10 +285,10 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v7.0 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v7.1 feature marker %q", mustHave)
 		}
 	}
-	// Verify protoCards defines exactly 21 cards in v7.0.
+	// Verify protoCards defines exactly 22 cards in v7.1.
 	pcStart := strings.Index(scriptText, "const protoCards = [")
 	pcEnd := -1
 	if pcStart >= 0 {
@@ -275,8 +298,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		t.Fatal("app.js missing protoCards array")
 	}
 	protoCardCount := strings.Count(scriptText[pcStart:pcStart+pcEnd], "\n  [")
-	if protoCardCount != 21 {
-		t.Fatalf("app.js protoCards count=%d, want 21", protoCardCount)
+	if protoCardCount != 22 {
+		t.Fatalf("app.js protoCards count=%d, want 22", protoCardCount)
 	}
 	assertNoJSInlineHandler := func(modName, block string) {
 		t.Helper()
@@ -389,6 +412,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener", "URL.createObjectURL", "response.blob()"} {
 		if !strings.Contains(evBlock, mustDOM) {
 			t.Fatalf("app.js Evidence & SIEM module missing safe DOM/download primitive %q", mustDOM)
+		}
+	}
+	// Verify the Mitigation Export module (6th CSP-audited section) strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
+	const mgStart = "// === BEGIN MITIGATION EXPORT MODULE ==="
+	const mgEnd = "// === END MITIGATION EXPORT MODULE ==="
+	mgSIdx := strings.Index(scriptText, mgStart)
+	mgEIdx := strings.Index(scriptText, mgEnd)
+	if mgSIdx < 0 || mgEIdx <= mgSIdx {
+		t.Fatal("app.js missing Mitigation Export module delimiters")
+	}
+	mgBlock := scriptText[mgSIdx:mgEIdx]
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput", ".onsubmit"} {
+		if strings.Contains(mgBlock, forbidden) {
+			t.Fatalf("app.js Mitigation Export module violates XSS/CSP invariant (%q found)", forbidden)
+		}
+	}
+	assertNoJSInlineHandler("Mitigation Export module", mgBlock)
+	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener", "URL.createObjectURL", "new Blob"} {
+		if !strings.Contains(mgBlock, mustDOM) {
+			t.Fatalf("app.js Mitigation Export module missing safe DOM/download primitive %q", mustDOM)
 		}
 	}
 }
@@ -773,6 +816,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_siem_events_delivered_total", "counter"},
 		{"ouroboros_siem_events_dropped_total", "counter"},
 		{"ouroboros_evidence_bundles_exported_total", "counter"},
+		{"ouroboros_socks_probes_total", "counter"},
+		{"ouroboros_mitigation_exports_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -785,9 +830,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
-		helpText := make(map[string]string, 68)
+		helpText := make(map[string]string, 70)
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 74)
+		sampleOrder := make([]string, 0, 76)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -812,10 +857,10 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 68 || len(gotTypes) != 68 || len(sampleOrder) != 74 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 68/68/74)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 70 || len(gotTypes) != 70 || len(sampleOrder) != 76 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 70/70/76)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
-		for _, tok := range []string{"gRPC", "MQTT", "Agent Trap"} {
+		for _, tok := range []string{"gRPC", "MQTT", "SOCKS5", "Agent Trap"} {
 			if !strings.Contains(helpText["ouroboros_requests_total"], tok) || !strings.Contains(helpText["ouroboros_probes_total"], tok) {
 				t.Fatalf("expected %q in HELP comments: req=%q probes=%q", tok, helpText["ouroboros_requests_total"], helpText["ouroboros_probes_total"])
 			}
@@ -834,6 +879,12 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		if want := "Total cryptographically-hashed incident evidence bundles exported via the observer console."; helpText["ouroboros_evidence_bundles_exported_total"] != want {
 			t.Fatalf("ouroboros_evidence_bundles_exported_total HELP=%q, want %q", helpText["ouroboros_evidence_bundles_exported_total"], want)
+		}
+		if want := "Total SOCKS5 egress-pivot proxy wire-protocol decoy probes recorded."; helpText["ouroboros_socks_probes_total"] != want {
+			t.Fatalf("ouroboros_socks_probes_total HELP=%q, want %q", helpText["ouroboros_socks_probes_total"], want)
+		}
+		if want := "Total zero-rebuild virtual-patch and containment mitigation rule exports generated via the observer console."; helpText["ouroboros_mitigation_exports_total"] != want {
+			t.Fatalf("ouroboros_mitigation_exports_total HELP=%q, want %q", helpText["ouroboros_mitigation_exports_total"], want)
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -875,9 +926,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" || s0[`ouroboros_mqtt_probes_total`] != "0" || s0[`ouroboros_agent_trap_probes_total`] != "0" {
-		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s mqtt=%s agent_trap=%s",
-			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`], s0[`ouroboros_mqtt_probes_total`], s0[`ouroboros_agent_trap_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" || s0[`ouroboros_mqtt_probes_total`] != "0" || s0[`ouroboros_socks_probes_total`] != "0" || s0[`ouroboros_agent_trap_probes_total`] != "0" {
+		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s agent_trap=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`], s0[`ouroboros_mqtt_probes_total`], s0[`ouroboros_socks_probes_total`], s0[`ouroboros_agent_trap_probes_total`])
 	}
 	if s0[`ouroboros_ai_gateway_probes_total`] != "0" ||
 		s0[`ouroboros_container_api_probes_total`] != "0" ||
@@ -889,12 +940,13 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s0[`ouroboros_sink_log_rotations_total`] != "0" ||
 		s0[`ouroboros_siem_events_delivered_total`] != "0" ||
 		s0[`ouroboros_siem_events_dropped_total`] != "0" ||
-		s0[`ouroboros_evidence_bundles_exported_total`] != "0" {
-		t.Fatalf("expected initial v4.0..v7.0 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s siemDel=%s siemDrop=%s evid=%s",
+		s0[`ouroboros_evidence_bundles_exported_total`] != "0" ||
+		s0[`ouroboros_mitigation_exports_total`] != "0" {
+		t.Fatalf("expected initial v4.0..v7.1 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s siemDel=%s siemDrop=%s evid=%s mitig=%s",
 			s0[`ouroboros_ai_gateway_probes_total`], s0[`ouroboros_container_api_probes_total`], s0[`ouroboros_friction_tokens_inflated_total`],
 			s0[`ouroboros_federation_verdicts_ingested_total`], s0[`ouroboros_federation_verdicts_active`],
 			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`],
-			s0[`ouroboros_siem_events_delivered_total`], s0[`ouroboros_siem_events_dropped_total`], s0[`ouroboros_evidence_bundles_exported_total`])
+			s0[`ouroboros_siem_events_delivered_total`], s0[`ouroboros_siem_events_dropped_total`], s0[`ouroboros_evidence_bundles_exported_total`], s0[`ouroboros_mitigation_exports_total`])
 	}
 	if s0[`ouroboros_epoch_enabled`] != "0" || s0[`ouroboros_epoch_current_index`] != "0" || s0[`ouroboros_epoch_grace_slots`] != "0" {
 		t.Fatalf("expected disabled epoch metrics at 0, got enabled=%s idx=%s grace=%s",
@@ -906,7 +958,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + Search + gRPC + MQTT + Agent Trap + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + Search + gRPC + MQTT + SOCKS5 + Agent Trap + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
 	const testJA4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env", JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
@@ -1138,6 +1190,32 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.RecordSOCKSProbe(engine.SOCKSProbe{
+		RemoteIP:        "192.0.2.51",
+		ProtocolVersion: 0x05,
+		AuthMethods:     []uint8{0x02},
+		SelectedMethod:  0x02,
+		AuthAttempted:   true,
+		Username:        "PrivateSOCKSUser",
+		PasswordLen:     32,
+		Command:         0x01,
+		CommandName:     "CONNECT",
+		AddressType:     0x01,
+		TargetHost:      "169.254.169.254",
+		TargetPort:      80,
+		TargetClass:     "imds",
+		TunnelProtocol:  "http",
+		TunnelMethod:    "GET",
+		TunnelPath:      "/latest/meta-data/iam/security-credentials/secret_pii",
+		TokenRedeemed:   true,
+		TokenFormat:     fmtName,
+		TokenEpochLag:   lag,
+		RedeemedClaims:  claims,
+		BytesWritten:    205,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.RecordStall(out1.CampaignID, 50, true)
 
 	r1 := doGet(c, "GET", "/control/metrics", auth)
@@ -1145,14 +1223,14 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		t.Fatalf("second scrape code=%d", r1.Code)
 	}
 	body1 := r1.Body.String()
-	// Ensure zero high-cardinality or sensitive values (including JA4, gRPC & MQTT metadata) leak into metrics output.
+	// Ensure zero high-cardinality or sensitive values (including JA4, gRPC, MQTT & SOCKS5 metadata) leak into metrics output.
 	for _, forbidden := range []string{
-		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.50", "192.0.2.99",
+		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.50", "192.0.2.51", "192.0.2.99",
 		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
 		"PrivateSmtpRelay", "PrivateSmtpUser", "PrivateMySQLUser", "PrivateMySQLApp",
 		"PrivateLDAPBindDN", "PrivateMemcachedTag", "PrivateAMQPConn", "PrivateAMQPClient", "PrivateAMQPUser",
 		"PrivateGRPCAuth", "PrivateGRPCUA", "PrivateGRPCTag",
-		"PrivateMQTTClient", "PrivateMQTTUser",
+		"PrivateMQTTClient", "PrivateMQTTUser", "PrivateSOCKSUser",
 		"secret_pii", "secret-peer-node-01", "fed9988776655", out1.CampaignID, out1.WorkerID, rawTok,
 	} {
 		if strings.Contains(body1, forbidden) {
@@ -1160,12 +1238,13 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "13" || s1["ouroboros_ssh_probes_total"] != "1" ||
+	if s1["ouroboros_requests_total"] != "14" || s1["ouroboros_ssh_probes_total"] != "1" ||
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
 		s1["ouroboros_mysql_probes_total"] != "1" ||
 		s1["ouroboros_ldap_probes_total"] != "1" || s1["ouroboros_memcached_probes_total"] != "1" ||
 		s1["ouroboros_amqp_probes_total"] != "1" || s1["ouroboros_search_probes_total"] != "1" ||
 		s1["ouroboros_grpc_probes_total"] != "1" || s1["ouroboros_mqtt_probes_total"] != "1" ||
+		s1["ouroboros_socks_probes_total"] != "1" ||
 		s1["ouroboros_agent_trap_probes_total"] != "1" ||
 		s1["ouroboros_vault_probes_total"] != "1" || s1["ouroboros_consul_probes_total"] != "1" || s1["ouroboros_etcd_probes_total"] != "1" ||
 		s1["ouroboros_dns_probes_total"] != "1" || s1["ouroboros_smtp_probes_total"] != "1" ||
@@ -1173,15 +1252,15 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s1["ouroboros_container_api_probes_total"] != "1" ||
 		s1["ouroboros_tls_fingerprints_total"] != "2" || s1["ouroboros_websocket_sessions_total"] != "1" ||
 		s1["ouroboros_federation_verdicts_ingested_total"] != "1" || s1["ouroboros_federation_verdicts_active"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "13" ||
-		s1["ouroboros_correlations_total"] != "11" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "14" ||
+		s1["ouroboros_correlations_total"] != "12" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s mqtt=%s agent_trap=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s agent_trap=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
 			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_mysql_probes_total"],
 			s1["ouroboros_ldap_probes_total"], s1["ouroboros_memcached_probes_total"],
 			s1["ouroboros_amqp_probes_total"], s1["ouroboros_search_probes_total"], s1["ouroboros_grpc_probes_total"],
-			s1["ouroboros_mqtt_probes_total"], s1["ouroboros_agent_trap_probes_total"],
+			s1["ouroboros_mqtt_probes_total"], s1["ouroboros_socks_probes_total"], s1["ouroboros_agent_trap_probes_total"],
 			s1["ouroboros_vault_probes_total"], s1["ouroboros_consul_probes_total"], s1["ouroboros_etcd_probes_total"],
 			s1["ouroboros_dns_probes_total"], s1["ouroboros_smtp_probes_total"],
 			s1["ouroboros_ai_gateway_probes_total"], s1["ouroboros_container_api_probes_total"], s1["ouroboros_tls_fingerprints_total"], s1["ouroboros_websocket_sessions_total"],
@@ -1193,8 +1272,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s1["ouroboros_friction_tokens_inflated_total"] == "0" {
 		t.Fatal("expected positive ouroboros_friction_tokens_inflated_total")
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "11" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "11" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "12" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "12" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -1225,6 +1304,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_search_probes_total"] != s1["ouroboros_search_probes_total"] ||
 		s2["ouroboros_grpc_probes_total"] != s1["ouroboros_grpc_probes_total"] ||
 		s2["ouroboros_mqtt_probes_total"] != s1["ouroboros_mqtt_probes_total"] ||
+		s2["ouroboros_socks_probes_total"] != s1["ouroboros_socks_probes_total"] ||
 		s2["ouroboros_agent_trap_probes_total"] != s1["ouroboros_agent_trap_probes_total"] ||
 		s2["ouroboros_vault_probes_total"] != s1["ouroboros_vault_probes_total"] ||
 		s2["ouroboros_consul_probes_total"] != s1["ouroboros_consul_probes_total"] ||
@@ -1274,9 +1354,10 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalGRPCProbes:             73,
 		TotalMQTTProbes:             79,
 		TotalAgentTrapProbes:        83,
+		TotalSOCKSProbes:            89,
 		LogRotations:                31,
-	}, "v7.0.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v7.0.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	}, "v7.1.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v7.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -1314,27 +1395,33 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_agent_trap_probes_total 83\n") ||
 		!strings.Contains(rendered, "ouroboros_siem_events_delivered_total 0\n") ||
 		!strings.Contains(rendered, "ouroboros_siem_events_dropped_total 0\n") ||
-		!strings.Contains(rendered, "ouroboros_evidence_bundles_exported_total 0\n") {
-		t.Fatalf("enabled epoch/data/v7.0 decoy metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_evidence_bundles_exported_total 0\n") ||
+		!strings.Contains(rendered, "ouroboros_socks_probes_total 89\n") ||
+		!strings.Contains(rendered, "ouroboros_mitigation_exports_total 0\n") {
+		t.Fatalf("enabled epoch/data/v7.1 decoy metrics mismatch:\n%s", rendered)
 	}
 
 	renderedExtras := string(renderMetricsWithExtras(engine.MetricsSnapshot{
-		Profile:         "p",
-		ScenarioVersion: "1.0",
-	}, "v7.0.0", consoleMetrics{
+		Profile:          "p",
+		ScenarioVersion:  "1.0",
+		TotalSOCKSProbes: 12,
+	}, "v7.1.0", consoleMetrics{
 		SIEMDelivered:           101,
 		SIEMDropped:             7,
 		EvidenceBundlesExported: 5,
+		MitigationExports:       13,
 	}))
 	if !strings.Contains(renderedExtras, "ouroboros_siem_events_delivered_total 101\n") ||
 		!strings.Contains(renderedExtras, "ouroboros_siem_events_dropped_total 7\n") ||
-		!strings.Contains(renderedExtras, "ouroboros_evidence_bundles_exported_total 5\n") {
+		!strings.Contains(renderedExtras, "ouroboros_evidence_bundles_exported_total 5\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_socks_probes_total 12\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_mitigation_exports_total 13\n") {
 		t.Fatalf("renderMetricsWithExtras mismatch:\n%s", renderedExtras)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v7.0.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v7.1.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -3648,9 +3735,9 @@ func TestBuildTimelineKillChainLineagesPhasesTruncationAndRingWrap(t *testing.T)
 func TestAttackGraphMQTTAgentTrapAndSpoofGuards(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
 
-	// 1. Canonical 25 protocols + 14 MITRE ATT&CK catalog invariants.
-	if len(graphProtocolLabels) != 25 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 25", len(graphProtocolLabels))
+	// 1. Canonical 26 protocols + 14 MITRE ATT&CK catalog invariants.
+	if len(graphProtocolLabels) != 26 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 26", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -4704,4 +4791,916 @@ func TestSIEMStatsProviderMetricsAndClusterETag(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestMitigationsEndpointPipelineFormatsETagAndSecurity(t *testing.T) {
+	if EvidenceProductVersion != "v7.1.0" {
+		t.Fatalf("EvidenceProductVersion=%q, want v7.1.0", EvidenceProductVersion)
+	}
+
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// Nil receiver safety & default clamping.
+	var nilConsole *Console
+	nilConsole.SetMitigationRateLimit(10, time.Second)
+	c.SetMitigationRateLimit(0, 0)
+
+	// Seed rich telemetry:
+	// 1) Campaign A (L4 cross-worker correlation across IPv4 + IPv6 + redeemed HoneyToken + SOCKS5 IMDS + injection probe path).
+	var rawTokA, tokIDA string
+	_, err := s.Execute(engine.RequestMeta{
+		IP:        "198.51.100.201",
+		UserAgent: "mitig-worker-1/1.0",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		rawTokA, tokIDA, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ENV")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(200 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{
+		IP:             "2001:db8::c0de",
+		UserAgent:      "mitig-worker-2/1.0",
+		Method:         "GET",
+		Path:           "/v1/secret/data/prod/db",
+		PresentedToken: rawTokA,
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkVaultProbe()
+		tx.AdvanceDepth("vault_secret_data", "prod/db")
+		return engine.ActionResult{Status: 200, RouteKind: "vault_secret_data", Body: []byte("{}")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Inject malicious probe paths containing Nginx/Envoy/ModSec metacharacters — MUST be rejected by strict whitelist.
+	for _, badPath := range []string{
+		"/admin/pwn; return 200; {",
+		"/escape/../../etc/passwd",
+		"/evil\"quote'single\\slash$var",
+		"/line\nbreak",
+	} {
+		_, err = s.Execute(engine.RequestMeta{
+			IP:        "198.51.100.201",
+			UserAgent: "mitig-inject/1.0",
+			Method:    "GET",
+			Path:      badPath,
+		}, func(tx *engine.Tx) engine.ActionResult {
+			tx.MarkExploitProbe("exploit_probe", badPath)
+			return engine.ActionResult{Status: 404, RouteKind: "catch_all", Body: []byte("nope")}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	claimsA, fmtA, lagA, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), rawTokA)
+	if !ok {
+		t.Fatal("failed to verify rawTokA")
+	}
+	_, err = s.RecordSOCKSProbe(engine.SOCKSProbe{
+		RemoteIP:        "198.51.100.201",
+		ProtocolVersion: 0x05,
+		AuthMethods:     []uint8{0x02},
+		SelectedMethod:  0x02,
+		AuthAttempted:   true,
+		Username:        "pivot-user",
+		PasswordLen:     24,
+		Command:         0x01,
+		CommandName:     "CONNECT",
+		AddressType:     0x01,
+		TargetHost:      "169.254.169.254",
+		TargetPort:      80,
+		TargetClass:     "imds",
+		TokenRedeemed:   true,
+		TokenFormat:     fmtA,
+		TokenEpochLag:   lagA,
+		RedeemedClaims:  claimsA,
+		BytesWritten:    160,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) Campaign B (L1 recon-only IP: MUST NOT be added to confirmed L3/L4 blocked IPs).
+	_, err = s.Execute(engine.RequestMeta{
+		IP:        "192.0.2.210",
+		UserAgent: "recon-only/1.0",
+		Method:    "GET",
+		Path:      "/robots.txt",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/robots.txt")
+		return engine.ActionResult{Status: 200, RouteKind: "recon_robots", Body: []byte("User-agent: *\n")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 3) Federated L4 IPv4 and L3 IPv6 verdicts via ActiveVerdicts().
+	if !s.IngestFederatedVerdict(engine.FederatedVerdict{
+		IP:              "203.0.113.222",
+		CampaignID:      "fed-mitig-v4",
+		OriginNodeID:    "peer-a",
+		RecommendedTier: "L4",
+	}) {
+		t.Fatal("failed to ingest federated IPv4 verdict")
+	}
+	if !s.IngestFederatedVerdict(engine.FederatedVerdict{
+		IP:              "2001:db8:feed::7",
+		CampaignID:      "fed-mitig-v6",
+		OriginNodeID:    "peer-b",
+		RecommendedTier: "L3",
+	}) {
+		t.Fatal("failed to ingest federated IPv6 verdict")
+	}
+	// Federated L1 observe-only IP MUST NOT be blocked.
+	_ = s.IngestFederatedVerdict(engine.FederatedVerdict{
+		IP:              "203.0.113.223",
+		CampaignID:      "fed-mitig-l1",
+		OriginNodeID:    "peer-c",
+		RecommendedTier: "L1",
+	})
+
+	leakedMitigHeaders := []string{
+		"ETag",
+		"X-Ouroboros-Mitigation-Format",
+		"X-Ouroboros-Mitigation-Rules",
+		"Content-Disposition",
+		"Retry-After",
+	}
+
+	// Stage 1: Method gate (only GET and HEAD allowed; others -> 405 + Allow: GET, HEAD).
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		rec := doGet(c, m, "/control/mitigations?format=nginx", auth)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+			t.Errorf("%s /control/mitigations: code=%d Allow=%q, want 405 / GET, HEAD", m, rec.Code, rec.Header().Get("Allow"))
+		}
+		for _, hdr := range leakedMitigHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("%s leaked header %s=%q on 405", m, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+	// Regression: HEAD /control/cluster MUST remain 405 + Allow: GET.
+	if rec := doGet(c, http.MethodHead, "/control/cluster", auth); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("HEAD /control/cluster regression: code=%d Allow=%q, want 405 / GET", rec.Code, rec.Header().Get("Allow"))
+	}
+
+	// Stage 2: Request hygiene (ForceQuery, RawPath, IsAbs, non-zero ContentLength, TransferEncoding -> 400).
+	for _, name := range []string{"force_query", "raw_path", "is_abs", "body", "chunked"} {
+		var req *http.Request
+		switch name {
+		case "force_query":
+			req = httptest.NewRequest(http.MethodGet, "/control/mitigations?", nil)
+		case "raw_path":
+			req = httptest.NewRequest(http.MethodGet, "/control/mitigations?format=nginx", nil)
+			req.URL.RawPath = "/control/mitigations%20"
+		case "is_abs":
+			req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:12345/control/mitigations?format=nginx", nil)
+		case "body":
+			req = httptest.NewRequest(http.MethodGet, "/control/mitigations?format=nginx", strings.NewReader("bad-body"))
+		case "chunked":
+			req = httptest.NewRequest(http.MethodGet, "/control/mitigations?format=nginx", nil)
+			req.TransferEncoding = []string{"chunked"}
+		}
+		req.Host = consoleHost
+		req.Header = auth.Clone()
+		rec := httptest.NewRecorder()
+		c.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("hygiene %s: code=%d, want 400", name, rec.Code)
+		}
+		for _, hdr := range leakedMitigHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("hygiene %s leaked header %s=%q", name, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+
+	// Stage 3: Pre-Auth 401/403 strictly precedes rate limit, query parsing, and ETag exposure.
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		want         int
+	}{
+		{http.MethodGet, "/control/mitigations?format=nginx", nil, http.StatusUnauthorized},
+		{http.MethodHead, "/control/mitigations?format=nginx", nil, http.StatusUnauthorized},
+		{http.MethodGet, "/control/mitigations", nil, http.StatusUnauthorized},
+		{http.MethodGet, "/control/mitigations?format=bogus", nil, http.StatusUnauthorized},
+		{http.MethodGet, "/control/mitigations?format=nginx", http.Header{"Authorization": {testKey}}, http.StatusUnauthorized},
+		{http.MethodGet, "/control/mitigations?format=nginx", http.Header{"Authorization": {"Bearer " + testKey, "Bearer " + testKey}}, http.StatusUnauthorized},
+		{http.MethodGet, "/control/mitigations?format=nginx", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, http.StatusForbidden},
+		{http.MethodGet, "/control/mitigations?format=nginx", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, http.StatusForbidden},
+	} {
+		rec := doGet(c, tc.method, tc.path, tc.hdr)
+		if rec.Code != tc.want {
+			t.Errorf("pre-auth %s %s: code=%d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != `Bearer realm="Ouroboros"` {
+			t.Errorf("pre-auth %s %s missing WWW-Authenticate", tc.method, tc.path)
+		}
+		for _, hdr := range leakedMitigHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("pre-auth %s %s leaked header %s=%q", tc.method, tc.path, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+
+	// Stage 5: Strict byte-level query validation (missing / bad / duplicate / >128B -> 400).
+	for _, badPath := range []string{
+		"/control/mitigations",
+		"/control/mitigations?foo=bar",
+		"/control/mitigations?format=",
+		"/control/mitigations?format=iptables",
+		"/control/mitigations?format=NGINX",
+		"/control/mitigations?format=nginx&extra=1",
+		"/control/mitigations?format=nginx&format=envoy",
+		"/control/mitigations?format=nginx%20",
+		"/control/mitigations?format=nginx;x=1",
+		"/control/mitigations?format=nginx=1",
+		"/control/mitigations?format=" + strings.Repeat("a", 125),
+	} {
+		rec := doGet(c, http.MethodGet, badPath, auth)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("bad query %s: code=%d, want 400", badPath, rec.Code)
+		}
+		for _, hdr := range leakedMitigHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("bad query %s leaked header %s=%q", badPath, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+
+	// Stage 6A: Verify HEAD 200 across all 4 formats does NOT write body and NEVER increments ouroboros_mitigation_exports_total.
+	formatSpecs := []struct {
+		format      string
+		contentType string
+		filename    string
+	}{
+		{MitigationFormatNginx, "text/plain; charset=utf-8", "ouroboros-mitigation-nginx.conf"},
+		{MitigationFormatEnvoy, "application/yaml; charset=utf-8", "ouroboros-mitigation-envoy.yaml"},
+		{MitigationFormatK8sNetPol, "application/yaml; charset=utf-8", "ouroboros-mitigation-netpol.yaml"},
+		{MitigationFormatModSec, "text/plain; charset=utf-8", "ouroboros-mitigation-modsec.conf"},
+	}
+
+	headETags := make(map[string]string, 4)
+	headLens := make(map[string]string, 4)
+	headRules := make(map[string]string, 4)
+	for _, spec := range formatSpecs {
+		rec := doGet(c, http.MethodHead, "/control/mitigations?format="+spec.format, auth)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("HEAD format=%s: code=%d", spec.format, rec.Code)
+		}
+		if rec.Body.Len() != 0 {
+			t.Fatalf("HEAD format=%s must not write body, got %d bytes", spec.format, rec.Body.Len())
+		}
+		if got := rec.Header().Get("Content-Type"); got != spec.contentType {
+			t.Errorf("HEAD %s Content-Type=%q, want %q", spec.format, got, spec.contentType)
+		}
+		wantDisp := `attachment; filename="` + spec.filename + `"`
+		if got := rec.Header().Get("Content-Disposition"); got != wantDisp {
+			t.Errorf("HEAD %s Content-Disposition=%q, want %q", spec.format, got, wantDisp)
+		}
+		if got := rec.Header().Get("X-Ouroboros-Mitigation-Format"); got != spec.format {
+			t.Errorf("HEAD %s format header=%q, want %q", spec.format, got, spec.format)
+		}
+		rulesHdr := rec.Header().Get("X-Ouroboros-Mitigation-Rules")
+		if rulesHdr == "" || rulesHdr == "0" {
+			t.Errorf("HEAD %s rules header=%q, want positive", spec.format, rulesHdr)
+		}
+		etag := rec.Header().Get("ETag")
+		wantPrefix := `W/"mitig-v1-` + spec.format + `-`
+		if !strings.HasPrefix(etag, wantPrefix) || !strings.HasSuffix(etag, `"`) || len(etag) != len(wantPrefix)+16+1 {
+			t.Fatalf("HEAD %s unexpected weak ETag %q", spec.format, etag)
+		}
+		cl := rec.Header().Get("Content-Length")
+		if cl == "" || cl == "0" {
+			t.Fatalf("HEAD %s invalid Content-Length %q", spec.format, cl)
+		}
+		headETags[spec.format] = etag
+		headLens[spec.format] = cl
+		headRules[spec.format] = rulesHdr
+	}
+	if mBody := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mBody, "ouroboros_mitigation_exports_total 0\n") {
+		t.Fatalf("HEAD 200 / 4xx MUST NOT increment ouroboros_mitigation_exports_total:\n%s", mBody)
+	}
+
+	// Stage 6B: GET 200 across all 4 formats -> verify body, ETag, Content-Length, counter increments, and format invariants.
+	bodies := make(map[string]string, 4)
+	for idx, spec := range formatSpecs {
+		rec := doGet(c, http.MethodGet, "/control/mitigations?format="+spec.format, auth)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET format=%s: code=%d", spec.format, rec.Code)
+		}
+		raw := rec.Body.Bytes()
+		if bytes.IndexByte(raw, 0) >= 0 {
+			t.Fatalf("GET %s output contains NUL byte", spec.format)
+		}
+		sum := sha256.Sum256(raw)
+		wantETag := `W/"mitig-v1-` + spec.format + `-` + hex.EncodeToString(sum[:8]) + `"`
+		if got := rec.Header().Get("ETag"); got != wantETag || got != headETags[spec.format] {
+			t.Fatalf("GET %s ETag=%q, want %q (head=%q)", spec.format, got, wantETag, headETags[spec.format])
+		}
+		if got := rec.Header().Get("Content-Length"); got != fmt.Sprintf("%d", len(raw)) || got != headLens[spec.format] {
+			t.Fatalf("GET %s Content-Length=%q, actual=%d head=%q", spec.format, got, len(raw), headLens[spec.format])
+		}
+		if got := rec.Header().Get("X-Ouroboros-Mitigation-Rules"); got != headRules[spec.format] {
+			t.Fatalf("GET %s rules=%q != head=%q", spec.format, got, headRules[spec.format])
+		}
+		wantCounter := fmt.Sprintf("ouroboros_mitigation_exports_total %d\n", idx+1)
+		if mBody := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mBody, wantCounter) {
+			t.Fatalf("GET %s did not increment counter to %d:\n%s", spec.format, idx+1, mBody)
+		}
+		text := string(raw)
+		bodies[spec.format] = text
+		// Verify injection strings & L1-only IPs NEVER appear in any compiled format.
+		for _, forbidden := range []string{"/admin/pwn", "return 200", "../etc/passwd", "192.0.2.210", "203.0.113.223"} {
+			if strings.Contains(text, forbidden) {
+				t.Errorf("format=%s leaked forbidden/L1 value %q:\n%s", spec.format, forbidden, text)
+			}
+		}
+	}
+
+	// Format-specific structural assertions:
+	// 1. Nginx: balanced braces, IPv4 /32 & IPv6 /128 geo blocks, redeemed token map, exact locations.
+	nginxBody := bodies[MitigationFormatNginx]
+	braceDepth := 0
+	for i := 0; i < len(nginxBody); i++ {
+		switch nginxBody[i] {
+		case '{':
+			braceDepth++
+		case '}':
+			braceDepth--
+			if braceDepth < 0 {
+				t.Fatalf("nginx brace depth went negative at offset %d", i)
+			}
+		}
+	}
+	if braceDepth != 0 {
+		t.Fatalf("nginx unbalanced braces: final depth=%d", braceDepth)
+	}
+	for _, want := range []string{
+		"geo $remote_addr $ouroboros_blocked_ip {",
+		"198.51.100.201/32 1;",
+		"203.0.113.222/32 1;",
+		"2001:db8::c0de/128 1;",
+		"2001:db8:feed::7/128 1;",
+		"~*" + tokIDA,
+		"upstream ouroboros_decoy_upstream {",
+		"location = /.env {",
+		"location = /v1/secret/data/prod/db {",
+		"location = /socks5/imds {",
+	} {
+		if !strings.Contains(nginxBody, want) {
+			t.Errorf("nginx missing %q:\n%s", want, nginxBody)
+		}
+	}
+
+	// 2. Envoy: RBAC DENY with double-quoted IPv4/IPv6 + prefix_len 32/128, token header match, quoted paths.
+	envoyBody := bodies[MitigationFormatEnvoy]
+	for _, want := range []string{
+		`"envoy.filters.http.rbac"`,
+		"action: DENY",
+		`address_prefix: "198.51.100.201"`,
+		"prefix_len: 32",
+		`address_prefix: "2001:db8::c0de"`,
+		"prefix_len: 128",
+		`contains: "` + tokIDA + `"`,
+		`path: "/v1/secret/data/prod/db"`,
+		`path: "/socks5/imds"`,
+		`"prod_origin_fail_open"`,
+	} {
+		if !strings.Contains(envoyBody, want) {
+			t.Errorf("envoy missing %q:\n%s", want, envoyBody)
+		}
+	}
+
+	// 3. K8s NetworkPolicy: STRICT split of IPv4 (0.0.0.0/0 except /32) vs IPv6 (::/0 except /128) + mandatory IMDS block.
+	k8sBody := bodies[MitigationFormatK8sNetPol]
+	for _, want := range []string{
+		"apiVersion: networking.k8s.io/v1",
+		"kind: NetworkPolicy",
+		`cidr: "0.0.0.0/0"`,
+		`cidr: "::/0"`,
+		`"169.254.169.254/32"`,
+		`"198.51.100.201/32"`,
+		`"203.0.113.222/32"`,
+		`"2001:db8::c0de/128"`,
+		`"2001:db8:feed::7/128"`,
+	} {
+		if !strings.Contains(k8sBody, want) {
+			t.Errorf("k8s-netpol missing %q:\n%s", want, k8sBody)
+		}
+	}
+	var currentCIDR string
+	inExcept := false
+	exceptIndent := 0
+	v4ExceptCount, v6ExceptCount := 0, 0
+	for _, line := range strings.Split(k8sBody, "\n") {
+		trim := strings.TrimSpace(line)
+		indent := len(line) - len(strings.TrimLeft(line, " "))
+		if inExcept && trim != "" && indent <= exceptIndent {
+			inExcept = false
+		}
+		switch {
+		case strings.HasPrefix(trim, "cidr: "):
+			currentCIDR = strings.Trim(strings.TrimPrefix(trim, "cidr: "), `"`)
+			inExcept = false
+		case trim == "except:":
+			inExcept = true
+			exceptIndent = indent
+		case inExcept && strings.HasPrefix(trim, "- "):
+			entry := strings.Trim(strings.TrimPrefix(trim, "- "), `"`)
+			if currentCIDR == "0.0.0.0/0" {
+				v4ExceptCount++
+				if strings.Contains(entry, ":") || !strings.HasSuffix(entry, "/32") {
+					t.Fatalf("k8s-netpol mixed non-IPv4 entry %q inside 0.0.0.0/0 except block", entry)
+				}
+			} else if currentCIDR == "::/0" {
+				v6ExceptCount++
+				if !strings.Contains(entry, ":") || !strings.HasSuffix(entry, "/128") {
+					t.Fatalf("k8s-netpol mixed non-IPv6 entry %q inside ::/0 except block", entry)
+				}
+			}
+		}
+	}
+	if v4ExceptCount < 5 || v6ExceptCount < 4 {
+		t.Fatalf("expected IPv4 & IPv6 except entries across ingress+egress, got v4=%d v6=%d\n%s", v4ExceptCount, v6ExceptCount, k8sBody)
+	}
+
+	// 4. ModSecurity: monotonic SecRule IDs starting at 9900001+, @ipMatch, @beginsWith, @contains.
+	modsecBody := bodies[MitigationFormatModSec]
+	for _, want := range []string{
+		"SecRule REMOTE_ADDR \"@ipMatch 198.51.100.201/32\" \"id:9900001,",
+		"SecRule REMOTE_ADDR \"@ipMatch 2001:db8::c0de/128\"",
+		"SecRule REQUEST_URI \"@beginsWith /v1/secret/data/prod/db\"",
+		"SecRule REQUEST_URI \"@beginsWith /socks5/imds\"",
+		"@contains " + tokIDA,
+	} {
+		if !strings.Contains(modsecBody, want) {
+			t.Errorf("modsec missing %q:\n%s", want, modsecBody)
+		}
+	}
+	secRuleCount := 0
+	for _, line := range strings.Split(modsecBody, "\n") {
+		if strings.HasPrefix(line, "SecRule ") {
+			wantID := fmt.Sprintf("id:%d,", ModSecRuleIDBase+secRuleCount)
+			if !strings.Contains(line, wantID) {
+				t.Fatalf("modsec rule #%d missing monotonic %s: %s", secRuleCount, wantID, line)
+			}
+			secRuleCount++
+		}
+	}
+	if fmt.Sprintf("%d", secRuleCount) != headRules[MitigationFormatModSec] {
+		t.Fatalf("modsec rule count=%d != header %q", secRuleCount, headRules[MitigationFormatModSec])
+	}
+
+	// Stage 6C: Weak ETag 304 Not Modified (wall-clock advance without new threats still returns 304 and NEVER bumps counter).
+	*now = now.Add(30 * time.Second)
+	hdr304 := auth.Clone()
+	hdr304.Set("If-None-Match", headETags[MitigationFormatNginx])
+	for _, m := range []string{http.MethodGet, http.MethodHead} {
+		rec304 := doGet(c, m, "/control/mitigations?format=nginx", hdr304)
+		if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 {
+			t.Fatalf("%s 304 mismatch: code=%d bodyLen=%d", m, rec304.Code, rec304.Body.Len())
+		}
+		if rec304.Header().Get("ETag") != headETags[MitigationFormatNginx] ||
+			rec304.Header().Get("X-Ouroboros-Mitigation-Format") != MitigationFormatNginx ||
+			rec304.Header().Get("X-Ouroboros-Mitigation-Rules") != headRules[MitigationFormatNginx] {
+			t.Fatalf("%s 304 header mismatch: etag=%q fmt=%q rules=%q", m,
+				rec304.Header().Get("ETag"), rec304.Header().Get("X-Ouroboros-Mitigation-Format"), rec304.Header().Get("X-Ouroboros-Mitigation-Rules"))
+		}
+	}
+	// Counter MUST still be 4 after 304 responses.
+	if mBody := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mBody, "ouroboros_mitigation_exports_total 4\n") {
+		t.Fatalf("304 MUST NOT increment ouroboros_mitigation_exports_total:\n%s", mBody)
+	}
+	// Different format with nginx ETag returns 200 (counter -> 5).
+	if recDiffFmt := doGet(c, http.MethodGet, "/control/mitigations?format=envoy", hdr304); recDiffFmt.Code != http.StatusOK {
+		t.Fatalf("cross-format ETag must return 200, got %d", recDiffFmt.Code)
+	}
+	// New L4 verdict rotates ETag -> old If-None-Match returns 200 (counter -> 6).
+	s.IngestFederatedVerdict(engine.FederatedVerdict{
+		IP:              "198.51.100.250",
+		CampaignID:      "fed-mitig-new",
+		OriginNodeID:    "peer-z",
+		RecommendedTier: "L4",
+	})
+	recRotated := doGet(c, http.MethodGet, "/control/mitigations?format=nginx", hdr304)
+	if recRotated.Code != http.StatusOK || recRotated.Header().Get("ETag") == headETags[MitigationFormatNginx] || !strings.Contains(recRotated.Body.String(), "198.51.100.250/32 1;") {
+		t.Fatalf("expected fresh 200 with rotated ETag & new IP: code=%d etag=%q", recRotated.Code, recRotated.Header().Get("ETag"))
+	}
+
+	// Stage 4: Dedicated rate limiter (429 + Retry-After: 1; Pre-Auth still returns 401 when saturated; 429 never increments counter).
+	c.SetMitigationRateLimit(2, time.Minute)
+	if rec := doGet(c, http.MethodHead, "/control/mitigations?format=nginx", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit req 1: code=%d", rec.Code)
+	}
+	if rec := doGet(c, http.MethodGet, "/control/mitigations?format=modsec", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit req 2: code=%d", rec.Code)
+	}
+	rec429 := doGet(c, http.MethodGet, "/control/mitigations?format=nginx", auth)
+	if rec429.Code != http.StatusTooManyRequests || rec429.Header().Get("Retry-After") != "1" ||
+		rec429.Body.String() != "{\"error\":\"rate_limit_exceeded\"}\n" {
+		t.Fatalf("expected GET 429 rate_limit_exceeded: code=%d retry=%q body=%q", rec429.Code, rec429.Header().Get("Retry-After"), rec429.Body.String())
+	}
+	recHead429 := doGet(c, http.MethodHead, "/control/mitigations?format=nginx", auth)
+	if recHead429.Code != http.StatusTooManyRequests || recHead429.Header().Get("Retry-After") != "1" || recHead429.Body.Len() != 0 {
+		t.Fatalf("expected HEAD 429 empty body: code=%d retry=%q len=%d", recHead429.Code, recHead429.Header().Get("Retry-After"), recHead429.Body.Len())
+	}
+	recUnauthSat := doGet(c, http.MethodGet, "/control/mitigations?format=nginx", nil)
+	if recUnauthSat.Code != http.StatusUnauthorized || recUnauthSat.Header().Get("Retry-After") != "" {
+		t.Fatalf("pre-auth violated while mitigation limiter saturated: code=%d retry=%q", recUnauthSat.Code, recUnauthSat.Header().Get("Retry-After"))
+	}
+	if mBody := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mBody, "ouroboros_mitigation_exports_total 7\n") {
+		t.Fatalf("expected ouroboros_mitigation_exports_total=7 (no bump on 429/HEAD/304):\n%s", mBody)
+	}
+
+	// Concurrent -race stress across all 4 formats + /control/metrics + live verdict mutations.
+	c.SetMitigationRateLimit(10000, time.Minute)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		fmts := []string{MitigationFormatNginx, MitigationFormatEnvoy, MitigationFormatK8sNetPol, MitigationFormatModSec}
+		for i := 0; i < 24; i++ {
+			m := http.MethodGet
+			if i%2 == 1 {
+				m = http.MethodHead
+			}
+			rec := doGet(c, m, "/control/mitigations?format="+fmts[i%len(fmts)], auth)
+			if rec.Code != http.StatusOK {
+				t.Errorf("concurrent mitigation %s[%d]: code=%d", m, i, rec.Code)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			s.IngestFederatedVerdict(engine.FederatedVerdict{
+				IP:              fmt.Sprintf("203.0.113.%d", 10+i),
+				CampaignID:      fmt.Sprintf("fed-race-%d", i),
+				OriginNodeID:    "peer-race",
+				RecommendedTier: "L4",
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			rec := doGet(c, http.MethodGet, "/control/metrics", auth)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ouroboros_mitigation_exports_total ") {
+				t.Errorf("concurrent metrics[%d]: code=%d", i, rec.Code)
+			}
+		}
+	}()
+	wg.Wait()
+
+	// Empty-snapshot compilation + escaping/sanitization edge-case checks.
+	if _, err := BuildLiveMitigation(engine.Snapshot{}, nil, "", "unknown"); err == nil {
+		t.Fatal("BuildLiveMitigation(unknown) must return error")
+	}
+	emptyEnvoy, err := BuildLiveMitigation(engine.Snapshot{}, nil, "", MitigationFormatEnvoy)
+	if err != nil || !strings.Contains(string(emptyEnvoy.Body), "not_id:") || emptyEnvoy.RuleCount != 0 {
+		t.Fatalf("empty envoy mismatch: err=%v rules=%d\n%s", err, emptyEnvoy.RuleCount, emptyEnvoy.Body)
+	}
+	emptyModSec, err := BuildLiveMitigation(engine.Snapshot{}, nil, "", MitigationFormatModSec)
+	if err != nil || !strings.Contains(string(emptyModSec.Body), "No active indicators") || emptyModSec.RuleCount != 0 {
+		t.Fatalf("empty modsec mismatch: err=%v rules=%d\n%s", err, emptyModSec.RuleCount, emptyModSec.Body)
+	}
+	emptyK8s, err := BuildLiveMitigation(engine.Snapshot{}, nil, "", MitigationFormatK8sNetPol)
+	if err != nil || !strings.Contains(string(emptyK8s.Body), `"169.254.169.254/32"`) || emptyK8s.RuleCount != 1 {
+		t.Fatalf("empty k8s-netpol mismatch: err=%v rules=%d\n%s", err, emptyK8s.RuleCount, emptyK8s.Body)
+	}
+	if got := mitigationYAMLQuote("a\"b\\c\nd\re\tf\x00\x01\u2028"); strings.ContainsAny(got, "\n\r\x00") || !strings.HasPrefix(got, `"`) || !strings.HasSuffix(got, `"`) {
+		t.Fatalf("mitigationYAMLQuote unsafe output: %q", got)
+	}
+	if got := modsecEscape("val\"',;|\\\n\x00ok"); strings.ContainsAny(got, "\n\x00") || !strings.Contains(got, `\"`) || !strings.Contains(got, `\;`) {
+		t.Fatalf("modsecEscape unsafe output: %q", got)
+	}
+	if got := sanitizeMitigationComment("ok; {evil} \"x\" $y #z\nnext"); strings.ContainsAny(got, ";{}\"'\\$#\n\r") {
+		t.Fatalf("sanitizeMitigationComment retained meta char: %q", got)
+	}
+	for _, badIP := range []string{"", " 1.2.3.4", "0.0.0.0", "::", "fe80::1%eth0", "1.2.3.4\n", "not-an-ip"} {
+		if _, ok := normalizeMitigationIP(badIP); ok {
+			t.Errorf("normalizeMitigationIP unexpectedly accepted %q", badIP)
+		}
+	}
+	if addr, ok := normalizeMitigationIP("::ffff:198.51.100.42"); !ok || !addr.Is4() || addr.String() != "198.51.100.42" {
+		t.Fatalf("IPv4-mapped IPv6 unmap failed: ok=%v addr=%v", ok, addr)
+	}
+	if !preferMitigationRoute(MitigationRoute{Path: "/x", Severity: "critical", FindingID: "b"}, MitigationRoute{Path: "/x", Severity: "low", FindingID: "a"}) {
+		t.Fatal("higher severity route must take precedence")
+	}
+}
+
+func TestAttackGraphAndTimelineSOCKS5LateralFloorAndSpoofGuards(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
+
+	// 1. Canonical 26 protocols + 14 frozen MITRE ATT&CK catalog + channelToGraphMITRE("socks5") == "".
+	if len(graphProtocolLabels) != 26 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 26", len(graphProtocolLabels))
+	}
+	if len(graphMITRECatalog) != 14 {
+		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
+	}
+	if got := graphProtocolLabels["socks5"]; got != "SOCKS5 Pivot" {
+		t.Fatalf("graphProtocolLabels[socks5]=%q, want SOCKS5 Pivot", got)
+	}
+	if got := channelToGraphProtocol("socks5"); got != "socks5" {
+		t.Fatalf("channelToGraphProtocol(socks5)=%q, want socks5", got)
+	}
+	if got := channelToGraphMITRE("socks5"); got != "" {
+		t.Fatalf("channelToGraphMITRE(socks5)=%q, want empty string", got)
+	}
+
+	// 2. Positive SOCKS5 attribution (route_kind, method, /socks5* paths, UA-only fallback) and IMDS -> T1552.005 without forbidden techniques.
+	socksCases := []struct {
+		name      string
+		ev        engine.Event
+		wantIMDS  bool
+		wantT1190 bool
+	}{
+		{
+			name: "route_kind",
+			ev:   engine.Event{Seq: 1, At: t0, CampaignID: "c-socks", WorkerID: "w1", IP: "203.0.113.171", RouteKind: "socks_decoy"},
+		},
+		{
+			name: "method",
+			ev:   engine.Event{Seq: 1, At: t0, CampaignID: "c-socks", WorkerID: "w1", IP: "203.0.113.172", Method: "SOCKS5", Path: "/socks5/connect"},
+		},
+		{
+			name: "path_root",
+			ev:   engine.Event{Seq: 1, At: t0, CampaignID: "c-socks", WorkerID: "w1", IP: "203.0.113.173", Path: "/socks5"},
+		},
+		{
+			name:      "imds_exact",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-socks", WorkerID: "w1", IP: "203.0.113.174", Method: "SOCKS5", Path: "/socks5/imds", RouteKind: "socks_decoy", Signals: []string{engine.SignalExploitProbeCaptured}},
+			wantIMDS:  true,
+			wantT1190: true,
+		},
+		{
+			name:     "imds_subpath",
+			ev:       engine.Event{Seq: 1, At: t0, CampaignID: "c-socks", WorkerID: "w1", IP: "203.0.113.175", Method: "SOCKS5", Path: "/socks5/imds/iam", RouteKind: "socks_decoy"},
+			wantIMDS: true,
+		},
+		{
+			name:     "imds_sibling_no_false_positive",
+			ev:       engine.Event{Seq: 1, At: t0, CampaignID: "c-socks", WorkerID: "w1", IP: "203.0.113.176", Method: "SOCKS5", Path: "/socks5/imds-other", RouteKind: "socks_decoy"},
+			wantIMDS: false,
+		},
+		{
+			name: "ua_only_fallback",
+			ev:   engine.Event{Seq: 1, At: t0, CampaignID: "c-socks", WorkerID: "w1", IP: "203.0.113.177", UserAgent: "socks5-client/imds"},
+		},
+	}
+	for _, tc := range socksCases {
+		g := BuildAttackGraphFromSnapshot(engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-socks", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: tc.ev.IP, Requests: 1}}},
+			},
+			Events: []engine.Event{tc.ev},
+		}, AttackGraphOptions{})
+		ids := make(map[string]bool, len(g.Nodes))
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:socks5"] {
+			t.Errorf("%s: missing protocol:socks5, got %v", tc.name, ids)
+		}
+		if tc.wantIMDS && !ids["mitre:T1552.005"] {
+			t.Errorf("%s: expected mitre:T1552.005, got %v", tc.name, ids)
+		}
+		if !tc.wantIMDS && ids["mitre:T1552.005"] {
+			t.Errorf("%s: unexpected mitre:T1552.005, got %v", tc.name, ids)
+		}
+		if tc.wantT1190 && !ids["mitre:T1190"] {
+			t.Errorf("%s: expected mitre:T1190, got %v", tc.name, ids)
+		}
+		for _, forbidden := range []string{"mitre:T1021.004", "mitre:T1213", "mitre:T1530", "mitre:T1555.006"} {
+			if ids[forbidden] {
+				t.Errorf("%s: SOCKS5 unexpectedly triggered %s: %v", tc.name, forbidden, ids)
+			}
+		}
+	}
+
+	// 3. Spoofed socks5-client/ UA MUST NOT hijack explicit protocols or plain HTTP, and /socks5-status stays HTTP.
+	spoofCases := []struct {
+		name      string
+		ev        engine.Event
+		wantProto string
+	}{
+		{
+			name:      "search_no_rk",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.180", UserAgent: "socks5-client/spoof", Path: "/audit-2026/_search"},
+			wantProto: "protocol:search",
+		},
+		{
+			name:      "vault_no_rk",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.181", UserAgent: "socks5-client/spoof", Path: "/v1/secret/data/prod/db"},
+			wantProto: "protocol:vault",
+		},
+		{
+			name:      "consul_no_rk",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.182", UserAgent: "socks5-client/spoof", Path: "/v1/kv/prod/app"},
+			wantProto: "protocol:consul",
+		},
+		{
+			name:      "etcd_no_rk",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.183", UserAgent: "socks5-client/spoof", Path: "/v3/kv/range"},
+			wantProto: "protocol:etcd",
+		},
+		{
+			name:      "agent_trap",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.184", UserAgent: "socks5-client/spoof", Method: "GET", Path: "/.well-known/agent.json", RouteKind: "agent_trap_card"},
+			wantProto: "protocol:agent_trap",
+		},
+		{
+			name:      "plain_http_get",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.185", UserAgent: "socks5-client/spoof", Method: "GET", Path: "/healthz"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "plain_http_post",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.186", UserAgent: "socks5-client/spoof", Method: "POST", Path: "/api/v1/health"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "non_socks5_prefix_path",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.187", Method: "GET", Path: "/socks5-status"},
+			wantProto: "protocol:http",
+		},
+	}
+	for _, tc := range spoofCases {
+		g := BuildAttackGraphFromSnapshot(engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-spoof", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: tc.ev.IP, Requests: 1}}},
+			},
+			Events: []engine.Event{tc.ev},
+		}, AttackGraphOptions{})
+		ids := make(map[string]bool, len(g.Nodes))
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids[tc.wantProto] || ids["protocol:socks5"] {
+			t.Errorf("%s: spoofed socks5-client/ UA hijacked protocol: got %v, want %s without protocol:socks5", tc.name, ids, tc.wantProto)
+		}
+	}
+
+	// 4. Ring-wrap channel projection for ChannelSOCKS: projects protocol:socks5 + channel:socks5 + T1078 (only when redeemed), never T1021.004/T1213/T1530/T1555.006.
+	gWrap := BuildAttackGraphFromSnapshot(engine.Snapshot{
+		At: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID:    "c-socks-wrap",
+				State: "active",
+				Steps: 2,
+				Workers: []engine.WorkerSummary{
+					{ID: "w1", IP: "198.51.100.190", Requests: 1},
+					{ID: "w2", IP: "203.0.113.191", Requests: 1, CorrelatedVia: "ht-socks-wrap"},
+				},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-socks-wrap", Channel: "socks5", Depth: 1, OriginWorkerID: "w1", LastRedeemer: "w2", RedeemedCount: 1, IssuedAt: t0},
+				},
+			},
+		},
+	}, AttackGraphOptions{})
+	wrapIDs := make(map[string]bool, len(gWrap.Nodes))
+	for _, n := range gWrap.Nodes {
+		wrapIDs[n.ID] = true
+	}
+	for _, want := range []string{"protocol:socks5", "channel:socks5", "mitre:T1078"} {
+		if !wrapIDs[want] {
+			t.Fatalf("socks5 ring-wrap missing %s: %v", want, wrapIDs)
+		}
+	}
+	for _, forbidden := range []string{"mitre:T1021.004", "mitre:T1213", "mitre:T1530", "mitre:T1555.006"} {
+		if wrapIDs[forbidden] {
+			t.Fatalf("socks5 ring-wrap unexpectedly triggered %s: %v", forbidden, wrapIDs)
+		}
+	}
+
+	// 5. Fallback phase resolution without MITRE IDs.
+	if ph, tac := resolveTimelinePhase(nil, "socks5", "", "", ""); ph != "lateral_movement" || tac != "Lateral Movement" {
+		t.Fatalf("resolveTimelinePhase(proto=socks5)=(%q,%q), want lateral_movement / Lateral Movement", ph, tac)
+	}
+	if ph, tac := resolveTimelinePhase(nil, "", "socks_decoy", "", ""); ph != "lateral_movement" || tac != "Lateral Movement" {
+		t.Fatalf("resolveTimelinePhase(rk=socks_decoy)=(%q,%q), want lateral_movement / Lateral Movement", ph, tac)
+	}
+	// Floor enforcement when lower-index MITRE techniques (T1552.005=idx1, T1190=idx2, T1078=idx2) are present.
+	if ph, tac := resolveTimelinePhase([]string{"T1552.005", "T1190", "T1078"}, "socks5", "socks_decoy", "redeemed", engine.SignalExploitProbeCaptured); ph != "lateral_movement" || tac != "Lateral Movement" {
+		t.Fatalf("resolveTimelinePhase floor failed: got (%q,%q), want lateral_movement / Lateral Movement", ph, tac)
+	}
+
+	// 6. End-to-End Store.RecordSOCKSProbe -> BuildTimelineFromSnapshot:
+	//    verifies lateral_movement floor on live IMDS probe + cross-protocol HoneyToken lineage (env -> socks5 -> http).
+	_, s, now := newTestConsole(t)
+	var envRawTok string
+	outEnv, err := s.Execute(engine.RequestMeta{
+		IP:        "198.51.100.180",
+		UserAgent: "recon-bot/1.0",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		envRawTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "socks5-proxy", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("SOCKS5_PROXY=...")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	envClaims, envFmt, envLag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), envRawTok)
+	if !ok {
+		t.Fatal("failed to verify envRawTok")
+	}
+
+	*now = now.Add(300 * time.Millisecond)
+	socksRawTok, socksTokID, ok := s.MintDataDecoyToken(outEnv.CampaignID, "203.0.113.181", scene.ChannelSOCKS, 1)
+	if !ok {
+		t.Fatal("failed to mint ChannelSOCKS token")
+	}
+	_, err = s.RecordSOCKSProbe(engine.SOCKSProbe{
+		RemoteIP:        "203.0.113.181",
+		ProtocolVersion: 0x05,
+		AuthMethods:     []uint8{0x02},
+		SelectedMethod:  0x02,
+		AuthAttempted:   true,
+		Username:        "egress-pivot",
+		PasswordLen:     32,
+		Command:         0x01,
+		CommandName:     "CONNECT",
+		AddressType:     0x01,
+		TargetHost:      "169.254.169.254",
+		TargetPort:      80,
+		TargetClass:     "imds",
+		TunnelProtocol:  "http",
+		TunnelMethod:    "GET",
+		TunnelPath:      "/latest/meta-data/iam/security-credentials/",
+		TokenIssued:     socksTokID,
+		IssuedTokens:    []engine.SOCKSIssuedToken{{TokenID: socksTokID, Channel: scene.ChannelSOCKS, Depth: 1}},
+		TokenRedeemed:   true,
+		TokenFormat:     envFmt,
+		TokenEpochLag:   envLag,
+		RedeemedClaims:  envClaims,
+		BytesWritten:    256,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	*now = now.Add(400 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{
+		IP:             "192.0.2.182",
+		UserAgent:      "exfil-worker/1.0",
+		Method:         "POST",
+		Path:           "/api/v1/auth/exchange",
+		PresentedToken: socksRawTok,
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("auth_exchange", "imds-role")
+		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte(`{"ok":true}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap := s.Snapshot()
+	tl := BuildTimelineFromSnapshot(snap, TimelineOptions{CampaignID: outEnv.CampaignID})
+	var foundSOCKS bool
+	for _, ev := range tl.Events {
+		if ev.Protocol == "socks5" {
+			foundSOCKS = true
+			if ev.Phase != "lateral_movement" || ev.Tactic != "Lateral Movement" {
+				t.Fatalf("SOCKS5 timeline event phase=(%q,%q), want lateral_movement / Lateral Movement (mitre=%v)", ev.Phase, ev.Tactic, ev.MITREIDs)
+			}
+			mitreJoined := strings.Join(ev.MITREIDs, ",")
+			for _, want := range []string{"T1552.005", "T1190", "T1078"} {
+				if !strings.Contains(mitreJoined, want) {
+					t.Errorf("SOCKS5 IMDS timeline MITREIDs=%v missing %s", ev.MITREIDs, want)
+				}
+			}
+			for _, bad := range []string{"T1021.004", "T1213", "T1530", "T1555.006"} {
+				if strings.Contains(mitreJoined, bad) {
+					t.Errorf("SOCKS5 IMDS timeline MITREIDs=%v unexpectedly contains %s", ev.MITREIDs, bad)
+				}
+			}
+		}
+	}
+	if !foundSOCKS {
+		t.Fatalf("timeline missing socks5 event: %+v", tl.Events)
+	}
+
+	var foundCrossLineage bool
+	for _, lin := range tl.TokenLineages {
+		if lin.TokenID == socksTokID && lin.Channel == "socks5" && lin.CrossWorker && lin.CrossProtocol {
+			foundCrossLineage = true
+		}
+	}
+	if !foundCrossLineage {
+		t.Fatalf("expected cross-worker cross-protocol lineage for ChannelSOCKS token %s, got %+v", socksTokID, tl.TokenLineages)
+	}
 }

@@ -338,6 +338,7 @@ var graphProtocolLabels = map[string]string{
 	"amqp":          "AMQP / RabbitMQ",
 	"grpc":          "gRPC / HTTP/2",
 	"mqtt":          "MQTT 3.1.1 IoT",
+	"socks5":        "SOCKS5 Pivot",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1624,8 +1625,8 @@ func isGraphAgentTrapPath(p string) bool {
 
 // normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path/user_agent into a canonical
 // protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search/Agent Trap checked before
-// AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ UA fallbacks checked only when rk == ""
-// after explicit protocols to prevent spoofed UA hijacking).
+// AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ / socks5-client/ UA fallbacks checked only
+// when rk == "" after explicit protocols to prevent spoofed UA hijacking).
 func normalizeGraphProtocol(ev engine.Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -1650,6 +1651,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "grpc"
 	case rk == "mqtt_decoy" || method == "MQTT" || lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/"):
 		return "mqtt"
+	case rk == "socks_decoy" || method == "SOCKS5" || lp == "/socks5" || strings.HasPrefix(lp, "/socks5/"):
+		return "socks5"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1698,6 +1701,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "grpc"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "mqtt-client/"):
 		return "mqtt"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "socks5-client/"):
+		return "socks5"
 	default:
 		return "http"
 	}
@@ -1725,6 +1730,8 @@ func channelToGraphProtocol(ch string) string {
 		return "grpc"
 	case "mqtt":
 		return "mqtt"
+	case "socks5":
+		return "socks5"
 	case "agent_trap":
 		return "agent_trap"
 	case "mysql":
@@ -1955,7 +1962,7 @@ func matchGraphT1552005(rk string, paths []string) (string, bool) {
 		return "route:" + rk, true
 	}
 	for _, p := range paths {
-		if strings.HasPrefix(p, "/latest/meta-data") {
+		if strings.HasPrefix(p, "/latest/meta-data") || p == "/socks5/imds" || strings.HasPrefix(p, "/socks5/imds/") {
 			return "path:" + p, true
 		}
 	}

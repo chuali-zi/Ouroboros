@@ -397,13 +397,13 @@ func TestEncodeCEF(t *testing.T) {
 		Path:       "/a=b\\c\r\nd\x00",
 		Summary:    "inject=1\\2\r\nfakeKey=val\x00" + string([]byte{0xff, 0xfe}),
 	}
-	evilOut := EncodeCEF(evil, FormatOptions{ProductVer: "v7.0.0|evil\\"})
+	evilOut := EncodeCEF(evil, FormatOptions{ProductVer: "v7.1.0|evil\\"})
 	assertWireSafeSingleLine(t, "cef-evil", evilOut)
 	ef, eext, eok := splitCEFHeader(evilOut)
 	if !eok {
 		t.Fatalf("evil CEF header failed split: %q", string(evilOut))
 	}
-	if ef[3] != `v7.0.0\|evil\\` || ef[4] != `rule\|pipe\\trail\\` || ef[6] != "8" {
+	if ef[3] != `v7.1.0\|evil\\` || ef[4] != `rule\|pipe\\trail\\` || ef[6] != "8" {
 		t.Fatalf("unexpected escaped CEF header fields: %+v", ef)
 	}
 	if !strings.HasPrefix(eext, "rt=0 ") {
@@ -647,7 +647,7 @@ func TestDispatcherUDP(t *testing.T) {
 
 	select {
 	case msg := <-received:
-		if !strings.HasPrefix(msg, "CEF:0|Ouroboros|ActiveDefense|v7.0.0|") {
+		if !strings.HasPrefix(msg, "CEF:0|Ouroboros|ActiveDefense|v7.1.0|") {
 			t.Fatalf("unexpected UDP payload: %q", msg)
 		}
 		assertWireSafeSingleLine(t, "udp-cef", []byte(msg))
@@ -832,7 +832,7 @@ func TestDispatcherTLSStream(t *testing.T) {
 
 	select {
 	case line := <-gotLine:
-		if !strings.HasPrefix(line, "CEF:0|Ouroboros|ActiveDefense|v7.0.0|") {
+		if !strings.HasPrefix(line, "CEF:0|Ouroboros|ActiveDefense|v7.1.0|") {
 			t.Fatalf("unexpected TLS CEF line: %q", line)
 		}
 	case <-time.After(2 * time.Second):

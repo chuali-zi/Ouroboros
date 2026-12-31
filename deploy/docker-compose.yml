@@ -1,4 +1,4 @@
-# Ouroboros v7.0.0 Production-Style Local/DMZ Compose Stack
+# Ouroboros v7.1.0 Production-Style Local/DMZ Compose Stack
 #
 # Architecture:
 #   - `ouroboros` owns the shared pod network namespace so `ouroboros-edge` and
@@ -21,7 +21,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
-    image: ouroboros:v7.0.0
+    image: ouroboros:v7.1.0
     user: "65532:65532"
     read_only: true
     cap_drop:
@@ -36,7 +36,7 @@ services:
       - "127.0.0.1:8080:8080"
       # RFC 4253 SSH Banner + HASSH decoy listener
       - "2222:2222"
-      # Optional v7.0.0 data-plane, directory/cache, OOB DNS, ESMTP/SMTP, AMQP 0-9-1, gRPC/h2c & MQTT 3.1.1 protocol decoys (uncomment with -redis-listen / -pg-listen / -mysql-listen / -ldap-listen / -memcached-listen / -dns-listen / -smtp-listen / -amqp-listen / -grpc-listen / -mqtt-listen below):
+      # Optional v7.1.0 data-plane, directory/cache, OOB DNS, ESMTP/SMTP, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1 & SOCKS5 protocol decoys (uncomment with -redis-listen / -pg-listen / -mysql-listen / -ldap-listen / -memcached-listen / -dns-listen / -smtp-listen / -amqp-listen / -grpc-listen / -mqtt-listen / -socks-listen below):
       # - "6379:6379"
       # - "5432:5432"
       # - "3306:3306"
@@ -47,7 +47,8 @@ services:
       # - "5672:5672"
       # - "50051:50051"
       # - "1883:1883"
-      # Optional v7.0.0 cross-node HMAC federation listener (keep on private VPN/VPC subnet only):
+      # - "1080:1080"
+      # Optional v7.1.0 cross-node HMAC federation listener (keep on private VPN/VPC subnet only):
       # - "127.0.0.1:8444:8444"
       # Prometheus UI/API strictly bound to host loopback (served by prometheus in shared netns)
       - "127.0.0.1:9090:9090"
@@ -57,14 +58,14 @@ services:
       - "0.0.0.0:8080"
       - "-ssh-listen"
       - "0.0.0.0:2222"
-      # Optional v7.0.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; -tls-key requires 0600 non-symlink):
+      # Optional v7.1.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; -tls-key requires 0600 non-symlink):
       # - "-tls-listen"
       # - "0.0.0.0:8443"
       # - "-tls-cert"
       # - "/etc/ouroboros/tls.crt"
       # - "-tls-key"
       # - "/etc/ouroboros/tls.key"
-      # Optional v7.0.0 Redis RESP2/RESP3, PostgreSQL v3.0, MySQL v10, LDAPv3, Memcached, UDP DNS OOB canary, ESMTP/SMTP, AMQP 0-9-1, gRPC/h2c, and MQTT 3.1.1 IoT/OT decoys (disabled by default):
+      # Optional v7.1.0 Redis RESP2/RESP3, PostgreSQL v3.0, MySQL v10, LDAPv3, Memcached, UDP DNS OOB canary, ESMTP/SMTP, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1 IoT/OT, and SOCKS5 egress-pivot decoys (disabled by default):
       # - "-redis-listen"
       # - "0.0.0.0:6379"
       # - "-pg-listen"
@@ -85,7 +86,9 @@ services:
       # - "0.0.0.0:50051"
       # - "-mqtt-listen"
       # - "0.0.0.0:1883"
-      # Optional v7.0.0 cross-node HMAC threat verdict federation & signed policy bundle hosting (disabled by default):
+      # - "-socks-listen"
+      # - "0.0.0.0:1080"
+      # Optional v7.1.0 cross-node HMAC threat verdict federation & signed policy bundle hosting (disabled by default):
       # - "-fed-listen"
       # - "0.0.0.0:8444"
       # - "-fed-peers"
@@ -98,7 +101,7 @@ services:
       # - "/etc/ouroboros/policy-bundle.json"
       # - "-bundle-key-file"
       # - "/etc/ouroboros/bundle.key"
-      # Optional v7.0.0 hardened HMAC shared key for offline HoneyToken Canary verification (0600 non-symlink; omit for scenario-derived deterministic mode):
+      # Optional v7.1.0 hardened HMAC shared key for offline HoneyToken Canary verification (0600 non-symlink; omit for scenario-derived deterministic mode):
       # - "-canary-key-file"
       # - "/etc/ouroboros/canary.key"
       - "-console"
@@ -120,14 +123,14 @@ services:
       - "-"
       - "-log-format"
       - "ocsf"
-      # Optional v7.0.0 bounded 24/7 log file rotation (requires a writable file path for -log instead of "-"):
+      # Optional v7.1.0 bounded 24/7 log file rotation (requires a writable file path for -log instead of "-"):
       # - "-log"
       # - "/var/log/ouroboros/telemetry.jsonl"
       # - "-log-max-bytes"
       # - "52428800"
       # - "-log-max-backups"
       # - "5"
-      # Optional v7.0.0 real-time async SIEM/SOAR exporter (cef|syslog|splunk-hec|ecs) & signed incident evidence bundle key (0600 non-symlink; disabled by default):
+      # Optional v7.1.0 real-time async SIEM/SOAR exporter (cef|syslog|splunk-hec|ecs) & signed incident evidence bundle key (0600 non-symlink; disabled by default):
       # - "-siem-format"
       # - "ecs"
       # - "-siem-url"
@@ -143,7 +146,7 @@ services:
       - ouroboros_internal
 
   ouroboros-edge:
-    image: ouroboros:v7.0.0
+    image: ouroboros:v7.1.0
     entrypoint:
       - "/usr/local/bin/ouroboros-edge"
     user: "65532:65532"
@@ -165,7 +168,7 @@ services:
       - "http://origin:9000"
       - "-decoy"
       - "http://127.0.0.1:8080"
-      # Optional v7.0.0 multi-decoy consistent-hash failover pool (comma-separated, up to 16 nodes) & L3/L4 adaptive Tarpit:
+      # Optional v7.1.0 multi-decoy consistent-hash failover pool (comma-separated, up to 16 nodes) & L3/L4 adaptive Tarpit:
       # - "-decoy"
       # - "http://127.0.0.1:8080,http://decoy-standby.internal:8080"
       # - "-tarpit-min"
@@ -183,7 +186,7 @@ services:
       - "-admin"
       - "127.0.0.1:8001"
       # Optional: mount ouroboros-bridge output and pass "-plan", "/etc/ouroboros/defense-plan.json"
-      # Optional v7.0.0 remote signed policy bundle puller (pairs -policy-url with 0600 -policy-key-file):
+      # Optional v7.1.0 remote signed policy bundle puller (pairs -policy-url with 0600 -policy-key-file):
       # - "-policy-url"
       # - "http://127.0.0.1:8444/federation/bundle"
       # - "-policy-key-file"

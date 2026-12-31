@@ -34,6 +34,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/socksdecoy"
 )
 
 const (
@@ -167,6 +168,7 @@ type gauntletStack struct {
 	amqpAddr      string
 	grpcAddr      string
 	mqttAddr      string
+	socksAddr     string
 
 	decoyCancel context.CancelFunc
 	decoyDones  []chan error
@@ -344,7 +346,7 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	}
 	st.edgeURL = "http://" + st.edgeAddr
 
-	// 6. All 10 real loopback wire-protocol decoys bound to the same engine.Store.
+	// 6. All 11 real loopback wire-protocol decoys bound to the same engine.Store.
 	decoyCtx, decoyCancel := context.WithCancel(ctx)
 	st.decoyCancel = decoyCancel
 
@@ -623,6 +625,34 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	st.decoyDones = append(st.decoyDones, mqttdone)
 	go func() { mqttdone <- mqttsrv.Serve(decoyCtx, mqttln) }()
 
+	// 6k. SOCKS5 (RFC 1928/1929) egress-pivot proxy decoy
+	socksln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(fmt.Errorf("listen socks5 decoy: %w", err))
+	}
+	st.socksAddr = socksln.Addr().String()
+	sockscfg := socksdecoy.DefaultConfig()
+	sockscfg.World = world
+	sockscfg.DelayMin = 0
+	sockscfg.DelayMax = 0
+	sockscfg.TokenChannel = scene.ChannelSOCKS
+	sockscfg.SigningKey = store.EpochWindow().Current.SigningKey
+	sockscfg.VerifyToken = verifyFn
+	sockscfg.MintToken = func(req socksdecoy.MintRequest) (string, string, bool) {
+		ch := req.Channel
+		if ch == 0 {
+			ch = scene.ChannelSOCKS
+		}
+		return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+	}
+	sockscfg.OnProbe = func(p socksdecoy.Probe) {
+		_, _ = store.RecordSOCKSProbe(socksProbeToEngine(p))
+	}
+	sockssrv := socksdecoy.New(sockscfg)
+	socksdone := make(chan error, 1)
+	st.decoyDones = append(st.decoyDones, socksdone)
+	go func() { socksdone <- sockssrv.Serve(decoyCtx, socksln) }()
+
 	return st, nil
 }
 
@@ -764,7 +794,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 }
 
 // Run executes the full 5-archetype autonomous adversary gauntlet against a
-// live local loopback stack (Site + Console + Edge Proxy + 10 Wire Decoys +
+// live local loopback stack (Site + Console + Edge Proxy + 11 Wire Decoys +
 // Mock Prod Origin) and performs offline forensics.Analyze verification over
 // the drained JSONL telemetry log.
 func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
@@ -1058,6 +1088,9 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	}
 	if snap.Total.MQTTProbes == 0 {
 		failures = append(failures, "store total mqtt_probes=0")
+	}
+	if snap.Total.SOCKSProbes == 0 {
+		failures = append(failures, "store total socks_probes=0")
 	}
 	if snap.Total.AgentTrapProbes < 3 {
 		failures = append(failures, fmt.Sprintf("store total agent_trap_probes=%d < 3", snap.Total.AgentTrapProbes))
@@ -1510,5 +1543,55 @@ func mqttProbeToEngine(p mqttdecoy.Probe) engine.MQTTProbe {
 		BytesRead:         p.BytesRead,
 		BytesWritten:      p.BytesWritten,
 		StallMS:           p.StallMS,
+	}
+}
+
+func socksProbeToEngine(p socksdecoy.Probe) engine.SOCKSProbe {
+	var issued []engine.SOCKSIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.SOCKSIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.SOCKSIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.SOCKSProbe{
+		RemoteIP:        remoteIP,
+		ProtocolVersion: p.ProtocolVersion,
+		AuthMethods:     p.AuthMethods,
+		SelectedMethod:  p.SelectedMethod,
+		AuthAttempted:   p.AuthAttempted,
+		Username:        p.Username,
+		PasswordLen:     p.PasswordLen,
+		Command:         p.Command,
+		CommandName:     p.CommandName,
+		AddressType:     p.AddressType,
+		TargetHost:      p.TargetHost,
+		TargetPort:      p.TargetPort,
+		TargetClass:     p.TargetClass,
+		TunnelProtocol:  p.TunnelProtocol,
+		TunnelMethod:    p.TunnelMethod,
+		TunnelPath:      p.TunnelPath,
+		TunnelSnippet:   p.TunnelSnippet,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
 	}
 }

@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v7.0.0.
-# Every metric name and label strictly matches the frozen v7.0.0 OpenMetrics contract (68 Core + 20 Edge = 88 families / 39 alerts).
+# Prometheus alerting rules for Ouroboros v7.1.0.
+# Every metric name and label strictly matches the frozen v7.1.0 OpenMetrics contract (70 Core + 20 Edge = 90 families / 41 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -214,6 +214,16 @@ groups:
           summary: "Ouroboros AI Agent cognitive trap and A2A/LLMs discovery honeypot probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} AI Agent cognitive trap / A2A/LLMs discovery probe(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX agent-trap-decoy labels, or Sigma T1592/T1595 rules for autonomous agent reconnaissance and credential replay."
 
+      - alert: OuroborosSOCKSDecoyProbed
+        expr: increase(ouroboros_socks_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros SOCKS5 egress-pivot proxy wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} SOCKS5 egress-pivot decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX socks5-decoy labels, or Sigma T1090 rules for lateral movement, IMDS pivoting, and credential replay."
+
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0
         for: 0m
@@ -295,6 +305,16 @@ groups:
         annotations:
           summary: "Ouroboros incident evidence bundle exported"
           description: "Ouroboros exported {{ $value | printf \"%.0f\" }} incident evidence bundle(s) via /control/incident-bundle.tar.gz in the last 5m; verify operator authorization and retain the X-Ouroboros-Evidence-SHA256 digest for chain-of-custody auditing."
+
+      - alert: OuroborosMitigationExported
+        expr: increase(ouroboros_mitigation_exports_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: info
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros zero-rebuild virtual-patch mitigation rules exported"
+          description: "Ouroboros exported {{ $value | printf \"%.0f\" }} mitigation rule bundle(s) via /control/mitigations in the last 5m; verify operator authorization and review the generated nginx/envoy/k8s-netpol/modsec configuration before applying to production gateways."
 
   - name: ouroboros_edge_health
     rules:

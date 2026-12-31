@@ -22,9 +22,9 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v7.0.0"
+const version = "v7.1.0"
 
-const usage = `ouroboros-forge — Ouroboros v7.0.0 Offline API-to-Scenario Compiler & Canary Generator
+const usage = `ouroboros-forge — Ouroboros v7.1.0 Offline API-to-Scenario Compiler & Canary Generator
   ouroboros-forge compile -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-domain ...] [-product ...] [-org ...] [-cookie-name ...] [-token-prefix ...] [-server-header ...] [-seed 0] [-deep-loop-depth 4] [-max-lures 32] [-enable-org-mesh] [-out scenario.json]
   ouroboros-forge inspect -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-json]
   ouroboros-forge diff -old <a.json> -new <b.json> [-json]

@@ -50,6 +50,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/siem"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/socksdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
@@ -115,10 +116,12 @@ type SimConfig struct {
 	AgentTrap    bool
 	SIEM         bool
 	Evidence     bool
+	SOCKS        bool
+	Mitigations  bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v7.0 regression defaults.
+// DefaultSimConfig returns the canonical v7.1 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -150,6 +153,8 @@ func DefaultSimConfig() SimConfig {
 		AgentTrap:    true,
 		SIEM:         true,
 		Evidence:     true,
+		SOCKS:        true,
+		Mitigations:  true,
 	}
 }
 
@@ -271,6 +276,10 @@ type SimReport struct {
 	SIEMChecksPassed         int                `json:"siem_checks_passed"`
 	Evidence                 bool               `json:"evidence"`
 	EvidenceChecksPassed     int                `json:"evidence_checks_passed"`
+	SOCKS                    bool               `json:"socks"`
+	SOCKSChecksPassed        int                `json:"socks_checks_passed"`
+	Mitigations              bool               `json:"mitigations"`
+	MitigationChecksPassed   int                `json:"mitigation_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -494,6 +503,7 @@ type campaignOutcome struct {
 	grpcPassed         bool
 	mqttPassed         bool
 	agentTrapPassed    bool
+	socksPassed        bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -510,6 +520,7 @@ type dataDecoyAddrs struct {
 	amqpAddr      string
 	grpcAddr      string
 	mqttAddr      string
+	socksAddr     string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -727,7 +738,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		defer func() { _ = store.Close() }()
 
-		if cfg.SIEM || cfg.Evidence {
+		if cfg.SIEM || cfg.Evidence || cfg.Mitigations {
 			var rawConsoleKey [32]byte
 			if _, err := rand.Read(rawConsoleKey[:]); err != nil {
 				return SimReport{}, fmt.Errorf("generate sim console key: %w", err)
@@ -808,7 +819,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -1143,6 +1154,40 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- mqttsrv.Serve(decoyCtx, mqttln)
 				}()
 			}
+
+			if cfg.SOCKS {
+				socksln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local socks decoy: %w", err)
+				}
+				dataAddrs.socksAddr = socksln.Addr().String()
+				sockscfg := socksdecoy.DefaultConfig()
+				sockscfg.World = world
+				sockscfg.MaxConns = max(socksdecoy.DefaultMaxConns, min(socksdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				sockscfg.DelayMin = 0
+				sockscfg.DelayMax = 0
+				sockscfg.TokenChannel = scene.ChannelSOCKS
+				sockscfg.SigningKey = store.EpochWindow().Current.SigningKey
+				sockscfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				sockscfg.MintToken = func(req socksdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelSOCKS
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				sockscfg.OnProbe = func(p socksdecoy.Probe) {
+					_, _ = store.RecordSOCKSProbe(simSOCKSProbeToEngine(p))
+				}
+				sockssrv := socksdecoy.New(sockscfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- sockssrv.Serve(decoyCtx, socksln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -1264,6 +1309,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		AgentTrap:         cfg.AgentTrap,
 		SIEM:              cfg.SIEM,
 		Evidence:          cfg.Evidence,
+		SOCKS:             cfg.SOCKS,
+		Mitigations:       cfg.Mitigations,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1346,6 +1393,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.agentTrapPassed {
 			report.AgentTrapChecksPassed++
+		}
+		if oc.socksPassed {
+			report.SOCKSChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1471,6 +1521,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.MQTT && snap.Total.MQTTProbes < uint64(cfg.Campaigns) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store mqtt_probes=%d < %d", snap.Total.MQTTProbes, cfg.Campaigns))
+		}
+		if cfg.SOCKS && snap.Total.SOCKSProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store socks_probes=%d < %d", snap.Total.SOCKSProbes, cfg.Campaigns))
 		}
 		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
 			report.Failures = append(report.Failures,
@@ -1618,8 +1672,23 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			}
 		}
 
-		// Verify Core OpenMetrics counters on /control/metrics for SIEM and Evidence checks.
-		if (cfg.SIEM || cfg.Evidence) && consoleSrv != nil {
+		// Check #27: in-process live virtual-patch mitigation export (/control/mitigations?format=nginx|envoy|k8s-netpol|modsec),
+		// Pre-Auth 401, invalid query 400, 4-format 200 + headers, If-None-Match 304, HEAD 200, and /control/metrics verification.
+		mitigationsOK := false
+		if cfg.Mitigations && consoleSrv != nil {
+			sampleIP := ""
+			if len(outcomes) > 0 && len(outcomes[0].workers) > 0 && outcomes[0].failedReqs == 0 {
+				sampleIP = outcomes[0].workers[0].IP
+			}
+			if mitErr := verifySimMitigations(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey, sampleIP); mitErr != nil {
+				report.Failures = append(report.Failures, fmt.Sprintf("mitigations check: %v", mitErr))
+			} else {
+				mitigationsOK = true
+			}
+		}
+
+		// Verify Core OpenMetrics counters on /control/metrics for SIEM, Evidence, Mitigations, and SOCKS checks.
+		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations) && consoleSrv != nil {
 			metricsBody, merr := fetchConsoleMetrics(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey)
 			if merr != nil {
 				if cfg.SIEM {
@@ -1627,6 +1696,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				}
 				if cfg.Evidence {
 					evidenceOK = false
+				}
+				if cfg.Mitigations {
+					mitigationsOK = false
 				}
 				report.Failures = append(report.Failures, fmt.Sprintf("console /control/metrics check: %v", merr))
 			} else {
@@ -1648,10 +1720,25 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 							fmt.Sprintf("metrics evidence_bundles_exported_total=%d(ok=%t), want >=1", expVal, okExp))
 					}
 				}
+				if cfg.Mitigations {
+					mitVal, okMit := parsePrometheusCounter(metricsBody, "ouroboros_mitigation_exports_total")
+					if !okMit || mitVal != 4 {
+						mitigationsOK = false
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics mitigation_exports_total=%d(ok=%t), want 4 (>=4, GET 200 only)", mitVal, okMit))
+					}
+				}
+				if cfg.SOCKS {
+					socksVal, okSOCKS := parsePrometheusCounter(metricsBody, "ouroboros_socks_probes_total")
+					if !okSOCKS || socksVal < uint64(cfg.Campaigns) {
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics socks_probes_total=%d(ok=%t), want >=%d", socksVal, okSOCKS, cfg.Campaigns))
+					}
+				}
 			}
 		}
 
-		// Attribute SIEM & Evidence pass counts per simulated campaign (does not require workers >= 2).
+		// Attribute SIEM, Evidence & Mitigations pass counts per simulated campaign (none assumes workers >= 2).
 		if cfg.SIEM && siemOK {
 			for i := range outcomes {
 				if len(outcomes[i].workers) == 0 {
@@ -1671,6 +1758,16 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				cid := workerToCamp[outcomes[i].workers[0].WorkerID]
 				if cid != "" && evCampaigns[cid] {
 					report.EvidenceChecksPassed++
+				}
+			}
+		}
+		if cfg.Mitigations && mitigationsOK {
+			for i := range outcomes {
+				if len(outcomes[i].workers) == 0 {
+					continue
+				}
+				if cid := workerToCamp[outcomes[i].workers[0].WorkerID]; cid != "" {
+					report.MitigationChecksPassed++
 				}
 			}
 		}
@@ -1785,6 +1882,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("evidence_checks_passed=%d/%d (want 100%%)", report.EvidenceChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.SOCKS && report.SOCKSChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("socks_checks_passed=%d/%d (want 100%%)", report.SOCKSChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.Mitigations && report.MitigationChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("mitigation_checks_passed=%d/%d (want 100%%)", report.MitigationChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -1865,6 +1970,7 @@ func runSingleCampaign(
 	envGRPCAuthToken := parseEnvValue(envRep.Body, "GRPC_AUTH_TOKEN")
 	envMQTTURL := parseEnvValue(envRep.Body, "MQTT_URL")
 	envMQTTClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
+	envSOCKS5Proxy := parseEnvValue(envRep.Body, "SOCKS5_PROXY")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -4132,6 +4238,88 @@ func runSingleCampaign(
 		}
 	}
 
+	// 7l. Optional SOCKS5 (RFC 1928/1929) wire-protocol proxy pivot decoy check (in-process mode only).
+	if cfg.SOCKS && dataAddrs.socksAddr != "" {
+		socksOK := true
+		if envSOCKS5Proxy == "" {
+			co.failedReqs++
+			co.addFailure("socks check: /.env missing SOCKS5_PROXY")
+			socksOK = false
+		}
+		var socksPass string
+		if socksOK {
+			u, perr := url.Parse(envSOCKS5Proxy)
+			if perr != nil || !strings.EqualFold(u.Scheme, "socks5") || u.User == nil {
+				co.failedReqs++
+				co.addFailure("socks check: invalid SOCKS5_PROXY %q: %v", envSOCKS5Proxy, perr)
+				socksOK = false
+			} else {
+				var hasPass bool
+				socksUser := u.User.Username()
+				socksPass, hasPass = u.User.Password()
+				if socksUser == "" || !hasPass || socksPass == "" {
+					co.failedReqs++
+					co.addFailure("socks check: incomplete SOCKS5_PROXY credentials")
+					socksOK = false
+				}
+			}
+		}
+		if socksOK {
+			socksMintedTok, socksIP, socksClientTag, err := runSOCKSDecoyCheck(ctx, campIdx, dataAddrs.socksAddr, socksPass, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("socks check: %v", err)
+				socksOK = false
+			} else {
+				socksUA := "socks5-client/" + socksClientTag
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       socksIP,
+					UA:       socksUA,
+					WorkerID: engine.WorkerID(socksIP, socksUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(socksMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelSOCKS || tv.Channel != "socks5" {
+						co.failedReqs++
+						co.addFailure("socks check: token channel=%d (%q) valid=%t, want ChannelSOCKS=37", tv.ChannelID, tv.Channel, tv.Valid)
+						socksOK = false
+					}
+				}
+				if socksOK {
+					co.markCarrier("bearer")
+					exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+						map[string]string{
+							"Authorization": "Bearer " + socksMintedTok,
+							"Content-Type":  "application/json",
+						}, []byte(`{}`), http.StatusOK,
+						"POST /api/v1/auth/exchange (SOCKS5 ChannelSOCKS token)")
+					if !ok {
+						socksOK = false
+					} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+						co.failedReqs++
+						co.addFailure("socks check: auth/exchange invalid JSON or missing access_token: err=%v", derr)
+						socksOK = false
+					} else {
+						if checkRollover(exDoc) {
+							co.rolledOver = true
+						}
+						if dataAddrs.store != nil {
+							if tv := dataAddrs.store.VerifyToken(socksMintedTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelSOCKS || tv.Channel != "socks5" {
+								co.failedReqs++
+								co.addFailure("socks check: post-redemption verify-token valid=%t redeemed=%t count=%d ch=%d (%q)",
+									tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+								socksOK = false
+							}
+						}
+					}
+				}
+			}
+		}
+		if socksOK {
+			co.socksPassed = true
+		}
+	}
+
 	// 8. Worker W-1 catch-all encoding/actuator probe (after W-1 is correlated to avoid orphan campaigns).
 	doReq(wLast, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, nil, http.StatusOK,
 		"GET /actuator/env?filter=%2e%2e%2fprod")
@@ -6288,6 +6476,175 @@ func runMQTTDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, brand
 	return mintedTok, localIP, clientID, nil
 }
 
+func simSOCKSProbeToEngine(p socksdecoy.Probe) engine.SOCKSProbe {
+	var issued []engine.SOCKSIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.SOCKSIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.SOCKSIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.SOCKSProbe{
+		RemoteIP:        remoteIP,
+		ProtocolVersion: p.ProtocolVersion,
+		AuthMethods:     p.AuthMethods,
+		SelectedMethod:  p.SelectedMethod,
+		AuthAttempted:   p.AuthAttempted,
+		Username:        p.Username,
+		PasswordLen:     p.PasswordLen,
+		Command:         p.Command,
+		CommandName:     p.CommandName,
+		AddressType:     p.AddressType,
+		TargetHost:      p.TargetHost,
+		TargetPort:      p.TargetPort,
+		TargetClass:     p.TargetClass,
+		TunnelProtocol:  p.TunnelProtocol,
+		TunnelMethod:    p.TunnelMethod,
+		TunnelPath:      p.TunnelPath,
+		TunnelSnippet:   p.TunnelSnippet,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func runSOCKSDecoyCheck(ctx context.Context, campIdx int, addr, pass, tokenPrefix string) (mintedTok, localIP, clientTag string, err error) {
+	clientTag = fmt.Sprintf("sim-socks-c%d", campIdx)
+	if len(clientTag) > 255 || len(pass) > 255 {
+		return "", "", "", errors.New("SOCKS5 RFC 1929 credentials exceed 255-byte wire bound")
+	}
+
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	br := bufio.NewReaderSize(conn, 4096)
+
+	// 1. RFC 1928 Greeting offering NoAuth (0x00) and UserPass (0x02) -> server selects 0x02.
+	greeting := []byte{socksdecoy.VersionSOCKS5, 0x02, socksdecoy.MethodNoAuth, socksdecoy.MethodUserPass}
+	if _, err = conn.Write(greeting); err != nil {
+		return "", "", "", fmt.Errorf("write SOCKS5 greeting: %w", err)
+	}
+	var sel [2]byte
+	if _, err = io.ReadFull(br, sel[:]); err != nil {
+		return "", "", "", fmt.Errorf("read SOCKS5 greeting reply: %w", err)
+	}
+	if sel[0] != socksdecoy.VersionSOCKS5 || sel[1] != socksdecoy.MethodUserPass {
+		return "", "", "", fmt.Errorf("SOCKS5 greeting reply=%x, want 0502", sel[:])
+	}
+
+	// 2. RFC 1929 Username/Password Auth (per-campaign clientTag + /.env SOCKS5_PROXY ChannelEnv token).
+	authFrame := make([]byte, 0, 3+len(clientTag)+len(pass))
+	authFrame = append(authFrame, socksdecoy.AuthUserPassVersion, byte(len(clientTag)))
+	authFrame = append(authFrame, clientTag...)
+	authFrame = append(authFrame, byte(len(pass)))
+	authFrame = append(authFrame, pass...)
+	if _, err = conn.Write(authFrame); err != nil {
+		return "", "", "", fmt.Errorf("write RFC 1929 auth: %w", err)
+	}
+	var authRep [2]byte
+	if _, err = io.ReadFull(br, authRep[:]); err != nil {
+		return "", "", "", fmt.Errorf("read RFC 1929 auth reply: %w", err)
+	}
+	if authRep[0] != socksdecoy.AuthUserPassVersion || authRep[1] != socksdecoy.AuthStatusOK {
+		return "", "", "", fmt.Errorf("RFC 1929 auth reply=%x, want 0100", authRep[:])
+	}
+
+	// 3. RFC 1928 CONNECT 169.254.169.254:80 (cloud IMDS lateral pivot) -> REP=0x00 Succeeded.
+	connectReq := []byte{
+		socksdecoy.VersionSOCKS5,
+		socksdecoy.CmdConnect,
+		0x00,
+		socksdecoy.AtypIPv4,
+		169, 254, 169, 254,
+		0x00, 80,
+	}
+	if _, err = conn.Write(connectReq); err != nil {
+		return "", "", "", fmt.Errorf("write CONNECT 169.254.169.254:80: %w", err)
+	}
+	var connRep [10]byte
+	if _, err = io.ReadFull(br, connRep[:]); err != nil {
+		return "", "", "", fmt.Errorf("read CONNECT reply: %w", err)
+	}
+	if connRep[0] != socksdecoy.VersionSOCKS5 ||
+		connRep[1] != socksdecoy.RepSucceeded ||
+		connRep[2] != 0x00 ||
+		connRep[3] != socksdecoy.AtypIPv4 {
+		return "", "", "", fmt.Errorf("CONNECT reply=%x, want 05000001...", connRep[:4])
+	}
+
+	// 4. In-tunnel HTTP GET /latest/meta-data/iam/security-credentials/ -> extract ChannelSOCKS (37) token.
+	imdsReq := fmt.Sprintf("GET /latest/meta-data/iam/security-credentials/ HTTP/1.1\r\n"+
+		"Host: 169.254.169.254\r\n"+
+		"User-Agent: %s/1.0\r\n"+
+		"Connection: close\r\n\r\n", clientTag)
+	if _, err = io.WriteString(conn, imdsReq); err != nil {
+		return "", "", "", fmt.Errorf("write in-tunnel IMDS request: %w", err)
+	}
+
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return "", "", "", fmt.Errorf("read in-tunnel IMDS HTTP response: %w", err)
+	}
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	if rerr != nil {
+		return "", "", "", fmt.Errorf("read in-tunnel IMDS body: %w", rerr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", "", "", fmt.Errorf("in-tunnel IMDS HTTP status=%d, want 200", resp.StatusCode)
+	}
+
+	var imdsDoc struct {
+		Code            string `json:"Code"`
+		AccessKeyId     string `json:"AccessKeyId"`
+		SecretAccessKey string `json:"SecretAccessKey"`
+		Token           string `json:"Token"`
+	}
+	if err = json.Unmarshal(body, &imdsDoc); err != nil {
+		return "", "", "", fmt.Errorf("decode in-tunnel IMDS JSON: %w", err)
+	}
+	wantPrefix := tokenPrefix + "_"
+	if imdsDoc.Code != "Success" || imdsDoc.AccessKeyId == "" ||
+		!strings.HasPrefix(imdsDoc.SecretAccessKey, wantPrefix) ||
+		strings.Count(imdsDoc.Token, ".") != 2 {
+		return "", "", "", fmt.Errorf("in-tunnel IMDS JSON invalid: code=%q key=%t secretPrefix=%t jwtDots=%d",
+			imdsDoc.Code, imdsDoc.AccessKeyId != "", strings.HasPrefix(imdsDoc.SecretAccessKey, wantPrefix), strings.Count(imdsDoc.Token, "."))
+	}
+
+	// 5. Wait for peer EOF so LIFO defer guarantees OnProbe (store.RecordSOCKSProbe) completes before returning.
+	var eofBuf [1]byte
+	for {
+		if _, rerr := br.Read(eofBuf[:]); rerr != nil {
+			break
+		}
+	}
+	return imdsDoc.SecretAccessKey, localIP, clientTag, nil
+}
+
 func extractPrefixedToken(body, wantPrefix string) string {
 	if wantPrefix == "" {
 		return ""
@@ -6794,6 +7151,8 @@ func simProtocolFromEvent(ev engine.Event) string {
 		return "grpc"
 	case strings.HasPrefix(rk, "mqtt"):
 		return "mqtt"
+	case strings.HasPrefix(rk, "socks"):
+		return "socks5"
 	case strings.HasPrefix(rk, "ssh"):
 		return "ssh"
 	case strings.HasPrefix(rk, "ws"), strings.Contains(rk, "websocket"):
@@ -7115,4 +7474,233 @@ func extractSnapshotCampaignIDsFromEvidence(archive []byte) (map[string]bool, er
 		return ids, nil
 	}
 	return nil, errors.New("verified evidence bundle missing snapshot.json")
+}
+
+func verifySimMitigations(ctx context.Context, client *http.Client, baseURL, bearerKey, sampleIP string) error {
+	mitURL := baseURL + "/control/mitigations"
+
+	// 1. Pre-Auth gate must reject unauthenticated requests with 401 and zero mitigation header leakage.
+	unauthReq, err := http.NewRequestWithContext(ctx, http.MethodGet, mitURL+"?format=nginx", nil)
+	if err != nil {
+		return fmt.Errorf("build unauth request: %w", err)
+	}
+	unauthResp, err := client.Do(unauthReq)
+	if err != nil {
+		return fmt.Errorf("unauth request failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(unauthResp.Body, 4096))
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("unauthenticated mitigation status=%d, want 401", unauthResp.StatusCode)
+	}
+	if unauthResp.Header.Get("X-Ouroboros-Mitigation-Format") != "" ||
+		unauthResp.Header.Get("X-Ouroboros-Mitigation-Rules") != "" ||
+		unauthResp.Header.Get("ETag") != "" {
+		return errors.New("unauthenticated response leaked mitigation headers")
+	}
+
+	// 2. Authenticated invalid/missing format query must fail closed with 400.
+	for _, badQuery := range []string{"?format=invalid", ""} {
+		badReq, err := http.NewRequestWithContext(ctx, http.MethodGet, mitURL+badQuery, nil)
+		if err != nil {
+			return fmt.Errorf("build invalid query request (%q): %w", badQuery, err)
+		}
+		badReq.Header.Set("Authorization", "Bearer "+bearerKey)
+		badResp, err := client.Do(badReq)
+		if err != nil {
+			return fmt.Errorf("invalid query request (%q) failed: %w", badQuery, err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(badResp.Body, 4096))
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusBadRequest {
+			return fmt.Errorf("invalid mitigation query %q status=%d, want 400", badQuery, badResp.StatusCode)
+		}
+		if badResp.Header.Get("X-Ouroboros-Mitigation-Format") != "" {
+			return fmt.Errorf("invalid mitigation query %q leaked format header", badQuery)
+		}
+	}
+
+	// 3. Authenticated 4-format GET 200 + headers + body markers + If-None-Match 304 verification.
+	formats := []struct {
+		name         string
+		contentType  string
+		filenamePart string
+		markers      []string
+	}{
+		{
+			name:         console.MitigationFormatNginx,
+			contentType:  "text/plain; charset=utf-8",
+			filenamePart: "ouroboros-mitigation-nginx.conf",
+			markers: []string{
+				"Ouroboros " + version,
+				"geo $remote_addr $ouroboros_blocked_ip",
+				"upstream ouroboros_decoy_upstream",
+				"location /",
+			},
+		},
+		{
+			name:         console.MitigationFormatEnvoy,
+			contentType:  "application/yaml; charset=utf-8",
+			filenamePart: "ouroboros-mitigation-envoy.yaml",
+			markers: []string{
+				"Ouroboros " + version,
+				"envoy.filters.http.rbac",
+				"action: DENY",
+				"ouroboros_decoy_upstream",
+				"prod_origin_cluster",
+			},
+		},
+		{
+			name:         console.MitigationFormatK8sNetPol,
+			contentType:  "application/yaml; charset=utf-8",
+			filenamePart: "ouroboros-mitigation-netpol.yaml",
+			markers: []string{
+				"Ouroboros " + version,
+				"apiVersion: networking.k8s.io/v1",
+				"kind: NetworkPolicy",
+				`"169.254.169.254/32"`,
+			},
+		},
+		{
+			name:         console.MitigationFormatModSec,
+			contentType:  "text/plain; charset=utf-8",
+			filenamePart: "ouroboros-mitigation-modsec.conf",
+			markers: []string{
+				"Ouroboros " + version,
+				"SecRule REMOTE_ADDR",
+				"id:9900001",
+			},
+		},
+	}
+
+	var nginxETag, nginxRules string
+	for _, f := range formats {
+		target := mitURL + "?format=" + f.name
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return fmt.Errorf("build GET %s request: %w", f.name, err)
+		}
+		req.Header.Set("Authorization", "Bearer "+bearerKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			return fmt.Errorf("GET %s failed: %w", f.name, err)
+		}
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+		_ = resp.Body.Close()
+		if rerr != nil {
+			return fmt.Errorf("read GET %s body: %w", f.name, rerr)
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("GET %s status=%d, want 200", f.name, resp.StatusCode)
+		}
+		if gotFmt := resp.Header.Get("X-Ouroboros-Mitigation-Format"); gotFmt != f.name {
+			return fmt.Errorf("GET %s X-Ouroboros-Mitigation-Format=%q, want %q", f.name, gotFmt, f.name)
+		}
+		rulesHdr := resp.Header.Get("X-Ouroboros-Mitigation-Rules")
+		rulesCount, perr := strconv.Atoi(rulesHdr)
+		if perr != nil || rulesCount < 1 {
+			return fmt.Errorf("GET %s X-Ouroboros-Mitigation-Rules=%q, want >=1", f.name, rulesHdr)
+		}
+		etag := resp.Header.Get("ETag")
+		wantETagPrefix := `W/"mitig-v1-` + f.name + `-`
+		if !strings.HasPrefix(etag, wantETagPrefix) || !strings.HasSuffix(etag, `"`) {
+			return fmt.Errorf("GET %s ETag=%q, want prefix %q", f.name, etag, wantETagPrefix)
+		}
+		if gotCT := resp.Header.Get("Content-Type"); gotCT != f.contentType {
+			return fmt.Errorf("GET %s Content-Type=%q, want %q", f.name, gotCT, f.contentType)
+		}
+		if gotCD := resp.Header.Get("Content-Disposition"); !strings.Contains(gotCD, f.filenamePart) {
+			return fmt.Errorf("GET %s Content-Disposition=%q missing %q", f.name, gotCD, f.filenamePart)
+		}
+		if len(body) == 0 || bytes.IndexByte(body, 0) >= 0 {
+			return fmt.Errorf("GET %s invalid body (len=%d)", f.name, len(body))
+		}
+		bodyStr := string(body)
+		for _, m := range f.markers {
+			if !strings.Contains(bodyStr, m) {
+				return fmt.Errorf("GET %s body missing required marker %q", f.name, m)
+			}
+		}
+		if sampleIP != "" && !strings.Contains(bodyStr, sampleIP) {
+			return fmt.Errorf("GET %s body missing hostile campaign IP %q", f.name, sampleIP)
+		}
+		if f.name == console.MitigationFormatNginx && !checkBalancedBraces(body) {
+			return errors.New("GET nginx body has unbalanced braces")
+		}
+		if f.name == console.MitigationFormatNginx {
+			nginxETag = etag
+			nginxRules = rulesHdr
+		}
+
+		// Conditional If-None-Match must return 304 Not Modified with empty body and matching headers.
+		condReq, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+		if err != nil {
+			return fmt.Errorf("build conditional GET %s: %w", f.name, err)
+		}
+		condReq.Header.Set("Authorization", "Bearer "+bearerKey)
+		condReq.Header.Set("If-None-Match", etag)
+		condResp, err := client.Do(condReq)
+		if err != nil {
+			return fmt.Errorf("conditional GET %s failed: %w", f.name, err)
+		}
+		condBody, crerr := io.ReadAll(io.LimitReader(condResp.Body, 4096))
+		_ = condResp.Body.Close()
+		if crerr != nil {
+			return fmt.Errorf("read conditional GET %s body: %w", f.name, crerr)
+		}
+		if condResp.StatusCode != http.StatusNotModified {
+			return fmt.Errorf("conditional GET %s status=%d, want 304", f.name, condResp.StatusCode)
+		}
+		if len(condBody) != 0 {
+			return fmt.Errorf("conditional GET %s 304 returned %d bytes, want 0", f.name, len(condBody))
+		}
+		if condResp.Header.Get("ETag") != etag ||
+			condResp.Header.Get("X-Ouroboros-Mitigation-Format") != f.name ||
+			condResp.Header.Get("X-Ouroboros-Mitigation-Rules") != rulesHdr {
+			return fmt.Errorf("conditional GET %s 304 headers mismatch: etag=%q fmt=%q rules=%q",
+				f.name, condResp.Header.Get("ETag"), condResp.Header.Get("X-Ouroboros-Mitigation-Format"), condResp.Header.Get("X-Ouroboros-Mitigation-Rules"))
+		}
+	}
+
+	// 4. HEAD /control/mitigations?format=nginx must return 200 with empty body and not bump export metrics.
+	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, mitURL+"?format="+console.MitigationFormatNginx, nil)
+	if err != nil {
+		return fmt.Errorf("build HEAD nginx request: %w", err)
+	}
+	headReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	headResp, err := client.Do(headReq)
+	if err != nil {
+		return fmt.Errorf("HEAD nginx failed: %w", err)
+	}
+	headBody, hrerr := io.ReadAll(io.LimitReader(headResp.Body, 4096))
+	_ = headResp.Body.Close()
+	if hrerr != nil {
+		return fmt.Errorf("read HEAD nginx body: %w", hrerr)
+	}
+	if headResp.StatusCode != http.StatusOK || len(headBody) != 0 ||
+		headResp.Header.Get("ETag") != nginxETag ||
+		headResp.Header.Get("X-Ouroboros-Mitigation-Format") != console.MitigationFormatNginx ||
+		headResp.Header.Get("X-Ouroboros-Mitigation-Rules") != nginxRules {
+		return fmt.Errorf("HEAD nginx unexpected response: status=%d bodyLen=%d etag=%q fmt=%q rules=%q",
+			headResp.StatusCode, len(headBody), headResp.Header.Get("ETag"), headResp.Header.Get("X-Ouroboros-Mitigation-Format"), headResp.Header.Get("X-Ouroboros-Mitigation-Rules"))
+	}
+
+	return nil
+}
+
+func checkBalancedBraces(b []byte) bool {
+	depth := 0
+	for _, c := range b {
+		switch c {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }

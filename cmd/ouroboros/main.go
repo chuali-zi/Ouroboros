@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v7.0.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v7.1.0 active-defense decoy server,
 // its isolated loopback-only observer console (with cluster control plane and
 // signed incident evidence bundle export), optional native TLS/JA4 listener,
 // optional async SIEM/SOAR telemetry exporter, optional HMAC verdict
@@ -56,14 +56,15 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/siem"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/socksdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v7.0.0"
+const version = "v7.1.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""] [-siem-format ""] [-siem-url ""] [-siem-token-file ""] [-siem-index ""] [-evidence-key-file ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-socks-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""] [-siem-format ""] [-siem-url ""] [-siem-token-file ""] [-siem-index ""] [-evidence-key-file ""]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json|cef|syslog|splunk-hec|ecs|bundle] [-campaign <id>] [-siem-index <idx>] [-evidence-key-file <file>] [-out <file|->]
@@ -177,7 +178,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen, socksListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile, canaryKeyFile string
 	var siemFormat, siemURL, siemTokenFile, siemIndex, evidenceKeyFile string
 	if cmd == "serve" {
@@ -198,6 +199,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&amqpListen, "amqp-listen", "", "optional AMQP 0-9-1 / RabbitMQ message broker decoy listen address (e.g. 0.0.0.0:5672, empty=off)")
 		flags.StringVar(&grpcListen, "grpc-listen", "", "optional gRPC / HTTP/2 Cleartext (h2c) wire-protocol decoy listen address (e.g. 0.0.0.0:50051, empty=off)")
 		flags.StringVar(&mqttListen, "mqtt-listen", "", "optional MQTT 3.1.1 / 3.1 IoT/OT broker wire-protocol decoy listen address (e.g. 0.0.0.0:1883, empty=off)")
+		flags.StringVar(&socksListen, "socks-listen", "", "optional SOCKS5 (RFC 1928/1929) internal proxy pivot decoy listen address (e.g. 0.0.0.0:1080, :1080, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
 		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
 		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
@@ -977,6 +979,39 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var socksLn net.Listener
+	if socksListen != "" {
+		socksLn, err = server.Listen(socksListen)
+		if err != nil {
+			return fmt.Errorf("listen -socks-listen: %w", err)
+		}
+		defer socksLn.Close()
+		socksCfg := socksdecoy.DefaultConfig()
+		socksCfg.World = w
+		socksCfg.DelayMin = l.DelayMin
+		socksCfg.DelayMax = l.DelayMax
+		socksCfg.TokenChannel = scene.ChannelSOCKS
+		socksCfg.SigningKey = store.EpochWindow().Current.SigningKey
+		socksCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		socksCfg.MintToken = func(req socksdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelSOCKS
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		socksCfg.OnProbe = func(p socksdecoy.Probe) {
+			_, _ = store.RecordSOCKSProbe(toEngineSOCKSProbe(p))
+		}
+		socksSrv := socksdecoy.New(socksCfg)
+		ln := socksLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return socksSrv.Serve(runCtx, ln)
+		})
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	if tlsLn != nil {
 		tlsMode := "ephemeral self-signed"
@@ -1018,6 +1053,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if mqttLn != nil {
 		fmt.Fprintln(out, "MQTT Decoy:", mqttLn.Addr().String())
+	}
+	if socksLn != nil {
+		fmt.Fprintln(out, "SOCKS5 Decoy:", socksLn.Addr().String())
 	}
 	if fedHub != nil {
 		fedListenLabel := "off"
@@ -1525,6 +1563,56 @@ func toEngineMQTTProbe(p mqttdecoy.Probe) engine.MQTTProbe {
 		BytesRead:         p.BytesRead,
 		BytesWritten:      p.BytesWritten,
 		StallMS:           p.StallMS,
+	}
+}
+
+func toEngineSOCKSProbe(p socksdecoy.Probe) engine.SOCKSProbe {
+	var issued []engine.SOCKSIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.SOCKSIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.SOCKSIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.SOCKSProbe{
+		RemoteIP:        remoteIP,
+		ProtocolVersion: p.ProtocolVersion,
+		AuthMethods:     slices.Clone(p.AuthMethods),
+		SelectedMethod:  p.SelectedMethod,
+		AuthAttempted:   p.AuthAttempted,
+		Username:        p.Username,
+		PasswordLen:     p.PasswordLen,
+		Command:         p.Command,
+		CommandName:     p.CommandName,
+		AddressType:     p.AddressType,
+		TargetHost:      p.TargetHost,
+		TargetPort:      p.TargetPort,
+		TargetClass:     p.TargetClass,
+		TunnelProtocol:  p.TunnelProtocol,
+		TunnelMethod:    p.TunnelMethod,
+		TunnelPath:      p.TunnelPath,
+		TunnelSnippet:   p.TunnelSnippet,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
 	}
 }
 
@@ -2323,7 +2411,7 @@ func inferLiveConfidenceTier(ev engine.Event, sigNames []string) string {
 func isLiveProbeRoute(rk string) bool {
 	switch strings.ToLower(rk) {
 	case "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy", "ldap_decoy",
-		"memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy",
+		"memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy",
 		"dns_decoy", "smtp_decoy", "ws_decoy", "recon_env", "recon_git", "labyrinth_git":
 		return true
 	}
@@ -2366,6 +2454,8 @@ func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
 		return "grpc"
 	case rk == "mqtt_decoy" || m == "MQTT" || lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/"):
 		return "mqtt"
+	case rk == "socks_decoy" || m == "SOCKS5" || lp == "/socks5" || strings.HasPrefix(lp, "/socks5/"):
+		return "socks5"
 	case rk == "dns_decoy" || m == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || m == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2405,6 +2495,8 @@ func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
 		return "grpc"
 	case rk == "" && m == "" && strings.HasPrefix(ua, "mqtt-client/"):
 		return "mqtt"
+	case rk == "" && m == "" && strings.HasPrefix(ua, "socks5-client/"):
+		return "socks5"
 	case m != "" || lp != "" || rk != "":
 		return "http"
 	default:
@@ -2457,7 +2549,8 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 		ids = append(ids, "T1552.001")
 	}
 	// 3. T1552.005 Cloud Instance Metadata API
-	if strings.HasPrefix(rk, "cloud_meta_") || strings.HasPrefix(lp, "/latest/meta-data") {
+	if strings.HasPrefix(rk, "cloud_meta_") || strings.HasPrefix(lp, "/latest/meta-data") ||
+		lp == "/socks5/imds" || strings.HasPrefix(lp, "/socks5/imds/") {
 		ids = append(ids, "T1552.005")
 	}
 	// 4. T1078 Valid Accounts

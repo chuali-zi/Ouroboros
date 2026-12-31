@@ -1,4 +1,4 @@
-# Prometheus scrape configuration for Ouroboros v7.0.0 native OpenMetrics endpoints.
+# Prometheus scrape configuration for Ouroboros v7.1.0 native OpenMetrics endpoints.
 #
 # Both targets enforce loopback-only listeners with StrictAuthority (Host must match
 # 127.0.0.1:<port>) and reject query parameters. Run Prometheus in the same loopback

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.0</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.1</title>
 <style>@@STYLE@@</style></head>
 <body>
 <svg class="svgDefs" aria-hidden="true"><defs>
@@ -21,6 +21,7 @@
  <div class="actions"><div class="toggle" id="modes" hidden><button id="live">实时</button><button id="demo" aria-pressed="true">ARTEX 剧本</button></div>
  <button id="export" class="secondary"><svg class="icon"><use href="#download"/></svg>导出快照</button>
  <button id="exportEvidence" type="button" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>下载取证包 (.tar.gz)</button>
+ <button id="openMitigations" type="button" class="secondary" hidden><svg class="icon"><use href="#shield"/></svg>虚拟补丁导出</button>
  <button id="exportStix" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>导出 STIX 2.1</button>
  <button id="exportSigma" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>Sigma YAML</button>
  <button id="exportIOCJson" class="secondary" hidden><svg class="icon"><use href="#download"/></svg>IOC JSON</button>
@@ -246,7 +247,7 @@
  </section>
 </section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v7.0 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v7.1 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <div id="metricsDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="metricsTitle">
  <div class="drawerPanel">
@@ -293,6 +294,30 @@
   <p id="taxiiStatus" class="notice" hidden role="status"></p>
   <div id="taxiiSummary" class="clusterKVGrid"></div>
   <pre id="taxiiPre" class="metricsPre"></pre>
+ </div>
+</div>
+<div id="mitigationDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="mitigationTitle">
+ <div class="drawerPanel">
+  <div class="drawerHead">
+   <div><h2 id="mitigationTitle">零重构虚拟补丁与遏制策略导出</h2><p id="mitigationMeta" class="muted">/control/mitigations · Nginx / Envoy / K8s NetPol / ModSecurity</p></div>
+   <div class="drawerActions">
+    <button id="mitigationRefresh" type="button" class="secondary">刷新</button>
+    <button id="mitigationCopy" type="button" class="secondary">复制配置</button>
+    <button id="mitigationDownload" type="button" class="primary">下载配置</button>
+    <button id="mitigationClose" type="button" class="secondary">关闭</button>
+   </div>
+  </div>
+  <div class="filters mitigationFilters">
+   <label>目标格式<select id="mitigationFormat" aria-label="选择零重构虚拟补丁与遏制目标格式">
+    <option value="nginx" selected>Nginx (geo / map / location)</option>
+    <option value="envoy">Envoy Proxy (RBAC + Route YAML)</option>
+    <option value="k8s-netpol">Kubernetes NetworkPolicy (IPv4/IPv6)</option>
+    <option value="modsec">ModSecurity OWASP CRS (SecRule 9900001+)</option>
+   </select></label>
+  </div>
+  <p id="mitigationStatus" class="notice" hidden role="status"></p>
+  <div id="mitigationSummary" class="clusterKVGrid"></div>
+  <pre id="mitigationPre" class="metricsPre"></pre>
  </div>
 </div>
 <script type="application/json" id="seed">@@DATA@@</script>

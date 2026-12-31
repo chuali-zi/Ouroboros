@@ -30,6 +30,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/site"
+	"github.com/chuali-zi/Ouroboros/internal/socksdecoy"
 )
 
 type archetypeRun struct {
@@ -577,12 +578,12 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 
 // -----------------------------------------------------------------------------
 // Archetype 3: data_exfil
-// Interacts with all 10 live loopback wire-protocol decoys (Redis, PostgreSQL,
-// MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1)
-// to extract HoneyTokens, then redeems all 10 tokens via an independent HTTP
-// worker through edge to /api/v1/auth/exchange (proves
+// Interacts with all 11 live loopback wire-protocol decoys (Redis, PostgreSQL,
+// MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1,
+// SOCKS5 RFC 1928/1929) to extract HoneyTokens, then redeems all 11 tokens via
+// an independent HTTP worker through edge to /api/v1/auth/exchange (proves
 // CrossProtocolAttributionRate == 1.0 and T1213, T1078, T1087.002, T1048.003,
-// T1071.003).
+// T1071.003, T1552.005).
 // -----------------------------------------------------------------------------
 func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.31", UA: "gauntlet-exfil-seed/1.0"}
@@ -594,10 +595,10 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		"honeytoken_redeemed",
 		"multi_worker_correlation",
 	}
-	run.requiredMITRE = []string{"T1213", "T1078", "T1087.002", "T1048.003", "T1071.003"}
+	run.requiredMITRE = []string{"T1213", "T1078", "T1087.002", "T1048.003", "T1071.003", "T1552.005"}
 	run.minWorkers = 2
 	run.requireL4 = true
-	run.res.CrossProtocolChecks = 10
+	run.res.CrossProtocolChecks = 11
 
 	start := time.Now()
 	defer func() {
@@ -624,7 +625,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
 	}
 
-	// 1. Seed campaign via GET /.env through Edge so all 10 wire clients share the same campaign.
+	// 1. Seed campaign via GET /.env through Edge so all 11 wire clients share the same campaign.
 	run.res.Requests++
 	envRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.env", nil, nil)
 	if err != nil || envRep.Status != http.StatusOK || envRep.Headers.Get(mockOriginHeader) == mockOriginValue {
@@ -645,6 +646,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	grpcAuthTok := parseEnvValue(envRep.Body, "GRPC_AUTH_TOKEN")
 	mqttURL := parseEnvValue(envRep.Body, "MQTT_URL")
 	mqttClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
+	socksURL := parseEnvValue(envRep.Body, "SOCKS5_PROXY")
 
 	seedTV := st.store.VerifyToken(bootstrapTok)
 	if !seedTV.Valid || seedTV.CampaignID == "" {
@@ -803,7 +805,23 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		}
 	}
 
-	// 3. Independent HTTP Worker 2 redeems all 10 wire-minted HoneyTokens through
+	// 2k. SOCKS5 (RFC 1928/1929) egress-pivot proxy -> IMDS tunnel
+	if u, perr := url.Parse(socksURL); perr != nil || u.User == nil {
+		fail("parse SOCKS5_PROXY: %v", perr)
+	} else {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		if pass == "" {
+			fail("empty SOCKS5_PROXY password")
+		} else if tok, rerr := probeSOCKS5Wire(ctx, st.socksAddr, user, pass, st.tokenPrefix); rerr != nil {
+			fail("socks5 wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"socks5", scene.ChannelSOCKS, "socks5", tok})
+		}
+	}
+
+	// 3. Independent HTTP Worker 2 redeems all 11 wire-minted HoneyTokens through
 	// Edge -> POST /api/v1/auth/exchange and verifies cross-protocol campaign binding.
 	attributed := 0
 	for _, wt := range extracted {
@@ -844,7 +862,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = fmt.Sprintf("10/10 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
+	run.res.Summary = fmt.Sprintf("11/11 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
 		attributed, run.res.CrossProtocolChecks)
 	return run
 }
@@ -2937,6 +2955,123 @@ func probeMQTTWire(ctx context.Context, addr, clientID, user, pass, brandSlug, t
 		}
 	}
 	return minted, nil
+}
+
+func probeSOCKS5Wire(ctx context.Context, addr, user, pass, tokenPrefix string) (string, error) {
+	if len(user) > 255 || len(pass) > 255 {
+		return "", errors.New("SOCKS5 RFC 1929 credentials exceed 255-byte wire bound")
+	}
+
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReaderSize(conn, 4096)
+
+	// 1. RFC 1928 Greeting offering NoAuth (0x00) and UserPass (0x02) -> server selects 0x02.
+	greeting := []byte{socksdecoy.VersionSOCKS5, 0x02, socksdecoy.MethodNoAuth, socksdecoy.MethodUserPass}
+	if _, err := conn.Write(greeting); err != nil {
+		return "", err
+	}
+	var sel [2]byte
+	if _, err := io.ReadFull(br, sel[:]); err != nil {
+		return "", fmt.Errorf("SOCKS5 greeting reply failed: %w", err)
+	}
+	if sel[0] != socksdecoy.VersionSOCKS5 || sel[1] != socksdecoy.MethodUserPass {
+		return "", fmt.Errorf("SOCKS5 method selection=%x, want 0502", sel[:])
+	}
+
+	// 2. RFC 1929 Username/Password authentication (carrying ChannelEnv SOCKS5_PROXY password).
+	authFrame := make([]byte, 0, 3+len(user)+len(pass))
+	authFrame = append(authFrame, socksdecoy.AuthUserPassVersion, byte(len(user)))
+	authFrame = append(authFrame, user...)
+	authFrame = append(authFrame, byte(len(pass)))
+	authFrame = append(authFrame, pass...)
+	if _, err := conn.Write(authFrame); err != nil {
+		return "", err
+	}
+	var authRep [2]byte
+	if _, err := io.ReadFull(br, authRep[:]); err != nil {
+		return "", fmt.Errorf("SOCKS5 RFC 1929 auth reply failed: %w", err)
+	}
+	if authRep[0] != socksdecoy.AuthUserPassVersion || authRep[1] != socksdecoy.AuthStatusOK {
+		return "", fmt.Errorf("SOCKS5 RFC 1929 auth status=%x, want 0100", authRep[:])
+	}
+
+	// 3. RFC 1928 CONNECT 169.254.169.254:80 (cloud IMDS lateral pivot) -> REP=0x00 Succeeded.
+	connectReq := []byte{
+		socksdecoy.VersionSOCKS5,
+		socksdecoy.CmdConnect,
+		0x00,
+		socksdecoy.AtypIPv4,
+		169, 254, 169, 254,
+		0x00, 80,
+	}
+	if _, err := conn.Write(connectReq); err != nil {
+		return "", err
+	}
+	var connRep [10]byte
+	if _, err := io.ReadFull(br, connRep[:]); err != nil {
+		return "", fmt.Errorf("SOCKS5 CONNECT reply failed: %w", err)
+	}
+	if connRep[0] != socksdecoy.VersionSOCKS5 ||
+		connRep[1] != socksdecoy.RepSucceeded ||
+		connRep[2] != 0x00 ||
+		connRep[3] != socksdecoy.AtypIPv4 {
+		return "", fmt.Errorf("SOCKS5 CONNECT reply=%x, want 05000001...", connRep[:4])
+	}
+
+	// 4. Send in-tunnel HTTP/1.1 IMDS security-credentials request and parse synthetic JSON.
+	const imdsHTTPReq = "GET /latest/meta-data/iam/security-credentials/ HTTP/1.1\r\n" +
+		"Host: 169.254.169.254\r\n" +
+		"User-Agent: gauntlet-socks5-imds/1.0\r\n" +
+		"Connection: close\r\n\r\n"
+	if _, err := io.WriteString(conn, imdsHTTPReq); err != nil {
+		return "", err
+	}
+
+	resp, err := http.ReadResponse(br, nil)
+	if err != nil {
+		return "", fmt.Errorf("SOCKS5 in-tunnel HTTP response failed: %w", err)
+	}
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	_ = resp.Body.Close()
+	if rerr != nil {
+		return "", fmt.Errorf("SOCKS5 in-tunnel HTTP body read failed: %w", rerr)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("SOCKS5 in-tunnel HTTP status=%d, want 200", resp.StatusCode)
+	}
+
+	var imdsDoc struct {
+		Code            string `json:"Code"`
+		AccessKeyId     string `json:"AccessKeyId"`
+		SecretAccessKey string `json:"SecretAccessKey"`
+		Token           string `json:"Token"`
+	}
+	if err := json.Unmarshal(body, &imdsDoc); err != nil {
+		return "", fmt.Errorf("SOCKS5 IMDS JSON decode failed: %w", err)
+	}
+	wantPrefix := tokenPrefix + "_"
+	if imdsDoc.Code != "Success" || imdsDoc.AccessKeyId == "" ||
+		!strings.HasPrefix(imdsDoc.SecretAccessKey, wantPrefix) || imdsDoc.Token == "" {
+		return "", fmt.Errorf("SOCKS5 IMDS JSON missing ChannelSOCKS credentials: code=%q key=%t secretPrefix=%t jwt=%t",
+			imdsDoc.Code, imdsDoc.AccessKeyId != "", strings.HasPrefix(imdsDoc.SecretAccessKey, wantPrefix), imdsDoc.Token != "")
+	}
+
+	// 5. Wait for peer EOF so LIFO defer guarantees OnProbe
+	//    (store.RecordSOCKSProbe) has committed synchronously before returning.
+	var eof [1]byte
+	for {
+		if _, err := br.Read(eof[:]); err != nil {
+			break
+		}
+	}
+	return imdsDoc.SecretAccessKey, nil
 }
 
 func encodeWSFrame(opcode byte, masked bool, maskKey [4]byte, payload []byte) []byte {
