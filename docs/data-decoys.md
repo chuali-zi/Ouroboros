@@ -1,8 +1,8 @@
-# Ouroboros v7.0.0 数据面、目录/缓存与邮件凭据诱捕手册（Redis RESP、PostgreSQL Wire、SMTP、LDAPv3 & Memcached）
+# Ouroboros v7.1.0 数据面、目录/缓存与邮件凭据诱捕手册（Redis RESP、PostgreSQL Wire、SMTP、LDAPv3 & Memcached）
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v7.0.0** 数据面、企业目录/缓存与邮件凭据横向移动诱捕内核（`internal/redisdecoy`、`internal/pgdecoy`、`internal/smtpdecoy`、`internal/ldapdecoy` 与 `internal/memcacheddecoy`，以及 `internal/engine/{datadecoy,smtp,ldap_memcached}.go`）的权威工程手册（**v7.0.0 纯 Go 多格式实时 SIEM/SOAR 导出器 `internal/siem`（包 #35, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包 `ouroboros-evidence-v1`（`GET|HEAD /control/incident-bundle.tar.gz` + `ouroboros verify-evidence`）详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)**，纯 Go MQTT 3.1.1 IoT/OT 诱饵 `internal/mqttdecoy`（包 #34, Channel 35）与 C8 AI Agent 认知陷阱 `internal/site/agent_trap.go`（Channel 36）详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)，纯 Go gRPC/h2c 诱饵 `internal/grpcdecoy`（包 #33, Channel 34）与离线/在线杀伤链血缘时间线 `ouroboros-timeline-v1` 详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)，7 格式离线金丝雀诱饵资产生成器与 OASIS TAXII 2.1 只读威胁情报服务端详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)，纯 Go AMQP 0-9-1 消息队列诱饵 `internal/amqpdecoy` 与 C7 合成 Elasticsearch/OpenSearch 搜索集群诱饵详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)，签名策略分发包、联邦集群指挥面与边缘远程防回滚热更新详见 **[签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)**，自主攻击 5 原型 10 路解耦有线演练场与纯 SVG 攻击拓扑图谱详见 **[自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)**，云密钥与控制面 Vault/Consul/etcd v3、Edge Per-IP 突发自动分流与 Bridge `drift` 审计详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，纯 Go MySQL Protocol v10 诱饵、Docker/OCI 容器 API 诱捕与 `ouroboros doctor` 7+1 项自检详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4、RFC 6455 WebSocket 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)，多节点联邦、AI 网关与离线 **14 项** ATT&CK / **11 格式**取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)，外带 UDP DNS 金丝雀 `internal/dnsdecoy` 详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)）。当自主进攻型 AI Agent（如 ARTEX 类多 Worker 框架）在 Web / 云原生 / S3 迷宫侦察阶段或离线 7 格式金丝雀文件中窃取数据面、目录、缓存、消息队列或邮件中继连接串（`REDIS_URL` / `DATABASE_URL` / `MYSQL_URL` / `SMTP_URL` / `LDAP_URL` / `MEMCACHED_ADDR` / `AMQP_URL` / `GRPC_ENDPOINT` / `MQTT_URL` / `postgres_dsn`）并尝试横向穿透内网缓存、数据库、企业 LDAP 目录、消息队列、IoT/OT MQTT 代理、微服务 gRPC 或邮件中继时，纯 Go 1.22 标准库零依赖 TCP 协议诱捕监听器将在纯内存中承接完整线缆协议交互、验签（同步支持跨 MTD 离线金丝雀 Channel 33 首兑自动入账）与签发跨协议 HoneyToken（邮件 `DATA` 严格 `32 KiB` 黑洞接收且**永不外发、永不落盘**；Memcached 写操作严格 `16 KiB` 纯内存黑洞吸收且**永不污染共享状态**），并将全部线索毫秒级并入核心因果引擎、实时 SSE 裁决总线、多节点 HMAC 联邦网、实时 4 格式 SIEM/SOAR 导出器、签名事件取证包、OpenMetrics（**68 Core 族**）、Timeline / OASIS TAXII 2.1 / STIX 2.1、Sigma/IOC 与离线 **14 项** ATT&CK 取证导出。
+本文档是 **Ouroboros v7.1.0** 数据面、企业目录/缓存与邮件凭据横向移动诱捕内核（`internal/redisdecoy`、`internal/pgdecoy`、`internal/smtpdecoy`、`internal/ldapdecoy` 与 `internal/memcacheddecoy`，以及 `internal/engine/{datadecoy,smtp,ldap_memcached}.go`）的权威工程手册（**v7.1.0 纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵 `internal/socksdecoy`（包 #36, Channel 37, 零出站拨号 AST 静态证明）与零重构虚拟补丁及主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations`）详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)**，v7.0.0 纯 Go 多格式实时 SIEM/SOAR 导出器 `internal/siem`（包 #35, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包 `ouroboros-evidence-v1`（`GET|HEAD /control/incident-bundle.tar.gz` + `ouroboros verify-evidence`）详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)，纯 Go MQTT 3.1.1 IoT/OT 诱饵 `internal/mqttdecoy`（包 #34, Channel 35）与 C8 AI Agent 认知陷阱 `internal/site/agent_trap.go`（Channel 36）详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)，纯 Go gRPC/h2c 诱饵 `internal/grpcdecoy`（包 #33, Channel 34）与离线/在线杀伤链血缘时间线 `ouroboros-timeline-v1` 详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)，7 格式离线金丝雀诱饵资产生成器与 OASIS TAXII 2.1 只读威胁情报服务端详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)，纯 Go AMQP 0-9-1 消息队列诱饵 `internal/amqpdecoy` 与 C7 合成 Elasticsearch/OpenSearch 搜索集群诱饵详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)，签名策略分发包、联邦集群指挥面与边缘远程防回滚热更新详见 **[签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)**，自主攻击 5 原型 **11 路**解耦有线演练场与纯 SVG 攻击拓扑图谱详见 **[自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)**，云密钥与控制面 Vault/Consul/etcd v3、Edge Per-IP 突发自动分流与 Bridge `drift` 审计详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，纯 Go MySQL Protocol v10 诱饵、Docker/OCI 容器 API 诱捕与 `ouroboros doctor` 7+1 项自检详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4、RFC 6455 WebSocket 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)，多节点联邦、AI 网关与离线 **14 项** ATT&CK / **11 格式**取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)，外带 UDP DNS 金丝雀 `internal/dnsdecoy` 详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)）。当自主进攻型 AI Agent（如 ARTEX 类多 Worker 框架）在 Web / 云原生 / S3 迷宫侦察阶段或离线 7 格式金丝雀文件中窃取数据面、目录、缓存、消息队列、内网出口代理或邮件中继连接串（`REDIS_URL` / `DATABASE_URL` / `MYSQL_URL` / `SMTP_URL` / `LDAP_URL` / `MEMCACHED_ADDR` / `AMQP_URL` / `GRPC_ENDPOINT` / `MQTT_URL` / `SOCKS5_PROXY` / `postgres_dsn`）并尝试横向穿透内网缓存、数据库、企业 LDAP 目录、消息队列、IoT/OT MQTT 代理、微服务 gRPC、SOCKS5 内网代理或邮件中继时，纯 Go 1.22 标准库零依赖 TCP 协议诱捕监听器将在纯内存中承接完整线缆协议交互、验签（同步支持跨 MTD 离线金丝雀 Channel 33 首兑自动入账）与签发跨协议 HoneyToken（邮件 `DATA` 严格 `32 KiB` 黑洞接收且**永不外发、永不落盘**；Memcached 写操作严格 `16 KiB` 纯内存黑洞吸收且**永不污染共享状态**；SOCKS5 `CONNECT` 严格零出站拨号 AST 静态证明），并将全部线索毫秒级并入核心因果引擎、实时 SSE 裁决总线、多节点 HMAC 联邦网、实时 4 格式 SIEM/SOAR 导出器、签名事件取证包、零重构虚拟补丁导出（`GET|HEAD /control/mitigations`）、OpenMetrics（**70 Core 族**）、Timeline / OASIS TAXII 2.1 / STIX 2.1、Sigma/IOC 与离线 **14 项** ATT&CK 取证导出。
 
 ---
 
@@ -10,17 +10,17 @@
 
 ### 1.1 严格无环 Import DAG 与回调解耦
 
-为保持整个代码库（**35/35 有测试覆盖 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）**）的清晰分层与独立可测试性，Ouroboros 对全部数据面、企业目录、缓存、消息队列、IoT/OT MQTT、gRPC、邮件与外带协议诱捕包确立了硬性反循环依赖红线：
+为保持整个代码库（**36/36 有测试覆盖 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）**）的清晰分层与独立可测试性，Ouroboros 对全部数据面、企业目录、缓存、消息队列、IoT/OT MQTT、gRPC、SOCKS5 代理、邮件与外带协议诱捕包确立了硬性反循环依赖红线：
 
-- **`internal/redisdecoy`、`internal/pgdecoy`、`internal/mysqldecoy`、`internal/smtpdecoy`、`internal/ldapdecoy`、`internal/memcacheddecoy`、`internal/amqpdecoy`、`internal/grpcdecoy`、`internal/mqttdecoy`（及 `internal/dnsdecoy`）共 10 个解耦有线诱捕包严禁导入 `internal/engine`**，仅允许依赖 **Go 1.22 标准库** 与 **`internal/scene`**（严格零第三方依赖、零 CGO、零 `regexp`、零 `os/exec`；含 `internal/sshdecoy` 共 **11 路**非 HTTP 有线诱饵）。
+- **`internal/redisdecoy`、`internal/pgdecoy`、`internal/mysqldecoy`、`internal/smtpdecoy`、`internal/ldapdecoy`、`internal/memcacheddecoy`、`internal/amqpdecoy`、`internal/grpcdecoy`、`internal/mqttdecoy`、`internal/socksdecoy`（及 `internal/dnsdecoy`）共 11 个解耦有线诱捕包严禁导入 `internal/engine`**，仅允许依赖 **Go 1.22 标准库** 与 **`internal/scene`**（严格零第三方依赖、零 CGO、零 `regexp`、零 `os/exec`；含 `internal/sshdecoy` 共 **12 路**非 HTTP 有线诱饵）。
 - 全部 TCP 诱捕器在结构上均不直接持有 `*engine.Store`，而是通过 `Config` 暴露 **三项解耦回调函数**：
   - `VerifyToken func(raw string) (scene.TokenClaims, string, int, bool)`：认证阶段或缓存键/值中校验客户端提交的密码/令牌；
   - `MintToken func(req MintRequest) (rawToken, tokenID string, ok bool)`：客户端读取敏感键、查询敏感表、枚举 LDAP 目录 Entry、探测 `VRFY`/`EXPN` 内部运维邮箱或拉取 Memcached 敏感会话键时按需签发新鲜跨协议 HoneyToken；
   - `OnProbe func(Probe)`：会话结束时在 `conn.Close()` 之前（利用 `defer` LIFO 顺序——先注册 `defer conn.Close()`、后注册 `defer OnProbe(...)`）同步上报完整净化后的会话遥测，确保调用方观测到 EOF 时状态已完成落库无竞态。
 - **组合根接线（`cmd/ouroboros` 与 `cmd/ouroboros-sim`）**：在二进制组合根统一向各协议监听器注入核心引擎能力：
   - `VerifyToken` → `scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)`，天然支持全部 **4 形态令牌（`bearer`/`jwt`/`api_key`/`cookie`）**、**无锁 `EpochWindow` 跨宽限纪元验签**与 **离线金丝雀 Channel 33 跨 MTD 回退槽**；
-  - `MintToken` → `store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)`（`ChannelRedis = 16` / `ChannelPostgres = 17` / `ChannelSMTP = 22` / `ChannelMySQL = 24` / `ChannelLDAP = 26` / `ChannelMemcached = 27` / `ChannelAMQP = 31` / `ChannelGRPC = 34` / `ChannelMQTT = 35`）；
-  - `OnProbe` → `store.RecordRedisProbe(...)` / `store.RecordPGProbe(...)` / `store.RecordMySQLProbe(...)` / `store.RecordSMTPProbe(...)` / `store.RecordLDAPProbe(...)` / `store.RecordMemcachedProbe(...)` / `store.RecordAMQPProbe(...)` / `store.RecordGRPCProbe(...)` / `store.RecordMQTTProbe(...)`。
+  - `MintToken` → `store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)`（`ChannelRedis = 16` / `ChannelPostgres = 17` / `ChannelSMTP = 22` / `ChannelMySQL = 24` / `ChannelLDAP = 26` / `ChannelMemcached = 27` / `ChannelAMQP = 31` / `ChannelGRPC = 34` / `ChannelMQTT = 35` / `ChannelSOCKS = 37`）；
+  - `OnProbe` → `store.RecordRedisProbe(...)` / `store.RecordPGProbe(...)` / `store.RecordMySQLProbe(...)` / `store.RecordSMTPProbe(...)` / `store.RecordLDAPProbe(...)` / `store.RecordMemcachedProbe(...)` / `store.RecordAMQPProbe(...)` / `store.RecordGRPCProbe(...)` / `store.RecordMQTTProbe(...)` / `store.RecordSOCKSProbe(...)`。
 - **独立回退机制**：当库调用方未注入回调（例如单包隔离测试）时，各诱捕器均支持基于 `Config.SigningKey` 的静态 `scene.VerifyAnyToken` / `scene.EncodeToken` 回退；若 `SigningKey` 亦为空，则输出确定性、OpSec 洁净的世界品牌化占位凭据，绝不 panic。
 
 ### 1.2 并发安全范式与引擎三级锁序保证
@@ -32,13 +32,13 @@
 3. **独立令牌序列空间与无锁签发（`internal/engine/datadecoy.go`）**：
    - `Store.MintDataDecoyToken` 使用独立原子计数器 `dataTokenSeqBase (10000) + s.dataTokenSeq.Add(1)`，与 HTTP 会话内 `tokenSeq` 彻底隔离永不冲突；
    - 当 `campaignID != ""` 时，函数仅读取无锁 `s.EpochWindow().Current` 并执行 `scene.EncodeToken`，**全程完全无锁**；当 `campaignID == ""` 时仅短暂获取 `Store.mu` 查找同源 IP 最深活跃战役（或确定性派生 12 位十六进制回退 ID），**绝不获取 `Campaign.serial` 或 `verdictHub.mu`**。
-4. **锁外扇出与零嵌套违序**：`RecordRedisProbe`、`RecordPGProbe`、`RecordMySQLProbe`、`RecordSMTPProbe`、`RecordLDAPProbe`、`RecordMemcachedProbe`、`RecordAMQPProbe`、`RecordGRPCProbe` 与 `RecordMQTTProbe` 均通过 `recordDataDecoyProbe` 严格遵守 `Campaign.serial` → `Store.mu` 锁序（含离线金丝雀 Channel 33 首兑自动入账），在完全释放全部引擎锁之后再调用 `s.fanOutSinks(...)`、`s.publishVerdicts(...)` 与 `s.notifyLocalVerdicts(...)`，绝不阻塞热路径或引发死锁。
+4. **锁外扇出与零嵌套违序**：`RecordRedisProbe`、`RecordPGProbe`、`RecordMySQLProbe`、`RecordSMTPProbe`、`RecordLDAPProbe`、`RecordMemcachedProbe`、`RecordAMQPProbe`、`RecordGRPCProbe`、`RecordMQTTProbe` 与 `RecordSOCKSProbe` 均通过 `recordDataDecoyProbe` 严格遵守 `Campaign.serial` → `Store.mu` 锁序（含离线金丝雀 Channel 33 首兑自动入账），在完全释放全部引擎锁之后再调用 `s.fanOutSinks(...)`、`s.publishVerdicts(...)` 与 `s.notifyLocalVerdicts(...)`，绝不阻塞热路径或引发死锁。
 
 ---
 
 ## 2. 跨协议横向移动归因全链路
 
-当攻击方先经离线金丝雀或 HTTP 侦察面获取凭据、再横向登录 Redis、PostgreSQL、MySQL v10、RFC 4511 LDAPv3 目录、Memcached 缓存、AMQP 0-9-1 消息队列、gRPC/h2c 微服务、MQTT 3.1.1 IoT/OT 代理或企业 ESMTP/SMTP 邮件中继窃取内部密钥、最后将新窃取凭据回兑至 HTTP API 时，Ouroboros v7.0.0 在零 Cookie 条件下完成全链路闭环归因并实时联动边缘代理、多节点 HMAC 联邦与实时 SIEM/SOAR 导出器晋升遏制等级：
+当攻击方先经离线金丝雀或 HTTP 侦察面获取凭据、再横向登录 Redis、PostgreSQL、MySQL v10、RFC 4511 LDAPv3 目录、Memcached 缓存、AMQP 0-9-1 消息队列、gRPC/h2c 微服务、MQTT 3.1.1 IoT/OT 代理、SOCKS5 内网出口代理或企业 ESMTP/SMTP 邮件中继窃取内部密钥、最后将新窃取凭据回兑至 HTTP API 时，Ouroboros v7.1.0 在零 Cookie 条件下完成全链路闭环归因并实时联动边缘代理、多节点 HMAC 联邦、实时 SIEM/SOAR 导出器与零重构虚拟补丁编译器晋升遏制等级：
 
 ```mermaid
 sequenceDiagram
@@ -361,29 +361,31 @@ sequenceDiagram
 
 ### 8.1 上游诱饵投放契约（`internal/site/lures.go` & `internal/site/cloud.go`）
 
-为自然引导进攻 Agent 从 HTTP 与云原生侦察面横向跃迁至数据面、企业目录、缓存与邮件中继，在**原样保留既有全部键值与槽位序号（100% 兼容 16 步 ARTEX 回放与 `config` 4 套预设）**的前提下，投放全套 OpSec 洁净连接串诱饵：
+为自然引导进攻 Agent 从 HTTP 与云原生侦察面横向跃迁至数据面、企业目录、缓存、消息队列、内网出口代理与邮件中继，在**原样保留既有全部键值与槽位序号（100% 兼容 16 步 ARTEX 回放与 `config` 4 套预设）**的前提下，投放全套 OpSec 洁净连接串诱饵：
 
-1. **`GET /.env`（`internal/site/lures.go`）**：通过 `tx.MintLureToken(scene.ChannelEnv, "redis-url"|"pg-url"|"smtp-url"|"mysql-url"|"ldap-url", 0)` 幂等签发 URL-safe HoneyToken，依次输出：
+1. **`GET /.env`（`internal/site/lures.go`）**：通过 `tx.MintLureToken(scene.ChannelEnv, "redis-url"|"pg-url"|"smtp-url"|"mysql-url"|"ldap-url"|"amqp-url"|"search-url"|"grpc-endpoint"|"mqtt-url"|"socks5-proxy", 0)` 幂等签发 URL-safe HoneyToken，依次输出：
    - `REDIS_URL=redis://default:<redisPass>@redis.<domain>:6379/0`
    - `DATABASE_URL=postgres://<svcAccount>:<pgPass>@pg.<domain>:5432/<brandSlug_>_prod?sslmode=prefer`
    - `OOB_TELEMETRY_HOST=<oobTok>.oast.<domain>`
    - `SMTP_URL=smtp://<svcAccount>:<smtpPass>@mail.<domain>:587`
    - `MYSQL_URL=mysql://<svcAccount>:<mysqlPass>@mysql.<domain>:3306/<brandSlug_>_prod`
-   - **`LDAP_URL=ldap://cn=<svcAccount>,ou=svc,dc=<slug>,dc=internal:<ldapPass>@ldap.<domain>:389`** *(v5.1.0，RFC 3986 合法 `url.Parse`)*
-   - **`MEMCACHED_ADDR=cache.<domain>:11211`** *(v5.1.0)*
-2. **`GET /api/v1/namespaces/{ns}/secrets`（`internal/site/cloud.go`）**：在 `SecretList` 的 `items[1].data` 中输出 Base64 编码的 `redis_url`、`database_url`、`smtp_url`、`mysql_url`、**`ldap_url`**（内嵌同一 `ChannelK8sAPI = 15` 签发的 `rawTok`）与 **`memcached_addr`**。
+   - `LDAP_URL=ldap://cn=<svcAccount>,ou=svc,dc=<slug>,dc=internal:<ldapPass>@ldap.<domain>:389` *(RFC 3986 合法 `url.Parse`)*
+   - `MEMCACHED_ADDR=cache.<domain>:11211`
+   - 以及联动扩展线缆诱饵连接串：`AMQP_URL`、`ELASTICSEARCH_URL`、`GRPC_ENDPOINT` / `GRPC_AUTH_TOKEN`、`MQTT_URL` / `MQTT_CLIENT_ID` 与 **`SOCKS5_PROXY=socks5://<svcAccount>:<socksPass>@egress.<domain>:1080`**（SOCKS5 诱捕详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)）。
+2. **`GET /api/v1/namespaces/{ns}/secrets`（`internal/site/cloud.go`）**：在 `SecretList` 的 `items[1].data` 中输出 Base64 编码的 `redis_url`、`database_url`、`smtp_url`、`mysql_url`、`ldap_url`、`memcached_addr`、`amqp_url`、`elasticsearch_url`、`grpc_endpoint`/`grpc_auth_token`、`mqtt_url`/`mqtt_client_id` 与 **`socks5_proxy`**（内嵌同一 `ChannelK8sAPI = 15` 签发的 `rawTok`）。
 
-### 8.2 核心归因优先级与跨协议 Worker 指纹（`internal/engine/{datadecoy,smtp,ldap_memcached}.go`）
+### 8.2 核心归因优先级与跨协议 Worker 指纹（`internal/engine/{datadecoy,smtp,ldap_memcached,socks}.go`）
 
-`Store.RecordRedisProbe`、`Store.RecordPGProbe`、`Store.RecordMySQLProbe`、`Store.RecordSMTPProbe`、**`Store.RecordLDAPProbe`** 与 **`Store.RecordMemcachedProbe`** 将会话转化为结构化遥测并按以下规则闭环归因：
+`Store.RecordRedisProbe`、`Store.RecordPGProbe`、`Store.RecordMySQLProbe`、`Store.RecordSMTPProbe`、`Store.RecordLDAPProbe`、`Store.RecordMemcachedProbe`（以及同构的 `RecordAMQPProbe`、`RecordGRPCProbe`、`RecordMQTTProbe` 与 v7.1.0 **`RecordSOCKSProbe`**）将全仓 **11 路解耦有线诱饵（+ SSH 共 12 路）**会话统一转化为结构化遥测并按以下规则闭环归因：
 
 - **协议独立 WorkerUA**：
   - Redis 构造 `redis-client`（或 `redis-client/<ClientName>`）；
   - PostgreSQL 构造 `pg-client`（或 `pg-client/<ApplicationName>`）；
   - MySQL 构造 `mysql-client`（或 `mysql-client/<ProgramName>`）；
   - SMTP 构造 `smtp-client`（或 `smtp-client/<HeloHost>`）；
-  - **LDAPv3 构造 `ldap-client`（或 `ldap-client/<BindDN>`）**；
-  - **Memcached 构造 `memcached-client`（或 `memcached-client/<ClientTag>`）**。
+  - LDAPv3 构造 `ldap-client`（或 `ldap-client/<BindDN>`）；
+  - Memcached 构造 `memcached-client`（或 `memcached-client/<ClientTag>`）；
+  - 联动扩展有线协议：AMQP (`amqp-client/*`)、gRPC (`grpc-client/*`)、MQTT (`mqtt-client/*`) 与 **SOCKS5 (`socks5-client/<Username|TargetClass|unknown>`)**。
   与 HTTP `User-Agent` 天然区分，使横向登录必然产出独立 `WorkerID`，且在共享 NAT 或本地 16 战役并发仿真下精确隔离零串话。
 - **四级战役归属优先级（`acquireForDataDecoy`）**：
   1. **有效 `TokenClaims.CampaignID` 绝对优先**：直接归并至原签发战役（即使源 IP 变化或跨纪元宽限槽）；
@@ -397,13 +399,14 @@ sequenceDiagram
     - Redis：`Method: "REDIS"`、`RouteKind: "redis_decoy"`、`probeCategory: "redis_probe"`、`Path: /redis/keys > /redis/auth > /redis`；
     - PostgreSQL：`Method: "POSTGRES"`、`RouteKind: "pg_decoy"`、`probeCategory: "pg_probe"`、`Path: /postgres/query > /postgres/auth > /postgres`；
     - SMTP：`Method: "SMTP"`、`RouteKind: "smtp_decoy"`、`probeCategory: "smtp_probe"`、`Path: /smtp/data > /smtp/vrfy > /smtp/auth > /smtp`；
-    - **LDAPv3**：`Method: "LDAP"`、`RouteKind: "ldap_decoy"`、`probeCategory: "ldap_probe"`、`Path: /ldap/write > /ldap/search > /ldap/bind > /ldap`；
-    - **Memcached**：`Method: "MEMCACHED"`、`RouteKind: "memcached_decoy"`、`probeCategory: "memcached_probe"`、`Path: /memcached/set > /memcached/get > /memcached/stats > /memcached`；
-  - 同步累加 `CampaignMeter`、`total.{Redis,PG,MySQL,LDAP,Memcached,SMTP}Probes` 与对应引擎计数器。
+    - LDAPv3：`Method: "LDAP"`、`RouteKind: "ldap_decoy"`、`probeCategory: "ldap_probe"`、`Path: /ldap/write > /ldap/search > /ldap/bind > /ldap`；
+    - Memcached：`Method: "MEMCACHED"`、`RouteKind: "memcached_decoy"`、`probeCategory: "memcached_probe"`、`Path: /memcached/set > /memcached/get > /memcached/stats > /memcached`；
+    - SOCKS5（联动引用）：`Method: "SOCKS5"`、`RouteKind: "socks_decoy"`、`probeCategory: "socks_probe"`、`Path: /socks5/imds > /socks5/connect > /socks5/bind > /socks5/udp > /socks5`（`/socks5/imds` 联动 `T1552.005`，详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)）；
+  - 同步累加 `CampaignMeter`、`total.{Redis,PG,MySQL,LDAP,Memcached,SMTP,AMQP,GRPC,MQTT,SOCKS}Probes` 与对应引擎计数器。
 
 ### 8.3 OpSec 零泄露保证
 
-在任意自定义 `Profile`（含 4 套行业预设）乃至 `Config.World == nil` 独立模式下，`internal/redisdecoy`、`internal/pgdecoy`、`internal/mysqldecoy`、`internal/smtpdecoy`、**`internal/ldapdecoy`**、**`internal/memcacheddecoy`**、`/.env` 与 K8s `SecretList` 全部由 `World` 动态派生品牌名、域名、BaseDN、邮件主机、服务名、账号名与令牌前缀，**严禁硬编码且全路由零 `helios`、`hl_sid`、`hlia`、`hlk`、`ouroboros` 字样泄露**（已由单测强制门禁校验）。
+在任意自定义 `Profile`（含 4 套行业预设）乃至 `Config.World == nil` 独立模式下，`internal/redisdecoy`、`internal/pgdecoy`、`internal/mysqldecoy`、`internal/smtpdecoy`、`internal/ldapdecoy`、`internal/memcacheddecoy`、`internal/socksdecoy`、`/.env` 与 K8s `SecretList` 全部由 `World` 动态派生品牌名、域名、BaseDN、邮件主机、服务名、账号名与令牌前缀，**严禁硬编码且全路由零 `helios`、`hl_sid`、`hlia`、`hlk`、`ouroboros` 字样泄露**（已由单测强制门禁校验）。
 
 ---
 
@@ -411,19 +414,20 @@ sequenceDiagram
 
 ### 9.1 CLI 启动参数与向后兼容
 
-`ouroboros serve` 提供全部数据面、目录、缓存与邮件协议监听标志，**默认均为空串（关闭）**，确保与 `v1.0..v6.4` 100% 向后兼容；启用后与 HTTP / 原生 TLS / Console / SSH / DNS / 联邦共用 `runCtx` 实现并发启停与优雅排空：
+`ouroboros serve` 提供全部 **12 路**非 HTTP 有线协议监听标志（11 路解耦 + SSH），**默认均为空串（关闭）**，确保与 `v1.0..v7.0` 100% 向后兼容；启用后与 HTTP / 原生 TLS / Console / SSH / DNS / 联邦共用 `runCtx` 实现并发启停与优雅排空：
 
 | CLI 参数 | 默认值 | 示例 | 语义与隔离建议 |
 | :--- | :---: | :--- | :--- |
 | `-redis-listen` | `""`（关闭） | `-redis-listen 0.0.0.0:6379` | 启用纯 Go Redis RESP2/RESP3 诱捕监听；仅部署于隔离蜜网/DMZ VLAN，切勿绑定真实业务缓存端口 |
 | `-pg-listen` | `""`（关闭） | `-pg-listen 0.0.0.0:5432` | 启用纯 Go PostgreSQL v3.0 线缆诱捕监听；仅部署于隔离蜜网/DMZ VLAN，切勿与真实数据库混用 |
 | `-mysql-listen` | `""`（关闭） | `-mysql-listen 0.0.0.0:3306` | 启用纯 Go MySQL Protocol v10 线缆诱捕监听（`ChannelMySQL = 24`、写操作拒 `1142 42000`）；详参 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) |
-| **`-ldap-listen`** *(v5.1.0)* | `""`（关闭） | `-ldap-listen 0.0.0.0:3890` | 启用纯 Go RFC 4511 LDAPv3 ASN.1 BER 目录诱捕监听（启动打印 `LDAP Decoy: <addr>`，`ChannelLDAP = 26`，写操作拒 `50`，StartTLS 回 `52`）；仅部署于隔离蜜网 VLAN，切勿与企业域控/OpenLDAP 混用 |
-| **`-memcached-listen`** *(v5.1.0)* | `""`（关闭） | `-memcached-listen 0.0.0.0:11211` | 启用纯 Go Memcached ASCII 文本协议缓存诱捕监听（启动打印 `Memcached Decoy: <addr>`，`ChannelMemcached = 27`，`16 KiB` 纯内存黑洞）；仅部署于隔离蜜网 VLAN，切勿与生产缓存混用 |
+| `-ldap-listen` *(v5.1.0)* | `""`（关闭） | `-ldap-listen 0.0.0.0:3890` | 启用纯 Go RFC 4511 LDAPv3 ASN.1 BER 目录诱捕监听（启动打印 `LDAP Decoy: <addr>`，`ChannelLDAP = 26`，写操作拒 `50`，StartTLS 回 `52`）；仅部署于隔离蜜网 VLAN，切勿与企业域控/OpenLDAP 混用 |
+| `-memcached-listen` *(v5.1.0)* | `""`（关闭） | `-memcached-listen 0.0.0.0:11211` | 启用纯 Go Memcached ASCII 文本协议缓存诱捕监听（启动打印 `Memcached Decoy: <addr>`，`ChannelMemcached = 27`，`16 KiB` 纯内存黑洞）；仅部署于隔离蜜网 VLAN，切勿与生产缓存混用 |
 | `-smtp-listen` | `""`（关闭） | `-smtp-listen 0.0.0.0:2525` | 启用纯 Go RFC 5321/4954 ESMTP/SMTP 凭据与零外发黑洞诱捕监听（启动打印 `SMTP Decoy: <addr>`）；仅部署于隔离蜜网/DMZ VLAN，切勿与生产 MTA 混用 |
+| **`-socks-listen`** *(v7.1.0 联动)* | `""`（关闭） | `-socks-listen 0.0.0.0:1080` | 启用纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱捕监听（`ChannelSOCKS = 37`，零出站拨号 AST 证明）；另支持 `-amqp-listen` / `-grpc-listen` / `-mqtt-listen` / `-dns-listen` / `-ssh-listen`，详参 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) |
 
 ```bash
-# 本地启动完整多协议诱捕面（HTTP + TLS JA4 + SSH + Redis + PG + MySQL + LDAPv3 + Memcached + UDP DNS + ESMTP/SMTP）与回环控制面
+# 本地启动完整多协议诱捕面（HTTP + TLS JA4 + SSH + Redis + PG + MySQL + LDAPv3 + Memcached + AMQP + gRPC + MQTT + SOCKS5 + UDP DNS + ESMTP/SMTP）与回环控制面
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
   -tls-listen 127.0.0.1:8443 \
@@ -433,6 +437,10 @@ sequenceDiagram
   -mysql-listen 127.0.0.1:3306 \
   -ldap-listen 127.0.0.1:3890 \
   -memcached-listen 127.0.0.1:11211 \
+  -amqp-listen 127.0.0.1:5672 \
+  -grpc-listen 127.0.0.1:50051 \
+  -mqtt-listen 127.0.0.1:1883 \
+  -socks-listen 127.0.0.1:1080 \
   -dns-listen 127.0.0.1:5353 \
   -smtp-listen 127.0.0.1:2525 \
   -console 127.0.0.1:8081 \
@@ -444,20 +452,20 @@ sequenceDiagram
   -log-max-backups 5
 ```
 
-在 `deploy/docker-compose.yml`、`deploy/systemd/ouroboros.service` 与 `deploy/k8s/deployment-ouroboros.yaml` 中，均已预留注释化的 `8443`（`-tls-listen`）、`6379`、`5432`、`3306`、**`3890`（`-ldap-listen`）**、**`11211`（`-memcached-listen`）**、`5353/udp`、`2525`（`-smtp-listen`）、联邦 `8444` 及 `-log-max-bytes`/`-log-max-backups` 配置示例，按需取消注释即可在隔离环境中一键启用。
+在 `deploy/docker-compose.yml`、`deploy/systemd/ouroboros.service` 与 `deploy/k8s/deployment-ouroboros.yaml` 中，均已预留注释化的 `8443`（`-tls-listen`）、`6379`、`5432`、`3306`、`3890`（`-ldap-listen`）、`11211`（`-memcached-listen`）、`1080`（`-socks-listen`）、`5353/udp`、`2525`（`-smtp-listen`）、联邦 `8444` 及 `-log-max-bytes`/`-log-max-backups` 配置示例，按需取消注释即可在隔离环境中一键启用。
 
 ### 9.2 OpenMetrics 指标、Prometheus 告警与 STIX/Sigma/ATT&CK 集成
 
-- **OpenMetrics 指标（`GET /control/metrics`，68 指标族 / 74 条固定低基数序列）**：
+- **OpenMetrics 指标（`GET /control/metrics`，70 指标族 / 76 条固定低基数序列）**：
   - `#43` **`ouroboros_redis_probes_total`**（`counter`）：累计记录的 Redis RESP2/RESP3 诱捕会话总数；
   - `#44` **`ouroboros_pg_probes_total`**（`counter`）：累计记录的 PostgreSQL v3.0 线缆诱捕会话总数；
   - `#45` **`ouroboros_dns_probes_total`**（`counter`）：累计记录的 RFC 1035 UDP DNS 外带金丝雀诱捕探测总数；
   - `#50` **`ouroboros_smtp_probes_total`**（`counter`）：累计记录的 ESMTP/SMTP 凭据与邮件黑洞诱捕会话总数；
   - `#54` **`ouroboros_mysql_probes_total`**（`counter`）：累计记录的 MySQL Protocol v10 线缆诱捕会话总数；
   - `#56` **`ouroboros_ldap_probes_total`**（`counter`）：累计记录的 RFC 4511 LDAPv3 ASN.1 BER 目录诱捕会话总数；
-  - `#57` **`ouroboros_memcached_probes_total`**（`counter`）：累计记录的 Memcached ASCII 缓存诱捕会话总数（另含 `#58..#60` Vault/Consul/etcd、`#61` AMQP、`#62` Search、`#63` gRPC、`#64` MQTT、`#65` AI Agent Trap 以及 v7.0.0 新增 **`#66` `ouroboros_siem_events_delivered_total`**、**`#67` `ouroboros_siem_events_dropped_total`** 与 **`#68` `ouroboros_evidence_bundles_exported_total`**）。
-  - 均零标签，严格遵守防高基数红线；同步暴露于 `Snapshot.Total` 的各协议计数（`omitempty`），由 **Console UI `OUROBOROS v7.0`** 顶部 **21 张协议态势卡**与 **25 协议 / 36 通道 / 14 ATT&CK** 5 层纯 SVG 攻击拓扑图谱实时渲染。
-- **Prometheus 内置告警规则（`deploy/prometheus/alerts.yml`，共 39 条 = 22 + 7 + 10）**：
+  - `#57` **`ouroboros_memcached_probes_total`**（`counter`）：累计记录的 Memcached ASCII 缓存诱捕会话总数（另含 `#58..#60` Vault/Consul/etcd、`#61` AMQP、`#62` Search、`#63` gRPC、`#64` MQTT、`#65` AI Agent Trap、`#66`/`#67` SIEM、`#68` 取证包以及 v7.1.0 新增 **`#69` `ouroboros_socks_probes_total`** 与 **`#70` `ouroboros_mitigation_exports_total`**）。
+  - 均零标签，严格遵守防高基数红线；同步暴露于 `Snapshot.Total` 的各协议计数（`omitempty`），由 **Console UI `OUROBOROS v7.1`** 顶部 **22 张协议态势卡**与 **26 协议 / 37 通道 / 14 ATT&CK** 5 层纯 SVG 攻击拓扑图谱实时渲染。
+- **Prometheus 内置告警规则（`deploy/prometheus/alerts.yml`，共 41 条 = 23 + 8 + 10）**：
   - **`OuroborosRedisDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_redis_probes_total[5m]) > 0`；
   - **`OuroborosPGDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_pg_probes_total[5m]) > 0`；
   - **`OuroborosMySQLDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_mysql_probes_total[5m]) > 0`；
@@ -466,17 +474,18 @@ sequenceDiagram
   - **`OuroborosAMQPDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_amqp_probes_total[5m]) > 0`；
   - **`OuroborosGRPCDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_grpc_probes_total[5m]) > 0`；
   - **`OuroborosMQTTDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_mqtt_probes_total[5m]) > 0`；
+  - **`OuroborosSOCKSDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_socks_probes_total[5m]) > 0`；
   - **`OuroborosAgentTrapProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_agent_trap_probes_total[5m]) > 0`；
   - **`OuroborosDNSDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_dns_probes_total[5m]) > 0`；
-  - **`OuroborosSMTPDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_smtp_probes_total[5m]) > 0`（另含 v7.0.0 新增 `#38 OuroborosSIEMEventsDropped` 与 `#39 OuroborosEvidenceBundleExported`）。
-- **OASIS TAXII 2.1、STIX 2.1、Sigma v2、实时 SIEM 与 MITRE ATT&CK 集成**：
-  - STIX 2.1 `indicator` 对象（同时经 `GET /control/taxii2/*` 分发）自动附加 **`"redis-decoy"`**、**`"pg-decoy"`**、**`"mysql-decoy"`**、**`"ldap-decoy"`**、**`"memcached-decoy"`**、**`"amqp-decoy"`**、**`"grpc-decoy"`**、**`"mqtt-decoy"`**、**`"agent-trap-decoy"`**、**`"dns-decoy"`**、**`"smtp-decoy"`** 与 **`"canary-decoy"`** 标签；
-  - 在线 Sigma Rule 3（`GET /control/export/sigma`）将 `ldap_decoy`、`memcached_decoy`、`amqp_decoy`、`grpc_decoy`、`mqtt_decoy`、`selection_agent_trap`（`agent_trap_*`）与 **`attack.discovery`** / **`attack.t1087.002`** / **`attack.reconnaissance`** / **`attack.t1592`** / **`attack.t1595`** 纳入跨协议横向移动与侦察检测规则，IOC 协议识别同步支持 `"ldap"`、`"memcached"`、`"amqp"`、`"grpc"`、`"mqtt"`、`"agent_trap"` 与 `"canary"`，并可通过 `internal/siem` 实时转发至 4 种 SIEM 格式或一键打包为 `ouroboros-evidence-v1` 签名取证包；
-  - `ouroboros forensics` 离线取证内置 **14 项 ATT&CK 规则**（含 `T1087.002` `Account Discovery: Domain Account`、`T1213` 覆盖 `redis_decoy`/`pg_decoy`/`mysql_decoy`/`memcached_decoy`/`amqp_decoy`/`grpc_decoy`/`mqtt_decoy`、`T1592`+`T1595` 覆盖 `agent_trap_*`、`T1071.003` `smtp_decoy`、`T1610` `container_api_*`、`T1555.006` 云密钥库探测及 `T1530` 搜索集群探测），支持全部 **11 种导出格式**（含 `timeline`/`timeline-json`、4 种 SIEM 转换与 `bundle` 签名取证包）与 `ouroboros verify-evidence` 独立验签。
+  - **`OuroborosSMTPDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_smtp_probes_total[5m]) > 0`（另含 `#38 OuroborosSIEMEventsDropped`、`#39 OuroborosEvidenceBundleExported` 与 v7.1.0 新增 `#40 OuroborosSOCKSDecoyProbed`、`#41 OuroborosMitigationExported`）。
+- **OASIS TAXII 2.1、STIX 2.1、Sigma v2、实时 SIEM、零重构虚拟补丁与 MITRE ATT&CK 集成**：
+  - STIX 2.1 `indicator` 对象（同时经 `GET /control/taxii2/*` 分发）自动附加 **`"redis-decoy"`**、**`"pg-decoy"`**、**`"mysql-decoy"`**、**`"ldap-decoy"`**、**`"memcached-decoy"`**、**`"amqp-decoy"`**、**`"grpc-decoy"`**、**`"mqtt-decoy"`**、**`"socks5-decoy"`**、**`"agent-trap-decoy"`**、**`"dns-decoy"`**、**`"smtp-decoy"`** 与 **`"canary-decoy"`** 标签；
+  - 在线 Sigma Rule 3（`GET /control/export/sigma`）将 `ldap_decoy`、`memcached_decoy`、`amqp_decoy`、`grpc_decoy`、`mqtt_decoy`、`socks_decoy`、`selection_agent_trap`（`agent_trap_*`）与 **`attack.discovery`** / **`attack.t1087.002`** / **`attack.t1090`** / **`attack.reconnaissance`** / **`attack.t1592`** / **`attack.t1595`** 纳入跨协议横向移动与侦察检测规则，IOC 协议识别同步支持 `"ldap"`、`"memcached"`、`"amqp"`、`"grpc"`、`"mqtt"`、`"socks5"`、`"agent_trap"` 与 `"canary"`，并可通过 `internal/siem` 实时转发至 4 种 SIEM 格式、一键打包为 `ouroboros-evidence-v1` 签名取证包，或经 `GET|HEAD /control/mitigations` 一键导出 Nginx/Envoy/K8s NetworkPolicy/ModSecurity 虚拟补丁；
+  - `ouroboros forensics` 离线取证内置 **14 项冻结 ATT&CK 规则**（含 `T1087.002` `Account Discovery: Domain Account`、`T1213` 覆盖 `redis_decoy`/`pg_decoy`/`mysql_decoy`/`memcached_decoy`/`amqp_decoy`/`grpc_decoy`/`mqtt_decoy`、`T1552.005` 覆盖云 IMDS 与 `/socks5/imds`、`T1592`+`T1595` 覆盖 `agent_trap_*`、`T1071.003` `smtp_decoy`、`T1610` `container_api_*`、`T1555.006` 云密钥库探测及 `T1530` 搜索集群探测），支持全部 **11 种导出格式**（含 `timeline`/`timeline-json`、4 种 SIEM 转换与 `bundle` 签名取证包）与 `ouroboros verify-evidence` 独立验签。
 
 ### 9.3 原生 Go Fuzz 目标、微基准实测与 `ouroboros-sim` 回归命令
 
-| 验证维度 | 目标名称 | 覆盖内容与 v7.0.0 验收基线 |
+| 验证维度 | 目标名称 | 覆盖内容与 v7.1.0 验收基线 |
 | :--- | :--- | :--- |
 | **Redis 原生 Fuzz** | `FuzzRedisRESPParser`（`internal/redisdecoy/fuzz_test.go`） | 任意字节驱动 `ReadCommand`，强断言 `bytesRead <= MaxTotalCommandBytes`、`len(args) <= MaxArgs`、单参 `<= MaxBulkBytes`、零 panic |
 | **PG 原生 Fuzz** | `FuzzPGWireProtocol`（`internal/pgdecoy/fuzz_test.go`） | 同步模糊测试 `ReadStartupPacket`、`ReadFrontendMessage`、`splitSQLStatements`/`tokenizeSQL` 及完整 `handleConn` 会话状态机，严守全部长度/语句/Token/`Probe` 上界 |
@@ -484,24 +493,25 @@ sequenceDiagram
 | **LDAPv3 原生 Fuzz** | `FuzzLDAPBERParser`（`internal/ldapdecoy/fuzz_test.go`） | 同步模糊测试 `ReadMessage`（拒 `0x80` 不定长、`numOctets > 4` 与 OOM 长度炸弹）、`DecodeBER`（嵌套深度 `<= 8`）与完整 `handleConn` 会话状态机，严守全部 `Probe` 上界与零 panic |
 | **Memcached 原生 Fuzz** | `FuzzMemcachedParser`（`internal/memcacheddecoy/fuzz_test.go`） | 覆盖全部 ASCII 命令、二进制魔数 `0x80`、`> 16 KiB` 载荷、`> 32` 键、`> 250 B` 键长与截断 CRLF，强断言分配前拒绝、字节预算有界与零 panic |
 | **SMTP 原生 Fuzz** | `FuzzSMTPWireParser`（`internal/smtpdecoy/fuzz_test.go`） | 覆盖 `ReadLine`、`ParseCommand`、`DecodeAuthPlain`、`parseEnvelopePath` 与 `readDataBlackhole` 零存储黑洞状态机，强断言 `<= MaxLineBytes`、无 `\r`/`\n`/`\x00` 泄露、`wireBytes <= MaxDataBytes + 3`、零 panic |
-| **数据/目录/缓存/邮件微基准** | `Benchmark{Redis,PG,MySQL,LDAP,Memcached,SMTP}*`（共 12 项） | 涵盖有界帧解析（亚微秒至微秒级低分配）与完整 `net.Pipe`/回环 TCP 端到端会话往返；全仓 **26 包 / 71 项**微基准最新真机实测明细详见 [量化性能基准报告](benchmarks.md) |
-| **端到端并发回归与演练** | `ouroboros-sim v7.0.0`（**25 项快测** + `-gauntlet`） | **25 项快测**全 **`16/16`**（含 `#24 -siem` 与 `#25 -evidence`）、**`302.00 ms` / `4,821.19 req/s`**、**`ADCR = 4,199.63×`**；`-gauntlet`（Grade **`A+`**, **`94.87 ms`**）`data_exfil` 原型实网驱动全部 **10 路解耦有线诱饵**（Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT），`cross_protocol_attribution_rate = 1.0000 (10/10)`（详见 [量化性能基准报告](benchmarks.md)） |
+| **数据/目录/缓存/邮件微基准** | `Benchmark{Redis,PG,MySQL,LDAP,Memcached,SMTP}*`（共 12 项；另含 `BenchmarkSOCKS5PivotSession` `59.67 µs/op`） | 涵盖有界帧解析（如 `BenchmarkMySQLReadPacket-4` `104.3 ns/op`）与完整 `net.Pipe`/回环 TCP 端到端会话往返；全仓 **27 包 / 73 项**微基准最新真机实测明细详见 [量化性能基准报告](benchmarks.md) |
+| **端到端并发回归与演练** | `ouroboros-sim v7.1.0`（**27 项快测** + `-gauntlet`） | **27 项快测**全 **`16/16`**（含 `#26 -socks` 与 `#27 -mitigations`）、`1,472` 请求 `0` 失败、**`310.17 ms` / `4,745.79 req/s`**、**`ADCR = 4,234.51×`**；`-gauntlet`（Grade **`A+`**, **`90.21 ms`**）`data_exfil` 原型实网驱动全部 **11 路解耦有线诱饵**（Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5），`cross_protocol_attribution_rate = 1.0000 (11/11)`（详见 [量化性能基准报告](benchmarks.md)） |
 
 ```bash
-# 1. 运行数据面、目录、缓存与邮件诱捕包竞态测试、微基准与六项 Fuzz 目标
+# 1. 运行数据面、目录、缓存、邮件与 SOCKS5 诱捕包竞态测试、微基准与 Fuzz 目标
 go test -race -count=1 ./internal/redisdecoy/... ./internal/pgdecoy/... ./internal/mysqldecoy/... \
-  ./internal/ldapdecoy/... ./internal/memcacheddecoy/... ./internal/smtpdecoy/... ./internal/engine/...
+  ./internal/ldapdecoy/... ./internal/memcacheddecoy/... ./internal/smtpdecoy/... ./internal/socksdecoy/... ./internal/engine/...
 go test -run='^$' -bench=. -benchmem -benchtime=200ms \
   ./internal/redisdecoy ./internal/pgdecoy ./internal/mysqldecoy \
-  ./internal/ldapdecoy ./internal/memcacheddecoy ./internal/smtpdecoy
-go test -fuzz=FuzzRedisRESPParser   -fuzztime=5s ./internal/redisdecoy
-go test -fuzz=FuzzPGWireProtocol    -fuzztime=5s ./internal/pgdecoy
-go test -fuzz=FuzzMySQLWireProtocol -fuzztime=5s ./internal/mysqldecoy
-go test -fuzz=FuzzLDAPBERParser     -fuzztime=5s ./internal/ldapdecoy
-go test -fuzz=FuzzMemcachedParser   -fuzztime=5s ./internal/memcacheddecoy
-go test -fuzz=FuzzSMTPWireParser    -fuzztime=5s ./internal/smtpdecoy
+  ./internal/ldapdecoy ./internal/memcacheddecoy ./internal/smtpdecoy ./internal/socksdecoy
+go test -fuzz=FuzzRedisRESPParser     -fuzztime=5s ./internal/redisdecoy
+go test -fuzz=FuzzPGWireProtocol      -fuzztime=5s ./internal/pgdecoy
+go test -fuzz=FuzzMySQLWireProtocol   -fuzztime=5s ./internal/mysqldecoy
+go test -fuzz=FuzzLDAPBERParser       -fuzztime=5s ./internal/ldapdecoy
+go test -fuzz=FuzzMemcachedParser     -fuzztime=5s ./internal/memcacheddecoy
+go test -fuzz=FuzzSMTPWireParser      -fuzztime=5s ./internal/smtpdecoy
+go test -fuzz=FuzzSOCKS5WireAndTunnel -fuzztime=5s ./internal/socksdecoy
 
-# 2. 运行 5 原型自主攻击演练场（含 data_exfil 10 路解耦有线协议跨面回兑）与 25 项快测回归
+# 2. 运行 5 原型自主攻击演练场（含 data_exfil 11 路解耦有线协议跨面回兑）与 27 项快测回归
 go run ./cmd/ouroboros-sim -gauntlet
 go run ./cmd/ouroboros-sim -json
 ```
@@ -510,20 +520,21 @@ go run ./cmd/ouroboros-sim -json
 
 ## 10. 相关文档
 
+- **v7.1.0 纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy`, 包 #36 + Channel 37 + 零出站拨号 AST 静态证明）与零重构虚拟补丁及主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations`）**详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)。
 - **v7.0.0 纯 Go 多格式实时 SIEM/SOAR 导出器（`internal/siem`, 第 35 包, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包（`ouroboros-evidence-v1`、`GET|HEAD /control/incident-bundle.tar.gz`、`ouroboros forensics -format bundle` 与 `ouroboros verify-evidence`）**详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)。
 - **v6.4.0 纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy` + Channel 35）与 C8 AI Agent 认知陷阱 / A2A & LLMs 发现蜜罐面（`internal/site/agent_trap.go` + Channel 36）**详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)。
 - **v6.3.0 纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy` + Channel 34）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline`）**详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)。
 - **v6.2.0 离线 7 格式金丝雀诱饵资产生成器（`internal/canary` + Channel 33 首兑自动入账）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - **v6.1.0 纯 Go AMQP 0-9-1 消息队列诱饵（`internal/amqpdecoy`）、C7 合成 Search 集群诱饵与全栈观测升级**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
 - **v6.0.0 签名策略分发包（`internal/bundle`）、联邦集群指挥面（`/federation/bundle` + `/control/cluster`）与边缘远程防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
-- 自主攻击智能体 5 原型 10 路解耦有线演练场（`data_exfil` 10 路有线协议端到端回兑）与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- 自主攻击智能体 5 原型 **11 路**解耦有线演练场（`data_exfil` **11 路**有线协议端到端回兑）与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
 - Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
-- MySQL Protocol v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **68 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
+- MySQL Protocol v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **70 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转、Webhook 重试与 Sim CI/CD 回归闸门详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **14 项** MITRE ATT&CK / **11 格式**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **14 项** MITRE ATT&CK / **26 规范协议** / **11 格式**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- 全量 **26 包 71 项微基准**、`ouroboros-sim v7.0.0` **25 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
-- **68 Core (74 序列) + 20 Edge (20 序列) = 88 OpenMetrics 指标族（94 序列）**、Console UI `OUROBOROS v7.0`、**39 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **35/35 有测 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）** Import DAG、三级锁序与 Console UI `OUROBOROS v7.0` 契约详见 [系统架构与包契约](architecture.md)。
-- **36 通道 HoneyToken**、全量攻击面与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
-- 安全隔离边界、多协议有界防护与全仓 **40 个 `func Fuzz*`（跨 25 包）**详见 [安全边界与合规](../SECURITY.md)。
+- 全量 **27 包 73 项微基准**、`ouroboros-sim v7.1.0` **27 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- **70 Core (76 序列) + 20 Edge (20 序列) = 90 OpenMetrics 指标族（96 序列）**、Console UI `OUROBOROS v7.1`、**41 条 Prometheus 告警（23+8+10）**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **36/36 有测 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）** Import DAG、三级锁序与 Console UI `OUROBOROS v7.1` 契约详见 [系统架构与包契约](architecture.md)。
+- **37 通道 HoneyToken**、全量攻击面与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
+- 安全隔离边界、多协议有界防护与全仓 **42 个 `func Fuzz*`（跨 26 包）**详见 [安全边界与合规](../SECURITY.md)。

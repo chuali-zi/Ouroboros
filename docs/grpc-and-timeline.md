@@ -1,6 +1,6 @@
 # Ouroboros v6.3.0 gRPC / HTTP/2 诱饵与杀伤链时间线手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
 本文档是 **Ouroboros v6.3.0** 两大核心能力支柱的权威工程参考手册。文中全部导出类型、结构体字段、安全上限常量、RFC 线缆状态机规则、Schema 键名、HTTP 流水线阶段、CLI Flags、Prometheus 指标与告警、Console UI 契约与真机实测基准均 1:1 核验自仓库 Go 1.22 纯标准库源码（全仓 **33/33 有测试覆盖 Go 包**、**5 枚零依赖 CLI (`v6.3.0`)**、**34 HoneyToken 通道**、**9 路解耦有线诱饵（+ SSH 共 10 路非 HTTP 有线诱饵）**、**63 Core (69 序列) + 20 Edge (20 序列) = 83 OpenMetrics 族 / 89 序列**、**35 条 Prometheus 告警**、**14 项 MITRE ATT&CK**、**36 个原生 Go `func Fuzz*`（跨 23 包）**、**24 包 / 67 项微基准**、**21 项 `ouroboros-sim` 专项快测**、**Console UI `OUROBOROS v6.3`（19 协议卡 + 23 协议攻击图谱 + 杀伤链时间线）**，零第三方 `require`、零 CGO、零 `os/exec`）：
 
@@ -476,12 +476,13 @@ curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" \
 
 ## 6. 相关文档
 
+- **v7.1.0 后续演进：纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy`, 第 36 包, 零出站拨号 AST 静态证明, Channel 37 `ChannelSOCKS` `"socks5"`, `/socks5/imds -> T1552.005`, Timeline `lateral_movement` idx 5 地板, Sigma `attack.t1090`）与纯 Go 零重构虚拟补丁及主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations` + Console UI `OUROBOROS v7.1` 第 6 处严格 CSP 审计模块 `#openMitigations`/`#mitigationDrawer`；编译输出 `nginx`/`envoy`/`k8s-netpol`/`modsec`）**：[SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)
 - **v7.0.0 后续演进：纯 Go 多格式实时 SIEM/SOAR 导出器（`internal/siem`, 第 35 包, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包（`ouroboros-evidence-v1`、`GET|HEAD /control/incident-bundle.tar.gz`、`ouroboros forensics -format bundle` 与 `ouroboros verify-evidence` + Console UI `OUROBOROS v7.0`）**：[SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)
 - **v6.4.0 后续演进：纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy`, 第 34 包 + Channel 35 `ChannelMQTT`）与 C8 AI Agent 认知陷阱与 A2A/LLMs 发现面（`internal/site/agent_trap.go` + Channel 36 `ChannelAgentTrap`）**：[MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)
-- **量化性能基准（v7.0.0，26 包 71 项微基准 + 25 项 Sim + 5 原型 10 路有线诱饵 Gauntlet）**：[benchmarks.md](benchmarks.md)
+- **量化性能基准（v7.1.0，27 包 73 项微基准 + 27 项 Sim + 5 原型 11 路有线诱饵 Gauntlet）**：[benchmarks.md](benchmarks.md)
 - **离线 7 格式金丝雀与 OASIS TAXII 2.1 只读服务端**：[canary-and-taxii2.md](canary-and-taxii2.md)
 - **AMQP 0-9-1 队列诱饵与 C7 Search 集群诱饵**：[amqp-and-search-decoys.md](amqp-and-search-decoys.md)
-- **自主攻击演练场与 5 层 25 协议攻击拓扑图谱**：[adversarial-gauntlet-and-graph.md](adversarial-gauntlet-and-graph.md)
-- **可观测性（88 族 / 94 序列、39 条告警、Console UI v7.0）与生产部署**：[observability-and-deploy.md](observability-and-deploy.md)
-- **系统架构、35/35 有测 Go 包契约与 36 通道表**：[architecture.md](architecture.md)
-- **安全边界与 40 项 Fuzz 审计**：[SECURITY.md](../SECURITY.md)
+- **自主攻击演练场与 5 层 26 协议攻击拓扑图谱**：[adversarial-gauntlet-and-graph.md](adversarial-gauntlet-and-graph.md)
+- **可观测性（90 族 / 96 序列、41 条告警、Console UI v7.1）与生产部署**：[observability-and-deploy.md](observability-and-deploy.md)
+- **系统架构、36/36 有测 Go 包契约与 37 通道表**：[architecture.md](architecture.md)
+- **安全边界与 42 项 Fuzz 审计（跨 26 包）**：[SECURITY.md](../SECURITY.md)
