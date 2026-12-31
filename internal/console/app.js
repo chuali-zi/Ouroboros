@@ -309,6 +309,7 @@ function rules() {
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
   ["OpenMetrics 指标端点", "GET /control/metrics (60 族 / 66 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
+  ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =
@@ -336,6 +337,7 @@ function paint() {
  by("demo").setAttribute("aria-pressed", String(mode === "demo"));
  by("overview").hidden = !data || tab !== "overview";
  by("graph").hidden = tab !== "graph" || (mode === "demo" ? !data : !liveReady);
+ by("cluster").hidden = tab !== "cluster" || (mode === "demo" ? !data : !liveReady);
  by("records").hidden = !data || (tab !== "records" && tab !== "overview");
  by("signals").hidden = tab !== "signals" || !currentFeed();
  by("rules").hidden = !data || tab !== "rules";
@@ -362,6 +364,11 @@ function paint() {
   if (liveReady) renderGraphTab();
   return;
  }
+ if (tab === "cluster" && mode === "live") {
+  by("subtitle").textContent = "联邦集群与策略面 · 拉取 /control/cluster (ETag 304) 实时监控联邦节点、Peer 健康与签名策略包。";
+  if (liveReady) renderClusterTab();
+  return;
+ }
  if (!data) return;
  if (mode === "demo") {
   connect(offline ? "离线回放" : "ARTEX 剧本");
@@ -377,6 +384,11 @@ function paint() {
  if (tab === "graph") {
   by("subtitle").textContent = "交互式攻击拓扑图谱 · 基于当前 ARTEX 16 步回放帧纯 SVG 实时投影 5 层攻防拓扑。";
   renderGraphTab();
+  return;
+ }
+ if (tab === "cluster") {
+  by("subtitle").textContent = "联邦集群与策略面 · 离线回放模式下展示单机默认视图，连接实时观测台后可拉取 /control/cluster。";
+  renderClusterTab();
   return;
  }
  if (tab === "signals") { signals(); return; }
@@ -417,7 +429,7 @@ function signalStatus() {
  warning.textContent = (traffic.restarted ? "服务端进程已重启，游标已重置。" : "") + (traffic.lost ? "期间有 " + num(traffic.lost) + " 条信号超出环形窗口。" : "");
  by("foot").textContent = traffic.checked ? "最近核对 " + traffic.checked + " UTC" : "";
 }
-function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; resetAttackGraphLive(); }
+function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; resetAttackGraphLive(); resetClusterLive(); }
 function cancelRequest() { if (pending) { pending.abort(); pending = null; } }
 
 function mergeFeed(old, f, after) {
@@ -452,6 +464,7 @@ function navigate(n, query = true) {
  }
  render();
  if (query && tab === "graph" && mode === "live" && key) fetchAttackGraph(false);
+ else if (query && tab === "cluster" && mode === "live" && key) fetchClusterState(false);
  else if (query && was !== observing()) refresh();
  window.scrollTo({top: 0, behavior: "instant"});
 }
@@ -459,6 +472,7 @@ function navigate(n, query = true) {
 async function refresh(loadFull = false, manual = false) {
  if (offline || mode !== "live" || !key || document.hidden) return false;
  if (tab === "graph" && !loadFull) return fetchAttackGraph(manual);
+ if (tab === "cluster" && !loadFull) return fetchClusterState(manual);
  if (pending && !manual) return false;
  cancelRequest();
  const ctrl = new AbortController(), timeout = setTimeout(() => ctrl.abort(), 6000);
@@ -730,6 +744,7 @@ function change(m) {
  by("lookup").value = ""; notice("");
  traffic = counters(); by("inspection").hidden = true;
  resetAttackGraphView();
+ resetClusterView();
  if (mode === "live") {
   connect(key ? "连接中" : "待连接");
  } else {
@@ -1863,6 +1878,307 @@ document.addEventListener("keydown", ev => {
  }
 });
 // === END ATTACK GRAPH MODULE ===
+
+// === BEGIN CLUSTER PLANE MODULE ===
+let clusterData = null;
+let clusterETag = "";
+let clusterCtrl = null;
+let clusterLastChecked = "";
+
+function clEl(tag, cls, text) {
+ const el = document.createElement(tag);
+ if (cls) el.className = cls;
+ if (text !== undefined) el.textContent = String(text);
+ return el;
+}
+
+function clFormatTime(iso) {
+ if (!iso) return "—";
+ const ts = Date.parse(iso);
+ if (!Number.isFinite(ts)) return String(iso);
+ return new Date(ts).toISOString().replace("T", " ").slice(0, 19) + " UTC";
+}
+
+function setClusterStatus(msg) {
+ const box = by("clusterStatus");
+ if (!box) return;
+ box.hidden = !msg;
+ box.textContent = msg || "";
+}
+
+function resetClusterLive() {
+ if (clusterCtrl) { clusterCtrl.abort(); clusterCtrl = null; }
+ clusterData = null;
+ clusterETag = "";
+ clusterLastChecked = "";
+}
+
+function resetClusterView() {
+ resetClusterLive();
+ setClusterStatus("");
+}
+
+function buildOfflineClusterState() {
+ return {
+  schema_version: "ouroboros-cluster-v1",
+  generated_at: data?.at || "",
+  build: init.build || "",
+  node_id: "offline-replay",
+  federation: {
+   enabled: false,
+   node_id: "offline-replay",
+   listen_addr: "",
+   peers_configured: 0,
+   peers_healthy: 0,
+   active_verdicts: 0,
+   envelopes_sent: 0,
+   envelopes_recv: 0,
+   verdicts_sent: 0,
+   verdicts_ingested: 0,
+   auth_failures: 0,
+   replay_rejected: 0,
+   loop_ignored: 0,
+   push_errors: 0,
+   dropped: 0,
+   peers: []
+  },
+  bundle: {
+   published: false
+  }
+ };
+}
+
+function renderCluster(st) {
+ const state = st || buildOfflineClusterState();
+ const fed = state.federation || {};
+ const bndl = state.bundle || {};
+ const peers = Array.isArray(fed.peers) ? fed.peers : [];
+ const nodeID = state.node_id || fed.node_id || "standalone";
+ const buildVer = state.build || init.build || "—";
+
+ const modeBadge = by("clusterModeBadge");
+ if (modeBadge) {
+  modeBadge.textContent = fed.enabled ? "联邦集群已启用" : "单机模式";
+  modeBadge.className = "pill " + (fed.enabled ? "good" : "low");
+ }
+
+ const metaEl = by("clusterMeta");
+ if (metaEl) {
+  const srcLabel = mode === "demo" ? "离线回放默认单机视图" : "GET /control/cluster (ouroboros-cluster-v1)";
+  const listenPart = fed.listen_addr ? (" · 监听 " + fed.listen_addr) : "";
+  metaEl.textContent = srcLabel + " · 节点 " + nodeID + " · 版本 " + buildVer + listenPart;
+ }
+
+ const summaryGrid = by("clusterSummaryGrid");
+ if (summaryGrid) {
+  const cards = [
+   [
+    "本机节点与版本",
+    nodeID,
+    "构建版本 " + buildVer + (fed.listen_addr ? (" · " + fed.listen_addr) : " · 未开启联邦监听"),
+    ""
+   ],
+   [
+    "联邦启用状态",
+    fed.enabled ? "已启用" : "未启用",
+    "健康 Peers " + num(fed.peers_healthy || 0) + " / " + num(fed.peers_configured || peers.length),
+    ""
+   ],
+   [
+    "联邦裁决与同步",
+    num(fed.active_verdicts || 0) + " 活跃",
+    "发送 " + num(fed.verdicts_sent || 0) + " · 接收 " + num(fed.verdicts_ingested || 0) + " · 推送错误 " + num(fed.push_errors || 0),
+    ""
+   ],
+   [
+    "签名策略包",
+    bndl.published ? ("Rev #" + num(bndl.revision || 0)) : "未发布",
+    bndl.published ? (bndl.bundle_id || "已托管 /federation/bundle") : "未托管签名策略包 (/federation/bundle)",
+    " clusterStatAccent"
+   ]
+  ];
+  const frag = document.createDocumentFragment();
+  for (const [label, val, hint, extraCls] of cards) {
+   const card = clEl("section", "clusterStat" + extraCls);
+   card.append(clEl("div", "row", label), clEl("strong", "", val), clEl("small", "", hint));
+   frag.append(card);
+  }
+  summaryGrid.replaceChildren(frag);
+ }
+
+ const bundleBadge = by("clusterBundleBadge");
+ if (bundleBadge) {
+  bundleBadge.textContent = bndl.published ? ("已发布 · Rev #" + num(bndl.revision || 0)) : "未发布";
+  bundleBadge.className = "pill " + (bndl.published ? "good" : "low");
+ }
+
+ const bundleGrid = by("clusterBundleGrid");
+ if (bundleGrid) {
+  const bItems = [
+   ["发布状态", bndl.published ? "已发布 (Published)" : "未发布 (Unpublished)"],
+   ["Revision", bndl.published && bndl.revision ? ("#" + num(bndl.revision)) : "—"],
+   ["Bundle ID", bndl.bundle_id || "—"],
+   ["Issuer", bndl.issuer || "—"],
+   ["Key ID", bndl.key_id || "—"],
+   ["Expires At", bndl.expires_at ? clFormatTime(bndl.expires_at) : (bndl.published ? "无过期限制" : "—")],
+   ["Issued At", clFormatTime(bndl.issued_at)],
+   ["ETag / 体积", bndl.etag ? (bndl.etag + (bndl.size_bytes ? (" · " + bytes(bndl.size_bytes)) : "")) : "—"],
+   ["Policy SHA-256", bndl.policy_sha256 ? (bndl.policy_sha256.slice(0, 24) + (bndl.policy_sha256.length > 24 ? "…" : "")) : "—"],
+   ["托管更新时间", clFormatTime(bndl.published_at)]
+  ];
+  const bFrag = document.createDocumentFragment();
+  for (const [k, v] of bItems) {
+   const item = clEl("div", "clusterKVItem");
+   item.append(clEl("span", "clusterKVKey", k), clEl("span", "clusterKVVal", v));
+   bFrag.append(item);
+  }
+  bundleGrid.replaceChildren(bFrag);
+ }
+
+ const syncBadge = by("clusterSyncBadge");
+ if (syncBadge) {
+  syncBadge.textContent = fed.enabled ? ("Peers " + num(fed.peers_healthy || 0) + "/" + num(fed.peers_configured || peers.length)) : "单机未启用";
+  syncBadge.className = "pill " + (fed.enabled ? ((fed.push_errors || 0) > 0 ? "warn" : "good") : "low");
+ }
+
+ const counterGrid = by("clusterCounterGrid");
+ if (counterGrid) {
+  const cItems = [
+   ["信封发送 / 接收", num(fed.envelopes_sent || 0) + " / " + num(fed.envelopes_recv || 0)],
+   ["裁决发送 / 接收", num(fed.verdicts_sent || 0) + " / " + num(fed.verdicts_ingested || 0)],
+   ["当前活跃联邦裁决", num(fed.active_verdicts || 0)],
+   ["HMAC 鉴权失败", num(fed.auth_failures || 0)],
+   ["重放与时钟偏移拒绝", num(fed.replay_rejected || 0)],
+   ["自环 / 远端回路拦截", num(fed.loop_ignored || 0)],
+   ["Peer 推送错误", num(fed.push_errors || 0)],
+   ["Outbox 队列丢弃", num(fed.dropped || 0)]
+  ];
+  const cFrag = document.createDocumentFragment();
+  for (const [k, v] of cItems) {
+   const item = clEl("div", "clusterKVItem");
+   item.append(clEl("span", "clusterKVKey", k), clEl("span", "clusterKVVal", v));
+   cFrag.append(item);
+  }
+  counterGrid.replaceChildren(cFrag);
+ }
+
+ const peersCountEl = by("clusterPeersCount");
+ if (peersCountEl) {
+  peersCountEl.textContent = num(peers.length) + " 个已配置 Peer · " + num(fed.peers_healthy || 0) + " 个健康";
+ }
+
+ const rowsEl = by("clusterPeersRows");
+ if (rowsEl) {
+  const rFrag = document.createDocumentFragment();
+  if (!peers.length) {
+   const tr = clEl("tr");
+   const td = clEl("td", "clusterEmptyCell", fed.enabled ? "当前节点以纯接收/托管模式运行，未配置出站联邦 Peer。" : "当前为单机模式，未配置联邦 Peer。可通过 -fed-listen / -fed-peers 启动多节点联邦。");
+   td.colSpan = 6;
+   tr.append(td);
+   rFrag.append(tr);
+  } else {
+   for (const p of peers) {
+    const tr = clEl("tr");
+    const urlTd = clEl("td", "mono", p.url || "—");
+    const healthTd = clEl("td");
+    let healthLabel = "待探测";
+    let healthCls = "pill low";
+    if (p.healthy) {
+     healthLabel = "健康";
+     healthCls = "pill good";
+    } else if ((p.consecutive_failures || 0) > 0 || (p.failure_total || 0) > 0) {
+     healthLabel = "异常";
+     healthCls = "pill critical";
+    }
+    healthTd.append(clEl("span", healthCls, healthLabel));
+    const consTd = clEl("td", "mono", num(p.consecutive_failures || 0));
+    const ratioTd = clEl("td", "mono", num(p.success_total || 0) + " / " + num(p.failure_total || 0));
+    const lastSuccTd = clEl("td", "mono", clFormatTime(p.last_success));
+    const lastFailTd = clEl("td", "mono", clFormatTime(p.last_failure));
+    tr.append(urlTd, healthTd, consTd, ratioTd, lastSuccTd, lastFailTd);
+    rFrag.append(tr);
+   }
+  }
+  rowsEl.replaceChildren(rFrag);
+ }
+}
+
+function renderClusterTab() {
+ const refreshBtn = by("clusterRefresh");
+ if (refreshBtn) refreshBtn.hidden = mode === "demo";
+ if (mode === "demo") {
+  setClusterStatus("");
+  renderCluster(buildOfflineClusterState());
+  return;
+ }
+ if (clusterLastChecked) by("foot").textContent = "集群核对于 " + clusterLastChecked + " UTC";
+ else if (clusterData?.generated_at) by("foot").textContent = "集群更新于 " + stamp(clusterData.generated_at) + " UTC";
+ if (clusterData) {
+  renderCluster(clusterData);
+ } else {
+  renderCluster(buildOfflineClusterState());
+  fetchClusterState(false);
+ }
+}
+
+async function fetchClusterState(manual) {
+ if (offline || mode !== "live" || !key || document.hidden) return false;
+ if (clusterCtrl && !manual) return false;
+ if (clusterCtrl) { clusterCtrl.abort(); clusterCtrl = null; }
+ const ctrl = new AbortController();
+ const timeout = setTimeout(() => ctrl.abort(), 6000);
+ clusterCtrl = ctrl;
+ const isCurrent = () => clusterCtrl === ctrl && mode === "live" && !!key;
+
+ const headers = {Authorization: "Bearer " + key};
+ if (clusterETag) headers["If-None-Match"] = clusterETag;
+
+ try {
+  const response = await fetch("/control/cluster", {
+   headers,
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error",
+   signal: ctrl.signal
+  });
+  if (!isCurrent()) return false;
+  if (response.status === 401) { unauthorized(); return false; }
+  const checked = stamp(response.headers.get("Date") || new Date());
+  const validator = response.headers.get("ETag") || "";
+  if (response.status === 304 && clusterETag && validator === clusterETag) {
+   clusterLastChecked = checked;
+   connect("实时连接", "on");
+   setClusterStatus("");
+   if (tab === "cluster") by("foot").textContent = "集群核对于 " + checked + " UTC";
+   return true;
+  }
+  if (!response.ok) throw new Error("cluster state unavailable");
+  const next = await response.json();
+  if (!isCurrent()) return false;
+  clusterData = next;
+  clusterETag = validator;
+  clusterLastChecked = checked;
+  connect("实时连接", "on");
+  setClusterStatus("");
+  if (tab === "cluster") {
+   by("foot").textContent = "集群更新于 " + checked + " UTC";
+   renderCluster(clusterData);
+  }
+  return true;
+ } catch {
+  if (isCurrent()) {
+   connect("连接中断", "off");
+   setClusterStatus("暂时无法拉取 /control/cluster，已保留上次集群视图并自动重试。");
+  }
+  return false;
+ } finally {
+  clearTimeout(timeout);
+  if (clusterCtrl === ctrl) clusterCtrl = null;
+ }
+}
+
+by("clusterRefresh").addEventListener("click", () => fetchClusterState(true));
+// === END CLUSTER PLANE MODULE ===
 
 change(mode);
 if (!offline) {

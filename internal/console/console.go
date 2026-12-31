@@ -63,13 +63,14 @@ func Document(target, build string) ([]byte, error) {
 }
 
 type Console struct {
-	store        *engine.Store
-	hash         [32]byte
-	build        string
-	html         []byte
-	policy       string
-	keepalive    atomic.Int64
-	graphLimiter fixedWindowLimiter
+	store           *engine.Store
+	hash            [32]byte
+	build           string
+	html            []byte
+	policy          string
+	keepalive       atomic.Int64
+	graphLimiter    fixedWindowLimiter
+	clusterProvider atomic.Pointer[ClusterProvider]
 }
 
 func New(s *engine.Store, target, key, build string) (*Console, error) {
@@ -295,6 +296,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.handleMetrics(w, r)
 	case "/control/attack-graph":
 		c.handleAttackGraph(w, r)
+	case "/control/cluster":
+		c.handleCluster(w, r)
 	case "/control/snapshot", "/control/signals", "/control/verdict",
 		"/control/export/stix21", "/control/export/sigma", "/control/export/iocs.json", "/control/export/iocs.csv":
 		if !c.authorize(w, r) {

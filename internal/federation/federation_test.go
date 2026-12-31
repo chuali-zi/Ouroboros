@@ -3,6 +3,8 @@ package federation
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -11,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1198,5 +1201,488 @@ func TestConcurrentRaceStress(t *testing.T) {
 
 	if st := hub.Stats(); st.EnvelopesRecv != 320 || st.ActiveVerdicts == 0 {
 		t.Fatalf("unexpected stress stats: %+v", st)
+	}
+}
+
+func makeSignedBundleRequest(t *testing.T, key []byte, target string, at time.Time) *http.Request {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, target, nil)
+	ts, sig := SignBundleRequest(key, at)
+	req.Header.Set(TimestampHeader, ts)
+	req.Header.Set(SignatureHeader, sig)
+	return req
+}
+
+func TestBundleEndpointAuthBoundariesETagAndAntiRollback(t *testing.T) {
+	now := time.Date(2026, 12, 31, 8, 30, 0, 500_000_000, time.UTC)
+	sharedKey := testKey()
+	dedicatedKey := []byte("dedicated-bundle-auth-hmac-secret-key-0123456789abcd")
+
+	hub, err := NewHub(Config{
+		NodeID:    "node-bundle",
+		SharedKey: sharedKey,
+		ClockSkew: 30 * time.Second,
+		Clock:     func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := hub.Handler()
+
+	// Nil Hub safety for v6.0 methods.
+	var nilHub *Hub
+	if err := nilHub.SetBundleAuthKey(dedicatedKey); err == nil {
+		t.Fatal("nil Hub SetBundleAuthKey should error")
+	}
+	if err := nilHub.SetBundleBytes([]byte("{}"), 1, "bndl-0001"); err == nil {
+		t.Fatal("nil Hub SetBundleBytes should error")
+	}
+	if bs := nilHub.BundleStatus(); bs.Published {
+		t.Fatal("nil Hub BundleStatus should not be published")
+	}
+	if cs := nilHub.ClusterSummary(); cs.Peers == nil || len(cs.Peers) != 0 {
+		t.Fatalf("nil Hub ClusterSummary should return non-nil empty Peers, got %+v", cs)
+	}
+	if ts, sig := SignBundleRequest(nil, now); ts != "" || sig != "" {
+		t.Fatalf("SignBundleRequest with nil key should return empty strings, got %q %q", ts, sig)
+	}
+
+	assertNoBundleHeaderLeak := func(t *testing.T, label string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		for _, hdr := range []string{"ETag", BundleRevisionHeader, BundleIDHeader} {
+			if v := rec.Header().Get(hdr); v != "" {
+				t.Fatalf("%s leaked header %s=%q on status %d", label, hdr, v, rec.Code)
+			}
+		}
+	}
+
+	// 1. Method / query / body boundaries BEFORE auth (must NOT increment AuthFailures).
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodHead} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(m, BundlePath, nil)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
+			t.Fatalf("method %s: code=%d allow=%q", m, rec.Code, rec.Header().Get("Allow"))
+		}
+		assertNoBundleHeaderLeak(t, "405-"+m, rec)
+	}
+	for _, q := range []string{BundlePath + "?rev=1", BundlePath + "?"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, makeSignedBundleRequest(t, sharedKey, q, now))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("query %s: code=%d, want 400", q, rec.Code)
+		}
+		assertNoBundleHeaderLeak(t, "400-query", rec)
+	}
+	// Non-empty body with known ContentLength and with streaming ContentLength=-1.
+	for _, stream := range []bool{false, true} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, BundlePath, strings.NewReader("unexpected"))
+		if stream {
+			req.ContentLength = -1
+		}
+		ts, sig := SignBundleRequest(sharedKey, now)
+		req.Header.Set(TimestampHeader, ts)
+		req.Header.Set(SignatureHeader, sig)
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("body(stream=%v): code=%d, want 400", stream, rec.Code)
+		}
+		assertNoBundleHeaderLeak(t, "400-body", rec)
+	}
+	if hub.Stats().AuthFailures != 0 {
+		t.Fatalf("405/400 must not increment AuthFailures, got %d", hub.Stats().AuthFailures)
+	}
+
+	// 2. Auth-first BEFORE bundle existence check: unpublished hub MUST return 401 (not 404) when unauthenticated.
+	badAuthReqs := func() []*http.Request {
+		validTS, validSig := SignBundleRequest(sharedKey, now)
+		return []*http.Request{
+			httptest.NewRequest(http.MethodGet, BundlePath, nil),
+			func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, BundlePath, nil)
+				r.Header.Set(TimestampHeader, validTS)
+				return r
+			}(),
+			func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, BundlePath, nil)
+				r.Header.Set(SignatureHeader, validSig)
+				return r
+			}(),
+			func() *http.Request {
+				r := httptest.NewRequest(http.MethodGet, BundlePath, nil)
+				r.Header.Set(TimestampHeader, validTS)
+				r.Header.Set(SignatureHeader, "sha256="+strings.Repeat("0", 64))
+				return r
+			}(),
+			func() *http.Request {
+				// Wrong key signature.
+				return makeSignedBundleRequest(t, dedicatedKey, BundlePath, now)
+			}(),
+			func() *http.Request {
+				// Expired timestamp (-31s > 30s skew).
+				return makeSignedBundleRequest(t, sharedKey, BundlePath, now.Add(-31*time.Second))
+			}(),
+			func() *http.Request {
+				// Future timestamp (+31s > 30s skew).
+				return makeSignedBundleRequest(t, sharedKey, BundlePath, now.Add(31*time.Second))
+			}(),
+			func() *http.Request {
+				// Extreme timestamp overflow guard.
+				r := httptest.NewRequest(http.MethodGet, BundlePath, nil)
+				ts := "99999999999999"
+				r.Header.Set(TimestampHeader, ts)
+				r.Header.Set(SignatureHeader, SignBody(sharedKey, []byte("GET\n"+BundlePath+"\n"+ts)))
+				return r
+			}(),
+			func() *http.Request {
+				// Non-canonical timestamp with leading zero.
+				r := httptest.NewRequest(http.MethodGet, BundlePath, nil)
+				ts := "0" + validTS
+				r.Header.Set(TimestampHeader, ts)
+				r.Header.Set(SignatureHeader, SignBody(sharedKey, []byte("GET\n"+BundlePath+"\n"+ts)))
+				return r
+			}(),
+			func() *http.Request {
+				// Duplicate timestamp header.
+				r := makeSignedBundleRequest(t, sharedKey, BundlePath, now)
+				r.Header.Add(TimestampHeader, validTS)
+				return r
+			}(),
+			func() *http.Request {
+				// Duplicate signature header.
+				r := makeSignedBundleRequest(t, sharedKey, BundlePath, now)
+				r.Header.Add(SignatureHeader, validSig)
+				return r
+			}(),
+		}
+	}
+
+	preReqs := badAuthReqs()
+	for i, r := range preReqs {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unpublished badAuth[%d]: code=%d, want 401 (body=%s)", i, rec.Code, rec.Body.String())
+		}
+		assertNoBundleHeaderLeak(t, fmt.Sprintf("unpublished-401-%d", i), rec)
+	}
+	if got := hub.Stats().AuthFailures; got != uint64(len(preReqs)) {
+		t.Fatalf("AuthFailures=%d, want %d", got, len(preReqs))
+	}
+
+	// 3. Authenticated GET before any bundle published -> 404 {"error":"bundle_not_published"}.
+	rec404 := httptest.NewRecorder()
+	h.ServeHTTP(rec404, makeSignedBundleRequest(t, sharedKey, BundlePath, now))
+	if rec404.Code != http.StatusNotFound || !strings.Contains(rec404.Body.String(), `"bundle_not_published"`) {
+		t.Fatalf("unpublished auth GET: code=%d body=%s", rec404.Code, rec404.Body.String())
+	}
+	assertNoBundleHeaderLeak(t, "404-unpublished", rec404)
+
+	// 4. SetBundleBytes input validation.
+	if err := hub.SetBundleBytes(nil, 1, "bndl-0001"); err == nil {
+		t.Fatal("expected error for empty bundle")
+	}
+	if err := hub.SetBundleBytes(make([]byte, MaxBundleBytes+1), 1, "bndl-0001"); err == nil {
+		t.Fatal("expected error for oversized bundle")
+	}
+	if err := hub.SetBundleBytes([]byte(`{"rev":1}`), 0, "bndl-0001"); err == nil {
+		t.Fatal("expected error for revision 0")
+	}
+	for _, badID := range []string{"", "   ", "bndl with space", "bndl\r\ninject", strings.Repeat("b", 129)} {
+		if err := hub.SetBundleBytes([]byte(`{"rev":1}`), 1, badID); err == nil {
+			t.Fatalf("expected error for invalid bundleID %q", badID)
+		}
+	}
+
+	// 5. Publish rev=2 with defensive copy + verify exact strong ETag & headers.
+	rawV2 := []byte(`{"schema_version":"ouroboros-bundle-v1","revision":2,"bundle_id":"bndl-rev2-aaaa"}`)
+	callerBuf := append([]byte(nil), rawV2...)
+	if err := hub.SetBundleBytes(callerBuf, 2, "bndl-rev2-aaaa"); err != nil {
+		t.Fatalf("SetBundleBytes rev=2: %v", err)
+	}
+	// Mutating caller slice must not affect hosted bundle.
+	callerBuf[0] = 'X'
+
+	sumV2 := sha256.Sum256(rawV2)
+	wantETagV2 := `"` + hex.EncodeToString(sumV2[:])[:16] + `"`
+
+	// Exact ±clockSkew boundaries are accepted; unauthenticated STILL returns 401 with zero ETag leak even with If-None-Match.
+	postReqs := badAuthReqs()
+	for i, r := range postReqs {
+		r.Header.Set("If-None-Match", wantETagV2)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("published badAuth[%d]: code=%d, want 401", i, rec.Code)
+		}
+		assertNoBundleHeaderLeak(t, fmt.Sprintf("published-401-%d", i), rec)
+	}
+
+	for _, delta := range []time.Duration{-30 * time.Second, 0, 30 * time.Second} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, makeSignedBundleRequest(t, sharedKey, BundlePath, now.Add(delta)))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("delta %s: code=%d, want 200 (body=%s)", delta, rec.Code, rec.Body.String())
+		}
+		if !bytes.Equal(rec.Body.Bytes(), rawV2) {
+			t.Fatalf("delta %s: body mismatch: %q", delta, rec.Body.String())
+		}
+		if got := rec.Header().Get("ETag"); got != wantETagV2 {
+			t.Fatalf("ETag=%q, want %q", got, wantETagV2)
+		}
+		if got := rec.Header().Get(BundleRevisionHeader); got != "2" {
+			t.Fatalf("Revision=%q, want 2", got)
+		}
+		if got := rec.Header().Get(BundleIDHeader); got != "bndl-rev2-aaaa" {
+			t.Fatalf("BundleID=%q, want bndl-rev2-aaaa", got)
+		}
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Fatalf("Cache-Control=%q, want no-store", got)
+		}
+	}
+
+	// 6. Conditional GET If-None-Match -> 304 Not Modified (strong, weak, list, wildcard).
+	for _, inm := range []string{wantETagV2, "W/" + wantETagV2, `"other", ` + wantETagV2, "*"} {
+		req := makeSignedBundleRequest(t, sharedKey, BundlePath, now)
+		req.Header.Set("If-None-Match", inm)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotModified || rec.Body.Len() != 0 {
+			t.Fatalf("If-None-Match=%q: code=%d bodyLen=%d, want 304 empty", inm, rec.Code, rec.Body.Len())
+		}
+		if rec.Header().Get("ETag") != wantETagV2 || rec.Header().Get(BundleRevisionHeader) != "2" || rec.Header().Get(BundleIDHeader) != "bndl-rev2-aaaa" {
+			t.Fatalf("304 headers mismatch: etag=%q rev=%q id=%q", rec.Header().Get("ETag"), rec.Header().Get(BundleRevisionHeader), rec.Header().Get(BundleIDHeader))
+		}
+	}
+	// Non-matching If-None-Match returns 200.
+	reqMiss := makeSignedBundleRequest(t, sharedKey, BundlePath, now)
+	reqMiss.Header.Set("If-None-Match", `"0000000000000000"`)
+	recMiss := httptest.NewRecorder()
+	h.ServeHTTP(recMiss, reqMiss)
+	if recMiss.Code != http.StatusOK {
+		t.Fatalf("non-matching If-None-Match: code=%d, want 200", recMiss.Code)
+	}
+
+	// 7. Anti-rollback (rev 1 < 2 rejected, rev 2 preserved) & idempotent SIGHUP (rev 2 == 2 accepted) & upgrade (rev 3 > 2 accepted).
+	if err := hub.SetBundleBytes([]byte(`{"revision":1}`), 1, "bndl-rev1-old"); err == nil {
+		t.Fatal("expected rollback rejection for rev 1 < 2")
+	}
+	if bs := hub.BundleStatus(); !bs.Published || bs.Revision != 2 || bs.BundleID != "bndl-rev2-aaaa" {
+		t.Fatalf("rollback corrupted active bundle: %+v", bs)
+	}
+
+	rawV2Reload := []byte(`{"schema_version":"ouroboros-bundle-v1","revision":2,"bundle_id":"bndl-rev2-sighup"}`)
+	if err := hub.SetBundleBytes(rawV2Reload, 2, "bndl-rev2-sighup"); err != nil {
+		t.Fatalf("idempotent SIGHUP rev=2 failed: %v", err)
+	}
+	rawV3 := []byte(`{"schema_version":"ouroboros-bundle-v1","revision":3,"bundle_id":"bndl-rev3-cccc"}`)
+	if err := hub.SetBundleBytes(rawV3, 3, "bndl-rev3-cccc"); err != nil {
+		t.Fatalf("upgrade rev=3 failed: %v", err)
+	}
+	if err := hub.SetBundleBytes(rawV2, 2, "bndl-rev2-aaaa"); err == nil {
+		t.Fatal("expected rollback rejection for rev 2 < 3")
+	}
+	bs := hub.BundleStatus()
+	if !bs.Published || bs.Revision != 3 || bs.BundleID != "bndl-rev3-cccc" || bs.SizeBytes != len(rawV3) {
+		t.Fatalf("unexpected BundleStatus after upgrade: %+v", bs)
+	}
+
+	// 8. Dedicated SetBundleAuthKey validation, defensive copy, isolation from sharedKey, and nil fallback.
+	if err := hub.SetBundleAuthKey(bytes.Repeat([]byte("s"), MinKeyBytes-1)); err == nil {
+		t.Fatal("expected error for short bundle auth key")
+	}
+	if err := hub.SetBundleAuthKey(bytes.Repeat([]byte("l"), MaxKeyBytes+1)); err == nil {
+		t.Fatal("expected error for oversized bundle auth key")
+	}
+	mutKey := append([]byte(nil), dedicatedKey...)
+	if err := hub.SetBundleAuthKey(mutKey); err != nil {
+		t.Fatalf("SetBundleAuthKey: %v", err)
+	}
+	mutKey[0] ^= 0xff // mutating caller buffer must not change stored key
+
+	// Old sharedKey must now fail with 401; dedicatedKey must succeed with 200.
+	recOld := httptest.NewRecorder()
+	h.ServeHTTP(recOld, makeSignedBundleRequest(t, sharedKey, BundlePath, now))
+	if recOld.Code != http.StatusUnauthorized {
+		t.Fatalf("sharedKey after dedicated override: code=%d, want 401", recOld.Code)
+	}
+	assertNoBundleHeaderLeak(t, "override-401", recOld)
+
+	recDed := httptest.NewRecorder()
+	h.ServeHTTP(recDed, makeSignedBundleRequest(t, dedicatedKey, BundlePath, now))
+	if recDed.Code != http.StatusOK || !bytes.Equal(recDed.Body.Bytes(), rawV3) {
+		t.Fatalf("dedicatedKey GET: code=%d body=%s", recDed.Code, recDed.Body.String())
+	}
+
+	// Clearing bundleAuthKey falls back cleanly to sharedKey.
+	if err := hub.SetBundleAuthKey(nil); err != nil {
+		t.Fatalf("SetBundleAuthKey(nil): %v", err)
+	}
+	recFallback := httptest.NewRecorder()
+	h.ServeHTTP(recFallback, makeSignedBundleRequest(t, sharedKey, BundlePath, now))
+	if recFallback.Code != http.StatusOK {
+		t.Fatalf("fallback to sharedKey: code=%d, want 200", recFallback.Code)
+	}
+	recDedAfter := httptest.NewRecorder()
+	h.ServeHTTP(recDedAfter, makeSignedBundleRequest(t, dedicatedKey, BundlePath, now))
+	if recDedAfter.Code != http.StatusUnauthorized {
+		t.Fatalf("dedicatedKey after clear: code=%d, want 401", recDedAfter.Code)
+	}
+}
+
+func TestClusterSummaryPeerHealthTrackingAndRace(t *testing.T) {
+	key := testKey()
+
+	// 1. Standalone hub with zero peers must serialize non-nil empty peers array.
+	standalone, err := NewHub(Config{NodeID: "node-solo", SharedKey: key})
+	if err != nil {
+		t.Fatal(err)
+	}
+	soloSum := standalone.ClusterSummary()
+	if soloSum.Peers == nil || len(soloSum.Peers) != 0 || soloSum.PeersConfigured != 0 || soloSum.PeersHealthy != 0 || soloSum.Bundle.Published {
+		t.Fatalf("unexpected standalone ClusterSummary: %+v", soloSum)
+	}
+	soloJSON, err := json.Marshal(soloSum)
+	if err != nil || !strings.Contains(string(soloJSON), `"peers":[]`) {
+		t.Fatalf("standalone JSON should contain non-null peers array: err=%v json=%s", err, soloJSON)
+	}
+
+	// 2. Two peers: peerOK always 200, peerFlaky fails first then recovers to 200.
+	var flakyHealthy atomic.Bool
+	peerOK := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer peerOK.Close()
+
+	peerFlaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if flakyHealthy.Load() {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer peerFlaky.Close()
+
+	hub, err := NewHub(Config{
+		NodeID:       "node-cluster",
+		SharedKey:    key,
+		Peers:        []string{peerOK.URL, peerFlaky.URL},
+		PushInterval: 15 * time.Millisecond,
+		PushTimeout:  500 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Before any push: PeersConfigured=2, PeersHealthy=0.
+	pre := hub.ClusterSummary()
+	if pre.PeersConfigured != 2 || pre.PeersHealthy != 0 || len(pre.Peers) != 2 {
+		t.Fatalf("pre-push summary mismatch: %+v", pre)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- hub.StartPusher(ctx) }()
+
+	// First verdict -> peerOK succeeds, peerFlaky fails.
+	hub.Enqueue(PeerVerdict{IP: "198.51.100.11", RecommendedTier: "L4"})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cs := hub.ClusterSummary()
+		if cs.EnvelopesSent >= 1 && cs.PushErrors >= 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	mid := hub.ClusterSummary()
+	if mid.PeersConfigured != 2 || mid.PeersHealthy != 1 {
+		t.Fatalf("mid summary expected 1 healthy peer, got %+v", mid)
+	}
+	if !mid.Peers[0].Healthy || mid.Peers[0].SuccessTotal < 1 || mid.Peers[0].ConsecutiveFailures != 0 || mid.Peers[0].LastSuccess.IsZero() {
+		t.Fatalf("peerOK status mismatch: %+v", mid.Peers[0])
+	}
+	if mid.Peers[1].Healthy || mid.Peers[1].FailureTotal < 1 || mid.Peers[1].ConsecutiveFailures < 1 || mid.Peers[1].LastFailure.IsZero() {
+		t.Fatalf("peerFlaky failing status mismatch: %+v", mid.Peers[1])
+	}
+
+	// Peer recovers -> ConsecutiveFailures resets to 0, Healthy becomes true, FailureTotal preserved.
+	flakyHealthy.Store(true)
+	hub.Enqueue(PeerVerdict{IP: "198.51.100.12", RecommendedTier: "L3"})
+	deadline2 := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline2) {
+		cs := hub.ClusterSummary()
+		if cs.PeersHealthy == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	recov := hub.ClusterSummary()
+	if recov.PeersHealthy != 2 || !recov.Peers[1].Healthy || recov.Peers[1].ConsecutiveFailures != 0 || recov.Peers[1].SuccessTotal < 1 || recov.Peers[1].FailureTotal < 1 || recov.Peers[1].LastSuccess.IsZero() {
+		t.Fatalf("peerFlaky recovery status mismatch: %+v", recov.Peers[1])
+	}
+
+	// 3. Concurrent -race stress: bundle publishing, key rotation, GET /federation/bundle, ClusterSummary, and pusher.
+	bundleKey2 := []byte("second-concurrent-bundle-key-0123456789abcdefgh")
+	handler := hub.Handler()
+	if err := hub.SetBundleBytes([]byte(`{"rev":1}`), 1, "bndl-race-0001"); err != nil {
+		t.Fatal(err)
+	}
+
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		for r := uint64(1); r <= 40; r++ {
+			_ = hub.SetBundleBytes([]byte(`{"rev":`+strconv.FormatUint(r, 10)+`}`), r, fmt.Sprintf("bndl-race-%04d", r))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			if i%2 == 0 {
+				_ = hub.SetBundleAuthKey(bundleKey2)
+			} else {
+				_ = hub.SetBundleAuthKey(nil)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			k := key
+			if i%2 == 0 {
+				k = bundleKey2
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, makeSignedBundleRequest(t, k, BundlePath, time.Now().UTC()))
+			if rec.Code != http.StatusOK && rec.Code != http.StatusUnauthorized {
+				t.Errorf("concurrent GET /federation/bundle status=%d", rec.Code)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			hub.Enqueue(PeerVerdict{IP: fmt.Sprintf("203.0.113.%d", (i%200)+1), RecommendedTier: "L4"})
+			cs := hub.ClusterSummary()
+			if cs.Peers == nil || len(cs.Peers) != 2 {
+				t.Errorf("unexpected peers in race ClusterSummary: %+v", cs)
+			}
+		}
+	}()
+	wg.Wait()
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("StartPusher err=%v", err)
+	}
+
+	finalSum := hub.ClusterSummary()
+	if !finalSum.Bundle.Published || finalSum.Bundle.Revision != 40 {
+		t.Fatalf("expected final bundle revision 40, got %+v", finalSum.Bundle)
 	}
 }

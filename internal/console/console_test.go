@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,8 +100,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v5.3") {
-		t.Fatal("static shell footer missing OUROBOROS v5.3")
+	if !strings.Contains(body, "OUROBOROS v6.0") {
+		t.Fatal("static shell footer missing OUROBOROS v6.0")
 	}
 	pageText := string(page)
 	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "style=", "http://", "https://", "<foreignobject", "<image"} {
@@ -107,15 +109,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 			t.Fatalf("page.html violates strict CSP/offline invariant (%q found)", forbidden)
 		}
 	}
-	for _, mustPage := range []string{`id="attackGraphSvg"`, `id="agViewport"`, `data-to="graph"`, "OUROBOROS v5.3"} {
+	for _, mustPage := range []string{
+		`id="attackGraphSvg"`,
+		`id="agViewport"`,
+		`data-to="graph"`,
+		`data-to="cluster"`,
+		`id="cluster"`,
+		`id="clusterPeersRows"`,
+		`id="clusterBundleGrid"`,
+		"OUROBOROS v6.0",
+	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v5.3 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v6.0 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
 	for _, mustHave := range []string{
 		"/control/verdicts/stream",
 		"/control/attack-graph",
+		"/control/cluster",
+		"ouroboros-cluster-v1",
 		"/control/export/stix21",
 		"/control/export/sigma",
 		"/control/export/iocs.json",
@@ -162,7 +175,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v5.3 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v6.0 feature marker %q", mustHave)
 		}
 	}
 	// Verify the Attack Graph module in app.js strictly obeys zero-innerHTML / zero-el.style / zero-foreignObject invariants.
@@ -177,6 +190,25 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput"} {
 		if strings.Contains(agBlock, forbidden) {
 			t.Fatalf("app.js Attack Graph module violates XSS/CSP invariant (%q found)", forbidden)
+		}
+	}
+	// Verify the Cluster Plane module in app.js strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
+	const clStart = "// === BEGIN CLUSTER PLANE MODULE ==="
+	const clEnd = "// === END CLUSTER PLANE MODULE ==="
+	csIdx := strings.Index(scriptText, clStart)
+	ceIdx := strings.Index(scriptText, clEnd)
+	if csIdx < 0 || ceIdx <= csIdx {
+		t.Fatal("app.js missing Cluster Plane module delimiters")
+	}
+	clBlock := scriptText[csIdx:ceIdx]
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput", ".onsubmit"} {
+		if strings.Contains(clBlock, forbidden) {
+			t.Fatalf("app.js Cluster Plane module violates XSS/CSP invariant (%q found)", forbidden)
+		}
+	}
+	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener"} {
+		if !strings.Contains(clBlock, mustDOM) {
+			t.Fatalf("app.js Cluster Plane module missing safe DOM primitive %q", mustDOM)
 		}
 	}
 }
@@ -1689,4 +1721,244 @@ func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T)
 		assertGraphInvariants(t, cg, DefaultAttackGraphMaxNodes)
 	}
 	<-done
+}
+
+func TestClusterEndpointSecurityETagProviderAndRace(t *testing.T) {
+	c, _, _ := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// Nil receiver safety.
+	var nilConsole *Console
+	nilConsole.SetClusterProvider(func() ClusterState { return ClusterState{} })
+
+	// Track provider calls to guarantee unauthorized requests NEVER invoke provider or leak ETag.
+	var providerCalls atomic.Int64
+	c.SetClusterProvider(func() ClusterState {
+		providerCalls.Add(1)
+		return ClusterState{
+			NodeID: "node-alpha",
+			Federation: ClusterFederation{
+				Enabled: true,
+			},
+		}
+	})
+
+	// 1. Strict HTTP & auth boundaries (401/403/405/400) with zero ETag leak and zero provider invocation.
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		body         string
+		want         int
+	}{
+		{"GET", "/control/cluster", nil, "", http.StatusUnauthorized},
+		{"GET", "/control/cluster", http.Header{"Authorization": {testKey}}, "", http.StatusUnauthorized},
+		{"GET", "/control/cluster", http.Header{"Authorization": {"Bearer " + testKey, "Bearer " + testKey}}, "", http.StatusUnauthorized},
+		{"GET", "/control/cluster", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, "", http.StatusForbidden},
+		{"GET", "/control/cluster", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, "", http.StatusForbidden},
+		{"POST", "/control/cluster", auth, "", http.StatusMethodNotAllowed},
+		{"PUT", "/control/cluster", auth, "", http.StatusMethodNotAllowed},
+		{"DELETE", "/control/cluster", auth, "", http.StatusMethodNotAllowed},
+		{"HEAD", "/control/cluster", auth, "", http.StatusMethodNotAllowed},
+		{"GET", "/control/cluster?foo=1", auth, "", http.StatusBadRequest},
+		{"GET", "/control/cluster?", auth, "", http.StatusBadRequest},
+		{"GET", "/control/cluster", auth, "unexpected-body", http.StatusBadRequest},
+	} {
+		var rec *httptest.ResponseRecorder
+		if tc.body != "" {
+			rec = doReqBody(c, tc.method, tc.path, tc.hdr, tc.body)
+		} else {
+			rec = doGet(c, tc.method, tc.path, tc.hdr)
+		}
+		if rec.Code != tc.want {
+			t.Errorf("%s %s (body=%q): got %d, want %d", tc.method, tc.path, tc.body, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusMethodNotAllowed && rec.Header().Get("Allow") != http.MethodGet {
+			t.Errorf("%s %s: Allow=%q, want GET", tc.method, tc.path, rec.Header().Get("Allow"))
+		}
+		if tc.want == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != `Bearer realm="Ouroboros"` {
+			t.Errorf("%s %s: WWW-Authenticate=%q", tc.method, tc.path, rec.Header().Get("WWW-Authenticate"))
+		}
+		if etag := rec.Header().Get("ETag"); etag != "" {
+			t.Errorf("%s %s leaked ETag %q on error %d", tc.method, tc.path, etag, rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), testKey) {
+			t.Errorf("%s %s leaked bearer key", tc.method, tc.path)
+		}
+	}
+	if calls := providerCalls.Load(); calls != 0 {
+		t.Fatalf("ClusterProvider must NOT be invoked before auth/boundary checks, got %d calls", calls)
+	}
+
+	// 2. Standalone default (no provider registered): valid 200 with enabled=false, peers=[], published=false + weak ETag/304.
+	c.SetClusterProvider(nil)
+	rSolo1 := doGet(c, "GET", "/control/cluster", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://" + consoleHost}})
+	if rSolo1.Code != http.StatusOK {
+		t.Fatalf("standalone GET /control/cluster: code=%d", rSolo1.Code)
+	}
+	if ct := rSolo1.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("standalone Content-Type=%q", ct)
+	}
+	soloTag := rSolo1.Header().Get("ETag")
+	if !strings.HasPrefix(soloTag, `W/"cluster-v1-`) || len(soloTag) != len(`W/"cluster-v1-`)+16+1 {
+		t.Fatalf("unexpected weak ETag format: %q", soloTag)
+	}
+	rawSolo := rSolo1.Body.String()
+	if !strings.Contains(rawSolo, `"peers":[]`) {
+		t.Fatalf("standalone JSON must contain non-null empty peers array: %s", rawSolo)
+	}
+	var solo ClusterState
+	if err := json.Unmarshal(rSolo1.Body.Bytes(), &solo); err != nil {
+		t.Fatalf("unmarshal standalone ClusterState: %v", err)
+	}
+	if solo.SchemaVersion != ClusterSchemaVersion || solo.Build != "v1.0.0-test" || solo.GeneratedAt == "" ||
+		solo.Federation.Enabled || solo.Federation.Peers == nil || len(solo.Federation.Peers) != 0 || solo.Bundle.Published {
+		t.Fatalf("unexpected standalone ClusterState: %+v", solo)
+	}
+
+	// Conditional repeat with If-None-Match -> 304 Not Modified even though GeneratedAt may differ.
+	h304 := auth.Clone()
+	h304.Set("If-None-Match", soloTag)
+	rSolo304 := doGet(c, "GET", "/control/cluster", h304)
+	if rSolo304.Code != http.StatusNotModified || rSolo304.Body.Len() != 0 || rSolo304.Header().Get("ETag") != soloTag {
+		t.Fatalf("standalone 304 mismatch: code=%d len=%d etag=%q", rSolo304.Code, rSolo304.Body.Len(), rSolo304.Header().Get("ETag"))
+	}
+
+	// 3. Injected ClusterProvider with federation + peers + signed bundle metadata -> 200, ETag rotation, 304, state mutation rotation.
+	var rev atomic.Uint64
+	rev.Store(7)
+	c.SetClusterProvider(func() ClusterState {
+		r := rev.Load()
+		return ClusterState{
+			NodeID: "node-east-1",
+			Federation: ClusterFederation{
+				Enabled:          true,
+				NodeID:           "node-east-1",
+				ListenAddr:       "127.0.0.1:9443",
+				PeersConfigured:  2,
+				PeersHealthy:     1,
+				ActiveVerdicts:   4,
+				EnvelopesSent:    12,
+				EnvelopesRecv:    9,
+				VerdictsSent:     25,
+				VerdictsIngested: 18,
+				AuthFailures:     1,
+				ReplayRejected:   2,
+				LoopIgnored:      3,
+				PushErrors:       1,
+				Dropped:          0,
+				Peers: []ClusterPeer{
+					{
+						URL:                 "https://node-west-1.internal:9443/federation/ingest",
+						Healthy:             true,
+						LastSuccess:         "2026-12-31T08:00:00Z",
+						ConsecutiveFailures: 0,
+						SuccessTotal:        12,
+						FailureTotal:        0,
+					},
+					{
+						URL:                 "https://node-eu-1.internal:9443/federation/ingest",
+						Healthy:             false,
+						LastFailure:         "2026-12-31T08:01:00Z",
+						ConsecutiveFailures: 1,
+						SuccessTotal:        0,
+						FailureTotal:        1,
+					},
+				},
+			},
+			Bundle: ClusterBundle{
+				Published:    true,
+				Revision:     r,
+				BundleID:     fmt.Sprintf("bndl-0000000000000000000000%02d", r),
+				Issuer:       "ouroboros-bridge",
+				KeyID:        "kid-0123456789abcdef",
+				IssuedAt:     "2026-12-31T07:00:00Z",
+				ExpiresAt:    "2027-01-07T07:00:00Z",
+				PolicySHA256: strings.Repeat("a", 64),
+				ETag:         `"0123456789abcdef"`,
+				SizeBytes:    2048,
+				PublishedAt:  "2026-12-31T07:05:00Z",
+			},
+		}
+	})
+
+	rFed1 := doGet(c, "GET", "/control/cluster", h304)
+	fedTag1 := rFed1.Header().Get("ETag")
+	if rFed1.Code != http.StatusOK || fedTag1 == soloTag || !strings.HasPrefix(fedTag1, `W/"cluster-v1-`) {
+		t.Fatalf("injected provider GET: code=%d oldTag=%q newTag=%q", rFed1.Code, soloTag, fedTag1)
+	}
+	var fedSt ClusterState
+	if err := json.Unmarshal(rFed1.Body.Bytes(), &fedSt); err != nil {
+		t.Fatalf("unmarshal federated ClusterState: %v", err)
+	}
+	if fedSt.SchemaVersion != ClusterSchemaVersion || fedSt.Build != "v1.0.0-test" || fedSt.NodeID != "node-east-1" ||
+		!fedSt.Federation.Enabled || fedSt.Federation.PeersConfigured != 2 || fedSt.Federation.PeersHealthy != 1 ||
+		len(fedSt.Federation.Peers) != 2 || !fedSt.Federation.Peers[0].Healthy || fedSt.Federation.Peers[1].Healthy ||
+		!fedSt.Bundle.Published || fedSt.Bundle.Revision != 7 || fedSt.Bundle.Issuer != "ouroboros-bridge" ||
+		fedSt.Bundle.KeyID != "kid-0123456789abcdef" || fedSt.Bundle.ExpiresAt != "2027-01-07T07:00:00Z" {
+		t.Fatalf("unexpected federated ClusterState: %+v", fedSt)
+	}
+
+	// Repeat with fedTag1 -> 304.
+	hFed304 := auth.Clone()
+	hFed304.Set("If-None-Match", fedTag1)
+	rFed304 := doGet(c, "GET", "/control/cluster", hFed304)
+	if rFed304.Code != http.StatusNotModified || rFed304.Body.Len() != 0 || rFed304.Header().Get("ETag") != fedTag1 {
+		t.Fatalf("expected 304 on unchanged federated ClusterState, got code=%d len=%d etag=%q", rFed304.Code, rFed304.Body.Len(), rFed304.Header().Get("ETag"))
+	}
+
+	// State mutation rotates ETag -> 200 with rev 8.
+	rev.Store(8)
+	rFed2 := doGet(c, "GET", "/control/cluster", hFed304)
+	if rFed2.Code != http.StatusOK || rFed2.Header().Get("ETag") == fedTag1 {
+		t.Fatalf("expected fresh 200 after bundle revision bump, got code=%d etag=%q", rFed2.Code, rFed2.Header().Get("ETag"))
+	}
+
+	// Provider returning nil Peers still serializes non-null empty array.
+	c.SetClusterProvider(func() ClusterState {
+		return ClusterState{Federation: ClusterFederation{Enabled: true, NodeID: "rx-only"}}
+	})
+	rNilPeers := doGet(c, "GET", "/control/cluster", auth)
+	if rNilPeers.Code != http.StatusOK || !strings.Contains(rNilPeers.Body.String(), `"peers":[]`) {
+		t.Fatalf("nil Peers normalization failed: code=%d body=%s", rNilPeers.Code, rNilPeers.Body.String())
+	}
+
+	// 4. Concurrent -race stress: swapping SetClusterProvider while serving GET /control/cluster.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			n := uint64(i + 1)
+			if i%5 == 0 {
+				c.SetClusterProvider(nil)
+			} else {
+				c.SetClusterProvider(func() ClusterState {
+					return ClusterState{
+						NodeID:     "node-race",
+						Federation: ClusterFederation{Enabled: true, ActiveVerdicts: int(n)},
+						Bundle:     ClusterBundle{Published: true, Revision: n, BundleID: fmt.Sprintf("bndl-race-%04d", n)},
+					}
+				})
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			rec := doGet(c, "GET", "/control/cluster", auth)
+			if rec.Code != http.StatusOK {
+				t.Errorf("concurrent GET /control/cluster[%d]: code=%d", i, rec.Code)
+				continue
+			}
+			var st ClusterState
+			if err := json.Unmarshal(rec.Body.Bytes(), &st); err != nil {
+				t.Errorf("concurrent unmarshal[%d]: %v", i, err)
+				continue
+			}
+			if st.SchemaVersion != ClusterSchemaVersion || st.Federation.Peers == nil {
+				t.Errorf("concurrent invariant violated[%d]: %+v", i, st)
+			}
+		}
+	}()
+	wg.Wait()
 }

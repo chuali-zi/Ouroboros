@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v5.3</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.0</title>
 <style>@@STYLE@@</style></head>
 <body>
 <svg class="svgDefs" aria-hidden="true"><defs>
@@ -13,7 +13,7 @@
 <symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
 </defs></svg>
 <header class="topbar"><div class="wrap top"><div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><div>衔尾蛇 <b>OUROBOROS</b></div></div>
-<nav aria-label="主导航"><button class="nav current" data-to="overview">战役态势</button><button class="nav" data-to="graph">攻击拓扑图谱</button><button class="nav" data-to="signals">主动防御信号</button><button class="nav" data-to="records">遥测事件流</button><button class="nav" data-to="rules">边界与 Sink</button></nav>
+<nav aria-label="主导航"><button class="nav current" data-to="overview">战役态势</button><button class="nav" data-to="graph">攻击拓扑图谱</button><button class="nav" data-to="signals">主动防御信号</button><button class="nav" data-to="records">遥测事件流</button><button class="nav" data-to="cluster">联邦集群与策略面</button><button class="nav" data-to="rules">边界与 Sink</button></nav>
 <div class="connection"><i></i><span id="connection">本地回放</span></div></div></header>
 <main class="wrap">
 <div class="heading">
@@ -153,8 +153,50 @@
   </aside>
  </div>
 </section>
+<section id="cluster" class="clusterView" hidden aria-label="联邦集群与策略面">
+ <div class="panel clusterBar">
+  <div class="clusterBarTitle">
+   <h2>联邦集群与策略面</h2>
+   <p id="clusterMeta" class="muted">本机节点状态 · 联邦 Peer 健康追踪 · 签名策略包分发面 (/control/cluster)</p>
+  </div>
+  <div class="clusterControls">
+   <span id="clusterModeBadge" class="pill low">单机模式</span>
+   <button id="clusterRefresh" type="button" class="secondary">刷新</button>
+  </div>
+ </div>
+ <p id="clusterStatus" class="notice" hidden role="status"></p>
+ <div id="clusterSummaryGrid" class="clusterGrid"></div>
+ <div class="clusterWorkspace">
+  <section class="panel clusterCard" aria-label="签名策略包分发状态">
+   <div class="row sectionTitle">
+    <div><h3>签名策略包状态</h3><p class="muted">GET /federation/bundle · HMAC-SHA256 签名防回滚分发</p></div>
+    <span id="clusterBundleBadge" class="pill low">未发布</span>
+   </div>
+   <div id="clusterBundleGrid" class="clusterKVGrid"></div>
+  </section>
+  <section class="panel clusterCard" aria-label="联邦同步与安全计数">
+   <div class="row sectionTitle">
+    <div><h3>集群同步与安全计数</h3><p class="muted">跨节点裁决同步、防重放与鉴权拒绝统计</p></div>
+    <span id="clusterSyncBadge" class="pill low">未启用</span>
+   </div>
+   <div id="clusterCounterGrid" class="clusterKVGrid"></div>
+  </section>
+ </div>
+ <section class="panel clusterCard" aria-label="联邦 Peers 健康表格">
+  <div class="row sectionTitle">
+   <div><h3>联邦 Peers 健康状态</h3><p class="muted">无锁原子追踪每个 Peer 的推送成功率、连续失败与最近通信时间</p></div>
+   <span id="clusterPeersCount" class="muted">0 个 Peer</span>
+  </div>
+  <div class="tablewrap">
+   <table>
+    <thead><tr><th>Peer URL</th><th>健康状态</th><th>连续失败</th><th>成功 / 失败</th><th>最近成功 (UTC)</th><th>最近失败 (UTC)</th></tr></thead>
+    <tbody id="clusterPeersRows"></tbody>
+   </table>
+  </div>
+ </section>
+</section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v5.3 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v6.0 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <div id="metricsDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="metricsTitle">
  <div class="drawerPanel">

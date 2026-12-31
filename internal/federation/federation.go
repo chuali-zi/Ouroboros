@@ -23,6 +23,7 @@ import (
 	"net/url"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,16 +34,26 @@ import (
 const (
 	// SchemaVersion identifies the wire envelope schema for Ouroboros federation.
 	SchemaVersion = "ouroboros-fed-v1"
-	// SignatureHeader carries "sha256=<hex>" HMAC-SHA256 signatures over the raw HTTP body.
+	// SignatureHeader carries "sha256=<hex>" HMAC-SHA256 signatures over federation requests.
 	SignatureHeader = "X-Ouroboros-Fed-Sig"
-	// IngestPath is the sole inbound HTTP path served by Hub.Handler.
+	// TimestampHeader carries the canonical Unix timestamp in seconds for HMAC-authenticated GET requests.
+	TimestampHeader = "X-Ouroboros-Fed-Timestamp"
+	// IngestPath is the inbound HTTP path served by Hub.Handler for verdict ingestion.
 	IngestPath = "/federation/ingest"
+	// BundlePath is the inbound HTTP path served by Hub.Handler for signed policy bundle distribution.
+	BundlePath = "/federation/bundle"
+	// BundleRevisionHeader carries the monotonic decimal revision of the hosted signed bundle.
+	BundleRevisionHeader = "X-Ouroboros-Bundle-Revision"
+	// BundleIDHeader carries the content-addressed identifier of the hosted signed bundle.
+	BundleIDHeader = "X-Ouroboros-Bundle-ID"
 
 	// MaxIngestBodyBytes caps inbound federation HTTP payloads at 256 KiB.
 	MaxIngestBodyBytes = 256 << 10
+	// MaxBundleBytes caps the hosted signed policy bundle payload at 8 MiB.
+	MaxBundleBytes = 8 << 20
 	// MaxBatchSize caps the number of verdicts accepted or pushed per envelope.
 	MaxBatchSize = 64
-	// MaxClockSkew is the default allowed absolute difference between now and Envelope.SentAt.
+	// MaxClockSkew is the default allowed absolute difference between now and request timestamps.
 	MaxClockSkew = 5 * time.Minute
 	// NonceRingCap bounds the replay-detection nonce ring buffer.
 	NonceRingCap = 4096
@@ -66,6 +77,7 @@ const (
 	minNonceLen     = 16
 	maxNonceLen     = 64
 	maxNodeIDLen    = 128
+	maxBundleIDLen  = 128
 	maxCampaignLen  = 128
 	maxActionLen    = 64
 	maxSeverityLen  = 32
@@ -112,6 +124,48 @@ type Stats struct {
 	LoopIgnored      uint64 `json:"loop_ignored"`
 	PushErrors       uint64 `json:"push_errors"`
 	Dropped          uint64 `json:"dropped"`
+}
+
+// PeerStatus captures per-peer delivery health and counters for ClusterSummary.
+type PeerStatus struct {
+	URL                 string    `json:"url"`
+	Healthy             bool      `json:"healthy"`
+	LastSuccess         time.Time `json:"last_success,omitempty"`
+	LastFailure         time.Time `json:"last_failure,omitempty"`
+	ConsecutiveFailures uint64    `json:"consecutive_failures"`
+	SuccessTotal        uint64    `json:"success_total"`
+	FailureTotal        uint64    `json:"failure_total"`
+}
+
+// BundleStatus summarizes the signed policy bundle currently hosted at GET /federation/bundle.
+type BundleStatus struct {
+	Published   bool      `json:"published"`
+	Revision    uint64    `json:"revision,omitempty"`
+	BundleID    string    `json:"bundle_id,omitempty"`
+	ETag        string    `json:"etag,omitempty"`
+	SHA256      string    `json:"sha256,omitempty"`
+	SizeBytes   int       `json:"size_bytes,omitempty"`
+	PublishedAt time.Time `json:"published_at,omitempty"`
+}
+
+// ClusterSummary captures a point-in-time snapshot of federation health,
+// verdict synchronization counters, per-peer status, and hosted bundle metadata.
+type ClusterSummary struct {
+	NodeID           string       `json:"node_id"`
+	PeersConfigured  int          `json:"peers_configured"`
+	PeersHealthy     int          `json:"peers_healthy"`
+	ActiveVerdicts   int          `json:"active_verdicts"`
+	EnvelopesSent    uint64       `json:"envelopes_sent"`
+	EnvelopesRecv    uint64       `json:"envelopes_recv"`
+	VerdictsSent     uint64       `json:"verdicts_sent"`
+	VerdictsIngested uint64       `json:"verdicts_ingested"`
+	AuthFailures     uint64       `json:"auth_failures"`
+	ReplayRejected   uint64       `json:"replay_rejected"`
+	LoopIgnored      uint64       `json:"loop_ignored"`
+	PushErrors       uint64       `json:"push_errors"`
+	Dropped          uint64       `json:"dropped"`
+	Bundle           BundleStatus `json:"bundle"`
+	Peers            []PeerStatus `json:"peers"`
 }
 
 // Config configures a federation Hub instance.
@@ -161,13 +215,35 @@ func (r *nonceRing) seenOrAdd(nonce string) bool {
 	return false
 }
 
+// peerState holds purely atomic per-peer delivery counters pre-allocated in
+// NewHub so push goroutines and ClusterSummary readers never require a mutex.
+type peerState struct {
+	url                 string
+	lastSuccessUnixNano atomic.Int64
+	lastFailureUnixNano atomic.Int64
+	consecutiveFailures atomic.Uint64
+	successTotal        atomic.Uint64
+	failureTotal        atomic.Uint64
+}
+
+// publishedBundle is an immutable snapshot swapped atomically via Hub.bundle.
+type publishedBundle struct {
+	raw         []byte
+	revision    uint64
+	bundleID    string
+	etag        string
+	sha256Hex   string
+	publishedAt time.Time
+}
+
 // Hub coordinates inbound HMAC-authenticated verdict ingestion, bounded
-// replay-protected peer verdict storage, and asynchronous batched fan-out to
-// configured federation peers.
+// replay-protected peer verdict storage, lock-free signed bundle hosting, and
+// asynchronous batched fan-out to configured federation peers.
 type Hub struct {
 	nodeID        string
 	sharedKey     []byte
 	peers         []string
+	peerStates    []peerState
 	verdictTTL    time.Duration
 	clockSkew     time.Duration
 	pushTimeout   time.Duration
@@ -179,6 +255,9 @@ type Hub struct {
 
 	outbox        chan PeerVerdict
 	pusherRunning atomic.Bool
+
+	bundle        atomic.Pointer[publishedBundle]
+	bundleAuthKey atomic.Pointer[[]byte]
 
 	mu            sync.Mutex
 	table         map[string]*tableEntry
@@ -294,8 +373,20 @@ func VerifySignature(key, body []byte, sigHeader string) bool {
 	return hmac.Equal(got[:], expected[:])
 }
 
+// SignBundleRequest returns the canonical Unix timestamp header value and
+// HMAC-SHA256 signature header value ("sha256=<hex>") authenticating
+// GET /federation/bundle at time at. Returns empty strings if key is empty.
+func SignBundleRequest(key []byte, at time.Time) (timestamp, signature string) {
+	if len(key) == 0 {
+		return "", ""
+	}
+	ts := strconv.FormatInt(at.UTC().Unix(), 10)
+	return ts, SignBody(key, []byte("GET\n"+BundlePath+"\n"+ts))
+}
+
 // NewHub validates cfg and constructs a federation Hub ready to serve inbound
-// envelopes via Handler() and push outbound batches via StartPusher(ctx).
+// envelopes and signed policy bundles via Handler() and push outbound batches
+// via StartPusher(ctx).
 func NewHub(cfg Config) (*Hub, error) {
 	nodeID := strings.TrimSpace(cfg.NodeID)
 	if !validTokenString(nodeID, 1, maxNodeIDLen) {
@@ -360,10 +451,16 @@ func NewHub(cfg Config) (*Hub, error) {
 		client = &copied
 	}
 
+	peerStates := make([]peerState, len(peers))
+	for i, peerURL := range peers {
+		peerStates[i].url = peerURL
+	}
+
 	return &Hub{
 		nodeID:        nodeID,
 		sharedKey:     append([]byte(nil), cfg.SharedKey...),
 		peers:         peers,
+		peerStates:    peerStates,
 		verdictTTL:    verdictTTL,
 		clockSkew:     clockSkew,
 		pushTimeout:   pushTimeout,
@@ -432,9 +529,102 @@ func (h *Hub) NodeID() string {
 	return h.nodeID
 }
 
-// Handler returns the HTTP handler serving POST /federation/ingest.
+// Handler returns the HTTP handler serving POST /federation/ingest and
+// HMAC-authenticated GET /federation/bundle.
 func (h *Hub) Handler() http.Handler {
-	return http.HandlerFunc(h.serveIngest)
+	return http.HandlerFunc(h.serveHTTP)
+}
+
+// SetBundleAuthKey configures a dedicated HMAC key for authenticating
+// GET /federation/bundle requests. Passing an empty slice clears the override
+// and falls back to the Hub's federation SharedKey. Non-empty keys must be
+// within [MinKeyBytes, MaxKeyBytes] and are defensively copied.
+func (h *Hub) SetBundleAuthKey(key []byte) error {
+	if h == nil {
+		return errors.New("nil federation hub")
+	}
+	if len(key) == 0 {
+		h.bundleAuthKey.Store(nil)
+		return nil
+	}
+	if len(key) < MinKeyBytes || len(key) > MaxKeyBytes {
+		return fmt.Errorf("federation bundle auth key must be %d..%d bytes, got %d", MinKeyBytes, MaxKeyBytes, len(key))
+	}
+	copied := append([]byte(nil), key...)
+	h.bundleAuthKey.Store(&copied)
+	return nil
+}
+
+func (h *Hub) activeBundleAuthKey() []byte {
+	if kp := h.bundleAuthKey.Load(); kp != nil && len(*kp) > 0 {
+		return *kp
+	}
+	return h.sharedKey
+}
+
+// SetBundleBytes atomically publishes raw signed bundle bytes for distribution
+// at GET /federation/bundle. It validates payload bounds, revision >= 1, and a
+// header-safe bundleID, defensively copies raw, computes a strong ETag
+// (`"` + sha256(raw)[:16] + `"`), and enforces monotonic anti-rollback:
+// revisions lower than the currently published revision are rejected while
+// equal or higher revisions are accepted to support idempotent SIGHUP reloads.
+func (h *Hub) SetBundleBytes(raw []byte, revision uint64, bundleID string) error {
+	if h == nil {
+		return errors.New("nil federation hub")
+	}
+	if len(raw) == 0 {
+		return errors.New("federation bundle payload is empty")
+	}
+	if len(raw) > MaxBundleBytes {
+		return fmt.Errorf("federation bundle payload exceeds %d bytes", MaxBundleBytes)
+	}
+	if revision < 1 {
+		return errors.New("federation bundle revision must be >= 1")
+	}
+	if !validTokenString(bundleID, 1, maxBundleIDLen) {
+		return errors.New("federation bundle_id must be 1..128 printable non-whitespace ASCII characters")
+	}
+
+	sum := sha256.Sum256(raw)
+	shaHex := hex.EncodeToString(sum[:])
+	next := &publishedBundle{
+		raw:         append([]byte(nil), raw...),
+		revision:    revision,
+		bundleID:    bundleID,
+		etag:        `"` + shaHex[:16] + `"`,
+		sha256Hex:   shaHex,
+		publishedAt: h.clock().UTC(),
+	}
+
+	for {
+		cur := h.bundle.Load()
+		if cur != nil && revision < cur.revision {
+			return fmt.Errorf("federation bundle rollback rejected: revision %d < current %d", revision, cur.revision)
+		}
+		if h.bundle.CompareAndSwap(cur, next) {
+			return nil
+		}
+	}
+}
+
+// BundleStatus returns lock-free metadata about the currently hosted bundle.
+func (h *Hub) BundleStatus() BundleStatus {
+	if h == nil {
+		return BundleStatus{}
+	}
+	b := h.bundle.Load()
+	if b == nil {
+		return BundleStatus{}
+	}
+	return BundleStatus{
+		Published:   true,
+		Revision:    b.revision,
+		BundleID:    b.bundleID,
+		ETag:        b.etag,
+		SHA256:      b.sha256Hex,
+		SizeBytes:   len(b.raw),
+		PublishedAt: b.publishedAt,
+	}
 }
 
 // Enqueue queues a local verdict for asynchronous batched fan-out to peers.
@@ -557,6 +747,9 @@ func (h *Hub) pushBatch(ctx context.Context, batch []PeerVerdict) {
 	nonce, err := generateNonce()
 	if err != nil {
 		h.pushErrors.Add(uint64(len(h.peers)))
+		for i := range h.peerStates {
+			h.recordPeerFailure(i)
+		}
 		return
 	}
 	env := Envelope{
@@ -569,34 +762,53 @@ func (h *Hub) pushBatch(ctx context.Context, batch []PeerVerdict) {
 	body, err := json.Marshal(env)
 	if err != nil {
 		h.pushErrors.Add(uint64(len(h.peers)))
+		for i := range h.peerStates {
+			h.recordPeerFailure(i)
+		}
 		return
 	}
 	sig := SignBody(h.sharedKey, body)
 
 	if len(h.peers) == 1 {
-		h.sendToPeer(ctx, h.peers[0], body, sig, len(batch))
+		h.sendToPeer(ctx, 0, body, sig, len(batch))
 		return
 	}
 
 	var wg sync.WaitGroup
 	wg.Add(len(h.peers))
-	for _, peerURL := range h.peers {
-		target := peerURL
+	for i := range h.peers {
+		idx := i
 		go func() {
 			defer wg.Done()
-			h.sendToPeer(ctx, target, body, sig, len(batch))
+			h.sendToPeer(ctx, idx, body, sig, len(batch))
 		}()
 	}
 	wg.Wait()
 }
 
-func (h *Hub) sendToPeer(ctx context.Context, peerURL string, body []byte, sig string, verdictCount int) {
+func (h *Hub) recordPeerSuccess(idx int) {
+	ps := &h.peerStates[idx]
+	ps.lastSuccessUnixNano.Store(h.clock().UTC().UnixNano())
+	ps.successTotal.Add(1)
+	ps.consecutiveFailures.Store(0)
+}
+
+func (h *Hub) recordPeerFailure(idx int) {
+	ps := &h.peerStates[idx]
+	ps.lastFailureUnixNano.Store(h.clock().UTC().UnixNano())
+	ps.consecutiveFailures.Add(1)
+	ps.failureTotal.Add(1)
+}
+
+func (h *Hub) sendToPeer(ctx context.Context, peerIdx int, body []byte, sig string, verdictCount int) {
 	reqCtx, cancel := context.WithTimeout(ctx, h.pushTimeout)
 	defer cancel()
 
+	peerURL := h.peers[peerIdx]
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, peerURL, bytes.NewReader(body))
 	if err != nil {
 		h.pushErrors.Add(1)
+		h.recordPeerFailure(peerIdx)
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
@@ -606,6 +818,7 @@ func (h *Hub) sendToPeer(ctx context.Context, peerURL string, body []byte, sig s
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
 		h.pushErrors.Add(1)
+		h.recordPeerFailure(peerIdx)
 		return
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -614,9 +827,11 @@ func (h *Hub) sendToPeer(ctx context.Context, peerURL string, body []byte, sig s
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
 		h.envelopesSent.Add(1)
 		h.verdictsSent.Add(uint64(verdictCount))
+		h.recordPeerSuccess(peerIdx)
 		return
 	}
 	h.pushErrors.Add(1)
+	h.recordPeerFailure(peerIdx)
 }
 
 // Lookup returns the active federated PeerVerdict for ip if present and not expired.
@@ -681,15 +896,177 @@ func (h *Hub) Stats() Stats {
 	}
 }
 
-func (h *Hub) serveIngest(w http.ResponseWriter, r *http.Request) {
+// ClusterSummary returns a snapshot of federation node status, synchronization
+// counters, per-peer delivery health (non-nil Peers slice), and hosted bundle
+// metadata. Per-peer and bundle reads are completely lock-free.
+func (h *Hub) ClusterSummary() ClusterSummary {
+	if h == nil {
+		return ClusterSummary{
+			Peers: []PeerStatus{},
+		}
+	}
+	st := h.Stats()
+	peers := make([]PeerStatus, len(h.peerStates))
+	healthyCount := 0
+	for i := range h.peerStates {
+		ps := &h.peerStates[i]
+		succ := ps.successTotal.Load()
+		fail := ps.failureTotal.Load()
+		consFail := ps.consecutiveFailures.Load()
+		healthy := succ > 0 && consFail == 0
+		if healthy {
+			healthyCount++
+		}
+		var lastSucc, lastFail time.Time
+		if ns := ps.lastSuccessUnixNano.Load(); ns > 0 {
+			lastSucc = time.Unix(0, ns).UTC()
+		}
+		if ns := ps.lastFailureUnixNano.Load(); ns > 0 {
+			lastFail = time.Unix(0, ns).UTC()
+		}
+		peers[i] = PeerStatus{
+			URL:                 ps.url,
+			Healthy:             healthy,
+			LastSuccess:         lastSucc,
+			LastFailure:         lastFail,
+			ConsecutiveFailures: consFail,
+			SuccessTotal:        succ,
+			FailureTotal:        fail,
+		}
+	}
+	return ClusterSummary{
+		NodeID:           st.NodeID,
+		PeersConfigured:  st.PeersConfigured,
+		PeersHealthy:     healthyCount,
+		ActiveVerdicts:   st.ActiveVerdicts,
+		EnvelopesSent:    st.EnvelopesSent,
+		EnvelopesRecv:    st.EnvelopesRecv,
+		VerdictsSent:     st.VerdictsSent,
+		VerdictsIngested: st.VerdictsIngested,
+		AuthFailures:     st.AuthFailures,
+		ReplayRejected:   st.ReplayRejected,
+		LoopIgnored:      st.LoopIgnored,
+		PushErrors:       st.PushErrors,
+		Dropped:          st.Dropped,
+		Bundle:           h.BundleStatus(),
+		Peers:            peers,
+	}
+}
+
+func (h *Hub) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
-	if r.URL.Path != IngestPath {
+	switch r.URL.Path {
+	case IngestPath:
+		h.serveIngest(w, r)
+	case BundlePath:
+		h.serveBundle(w, r)
+	default:
 		writeJSONError(w, http.StatusNotFound, "not_found")
+	}
+}
+
+func (h *Hub) serveBundle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeJSONError(w, http.StatusMethodNotAllowed, "method_not_allowed")
 		return
 	}
+	if r.URL.RawQuery != "" || r.URL.ForceQuery {
+		writeJSONError(w, http.StatusBadRequest, "query_not_allowed")
+		return
+	}
+	if r.ContentLength > 0 || len(r.TransferEncoding) > 0 {
+		writeJSONError(w, http.StatusBadRequest, "body_not_allowed")
+		return
+	}
+	if r.Body != nil && r.Body != http.NoBody {
+		var probe [1]byte
+		n, err := r.Body.Read(probe[:])
+		if n > 0 || (err != nil && err != io.EOF) {
+			writeJSONError(w, http.StatusBadRequest, "body_not_allowed")
+			return
+		}
+	}
+
+	// Strictly enforce HMAC-SHA256 authentication BEFORE checking bundle
+	// publication state or emitting ETag/revision headers.
+	if !h.authorizeBundleRequest(r) {
+		h.authFailures.Add(1)
+		writeJSONError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
+
+	b := h.bundle.Load()
+	if b == nil {
+		writeJSONError(w, http.StatusNotFound, "bundle_not_published")
+		return
+	}
+
+	w.Header().Set("ETag", b.etag)
+	w.Header().Set(BundleRevisionHeader, strconv.FormatUint(b.revision, 10))
+	w.Header().Set(BundleIDHeader, b.bundleID)
+	w.Header().Set("Cache-Control", "no-store")
+	if etagMatches(r.Header, b.etag) {
+		w.Header().Del("Content-Type")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(b.raw)
+}
+
+func (h *Hub) authorizeBundleRequest(r *http.Request) bool {
+	tsVals := r.Header.Values(TimestampHeader)
+	sigs := r.Header.Values(SignatureHeader)
+	if len(tsVals) != 1 || len(sigs) != 1 {
+		return false
+	}
+	tsStr := tsVals[0]
+	sec, err := strconv.ParseInt(tsStr, 10, 64)
+	if err != nil || sec < 0 || strconv.FormatInt(sec, 10) != tsStr {
+		return false
+	}
+	payload := make([]byte, 0, len("GET\n")+len(BundlePath)+1+len(tsStr))
+	payload = append(payload, "GET\n"...)
+	payload = append(payload, BundlePath...)
+	payload = append(payload, '\n')
+	payload = append(payload, tsStr...)
+	if !VerifySignature(h.activeBundleAuthKey(), payload, sigs[0]) {
+		return false
+	}
+	nowSec := time.Unix(h.clock().UTC().Unix(), 0).UTC()
+	reqTime := time.Unix(sec, 0).UTC()
+	if reqTime.Before(nowSec.Add(-h.clockSkew)) || reqTime.After(nowSec.Add(h.clockSkew)) {
+		return false
+	}
+	return true
+}
+
+func etagMatches(h http.Header, currentETag string) bool {
+	if currentETag == "" {
+		return false
+	}
+	curNorm := strings.TrimPrefix(currentETag, "W/")
+	for _, raw := range h.Values("If-None-Match") {
+		for _, part := range strings.Split(raw, ",") {
+			tag := strings.TrimSpace(part)
+			if tag == "" {
+				continue
+			}
+			if tag == "*" || tag == currentETag || strings.TrimPrefix(tag, "W/") == curNorm {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (h *Hub) serveIngest(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" || r.URL.ForceQuery {
 		writeJSONError(w, http.StatusBadRequest, "query_not_allowed")
 		return
