@@ -1,9 +1,11 @@
-// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v5.3
+// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v6.0
 // dynamic defense artifacts (scenario.json, nginx-defense.conf, envoy-routes.json,
 // defense-plan.json, and optional federation-mesh.json), diffs defense plans with
 // auto-retire governance emission, validates compiled artifacts offline via
-// preflight, audits policy drift and high-value route coverage via drift, and
-// feeds live Ouroboros JSONL/OCSF telemetry back into Zhuying governance.json.
+// preflight, audits policy drift and high-value route coverage via drift, signs
+// and verifies HMAC-SHA256 policy distribution bundles via sign-bundle and
+// verify-bundle, and feeds live Ouroboros JSONL/OCSF telemetry back into Zhuying
+// governance.json.
 package main
 
 import (
@@ -14,22 +16,27 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 	"github.com/chuali-zi/Ouroboros/internal/edge"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v5.3.0"
+const version = "v6.0.0"
 
-const usage = `ouroboros-bridge — Ouroboros v5.3.0 Pre-Pentest-to-Dynamic-Defense Compiler
+const usage = `ouroboros-bridge — Ouroboros v6.0.0 Pre-Pentest-to-Dynamic-Defense Compiler
   ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-nodes <comma-list>] [-out <dir>] [-strict]
   ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-retire-out <file>] [-json]
   ouroboros-bridge preflight -dir <compiled-out> [-governance <file>] [-json]
   ouroboros-bridge drift -plan <defense-plan.json> -scenario <scenario.json> [-governance <gov.json>] [-json]
   ouroboros-bridge feedback -log <jsonl-or-ocsf> [-governance <file>] [-plan <plan-or-dir>] [-out <dir>]
+  ouroboros-bridge sign-bundle -plan <plan-or-dir> -key-file <0600-key> -out <file|-> -revision <n> [-scenario <file>] [-issuer <name>] [-ttl <duration>]
+  ouroboros-bridge verify-bundle -in <bundle.json> -key-file <0600-key> [-min-revision <n>] [-json]
   ouroboros-bridge version
 Use a subcommand with -h for detailed flags.
 `
@@ -59,6 +66,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDrift(args[1:], stdout, stderr)
 	case "feedback":
 		return runFeedback(args[1:], stdout, stderr)
+	case "sign-bundle":
+		return runSignBundle(args[1:], stdout, stderr)
+	case "verify-bundle":
+		return runVerifyBundle(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "ouroboros-bridge: unknown command %q\n", cmd)
 		return 2
@@ -353,4 +364,374 @@ func runFeedback(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "  wrote:", p)
 	}
 	return 0
+}
+
+type verifyBundleOutput struct {
+	Valid             bool   `json:"valid"`
+	SchemaVersion     string `json:"schema_version,omitempty"`
+	BundleID          string `json:"bundle_id,omitempty"`
+	Revision          uint64 `json:"revision,omitempty"`
+	Issuer            string `json:"issuer,omitempty"`
+	KeyID             string `json:"key_id,omitempty"`
+	SignatureAlg      string `json:"signature_alg,omitempty"`
+	IssuedAt          string `json:"issued_at,omitempty"`
+	ExpiresAt         string `json:"expires_at,omitempty"`
+	HasExpiry         bool   `json:"has_expiry,omitempty"`
+	PolicySHA256      string `json:"policy_sha256,omitempty"`
+	ScenarioSHA256    string `json:"scenario_sha256,omitempty"`
+	HasScenario       bool   `json:"has_scenario"`
+	RawSHA256         string `json:"raw_sha256,omitempty"`
+	VirtualPatches    int    `json:"virtual_patches,omitempty"`
+	ShadowDiverts     int    `json:"shadow_diverts,omitempty"`
+	PolicyTokenPrefix string `json:"policy_token_prefix,omitempty"`
+	ScenarioWorldID   string `json:"scenario_world_id,omitempty"`
+	ScenarioDomain    string `json:"scenario_domain,omitempty"`
+	ErrorCode         string `json:"error_code,omitempty"`
+	Error             string `json:"error,omitempty"`
+}
+
+func runSignBundle(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("sign-bundle", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	planPath := fs.String("plan", "", "path to defense-plan.json or compiled output directory")
+	scenarioPath := fs.String("scenario", "", "optional path to Ouroboros scenario.json")
+	keyFile := fs.String("key-file", "", "path to 0600 non-symlink HMAC key file (32..128 bytes)")
+	outPath := fs.String("out", "", "output signed bundle path (atomic 0644) or - for stdout")
+	revision := fs.Uint64("revision", 0, "monotonic bundle revision (>= 1, required)")
+	issuer := fs.String("issuer", "ouroboros-bridge", "bundle issuer identifier (1..128 printable ASCII)")
+	ttl := fs.Duration("ttl", 0, "optional bundle TTL duration (>= 0; 0 = no expiry)")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "ouroboros-bridge sign-bundle: unexpected positional arguments")
+		return 2
+	}
+	if strings.TrimSpace(*planPath) == "" || strings.TrimSpace(*keyFile) == "" || strings.TrimSpace(*outPath) == "" {
+		fmt.Fprintln(stderr, "ouroboros-bridge sign-bundle: -plan, -key-file, -out, and -revision are required")
+		return 2
+	}
+	if *revision < 1 {
+		fmt.Fprintln(stderr, "ouroboros-bridge sign-bundle: -revision must be >= 1")
+		return 2
+	}
+	if *ttl < 0 {
+		fmt.Fprintln(stderr, "ouroboros-bridge sign-bundle: -ttl must be >= 0")
+		return 2
+	}
+
+	resolvedPlan, err := resolvePlanPath(*planPath)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: invalid -plan: %v\n", err)
+		return 2
+	}
+	policyBytes, err := readRegularFileBounded(resolvedPlan, edge.MaxPolicyBytes)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: read plan: %v\n", err)
+		return 2
+	}
+	pol, err := edge.LoadPolicyBytes(policyBytes)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: invalid policy: %v\n", err)
+		return 2
+	}
+
+	var scenarioBytes []byte
+	var scenarioWorld *scene.World
+	if trimmedScenario := strings.TrimSpace(*scenarioPath); trimmedScenario != "" {
+		scenarioBytes, err = readRegularFileBounded(trimmedScenario, scene.MaxConfigBytes)
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: read scenario: %v\n", err)
+			return 2
+		}
+		scenarioWorld, err = scene.Compile(scenarioBytes)
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: invalid scenario: %v\n", err)
+			return 2
+		}
+	}
+
+	key, err := bundle.LoadKeyFile(strings.TrimSpace(*keyFile))
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: load key: %v\n", err)
+		return 2
+	}
+	defer clear(key)
+
+	b, raw, err := bundle.Sign(policyBytes, key, bundle.SignOptions{
+		Revision:      *revision,
+		Issuer:        *issuer,
+		ScenarioBytes: scenarioBytes,
+		IssuedAt:      time.Now().UTC(),
+		TTL:           *ttl,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: sign: %v\n", err)
+		return 2
+	}
+
+	trimmedOut := strings.TrimSpace(*outPath)
+	if trimmedOut == "-" {
+		if _, err := stdout.Write(raw); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: write stdout: %v\n", err)
+			return 2
+		}
+		return 0
+	}
+
+	if err := bundle.WriteFileAtomic(trimmedOut, raw, 0644); err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge sign-bundle: write %s: %v\n", trimmedOut, err)
+		return 2
+	}
+
+	var extra strings.Builder
+	if b.ExpiresAt != "" {
+		fmt.Fprintf(&extra, " · expires=%s", b.ExpiresAt)
+	}
+	if scenarioWorld != nil {
+		fmt.Fprintf(&extra, " · scenario_world=%s", scenarioWorld.ID())
+	}
+	fmt.Fprintf(stdout, "Signed %s · rev=%d · key_id=%s · issuer=%s · vpatches=%d diverts=%d%s · wrote=%s (%d bytes)\n",
+		b.BundleID, b.Revision, b.KeyID, b.Issuer,
+		len(pol.VirtualPatches), len(pol.ShadowDiverts), extra.String(),
+		trimmedOut, len(raw))
+	return 0
+}
+
+func runVerifyBundle(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("verify-bundle", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	inPath := fs.String("in", "", "path to signed bundle JSON file")
+	keyFile := fs.String("key-file", "", "path to 0600 non-symlink HMAC key file (32..128 bytes)")
+	minRevision := fs.Uint64("min-revision", 0, "optional minimum accepted bundle revision (0 = no lower bound)")
+	asJSON := fs.Bool("json", false, "output verification report as JSON")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "ouroboros-bridge verify-bundle: unexpected positional arguments")
+		return 2
+	}
+	if strings.TrimSpace(*inPath) == "" || strings.TrimSpace(*keyFile) == "" {
+		fmt.Fprintln(stderr, "ouroboros-bridge verify-bundle: -in and -key-file are required")
+		return 2
+	}
+
+	key, err := bundle.LoadKeyFile(strings.TrimSpace(*keyFile))
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: load key: %v\n", err)
+		return 2
+	}
+	defer clear(key)
+
+	raw, err := bundle.ReadFile(strings.TrimSpace(*inPath))
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: read bundle: %v\n", err)
+		return 2
+	}
+
+	verified, err := bundle.Verify(raw, bundle.VerifyOptions{
+		Key:         key,
+		Now:         time.Now().UTC(),
+		MinRevision: *minRevision,
+	})
+	if err != nil {
+		if errors.Is(err, bundle.ErrKeyInvalid) {
+			fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %v\n", err)
+			return 2
+		}
+		rep := verifyBundleOutput{
+			Valid:     false,
+			ErrorCode: classifyBundleError(err),
+			Error:     err.Error(),
+		}
+		if *asJSON {
+			if werr := writeIndentedJSON(stdout, rep); werr != nil {
+				fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %v\n", werr)
+				return 2
+			}
+		} else {
+			fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %v\n", err)
+		}
+		return 1
+	}
+
+	rep := verifyBundleOutput{
+		Valid:          true,
+		SchemaVersion:  verified.Bundle.SchemaVersion,
+		BundleID:       verified.Bundle.BundleID,
+		Revision:       verified.Bundle.Revision,
+		Issuer:         verified.Bundle.Issuer,
+		KeyID:          verified.Bundle.KeyID,
+		SignatureAlg:   verified.Bundle.SignatureAlg,
+		IssuedAt:       verified.Bundle.IssuedAt,
+		ExpiresAt:      verified.Bundle.ExpiresAt,
+		HasExpiry:      verified.HasExpiry,
+		PolicySHA256:   verified.Bundle.PolicySHA256,
+		ScenarioSHA256: verified.Bundle.ScenarioSHA256,
+		HasScenario:    len(verified.ScenarioBytes) > 0,
+		RawSHA256:      verified.RawSHA256,
+	}
+
+	pol, err := edge.LoadPolicyBytes(verified.PolicyBytes)
+	if err != nil {
+		rep.Valid = false
+		rep.ErrorCode = "invalid_policy"
+		rep.Error = fmt.Sprintf("invalid policy payload: %v", err)
+		if *asJSON {
+			if werr := writeIndentedJSON(stdout, rep); werr != nil {
+				fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %v\n", werr)
+				return 2
+			}
+		} else {
+			fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %s\n", rep.Error)
+		}
+		return 1
+	}
+	rep.VirtualPatches = len(pol.VirtualPatches)
+	rep.ShadowDiverts = len(pol.ShadowDiverts)
+	rep.PolicyTokenPrefix = pol.TokenPrefix
+
+	if len(verified.ScenarioBytes) > 0 {
+		world, err := scene.Compile(verified.ScenarioBytes)
+		if err != nil {
+			rep.Valid = false
+			rep.ErrorCode = "invalid_scenario"
+			rep.Error = fmt.Sprintf("invalid scenario payload: %v", err)
+			if *asJSON {
+				if werr := writeIndentedJSON(stdout, rep); werr != nil {
+					fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %v\n", werr)
+					return 2
+				}
+			} else {
+				fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %s\n", rep.Error)
+			}
+			return 1
+		}
+		rep.ScenarioWorldID = world.ID()
+		rep.ScenarioDomain = world.Domain()
+	}
+
+	if *asJSON {
+		if err := writeIndentedJSON(stdout, rep); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge verify-bundle: %v\n", err)
+			return 2
+		}
+		return 0
+	}
+
+	var extra strings.Builder
+	if rep.HasExpiry {
+		fmt.Fprintf(&extra, " · expires=%s", rep.ExpiresAt)
+	}
+	if rep.HasScenario {
+		fmt.Fprintf(&extra, " · scenario_world=%s", rep.ScenarioWorldID)
+	}
+	fmt.Fprintf(stdout, "OK · bundle=%s · rev=%d · key_id=%s · issuer=%s · issued=%s%s · vpatches=%d diverts=%d · policy_sha256=%s\n",
+		rep.BundleID, rep.Revision, rep.KeyID, rep.Issuer, rep.IssuedAt, extra.String(),
+		rep.VirtualPatches, rep.ShadowDiverts, rep.PolicySHA256)
+	return 0
+}
+
+func classifyBundleError(err error) string {
+	switch {
+	case errors.Is(err, bundle.ErrSignatureInvalid):
+		return "signature_invalid"
+	case errors.Is(err, bundle.ErrDigestMismatch):
+		return "digest_mismatch"
+	case errors.Is(err, bundle.ErrExpired):
+		return "expired"
+	case errors.Is(err, bundle.ErrRollback):
+		return "rollback"
+	case errors.Is(err, bundle.ErrKeyInvalid):
+		return "key_invalid"
+	case errors.Is(err, bundle.ErrInvalidBundle):
+		return "invalid_bundle"
+	default:
+		return "verification_failed"
+	}
+}
+
+func writeIndentedJSON(w io.Writer, v any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		return fmt.Errorf("encode JSON: %w", err)
+	}
+	if _, err := w.Write(buf.Bytes()); err != nil {
+		return fmt.Errorf("write stdout: %w", err)
+	}
+	return nil
+}
+
+func resolvePlanPath(planPath string) (string, error) {
+	trimmed := strings.TrimSpace(planPath)
+	if trimmed == "" {
+		return "", errors.New("plan path is empty")
+	}
+	info, err := os.Lstat(trimmed)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("%q must not be a symlink", trimmed)
+	}
+	if info.IsDir() {
+		return filepath.Join(trimmed, "defense-plan.json"), nil
+	}
+	if !info.Mode().IsRegular() {
+		return "", fmt.Errorf("%q must be a regular file or directory", trimmed)
+	}
+	return trimmed, nil
+}
+
+func readRegularFileBounded(path string, maxBytes int64) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("%q must not be a symlink", path)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%q must be a regular file", path)
+	}
+	if info.Size() > maxBytes {
+		return nil, fmt.Errorf("%q exceeds %d byte limit", path, maxBytes)
+	}
+
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Size() > maxBytes {
+		return nil, fmt.Errorf("%q changed while opening", path)
+	}
+
+	b, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > maxBytes {
+		return nil, fmt.Errorf("%q exceeds %d byte limit", path, maxBytes)
+	}
+	return b, nil
 }

@@ -1,6 +1,7 @@
-// Package doctor implements Ouroboros v5.3.0 pre-deployment security,
-// operational security (OpSec), artifact integrity, and live loopback Console
-// verification checks with zero external dependencies and zero process execution.
+// Package doctor implements Ouroboros v6.0.0 pre-deployment security,
+// operational security (OpSec), artifact integrity, signed bundle auditing,
+// and live loopback Console verification checks with zero external dependencies
+// and zero process execution.
 package doctor
 
 import (
@@ -23,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -33,7 +35,7 @@ const (
 	// SchemaVersion identifies the structured JSON output schema for doctor reports.
 	SchemaVersion = "ouroboros-doctor-v1"
 	// Version is the semantic release version reported by doctor.
-	Version = "v5.3.0"
+	Version = "v6.0.0"
 
 	// SeverityPass indicates a check passed without warnings.
 	SeverityPass = "pass"
@@ -42,12 +44,14 @@ const (
 	// SeverityFail indicates a hard security or integrity failure (Passed is false).
 	SeverityFail = "fail"
 
-	// DefaultExpectedMetricFamilies is the frozen v5.3.0 Core Console OpenMetrics family count.
+	// DefaultExpectedMetricFamilies is the frozen v6.0.0 Core Console OpenMetrics family count.
 	DefaultExpectedMetricFamilies = 60
 	// DefaultProbeTimeout bounds live loopback Console HTTP probe requests.
 	DefaultProbeTimeout = 5 * time.Second
 	// DefaultCertWarnWindow warns when a valid TLS certificate expires within 72 hours.
 	DefaultCertWarnWindow = 72 * time.Hour
+	// DefaultBundleWarnWindow warns when a valid signed policy bundle expires within 24 hours.
+	DefaultBundleWarnWindow = 24 * time.Hour
 
 	maxConsoleKeyFileBytes = 132
 	minConsoleKeyBytes     = 32
@@ -62,6 +66,7 @@ const (
 	checkEdgePolicyAudit       = "edge_policy_audit"
 	checkBridgeBundlePreflight = "bridge_bundle_preflight"
 	checkLiveConsoleProbe      = "live_console_probe"
+	checkSignedBundleAudit     = "signed_bundle_audit"
 )
 
 var (
@@ -72,6 +77,8 @@ var (
 
 // Options configures which deployment artifacts and live loopback endpoints
 // Run audits. Empty paths/URLs mark the corresponding check as skipped.
+// When both BundleFile and BundleKeyFile are empty, Run strictly emits only
+// the original 7 checks for full backward compatibility.
 type Options struct {
 	ScenarioPath           string
 	ConsoleKeyFile         string
@@ -80,6 +87,8 @@ type Options struct {
 	TLSKeyFile             string
 	PlanPath               string
 	BundleDir              string
+	BundleFile             string
+	BundleKeyFile          string
 	LiveConsoleURL         string
 	Now                    time.Time
 	HTTPClient             *http.Client
@@ -95,7 +104,9 @@ type Check struct {
 	Detail   string `json:"detail"`
 }
 
-// Report aggregates all 7 fixed-order deployment audit checks.
+// Report aggregates the fixed-order deployment audit checks (7 core checks by
+// default, plus an 8th signed_bundle_audit check when BundleFile or
+// BundleKeyFile is specified).
 type Report struct {
 	SchemaVersion string  `json:"schema_version"`
 	Version       string  `json:"version"`
@@ -106,9 +117,11 @@ type Report struct {
 	Checks        []Check `json:"checks"`
 }
 
-// Run executes all 7 deployment audit checks in fixed order and returns a
-// structured Report. Unconfigured targets are reported as skipped and excluded
-// from PassCount/WarnCount/FailCount. Report.Passed is true iff FailCount == 0.
+// Run executes deployment audit checks in fixed order and returns a structured
+// Report. Unconfigured core targets are reported as skipped and excluded from
+// PassCount/WarnCount/FailCount. When BundleFile and BundleKeyFile are both
+// empty, strictly the original 7 checks are emitted; when either is set, an
+// 8th signed_bundle_audit check is appended. Report.Passed is true iff FailCount == 0.
 func Run(ctx context.Context, opts Options) *Report {
 	if ctx == nil {
 		ctx = context.Background()
@@ -133,10 +146,16 @@ func Run(ctx context.Context, opts Options) *Report {
 	c6 := runBridgeBundlePreflight(opts.BundleDir, now)
 	c7 := runLiveConsoleProbe(ctx, opts.LiveConsoleURL, opts.ConsoleKeyFile, consoleKey, c2, expectedFamilies, opts.HTTPClient)
 
+	checks := []Check{c1, c2, c3, c4, c5, c6, c7}
+	if strings.TrimSpace(opts.BundleFile) != "" || strings.TrimSpace(opts.BundleKeyFile) != "" {
+		c8 := runSignedBundleAudit(opts.BundleFile, opts.BundleKeyFile, now)
+		checks = append(checks, c8)
+	}
+
 	rep := &Report{
 		SchemaVersion: SchemaVersion,
 		Version:       Version,
-		Checks:        []Check{c1, c2, c3, c4, c5, c6, c7},
+		Checks:        checks,
 	}
 
 	for _, c := range rep.Checks {
@@ -667,6 +686,70 @@ func runLiveConsoleProbe(
 
 	return passCheck(checkLiveConsoleProbe, fmt.Sprintf("metrics=200 families=%d/%d body=%dB strict_authority=421 target=%s",
 		helpCount, typeCount, len(bodyA), authority))
+}
+
+// Check 8 (optional): signed_bundle_audit
+func runSignedBundleAudit(rawBundlePath, rawKeyPath string, now time.Time) Check {
+	bundlePath := strings.TrimSpace(rawBundlePath)
+	keyPath := strings.TrimSpace(rawKeyPath)
+	if bundlePath == "" || keyPath == "" {
+		return failCheck(checkSignedBundleAudit, "bundle_file and bundle_key_file must both be provided together")
+	}
+
+	key, err := bundle.LoadKeyFile(keyPath)
+	if err != nil {
+		return failCheck(checkSignedBundleAudit, fmt.Sprintf("load bundle key: %v", err))
+	}
+	defer clear(key)
+
+	raw, err := bundle.ReadFile(bundlePath)
+	if err != nil {
+		return failCheck(checkSignedBundleAudit, fmt.Sprintf("read signed bundle: %s", redactSecret(err.Error(), key)))
+	}
+
+	verified, err := bundle.Verify(raw, bundle.VerifyOptions{
+		Key: key,
+		Now: now,
+	})
+	if err != nil {
+		return failCheck(checkSignedBundleAudit, fmt.Sprintf("verify signed bundle: %s", redactSecret(err.Error(), key)))
+	}
+
+	pol, err := edge.LoadPolicyBytes(verified.PolicyBytes)
+	if err != nil {
+		return failCheck(checkSignedBundleAudit, fmt.Sprintf("invalid bundle policy payload: %s", redactSecret(err.Error(), key)))
+	}
+
+	scenarioVerified := false
+	if len(verified.ScenarioBytes) > 0 {
+		if _, err := scene.Compile(verified.ScenarioBytes); err != nil {
+			return failCheck(checkSignedBundleAudit, fmt.Sprintf("invalid bundle scenario payload: %s", redactSecret(err.Error(), key)))
+		}
+		scenarioVerified = true
+	}
+
+	b := verified.Bundle
+	meta := fmt.Sprintf("bundle_id=%s revision=%d key_id=%s issuer=%s virtual_patches=%d shadow_diverts=%d",
+		b.BundleID, b.Revision, b.KeyID, b.Issuer, len(pol.VirtualPatches), len(pol.ShadowDiverts))
+	if scenarioVerified {
+		meta += " scenario=verified"
+	}
+
+	if verified.HasExpiry {
+		remaining := verified.ExpiresAt.Sub(now)
+		displayRem := remaining
+		if displayRem < 0 {
+			displayRem = 0
+		}
+		remStr := formatRemainingDuration(displayRem)
+		if remaining < DefaultBundleWarnWindow {
+			return warnCheck(checkSignedBundleAudit, redactSecret(fmt.Sprintf("bundle expires within %s; rotate soon (expires_in=%s %s)",
+				DefaultBundleWarnWindow, remStr, meta), key))
+		}
+		return passCheck(checkSignedBundleAudit, redactSecret(fmt.Sprintf("valid (expires_in=%s %s)", remStr, meta), key))
+	}
+
+	return passCheck(checkSignedBundleAudit, redactSecret(fmt.Sprintf("valid (expires=never %s)", meta), key))
 }
 
 func parseLoopbackConsoleBase(rawURL string) (scheme, authority string, err error) {

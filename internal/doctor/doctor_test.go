@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/bridge"
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
@@ -909,7 +910,7 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 	keyPath := writeTestFile(t, dir, "console.key", []byte(testConsoleKey+"\n"), 0o600)
 
 	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 60 metric families (with & without trailing slash).
-	if Version != "v5.3.0" || DefaultExpectedMetricFamilies != 60 {
+	if Version != "v6.0.0" || DefaultExpectedMetricFamilies != 60 {
 		t.Fatalf("unexpected doctor version/families: version=%q families=%d", Version, DefaultExpectedMetricFamilies)
 	}
 	baseURL, _, stop := startMockConsole(t, mockConsoleOpts{
@@ -1405,4 +1406,304 @@ func TestDoctorEdgeCasesAndErrorRedaction(t *testing.T) {
 	if c := findCheck(t, rep, "bridge_bundle_preflight"); c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "invalid exploit_pattern") {
 		t.Fatalf("bundle with invalid edge policy regex should fail: %+v", c)
 	}
+}
+
+func TestSignedBundleAuditCheck(t *testing.T) {
+	dir := t.TempDir()
+	const bundleSecret = "B7nM2kQ9vX4pL8wR1zC6yF3jH5sT0dG9aE2uI4oK7mN1pQ"
+	const wrongSecret = "W9zX8cV7bN6mK5jH4gF3dS2aQ1wE0rT9yU8iO7pL6kJ5hG"
+
+	bundleDir := buildTestBridgeBundle(t, dir, testFixedNow)
+	planPath := filepath.Join(bundleDir, "defense-plan.json")
+	planBytes, err := os.ReadFile(planPath)
+	if err != nil {
+		t.Fatalf("read defense-plan.json: %v", err)
+	}
+
+	keyPath := writeTestFile(t, dir, "bundle.key", []byte(bundleSecret+"\n"), 0o600)
+	wrongKeyPath := writeTestFile(t, dir, "wrong.key", []byte(wrongSecret+"\n"), 0o600)
+
+	// 1. Default 7-check backward compatibility (empty or whitespace BundleFile & BundleKeyFile).
+	repDefault := Run(context.Background(), Options{
+		BundleFile:    "   ",
+		BundleKeyFile: "\t",
+		Now:           testFixedNow,
+	})
+	if len(repDefault.Checks) != 7 || !repDefault.Passed {
+		t.Fatalf("expected strictly 7 checks when bundle flags blank, got len=%d rep=%+v", len(repDefault.Checks), repDefault)
+	}
+
+	// 2. Valid signed bundle with >24h TTL + embedded clean scenario -> 8th check PASS & zero key leak.
+	signedMeta, signedRaw, err := bundle.Sign(planBytes, []byte(bundleSecret), bundle.SignOptions{
+		Revision:      7,
+		Issuer:        "meridian-release-ci",
+		ScenarioBytes: []byte(cleanScenarioJSON),
+		IssuedAt:      testFixedNow.Add(-time.Hour),
+		TTL:           72 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign valid: %v", err)
+	}
+	validBundlePath := writeTestFile(t, dir, "valid.bundle.json", signedRaw, 0o644)
+
+	rep := Run(context.Background(), Options{
+		BundleFile:    validBundlePath,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	if len(rep.Checks) != 8 {
+		t.Fatalf("expected 8 checks with signed bundle configured, got %d", len(rep.Checks))
+	}
+	if rep.Checks[7].Name != checkSignedBundleAudit {
+		t.Fatalf("8th check name = %q, want %q", rep.Checks[7].Name, checkSignedBundleAudit)
+	}
+	c := rep.Checks[7]
+	if c.Severity != SeverityPass || !c.Passed || c.Skipped || !rep.Passed || rep.PassCount != 1 || rep.WarnCount != 0 || rep.FailCount != 0 {
+		t.Fatalf("valid signed bundle should pass: check=%+v rep=%+v", c, rep)
+	}
+	for _, want := range []string{
+		"bundle_id=" + signedMeta.BundleID,
+		"revision=7",
+		"key_id=" + signedMeta.KeyID,
+		"issuer=meridian-release-ci",
+		"scenario=verified",
+	} {
+		if !strings.Contains(c.Detail, want) {
+			t.Errorf("signed_bundle_audit detail missing %q: %s", want, c.Detail)
+		}
+	}
+	assertNoSecretLeak(t, rep, bundleSecret, signedMeta.SignatureHex)
+
+	// 3. Valid signed bundle without expiry (TTL == 0) -> PASS.
+	_, noExpRaw, err := bundle.Sign(planBytes, []byte(bundleSecret), bundle.SignOptions{
+		Revision: 8,
+		Issuer:   "meridian-release-ci",
+		IssuedAt: testFixedNow.Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign no-expiry: %v", err)
+	}
+	noExpPath := writeTestFile(t, dir, "noexp.bundle.json", noExpRaw, 0o644)
+	rep = Run(context.Background(), Options{
+		BundleFile:    noExpPath,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	c = findCheck(t, rep, checkSignedBundleAudit)
+	if c.Severity != SeverityPass || !c.Passed || !strings.Contains(c.Detail, "expires=never") {
+		t.Fatalf("no-expiry signed bundle should pass: %+v", c)
+	}
+	assertNoSecretLeak(t, rep, bundleSecret)
+
+	// 4. Expiring within <24h (e.g. 12h remaining) -> WARN (Passed=true, WarnCount=1).
+	_, soonRaw, err := bundle.Sign(planBytes, []byte(bundleSecret), bundle.SignOptions{
+		Revision: 9,
+		Issuer:   "meridian-release-ci",
+		IssuedAt: testFixedNow.Add(-12 * time.Hour),
+		TTL:      24 * time.Hour, // 12h remaining at testFixedNow
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign expiring-soon: %v", err)
+	}
+	soonPath := writeTestFile(t, dir, "soon.bundle.json", soonRaw, 0o644)
+	rep = Run(context.Background(), Options{
+		BundleFile:    soonPath,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	c = findCheck(t, rep, checkSignedBundleAudit)
+	if c.Severity != SeverityWarn || !c.Passed || !rep.Passed || rep.WarnCount != 1 || rep.FailCount != 0 {
+		t.Fatalf("expiring-soon bundle should WARN: check=%+v rep=%+v", c, rep)
+	}
+	if !strings.Contains(FormatText(rep), "[WARN] signed_bundle_audit:") {
+		t.Fatalf("FormatText missing [WARN] signed_bundle_audit:\n%s", FormatText(rep))
+	}
+	assertNoSecretLeak(t, rep, bundleSecret)
+
+	// 5. Expired bundle -> FAIL.
+	_, expRaw, err := bundle.Sign(planBytes, []byte(bundleSecret), bundle.SignOptions{
+		Revision: 10,
+		Issuer:   "meridian-release-ci",
+		IssuedAt: testFixedNow.Add(-48 * time.Hour),
+		TTL:      24 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign expired: %v", err)
+	}
+	expPath := writeTestFile(t, dir, "expired.bundle.json", expRaw, 0o644)
+	rep = Run(context.Background(), Options{
+		BundleFile:    expPath,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	c = findCheck(t, rep, checkSignedBundleAudit)
+	if c.Severity != SeverityFail || c.Passed || rep.Passed || rep.FailCount != 1 {
+		t.Fatalf("expired bundle should FAIL: check=%+v rep=%+v", c, rep)
+	}
+	assertNoSecretLeak(t, rep, bundleSecret)
+
+	// 6. Tampered bundle -> FAIL.
+	tampered := append([]byte(nil), signedRaw...)
+	idx := strings.Index(string(tampered), "meridian-release-ci")
+	if idx < 0 {
+		t.Fatal("failed to locate issuer in signed bundle JSON")
+	}
+	tampered[idx] = 'X'
+	tamperedPath := writeTestFile(t, dir, "tampered.bundle.json", tampered, 0o644)
+	rep = Run(context.Background(), Options{
+		BundleFile:    tamperedPath,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	c = findCheck(t, rep, checkSignedBundleAudit)
+	if c.Severity != SeverityFail || c.Passed || rep.Passed {
+		t.Fatalf("tampered bundle should FAIL: %+v", c)
+	}
+	assertNoSecretLeak(t, rep, bundleSecret)
+
+	// 7. Wrong key -> FAIL & zero leak of either key.
+	rep = Run(context.Background(), Options{
+		BundleFile:    validBundlePath,
+		BundleKeyFile: wrongKeyPath,
+		Now:           testFixedNow,
+	})
+	c = findCheck(t, rep, checkSignedBundleAudit)
+	if c.Severity != SeverityFail || c.Passed || rep.Passed {
+		t.Fatalf("wrong key should FAIL: %+v", c)
+	}
+	assertNoSecretLeak(t, rep, bundleSecret, wrongSecret)
+
+	// 8. Missing pair (only BundleFile or only BundleKeyFile) -> 8th check appended and FAIL.
+	rep = Run(context.Background(), Options{BundleFile: validBundlePath, Now: testFixedNow})
+	if len(rep.Checks) != 8 {
+		t.Fatalf("only BundleFile should emit 8 checks, got %d", len(rep.Checks))
+	}
+	c = findCheck(t, rep, checkSignedBundleAudit)
+	if c.Severity != SeverityFail || c.Passed || rep.Passed {
+		t.Fatalf("only BundleFile should FAIL: %+v", c)
+	}
+	rep = Run(context.Background(), Options{BundleKeyFile: keyPath, Now: testFixedNow})
+	if len(rep.Checks) != 8 {
+		t.Fatalf("only BundleKeyFile should emit 8 checks, got %d", len(rep.Checks))
+	}
+	c = findCheck(t, rep, checkSignedBundleAudit)
+	if c.Severity != SeverityFail || c.Passed || rep.Passed {
+		t.Fatalf("only BundleKeyFile should FAIL: %+v", c)
+	}
+	assertNoSecretLeak(t, rep, bundleSecret)
+
+	// 9. Permissive 0644 key file -> FAIL & zero key leak.
+	if runtime.GOOS != "windows" {
+		badPermKeyPath := writeTestFile(t, dir, "bundle-0644.key", []byte(bundleSecret+"\n"), 0o644)
+		rep = Run(context.Background(), Options{
+			BundleFile:    validBundlePath,
+			BundleKeyFile: badPermKeyPath,
+			Now:           testFixedNow,
+		})
+		c = findCheck(t, rep, checkSignedBundleAudit)
+		if c.Severity != SeverityFail || c.Passed || rep.Passed {
+			t.Fatalf("0644 bundle key file should FAIL: %+v", c)
+		}
+		assertNoSecretLeak(t, rep, bundleSecret)
+	}
+
+	// 10. Symlink bundle file and symlink key file -> FAIL.
+	symBundle := filepath.Join(dir, "bundle-link.json")
+	if err := os.Symlink(validBundlePath, symBundle); err != nil {
+		t.Fatalf("symlink bundle: %v", err)
+	}
+	rep = Run(context.Background(), Options{
+		BundleFile:    symBundle,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	if c := findCheck(t, rep, checkSignedBundleAudit); c.Severity != SeverityFail || c.Passed {
+		t.Fatalf("symlink bundle file should FAIL: %+v", c)
+	}
+	symKey := filepath.Join(dir, "key-link.key")
+	if err := os.Symlink(keyPath, symKey); err != nil {
+		t.Fatalf("symlink key: %v", err)
+	}
+	rep = Run(context.Background(), Options{
+		BundleFile:    validBundlePath,
+		BundleKeyFile: symKey,
+		Now:           testFixedNow,
+	})
+	if c := findCheck(t, rep, checkSignedBundleAudit); c.Severity != SeverityFail || c.Passed {
+		t.Fatalf("symlink key file should FAIL: %+v", c)
+	}
+	assertNoSecretLeak(t, rep, bundleSecret)
+
+	// 11. Valid signature over invalid edge policy payload -> FAIL.
+	_, badPolRaw, err := bundle.Sign([]byte(`{"schema_version":"v1","uafg":{"findings":[{"id":"F1","disposition":"accepted","action_class":"virtual_patch","route_path":"/bad","exploit_pattern":"[unclosed"}]}}`), []byte(bundleSecret), bundle.SignOptions{
+		Revision: 11,
+		IssuedAt: testFixedNow.Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign bad policy: %v", err)
+	}
+	badPolPath := writeTestFile(t, dir, "badpol.bundle.json", badPolRaw, 0o644)
+	rep = Run(context.Background(), Options{
+		BundleFile:    badPolPath,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	if c := findCheck(t, rep, checkSignedBundleAudit); c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "invalid bundle policy payload") {
+		t.Fatalf("signed bundle with invalid edge policy should FAIL: %+v", c)
+	}
+
+	// 12. Valid signature over valid edge policy + invalid embedded scenario -> FAIL.
+	_, badScenRaw, err := bundle.Sign(planBytes, []byte(bundleSecret), bundle.SignOptions{
+		Revision:      12,
+		ScenarioBytes: []byte(`{"version":"broken"}`),
+		IssuedAt:      testFixedNow.Add(-time.Minute),
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign bad scenario: %v", err)
+	}
+	badScenPath := writeTestFile(t, dir, "badscen.bundle.json", badScenRaw, 0o644)
+	rep = Run(context.Background(), Options{
+		BundleFile:    badScenPath,
+		BundleKeyFile: keyPath,
+		Now:           testFixedNow,
+	})
+	if c := findCheck(t, rep, checkSignedBundleAudit); c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "invalid bundle scenario payload") {
+		t.Fatalf("signed bundle with invalid scenario should FAIL: %+v", c)
+	}
+
+	// 13. Full 8/8 PASS report end-to-end.
+	scenarioPath := writeTestFile(t, dir, "scenario.json", []byte(cleanScenarioJSON), 0o644)
+	consoleKeyPath := writeTestFile(t, dir, "console.key", []byte(testConsoleKey+"\n"), 0o600)
+	fedKeyPath := writeTestFile(t, dir, "fed.key", []byte(testFedKey+"\n"), 0o600)
+	certPath, tlsKeyPath := generateTestCertFiles(t, dir, "tls8",
+		pkix.Name{CommonName: "edge.meridian-pay.internal", Organization: []string{"Meridian Operations"}},
+		pkix.Name{},
+		[]string{"edge.meridian-pay.internal"},
+		testFixedNow.Add(-24*time.Hour),
+		testFixedNow.Add(30*24*time.Hour),
+		0o600,
+	)
+	consoleURL, _, stop := startMockConsole(t, mockConsoleOpts{
+		strictAuthority: true,
+		families:        DefaultExpectedMetricFamilies,
+	})
+	defer stop()
+
+	rep8 := Run(context.Background(), Options{
+		ScenarioPath:   scenarioPath,
+		ConsoleKeyFile: consoleKeyPath,
+		FedKeyFile:     fedKeyPath,
+		TLSCertFile:    certPath,
+		TLSKeyFile:     tlsKeyPath,
+		PlanPath:       planPath,
+		BundleDir:      bundleDir,
+		BundleFile:     validBundlePath,
+		BundleKeyFile:  keyPath,
+		LiveConsoleURL: consoleURL,
+		Now:            testFixedNow,
+	})
+	if !rep8.Passed || len(rep8.Checks) != 8 || rep8.PassCount != 8 || rep8.WarnCount != 0 || rep8.FailCount != 0 {
+		t.Fatalf("expected 8/8 PASS, got rep=%+v\n%s", rep8, FormatText(rep8))
+	}
+	assertNoSecretLeak(t, rep8, testConsoleKey, testFedKey, bundleSecret)
 }

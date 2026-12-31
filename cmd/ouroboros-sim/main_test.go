@@ -24,7 +24,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errOut); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "Ouroboros-Sim v5.3.0") {
+	if !strings.Contains(out.String(), "Ouroboros-Sim v6.0.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -86,8 +86,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != "v5.3.0" {
-		t.Errorf("version=%q, want v5.3.0", rep.Version)
+	if rep.Version != "v6.0.0" {
+		t.Errorf("version=%q, want v6.0.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
@@ -522,7 +522,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 3. -compare against a relaxed baseline (low ops_per_sec/avg_est_adcr) -> PASS (exit 0).
 	passBase := SimReport{
-		Version:             "v5.3.0",
+		Version:             "v6.0.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -558,7 +558,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 4. -compare against an inflated ops_per_sec + avg_est_adcr baseline -> FAIL (exit 1) with structured regressions.
 	failBase := SimReport{
-		Version:             "v5.3.0",
+		Version:             "v6.0.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -596,7 +596,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 	}
 
 	// 5. Direct unit test of compareBaselineReports for all 5 gate conditions.
-	base := SimReport{Version: "v5.3.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
+	base := SimReport{Version: "v6.0.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
 	okCur := SimReport{SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 650, AvgEstADCR: 6.5}
 	if cmp := compareBaselineReports("b.json", base, okCur, 40.0); !cmp.Passed || len(cmp.Regressions) != 0 {
 		t.Fatalf("expected 35%% dip under 40%% limit to pass, got %+v", cmp)
@@ -647,7 +647,7 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 		t.Fatalf("-gauntlet text exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	txt := out.String()
-	for _, want := range []string{"v5.3.0", "[PASS]", "grade=A+", "artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"} {
+	for _, want := range []string{"v6.0.0", "[PASS]", "grade=A+", "artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("-gauntlet text missing %q:\n%s", want, txt)
 		}
@@ -667,7 +667,7 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &sc); err != nil {
 			t.Fatalf("%v unmarshal scorecard: %v\nraw=%s", args, err, out.String())
 		}
-		if sc.SchemaVersion != adversary.SchemaVersion || sc.Version != "v5.3.0" || !sc.Passed || sc.Grade != "A+" {
+		if sc.SchemaVersion != adversary.SchemaVersion || sc.Version != "v6.0.0" || !sc.Passed || sc.Grade != "A+" {
 			t.Fatalf("%v unexpected scorecard: %+v", args, sc)
 		}
 		if sc.AttackRecall != 1.0 || sc.BenignFPR != 0.0 || sc.FailOpenRecoveryRate != 1.0 || sc.CrossProtocolAttributionRate != 1.0 {

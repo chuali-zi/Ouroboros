@@ -1,10 +1,12 @@
-// Command ouroboros runs the Ouroboros v5.3.0 active-defense decoy server,
-// its isolated loopback-only observer console, optional native TLS/JA4 listener,
-// optional HMAC verdict federation, pre-deployment doctor auditor, and offline
+// Command ouroboros runs the Ouroboros v6.0.0 active-defense decoy server,
+// its isolated loopback-only observer console (with cluster control plane),
+// optional native TLS/JA4 listener, optional HMAC verdict federation & signed
+// policy bundle distribution, pre-deployment doctor auditor, and offline
 // campaign forensics analyzer.
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
@@ -21,11 +23,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/doctor"
@@ -45,12 +49,12 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v5.3.0"
+const version = "v6.0.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-log-max-bytes 0] [-log-max-backups 3]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3]
   ouroboros check [-scenario config/default.json]
-  ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-live-console <url>] [-json]
+  ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
   ouroboros demo [-out observation.html]
   ouroboros version
@@ -160,7 +164,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
 	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen string
-	var fedListen, fedPeersRaw, fedKeyFile, nodeID string
+	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
 		flags.StringVar(&tlsListen, "tls-listen", "", "optional native HTTPS/WSS + passive TLS JA4 decoy listen address (e.g. 0.0.0.0:8443, empty=off)")
@@ -180,6 +184,8 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
 		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
 		flags.StringVar(&nodeID, "node-id", "", "optional federation node ID (default: <slug>-<host>-<worldID[:6]>)")
+		flags.StringVar(&bundleFile, "bundle-file", "", "optional signed policy bundle JSON file for /federation/bundle distribution & /control/cluster")
+		flags.StringVar(&bundleKeyFile, "bundle-key-file", "", "optional owner-only (0600) HMAC key file for -bundle-file (defaults to -fed-key-file)")
 	}
 
 	if err := flags.Parse(args[1:]); err != nil {
@@ -254,6 +260,11 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		}
 	}
 
+	fedListen = strings.TrimSpace(fedListen)
+	fedKeyFile = strings.TrimSpace(fedKeyFile)
+	bundleFile = strings.TrimSpace(bundleFile)
+	bundleKeyFile = strings.TrimSpace(bundleKeyFile)
+
 	var fedPeers []string
 	if strings.TrimSpace(fedPeersRaw) != "" {
 		for _, part := range strings.Split(fedPeersRaw, ",") {
@@ -262,17 +273,30 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 			}
 		}
 		if len(fedPeers) == 0 {
-			return errors.New("-fed-peers must contain at least one peer URL")
+			return &exitError{code: 2, err: errors.New("-fed-peers must contain at least one peer URL")}
 		}
 	}
+	if bundleKeyFile != "" && bundleFile == "" {
+		return &exitError{code: 2, err: errors.New("-bundle-key-file requires -bundle-file")}
+	}
+	if bundleFile != "" && bundleKeyFile == "" && fedKeyFile == "" {
+		return &exitError{code: 2, err: errors.New("-bundle-file requires -bundle-key-file or -fed-key-file")}
+	}
 	fedEnabled := fedListen != "" || len(fedPeers) > 0
-	if !fedEnabled && fedKeyFile != "" {
-		return errors.New("-fed-key-file requires -fed-listen or -fed-peers")
+	if !fedEnabled && fedKeyFile != "" && (bundleFile == "" || bundleKeyFile != "") {
+		return &exitError{code: 2, err: errors.New("-fed-key-file requires -fed-listen, -fed-peers, or -bundle-file")}
+	}
+
+	resolvedNodeID := strings.TrimSpace(nodeID)
+	if resolvedNodeID == "" {
+		resolvedNodeID = defaultNodeID(w)
 	}
 
 	var (
-		storeRef atomic.Pointer[engine.Store]
-		fedHub   *federation.Hub
+		storeRef  atomic.Pointer[engine.Store]
+		fedHub    *federation.Hub
+		fedKey    []byte
+		bundlePub *bundlePublisher
 	)
 	var opts engine.Options
 	opts.LogFormat = *logFormat
@@ -283,16 +307,13 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 
 	if fedEnabled {
 		if fedKeyFile == "" {
-			return errors.New("-fed-key-file is required when -fed-listen or -fed-peers is enabled")
+			return &exitError{code: 2, err: errors.New("-fed-key-file is required when -fed-listen or -fed-peers is enabled")}
 		}
-		fedKey, err := federation.LoadKeyFile(fedKeyFile)
+		fedKey, err = federation.LoadKeyFile(fedKeyFile)
 		if err != nil {
 			return fmt.Errorf("load -fed-key-file: %w", err)
 		}
-		resolvedNodeID := strings.TrimSpace(nodeID)
-		if resolvedNodeID == "" {
-			resolvedNodeID = defaultNodeID(w)
-		}
+		defer clear(fedKey)
 		fedHub, err = federation.NewHub(federation.Config{
 			NodeID:    resolvedNodeID,
 			SharedKey: fedKey,
@@ -309,6 +330,35 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		hub := fedHub
 		opts.OnLocalVerdict = func(v engine.Verdict) {
 			hub.Enqueue(toFederationPeerVerdict(v, hub.NodeID()))
+		}
+	}
+
+	if bundleFile != "" {
+		var bundleKey []byte
+		if bundleKeyFile != "" {
+			bundleKey, err = bundle.LoadKeyFile(bundleKeyFile)
+			if err != nil {
+				return fmt.Errorf("load -bundle-key-file: %w", err)
+			}
+		} else if len(fedKey) > 0 {
+			bundleKey = append([]byte(nil), fedKey...)
+		} else {
+			bundleKey, err = bundle.LoadKeyFile(fedKeyFile)
+			if err != nil {
+				return fmt.Errorf("load -fed-key-file: %w", err)
+			}
+		}
+		defer clear(bundleKey)
+
+		if fedHub != nil && !bytes.Equal(bundleKey, fedKey) {
+			if err := fedHub.SetBundleAuthKey(bundleKey); err != nil {
+				return fmt.Errorf("set federation bundle auth key: %w", err)
+			}
+		}
+		bundlePub = newBundlePublisher(bundleFile, bundleKey, fedHub)
+		defer bundlePub.Close()
+		if _, err := bundlePub.LoadAndPublish(); err != nil {
+			return err
 		}
 	}
 
@@ -378,6 +428,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 
 	observer := "off"
+	var front *console.Console
 	if ops != "off" {
 		local, err := server.Local(ops)
 		if err != nil {
@@ -388,7 +439,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		if err != nil {
 			return err
 		}
-		front, err := console.New(store, launchURL, key, version)
+		front, err = console.New(store, launchURL, key, version)
 		if err != nil {
 			return err
 		}
@@ -426,6 +477,19 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		hub := fedHub
 		decoys = append(decoys, func(runCtx context.Context) error {
 			return hub.StartPusher(runCtx)
+		})
+	}
+
+	if front != nil {
+		hub := fedHub
+		pub := bundlePub
+		nodeName := resolvedNodeID
+		fedListenAddr := ""
+		if fedLn != nil {
+			fedListenAddr = fedLn.Addr().String()
+		}
+		front.SetClusterProvider(func() console.ClusterState {
+			return buildClusterState(version, nodeName, fedListenAddr, hub, pub)
 		})
 	}
 
@@ -708,6 +772,11 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		}
 		fmt.Fprintf(out, "Federation: node=%s listen=%s peers=%d\n", fedHub.NodeID(), fedListenLabel, len(fedPeers))
 	}
+	if bundlePub != nil {
+		bm := bundlePub.Snapshot()
+		fmt.Fprintf(out, "Signed Bundle: id=%s rev=%d key_id=%s etag=%s size=%dB\n",
+			bm.BundleID, bm.Revision, bm.KeyID, bm.ETag, bm.SizeBytes)
+	}
 	if l.EpochInterval > 0 {
 		fmt.Fprintf(out, "Epoch MTD: interval=%s grace=%d\n", l.EpochInterval, l.EpochGrace)
 	}
@@ -729,7 +798,20 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 			fmt.Fprintln(out, "Alert Webhook:", *webhookURL)
 		}
 	}
+
+	var hupCh chan os.Signal
+	if bundlePub != nil {
+		hupCh = make(chan os.Signal, 1)
+		signal.Notify(hupCh, syscall.SIGHUP)
+		defer signal.Stop(hupCh)
+	}
+
 	fmt.Fprintln(out, "Synthetic active-defense decoy only. SIGINT or SIGTERM to stop.")
+
+	if bundlePub != nil {
+		stopBundleReload := startBundleSIGHUPReloader(ctx, hupCh, bundlePub, out)
+		defer stopBundleReload()
+	}
 
 	if len(decoys) == 0 {
 		return server.Run(ctx, store.Sweep, endpoints...)
@@ -1105,6 +1187,8 @@ func runDoctor(ctx context.Context, flags *flag.FlagSet, args []string, out io.W
 	tlsKey := flags.String("tls-key", "", "path to 0600 PEM TLS private key file (paired with -tls-cert)")
 	planPath := flags.String("plan", "", "path to ouroboros-edge defense-plan.json or directory")
 	bundleDir := flags.String("dir", "", "path to ouroboros-bridge compiled output directory")
+	bundleFile := flags.String("bundle-file", "", "path to HMAC-SHA256 signed policy bundle JSON (paired with -bundle-key-file)")
+	bundleKeyFile := flags.String("bundle-key-file", "", "path to 0600 HMAC key file for -bundle-file")
 	liveConsole := flags.String("live-console", "", "loopback observer console base URL (requires -key-file)")
 	asJSON := flags.Bool("json", false, "emit structured ouroboros-doctor-v1 JSON report to stdout")
 
@@ -1126,6 +1210,8 @@ func runDoctor(ctx context.Context, flags *flag.FlagSet, args []string, out io.W
 		TLSKeyFile:     strings.TrimSpace(*tlsKey),
 		PlanPath:       strings.TrimSpace(*planPath),
 		BundleDir:      strings.TrimSpace(*bundleDir),
+		BundleFile:     strings.TrimSpace(*bundleFile),
+		BundleKeyFile:  strings.TrimSpace(*bundleKeyFile),
 		LiveConsoleURL: strings.TrimSpace(*liveConsole),
 	}
 	if opts.ScenarioPath == "" &&
@@ -1135,8 +1221,10 @@ func runDoctor(ctx context.Context, flags *flag.FlagSet, args []string, out io.W
 		opts.TLSKeyFile == "" &&
 		opts.PlanPath == "" &&
 		opts.BundleDir == "" &&
+		opts.BundleFile == "" &&
+		opts.BundleKeyFile == "" &&
 		opts.LiveConsoleURL == "" {
-		return &exitError{code: 2, err: errors.New("at least one doctor check target flag (-scenario, -key-file, -fed-key-file, -tls-cert/-tls-key, -plan, -dir, or -live-console) is required")}
+		return &exitError{code: 2, err: errors.New("at least one doctor check target flag (-scenario, -key-file, -fed-key-file, -tls-cert/-tls-key, -plan, -dir, -bundle-file/-bundle-key-file, or -live-console) is required")}
 	}
 
 	rep := doctor.Run(ctx, opts)
@@ -1322,4 +1410,205 @@ func toFederationPeerVerdict(v engine.Verdict, nodeID string) federation.PeerVer
 		WorkerCount:     v.WorkerCount,
 		Correlations:    v.Correlations,
 	}
+}
+
+type bundlePublisher struct {
+	path   string
+	key    []byte
+	fedHub *federation.Hub
+
+	mu      sync.Mutex
+	current atomic.Pointer[console.ClusterBundle]
+}
+
+func newBundlePublisher(path string, key []byte, fedHub *federation.Hub) *bundlePublisher {
+	return &bundlePublisher{
+		path:   path,
+		key:    append([]byte(nil), key...),
+		fedHub: fedHub,
+	}
+}
+
+func (p *bundlePublisher) Close() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	clear(p.key)
+	p.key = nil
+}
+
+func (p *bundlePublisher) Snapshot() console.ClusterBundle {
+	if p == nil {
+		return console.ClusterBundle{}
+	}
+	if cur := p.current.Load(); cur != nil {
+		return *cur
+	}
+	return console.ClusterBundle{}
+}
+
+func (p *bundlePublisher) LoadAndPublish() (console.ClusterBundle, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.key) == 0 {
+		return console.ClusterBundle{}, errors.New("bundle publisher closed")
+	}
+
+	raw, err := bundle.ReadFile(p.path)
+	if err != nil {
+		return console.ClusterBundle{}, safeWrapBundleErr("read -bundle-file", err, p.key)
+	}
+
+	var minRev uint64
+	if cur := p.current.Load(); cur != nil {
+		minRev = cur.Revision
+	}
+	verified, err := bundle.Verify(raw, bundle.VerifyOptions{
+		Key:           p.key,
+		MinRevision:   minRev,
+		StrictGreater: false,
+	})
+	if err != nil {
+		return console.ClusterBundle{}, safeWrapBundleErr("verify -bundle-file", err, p.key)
+	}
+
+	publishedAt := time.Now().UTC()
+	etag := `"` + verified.RawSHA256[:16] + `"`
+	sizeBytes := len(raw)
+
+	if p.fedHub != nil {
+		if err := p.fedHub.SetBundleBytes(raw, verified.Bundle.Revision, verified.Bundle.BundleID); err != nil {
+			return console.ClusterBundle{}, safeWrapBundleErr("publish bundle to federation hub", err, p.key)
+		}
+		if bs := p.fedHub.BundleStatus(); bs.Published {
+			etag = bs.ETag
+			sizeBytes = bs.SizeBytes
+			if !bs.PublishedAt.IsZero() {
+				publishedAt = bs.PublishedAt.UTC()
+			}
+		}
+	}
+
+	meta := console.ClusterBundle{
+		Published:    true,
+		Revision:     verified.Bundle.Revision,
+		BundleID:     verified.Bundle.BundleID,
+		Issuer:       verified.Bundle.Issuer,
+		KeyID:        verified.Bundle.KeyID,
+		IssuedAt:     verified.Bundle.IssuedAt,
+		ExpiresAt:    verified.Bundle.ExpiresAt,
+		PolicySHA256: verified.Bundle.PolicySHA256,
+		ETag:         etag,
+		SizeBytes:    sizeBytes,
+		PublishedAt:  publishedAt.Format(time.RFC3339),
+	}
+	p.current.Store(&meta)
+	return meta, nil
+}
+
+func startBundleSIGHUPReloader(parent context.Context, hupCh chan os.Signal, pub *bundlePublisher, out io.Writer) func() {
+	reloadCtx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-reloadCtx.Done():
+				return
+			case <-hupCh:
+				meta, err := pub.LoadAndPublish()
+				if err != nil {
+					if out != nil {
+						fmt.Fprintf(out, "Bundle Reload: status=error path=%q err=%q\n", pub.path, err.Error())
+					}
+					continue
+				}
+				if out != nil {
+					fmt.Fprintf(out, "Bundle Reload: status=ok bundle_id=%s revision=%d key_id=%s etag=%s size=%dB\n",
+						meta.BundleID, meta.Revision, meta.KeyID, meta.ETag, meta.SizeBytes)
+				}
+			}
+		}
+	}()
+
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			signal.Stop(hupCh)
+			cancel()
+			<-done
+		})
+	}
+}
+
+func buildClusterState(buildVer, nodeID, fedListenAddr string, hub *federation.Hub, pub *bundlePublisher) console.ClusterState {
+	st := console.ClusterState{
+		SchemaVersion: console.ClusterSchemaVersion,
+		GeneratedAt:   time.Now().UTC().Format(time.RFC3339),
+		Build:         buildVer,
+		NodeID:        nodeID,
+		Federation: console.ClusterFederation{
+			Enabled: false,
+			NodeID:  nodeID,
+			Peers:   []console.ClusterPeer{},
+		},
+	}
+	if hub != nil {
+		sum := hub.ClusterSummary()
+		peers := make([]console.ClusterPeer, len(sum.Peers))
+		for i, p := range sum.Peers {
+			var lastSucc, lastFail string
+			if !p.LastSuccess.IsZero() {
+				lastSucc = p.LastSuccess.UTC().Format(time.RFC3339)
+			}
+			if !p.LastFailure.IsZero() {
+				lastFail = p.LastFailure.UTC().Format(time.RFC3339)
+			}
+			peers[i] = console.ClusterPeer{
+				URL:                 p.URL,
+				Healthy:             p.Healthy,
+				LastSuccess:         lastSucc,
+				LastFailure:         lastFail,
+				ConsecutiveFailures: p.ConsecutiveFailures,
+				SuccessTotal:        p.SuccessTotal,
+				FailureTotal:        p.FailureTotal,
+			}
+		}
+		st.NodeID = sum.NodeID
+		st.Federation = console.ClusterFederation{
+			Enabled:          true,
+			NodeID:           sum.NodeID,
+			ListenAddr:       fedListenAddr,
+			PeersConfigured:  sum.PeersConfigured,
+			PeersHealthy:     sum.PeersHealthy,
+			ActiveVerdicts:   sum.ActiveVerdicts,
+			EnvelopesSent:    sum.EnvelopesSent,
+			EnvelopesRecv:    sum.EnvelopesRecv,
+			VerdictsSent:     sum.VerdictsSent,
+			VerdictsIngested: sum.VerdictsIngested,
+			AuthFailures:     sum.AuthFailures,
+			ReplayRejected:   sum.ReplayRejected,
+			LoopIgnored:      sum.LoopIgnored,
+			PushErrors:       sum.PushErrors,
+			Dropped:          sum.Dropped,
+			Peers:            peers,
+		}
+	}
+	if pub != nil {
+		st.Bundle = pub.Snapshot()
+	}
+	return st
+}
+
+func safeWrapBundleErr(prefix string, err error, key []byte) error {
+	if err == nil {
+		return nil
+	}
+	if len(key) > 0 && strings.Contains(err.Error(), string(key)) {
+		return fmt.Errorf("%s: %s", prefix, strings.ReplaceAll(err.Error(), string(key), "[REDACTED]"))
+	}
+	return fmt.Errorf("%s: %w", prefix, err)
 }

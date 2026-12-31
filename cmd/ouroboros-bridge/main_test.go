@@ -2,11 +2,15 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
 )
 
 func TestCLIWorkflowEndToEnd(t *testing.T) {
@@ -17,7 +21,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-bridge v5.3.0") {
+	if !strings.Contains(out.String(), "ouroboros-bridge v6.0.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 	out.Reset()
@@ -25,7 +29,10 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"-h"}, &out, &errBuf); code != 0 {
 		t.Fatalf("help exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "v5.3.0") || !strings.Contains(out.String(), "ouroboros-bridge drift") {
+	if !strings.Contains(out.String(), "v6.0.0") ||
+		!strings.Contains(out.String(), "ouroboros-bridge drift") ||
+		!strings.Contains(out.String(), "ouroboros-bridge sign-bundle") ||
+		!strings.Contains(out.String(), "ouroboros-bridge verify-bundle") {
 		t.Fatalf("unexpected help output: %q", out.String())
 	}
 
@@ -405,5 +412,403 @@ func TestCLIDriftSubcommand(t *testing.T) {
 	errBuf.Reset()
 	if code := run([]string{"drift", "-h"}, &out, &errBuf); code != 0 {
 		t.Fatalf("drift -h exit=%d want 0", code)
+	}
+}
+
+func TestCLISignAndVerifyBundle(t *testing.T) {
+	testdata := filepath.Join("..", "..", "internal", "bridge", "testdata")
+	tmp := t.TempDir()
+
+	// Compile a real defense-plan.json + scenario.json pair via compile subcommand.
+	compiledDir := filepath.Join(tmp, "compiled")
+	var out, errBuf bytes.Buffer
+	if code := run([]string{
+		"compile",
+		"-generic", filepath.Join(testdata, "sample.generic.json"),
+		"-out", compiledDir,
+	}, &out, &errBuf); code != 0 {
+		t.Fatalf("compile fixture exit=%d stderr=%s", code, errBuf.String())
+	}
+	planFile := filepath.Join(compiledDir, "defense-plan.json")
+	scenarioFile := filepath.Join(compiledDir, "scenario.json")
+	planBytes, err := os.ReadFile(planFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const secretKey = "ouroboros-v60-bridge-super-secret-hmac-key-material-0123456789"
+	const otherKey = "ouroboros-v60-other-valid-hmac-key-material-9876543210abcdef"
+
+	keyPath := filepath.Join(tmp, "bundle.key")
+	if err := os.WriteFile(keyPath, []byte(secretKey+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	otherKeyPath := filepath.Join(tmp, "other.key")
+	if err := os.WriteFile(otherKeyPath, []byte(otherKey), 0600); err != nil {
+		t.Fatal(err)
+	}
+	badPermKeyPath := filepath.Join(tmp, "world-readable.key")
+	if err := os.WriteFile(badPermKeyPath, []byte(secretKey), 0644); err != nil {
+		t.Fatal(err)
+	}
+	shortKeyPath := filepath.Join(tmp, "short.key")
+	if err := os.WriteFile(shortKeyPath, []byte("too-short"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	assertNoKeyLeak := func(t *testing.T, label, stdoutStr, stderrStr string) {
+		t.Helper()
+		if strings.Contains(stdoutStr, secretKey) || strings.Contains(stderrStr, secretKey) ||
+			strings.Contains(stdoutStr, otherKey) || strings.Contains(stderrStr, otherKey) {
+			t.Fatalf("%s leaked plaintext key material", label)
+		}
+	}
+
+	// 1. sign-bundle with directory -plan, -scenario, -issuer, -ttl -> atomic 0644 output file.
+	bundleOut := filepath.Join(tmp, "policy.bundle.json")
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{
+		"sign-bundle",
+		"-plan", compiledDir,
+		"-scenario", scenarioFile,
+		"-key-file", keyPath,
+		"-out", bundleOut,
+		"-revision", "5",
+		"-issuer", "ci-release-pipeline",
+		"-ttl", "1h",
+	}, &out, &errBuf); code != 0 {
+		t.Fatalf("sign-bundle exit=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	assertNoKeyLeak(t, "sign-bundle file", out.String(), errBuf.String())
+	if !strings.Contains(out.String(), "rev=5") || !strings.Contains(out.String(), "issuer=ci-release-pipeline") || !strings.Contains(out.String(), "scenario_world=") {
+		t.Fatalf("unexpected sign-bundle summary: %q", out.String())
+	}
+	info, err := os.Stat(bundleOut)
+	if err != nil {
+		t.Fatalf("stat bundle output: %v", err)
+	}
+	if info.Mode().Perm() != 0644 {
+		t.Fatalf("bundle output perm=%#o, want 0644", info.Mode().Perm())
+	}
+
+	// 2. verify-bundle text mode (exit 0) and -json mode (exit 0) with -min-revision <= 5.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{
+		"verify-bundle",
+		"-in", bundleOut,
+		"-key-file", keyPath,
+		"-min-revision", "5",
+	}, &out, &errBuf); code != 0 {
+		t.Fatalf("verify-bundle text exit=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	assertNoKeyLeak(t, "verify-bundle text", out.String(), errBuf.String())
+	if !strings.Contains(out.String(), "OK") || !strings.Contains(out.String(), "rev=5") || !strings.Contains(out.String(), "scenario_world=") {
+		t.Fatalf("unexpected verify-bundle text: %q", out.String())
+	}
+
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{
+		"verify-bundle",
+		"-in", bundleOut,
+		"-key-file", keyPath,
+		"-min-revision", "3",
+		"-json",
+	}, &out, &errBuf); code != 0 {
+		t.Fatalf("verify-bundle -json exit=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	assertNoKeyLeak(t, "verify-bundle -json", out.String(), errBuf.String())
+	var verRep verifyBundleOutput
+	if err := json.Unmarshal(out.Bytes(), &verRep); err != nil {
+		t.Fatalf("verify-bundle -json decode: %v\nraw=%s", err, out.String())
+	}
+	if !verRep.Valid || verRep.SchemaVersion != bundle.SchemaVersion || verRep.Revision != 5 ||
+		verRep.Issuer != "ci-release-pipeline" || !verRep.HasExpiry || !verRep.HasScenario ||
+		verRep.ScenarioWorldID == "" || verRep.KeyID != bundle.KeyID([]byte(secretKey)) {
+		t.Fatalf("unexpected verify-bundle JSON report: %+v", verRep)
+	}
+
+	// 3. sign-bundle with file -plan (no scenario, default issuer, no ttl) and -out - (pure bundle JSON on stdout).
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{
+		"sign-bundle",
+		"-plan", planFile,
+		"-key-file", keyPath,
+		"-out", "-",
+		"-revision", "1",
+	}, &out, &errBuf); code != 0 {
+		t.Fatalf("sign-bundle -out - exit=%d stderr=%q", code, errBuf.String())
+	}
+	assertNoKeyLeak(t, "sign-bundle stdout", out.String(), errBuf.String())
+	stdoutBundlePath := filepath.Join(tmp, "stdout.bundle.json")
+	if err := os.WriteFile(stdoutBundlePath, out.Bytes(), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{
+		"verify-bundle",
+		"-in", stdoutBundlePath,
+		"-key-file", keyPath,
+		"-json",
+	}, &out, &errBuf); code != 0 {
+		t.Fatalf("verify stdout bundle exit=%d stdout=%q stderr=%q", code, out.String(), errBuf.String())
+	}
+	var stdRep verifyBundleOutput
+	if err := json.Unmarshal(out.Bytes(), &stdRep); err != nil {
+		t.Fatalf("unmarshal stdout verify report: %v", err)
+	}
+	if !stdRep.Valid || stdRep.Revision != 1 || stdRep.Issuer != "ouroboros-bridge" || stdRep.HasExpiry || stdRep.HasScenario {
+		t.Fatalf("unexpected stdout bundle verify report: %+v", stdRep)
+	}
+
+	// 4. verify-bundle exit code 1 cases (tampered signature, digest mismatch, wrong key, expired, future, rollback, invalid payloads).
+	rawSigned, err := os.ReadFile(bundleOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 4a. Tampered signature_hex -> exit 1 (signature_invalid).
+	var bObj bundle.Bundle
+	if err := json.Unmarshal(rawSigned, &bObj); err != nil {
+		t.Fatal(err)
+	}
+	tamperedSig := bObj
+	if tamperedSig.SignatureHex[0] == 'a' {
+		tamperedSig.SignatureHex = "b" + tamperedSig.SignatureHex[1:]
+	} else {
+		tamperedSig.SignatureHex = "a" + tamperedSig.SignatureHex[1:]
+	}
+	tamperedSigPath := filepath.Join(tmp, "tampered-sig.bundle.json")
+	tamperedSigBytes, _ := json.Marshal(tamperedSig)
+	if err := os.WriteFile(tamperedSigPath, tamperedSigBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4b. Tampered policy_b64 (signature still matches metadata, SHA-256 fails) -> exit 1 (digest_mismatch).
+	tamperedPayload := bObj
+	tamperedPayload.PolicyB64 = base64.StdEncoding.EncodeToString([]byte(`{"tampered":true}`))
+	tamperedPayloadPath := filepath.Join(tmp, "tampered-payload.bundle.json")
+	tamperedPayloadBytes, _ := json.Marshal(tamperedPayload)
+	if err := os.WriteFile(tamperedPayloadPath, tamperedPayloadBytes, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4c. Expired bundle (issued 2h ago, TTL 1h -> expired 1h ago, well past 30s skew) -> exit 1 (expired).
+	_, expiredRaw, err := bundle.Sign(planBytes, []byte(secretKey), bundle.SignOptions{
+		Revision: 6,
+		IssuedAt: time.Now().UTC().Add(-2 * time.Hour),
+		TTL:      time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredPath := filepath.Join(tmp, "expired.bundle.json")
+	if err := os.WriteFile(expiredPath, expiredRaw, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4d. Future-issued bundle (issued 10m in future beyond 30s skew) -> exit 1 (expired).
+	_, futureRaw, err := bundle.Sign(planBytes, []byte(secretKey), bundle.SignOptions{
+		Revision: 7,
+		IssuedAt: time.Now().UTC().Add(10 * time.Minute),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	futurePath := filepath.Join(tmp, "future.bundle.json")
+	if err := os.WriteFile(futurePath, futureRaw, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4e. Corrupt JSON -> exit 1 (invalid_bundle).
+	corruptPath := filepath.Join(tmp, "corrupt.bundle.json")
+	if err := os.WriteFile(corruptPath, []byte(`{corrupt`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4f. Validly signed bundle carrying invalid defense-plan.json -> exit 1 (invalid_policy).
+	_, badPolRaw, err := bundle.Sign([]byte(`{"not":"a valid defense plan"}`), []byte(secretKey), bundle.SignOptions{
+		Revision: 8,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badPolPath := filepath.Join(tmp, "bad-policy.bundle.json")
+	if err := os.WriteFile(badPolPath, badPolRaw, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 4g. Validly signed bundle carrying valid defense-plan.json + invalid scenario.json -> exit 1 (invalid_scenario).
+	_, badScenRaw, err := bundle.Sign(planBytes, []byte(secretKey), bundle.SignOptions{
+		Revision:      9,
+		ScenarioBytes: []byte(`{"not":"a valid scenario"}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	badScenPath := filepath.Join(tmp, "bad-scenario.bundle.json")
+	if err := os.WriteFile(badScenPath, badScenRaw, 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	verifyExit1Cases := []struct {
+		name     string
+		args     []string
+		wantCode string
+	}{
+		{name: "tampered-sig", args: []string{"verify-bundle", "-in", tamperedSigPath, "-key-file", keyPath}, wantCode: "signature_invalid"},
+		{name: "tampered-payload", args: []string{"verify-bundle", "-in", tamperedPayloadPath, "-key-file", keyPath}, wantCode: "digest_mismatch"},
+		{name: "wrong-key", args: []string{"verify-bundle", "-in", bundleOut, "-key-file", otherKeyPath}, wantCode: "signature_invalid"},
+		{name: "expired", args: []string{"verify-bundle", "-in", expiredPath, "-key-file", keyPath}, wantCode: "expired"},
+		{name: "future-issued", args: []string{"verify-bundle", "-in", futurePath, "-key-file", keyPath}, wantCode: "expired"},
+		{name: "rollback", args: []string{"verify-bundle", "-in", bundleOut, "-key-file", keyPath, "-min-revision", "6"}, wantCode: "rollback"},
+		{name: "corrupt-json", args: []string{"verify-bundle", "-in", corruptPath, "-key-file", keyPath}, wantCode: "invalid_bundle"},
+		{name: "invalid-policy-payload", args: []string{"verify-bundle", "-in", badPolPath, "-key-file", keyPath}, wantCode: "invalid_policy"},
+		{name: "invalid-scenario-payload", args: []string{"verify-bundle", "-in", badScenPath, "-key-file", keyPath}, wantCode: "invalid_scenario"},
+	}
+	for _, tc := range verifyExit1Cases {
+		t.Run("verify-exit1-"+tc.name, func(t *testing.T) {
+			// Text mode
+			var o, e bytes.Buffer
+			if code := run(tc.args, &o, &e); code != 1 {
+				t.Fatalf("text args=%v got exit=%d want 1 (stdout=%q stderr=%q)", tc.args, code, o.String(), e.String())
+			}
+			assertNoKeyLeak(t, tc.name+" text", o.String(), e.String())
+			if e.Len() == 0 {
+				t.Fatalf("expected stderr explanation for %s", tc.name)
+			}
+
+			// JSON mode
+			o.Reset()
+			e.Reset()
+			jsonArgs := append(append([]string(nil), tc.args...), "-json")
+			if code := run(jsonArgs, &o, &e); code != 1 {
+				t.Fatalf("json args=%v got exit=%d want 1 (stdout=%q stderr=%q)", jsonArgs, code, o.String(), e.String())
+			}
+			assertNoKeyLeak(t, tc.name+" json", o.String(), e.String())
+			var rep verifyBundleOutput
+			if err := json.Unmarshal(o.Bytes(), &rep); err != nil {
+				t.Fatalf("json decode for %s failed: %v\nraw=%s", tc.name, err, o.String())
+			}
+			if rep.Valid || rep.ErrorCode != tc.wantCode || rep.Error == "" {
+				t.Fatalf("json report for %s = %+v, want valid=false error_code=%q", tc.name, rep, tc.wantCode)
+			}
+		})
+	}
+
+	// 5. Symlinks and invalid files for exit code 2 tests.
+	symPlan := filepath.Join(tmp, "plan.link.json")
+	if err := os.Symlink(planFile, symPlan); err != nil {
+		t.Fatal(err)
+	}
+	dirWithSymPlan := filepath.Join(tmp, "dir-sym-plan")
+	if err := os.MkdirAll(dirWithSymPlan, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(planFile, filepath.Join(dirWithSymPlan, "defense-plan.json")); err != nil {
+		t.Fatal(err)
+	}
+	symScenario := filepath.Join(tmp, "scenario.link.json")
+	if err := os.Symlink(scenarioFile, symScenario); err != nil {
+		t.Fatal(err)
+	}
+	symKey := filepath.Join(tmp, "key.link")
+	if err := os.Symlink(keyPath, symKey); err != nil {
+		t.Fatal(err)
+	}
+	symBundle := filepath.Join(tmp, "bundle.link.json")
+	if err := os.Symlink(bundleOut, symBundle); err != nil {
+		t.Fatal(err)
+	}
+	outVictim := filepath.Join(tmp, "victim.txt")
+	if err := os.WriteFile(outVictim, []byte("untouched"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	symOut := filepath.Join(tmp, "out.link.json")
+	if err := os.Symlink(outVictim, symOut); err != nil {
+		t.Fatal(err)
+	}
+	badJSON := filepath.Join(tmp, "bad.json")
+	if err := os.WriteFile(badJSON, []byte(`{"broken":true}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	verifyExit2Cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing-all", args: []string{"verify-bundle"}},
+		{name: "missing-in", args: []string{"verify-bundle", "-key-file", keyPath}},
+		{name: "missing-key-file", args: []string{"verify-bundle", "-in", bundleOut}},
+		{name: "extra-positional", args: []string{"verify-bundle", "-in", bundleOut, "-key-file", keyPath, "extra"}},
+		{name: "unknown-flag", args: []string{"verify-bundle", "-no-such-flag"}},
+		{name: "missing-bundle-file", args: []string{"verify-bundle", "-in", filepath.Join(tmp, "nope.json"), "-key-file", keyPath}},
+		{name: "symlink-bundle-file", args: []string{"verify-bundle", "-in", symBundle, "-key-file", keyPath}},
+		{name: "dir-as-bundle", args: []string{"verify-bundle", "-in", compiledDir, "-key-file", keyPath}},
+		{name: "missing-key-file-disk", args: []string{"verify-bundle", "-in", bundleOut, "-key-file", filepath.Join(tmp, "nope.key")}},
+		{name: "symlink-key-file", args: []string{"verify-bundle", "-in", bundleOut, "-key-file", symKey}},
+		{name: "0644-key-file", args: []string{"verify-bundle", "-in", bundleOut, "-key-file", badPermKeyPath}},
+		{name: "short-key-file", args: []string{"verify-bundle", "-in", bundleOut, "-key-file", shortKeyPath}},
+	}
+	for _, tc := range verifyExit2Cases {
+		t.Run("verify-exit2-"+tc.name, func(t *testing.T) {
+			var o, e bytes.Buffer
+			if code := run(tc.args, &o, &e); code != 2 {
+				t.Fatalf("args=%v got exit=%d want 2 (stdout=%q stderr=%q)", tc.args, code, o.String(), e.String())
+			}
+			assertNoKeyLeak(t, "verify-exit2-"+tc.name, o.String(), e.String())
+		})
+	}
+
+	signExit2Cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing-all", args: []string{"sign-bundle"}},
+		{name: "missing-plan", args: []string{"sign-bundle", "-key-file", keyPath, "-out", filepath.Join(tmp, "x.json"), "-revision", "1"}},
+		{name: "missing-key", args: []string{"sign-bundle", "-plan", planFile, "-out", filepath.Join(tmp, "x.json"), "-revision", "1"}},
+		{name: "missing-out", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-revision", "1"}},
+		{name: "missing-revision", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", filepath.Join(tmp, "x.json")}},
+		{name: "zero-revision", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", filepath.Join(tmp, "x.json"), "-revision", "0"}},
+		{name: "negative-ttl", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", filepath.Join(tmp, "x.json"), "-revision", "1", "-ttl", "-5m"}},
+		{name: "subsecond-ttl", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", filepath.Join(tmp, "x.json"), "-revision", "1", "-ttl", "500ms"}},
+		{name: "extra-positional", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", "-", "-revision", "1", "extra"}},
+		{name: "unknown-flag", args: []string{"sign-bundle", "-bogus"}},
+		{name: "symlink-plan", args: []string{"sign-bundle", "-plan", symPlan, "-key-file", keyPath, "-out", "-", "-revision", "1"}},
+		{name: "dir-with-symlink-plan", args: []string{"sign-bundle", "-plan", dirWithSymPlan, "-key-file", keyPath, "-out", "-", "-revision", "1"}},
+		{name: "invalid-policy", args: []string{"sign-bundle", "-plan", badJSON, "-key-file", keyPath, "-out", "-", "-revision", "1"}},
+		{name: "symlink-scenario", args: []string{"sign-bundle", "-plan", planFile, "-scenario", symScenario, "-key-file", keyPath, "-out", "-", "-revision", "1"}},
+		{name: "invalid-scenario", args: []string{"sign-bundle", "-plan", planFile, "-scenario", badJSON, "-key-file", keyPath, "-out", "-", "-revision", "1"}},
+		{name: "0644-key", args: []string{"sign-bundle", "-plan", planFile, "-key-file", badPermKeyPath, "-out", "-", "-revision", "1"}},
+		{name: "symlink-key", args: []string{"sign-bundle", "-plan", planFile, "-key-file", symKey, "-out", "-", "-revision", "1"}},
+		{name: "short-key", args: []string{"sign-bundle", "-plan", planFile, "-key-file", shortKeyPath, "-out", "-", "-revision", "1"}},
+		{name: "symlink-out", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", symOut, "-revision", "1"}},
+		{name: "dir-out", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", compiledDir, "-revision", "1"}},
+		{name: "blank-issuer", args: []string{"sign-bundle", "-plan", planFile, "-key-file", keyPath, "-out", "-", "-revision", "1", "-issuer", "   "}},
+	}
+	for _, tc := range signExit2Cases {
+		t.Run("sign-exit2-"+tc.name, func(t *testing.T) {
+			var o, e bytes.Buffer
+			if code := run(tc.args, &o, &e); code != 2 {
+				t.Fatalf("args=%v got exit=%d want 2 (stdout=%q stderr=%q)", tc.args, code, o.String(), e.String())
+			}
+			assertNoKeyLeak(t, "sign-exit2-"+tc.name, o.String(), e.String())
+		})
+	}
+	if rawVictim, err := os.ReadFile(outVictim); err != nil || string(rawVictim) != "untouched" {
+		t.Fatalf("symlink -out target modified: err=%v content=%q", err, string(rawVictim))
+	}
+
+	// 6. Help flags return exit 0.
+	for _, sub := range []string{"sign-bundle", "verify-bundle"} {
+		out.Reset()
+		errBuf.Reset()
+		if code := run([]string{sub, "-h"}, &out, &errBuf); code != 0 {
+			t.Fatalf("%s -h exit=%d want 0", sub, code)
+		}
 	}
 }

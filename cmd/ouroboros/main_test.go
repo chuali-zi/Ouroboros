@@ -27,12 +27,17 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/bridge"
+	"github.com/chuali-zi/Ouroboros/internal/bundle"
+	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/doctor"
+	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
@@ -53,7 +58,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v5.3.0"},
+		{"version", true, "Ouroboros v6.0.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -86,6 +91,8 @@ func TestCommandLine(t *testing.T) {
 		{"serve -listen 127.0.0.1:0 -console off -fed-listen 127.0.0.1:0", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-peers http://127.0.0.1:8444", false, ""},
 		{"serve -listen 127.0.0.1:0 -console off -fed-key-file missing.key", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -bundle-key-file missing.key", false, ""},
+		{"serve -listen 127.0.0.1:0 -console off -bundle-file missing.bundle.json", false, ""},
 		{"doctor", false, ""},
 		{"unknown", false, ""},
 		{"check -unknown", false, ""},
@@ -524,7 +531,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v5.3.0"`,
+		`ouroboros_info{version="v6.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -547,7 +554,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.3.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v6.0.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -768,7 +775,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v5.3.0"`,
+		`ouroboros_info{version="v6.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -810,7 +817,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.3.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v6.0.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1015,14 +1022,14 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 	}
 	for _, want := range []string{
 		"ouroboros_smtp_probes_total 1\n",
-		`ouroboros_info{version="v5.3.0"`,
+		`ouroboros_info{version="v6.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.3.0 log.
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v6.0.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -1038,7 +1045,7 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.3.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
+	for _, want := range []string{`"v6.0.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1695,7 +1702,7 @@ func TestServeTLSJA4WebSocketAndLogRotationEndToEnd(t *testing.T) {
 		}
 	}
 	combined := combinedBuf.String()
-	for _, want := range []string{`"v5.3.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
+	for _, want := range []string{`"v6.0.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("combined rotated OCSF logs missing %s", want)
 		}
@@ -2057,7 +2064,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v\nraw=%s", err, docOut.String())
 	}
-	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.3.0" || docRep.FailCount != 0 {
+	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v6.0.0" || docRep.FailCount != 0 {
 		t.Fatalf("unexpected doctor report: %+v", docRep)
 	}
 	var sawLivePass bool
@@ -2107,14 +2114,14 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_mysql_probes_total 1\n",
 		"ouroboros_container_api_probes_total 2\n",
-		`ouroboros_info{version="v5.3.0"`,
+		`ouroboros_info{version="v6.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.3.0 log.
+	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v6.0.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2130,7 +2137,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.3.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
+	for _, want := range []string{`"v6.0.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -2192,7 +2199,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" || ldapAddr == "" || memcachedAddr == "" {
 		cancel()
-		t.Fatalf("failed to parse v5.3.0 startup addresses:\n%s", out.String())
+		t.Fatalf("failed to parse v6.0.0 startup addresses:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -2494,14 +2501,14 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		"-live-console", obsBase,
 		"-json",
 	}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v5.3.0 live pass failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v6.0.0 live pass failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v", err)
 	}
-	if !docRep.Passed || docRep.Version != "v5.3.0" || docRep.FailCount != 0 {
-		t.Fatalf("unexpected v5.3.0 doctor report: %+v", docRep)
+	if !docRep.Passed || docRep.Version != "v6.0.0" || docRep.FailCount != 0 {
+		t.Fatalf("unexpected v6.0.0 doctor report: %+v", docRep)
 	}
 
 	// 7. Verify /control/metrics exposes 60 families with ldap=1 and memcached=1.
@@ -2526,14 +2533,14 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_ldap_probes_total 1\n",
 		"ouroboros_memcached_probes_total 1\n",
-		`ouroboros_info{version="v5.3.0"`,
+		`ouroboros_info{version="v6.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v5.3.0 log.
+	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v6.0.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2549,7 +2556,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.3.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
+	for _, want := range []string{`"v6.0.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -2601,7 +2608,7 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" {
 		cancel()
-		t.Fatalf("failed to parse v5.3.0 startup banner:\n%s", out.String())
+		t.Fatalf("failed to parse v6.0.0 startup banner:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -2706,11 +2713,11 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 	// 3. Live `ouroboros doctor` against the running 60-family console.
 	var docOut bytes.Buffer
 	if err := run(ctx, []string{"doctor", "-key-file", keyFile, "-live-console", obsBase, "-json"}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v5.3.0 live check failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v6.0.0 live check failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
-	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil || !docRep.Passed || docRep.Version != "v5.3.0" {
-		t.Fatalf("unexpected v5.3.0 doctor report: err=%v rep=%+v", err, docRep)
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil || !docRep.Passed || docRep.Version != "v6.0.0" {
+		t.Fatalf("unexpected v6.0.0 doctor report: err=%v rep=%+v", err, docRep)
 	}
 
 	// 4. Verify /control/metrics exposes 60 families with vault=2, consul=1, etcd=1.
@@ -2730,7 +2737,7 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 		"ouroboros_vault_probes_total 2\n",
 		"ouroboros_consul_probes_total 1\n",
 		"ouroboros_etcd_probes_total 1\n",
-		`ouroboros_info{version="v5.3.0"`,
+		`ouroboros_info{version="v6.0.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -2756,6 +2763,815 @@ func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
 	for _, want := range []string{`"T1555.006"`, `"vault"`, `"consul"`, `"etcd"`} {
 		if !strings.Contains(fText, want) {
 			t.Errorf("forensics JSON report missing %s:\n%s", want, fText)
+		}
+	}
+}
+
+func buildTestDefensePlanBytes(t *testing.T, dir string) (bundleDir string, planPath string, planBytes []byte) {
+	t.Helper()
+	const sampleAssessment = `{
+  "schema": "zhuyin.assessment-bundle.v1",
+  "run": {
+    "sessionId": "11223344-5566-4777-8888-99aabbccddee",
+    "runNumber": 1,
+    "title": "Ouroboros v6.0.0 E2E Assessment",
+    "mode": "auto",
+    "runtime": "Test Harness",
+    "status": "completed",
+    "completedAt": "2026-12-28T10:00:00Z",
+    "targets": ["https://shop.example.test"]
+  },
+  "assets": [
+    {
+      "id": "ASSET-01",
+      "name": "Example Storefront",
+      "type": "web_app",
+      "addressOrPath": "https://shop.example.test/",
+      "technology": ["nginx/1.26.1", "Go"],
+      "notes": "Public catalog frontend"
+    }
+  ],
+  "findings": [
+    {
+      "id": "VULN-V60-01",
+      "title": "Reflected XSS in catalog search",
+      "classification": {
+        "severity": "medium",
+        "confidence": "confirmed",
+        "vulnType": "reflected_xss",
+        "cwe": ["CWE-79"],
+        "cvss": { "score": 6.1, "vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:R/S:C/C:L/I:L/A:N" }
+      },
+      "verificationGates": {
+        "vulnerableComponentOrCode": true,
+        "callChainReachable": "unknown",
+        "dataFlowReachable": "unknown",
+        "pocVerified": true,
+        "sanitizerStatus": "unknown"
+      },
+      "affected": {
+        "assetId": "ASSET-01",
+        "location": "https://shop.example.test/catalog/search?q=test"
+      },
+      "description": {
+        "summary": "Unencoded search parameter.",
+        "mechanism": "Inline script interpolation.",
+        "preconditions": ["Public catalog route reachable"]
+      },
+      "observedImpact": {
+        "primaryImpact": "client_side_js_execution",
+        "impactSummary": "Client script execution.",
+        "attackVector": "network"
+      },
+      "reproduction": {
+        "steps": ["GET https://shop.example.test/catalog/search?q=test"]
+      },
+      "evidence": [
+        { "id": "EV-01", "kind": "http_response", "summary": "Verified XSS response", "excerpt": "GET /catalog/search", "sourcePath": "artifacts/xss.html" }
+      ],
+      "completenessTier": "basic_structured"
+    }
+  ]
+}`
+	raw, err := bridge.ParseAuto([]byte(sampleAssessment))
+	if err != nil {
+		t.Fatalf("bridge.ParseAuto: %v", err)
+	}
+	res, err := bridge.Compile(raw, bridge.CompileOptions{
+		UpstreamAddr: "127.0.0.1:8080",
+		OriginAddr:   "127.0.0.1:9000",
+		Now:          time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatalf("bridge.Compile: %v", err)
+	}
+	bundleDir = filepath.Join(dir, "bridge-out")
+	if _, err := bridge.WriteArtifacts(res, bundleDir); err != nil {
+		t.Fatalf("bridge.WriteArtifacts: %v", err)
+	}
+	planPath = filepath.Join(bundleDir, "defense-plan.json")
+	planBytes, err = os.ReadFile(planPath)
+	if err != nil {
+		t.Fatalf("read defense-plan.json: %v", err)
+	}
+	return bundleDir, planPath, planBytes
+}
+
+func TestServeBundleCLIValidationAndStandaloneCluster(t *testing.T) {
+	dir := t.TempDir()
+	_, _, planBytes := buildTestDefensePlanBytes(t, dir)
+
+	const (
+		fedSecret    = "V60FedReuseKeyNeverLeak0123456789ABCDEFGH"
+		bundleSecret = "V60BundleDedicatedKeyNeverLeak9876543210XY"
+		consoleKey   = "V60StandaloneConsoleKey0123456789ABCDEFGH"
+	)
+	fedKeyFile := filepath.Join(dir, "fed.key")
+	bundleKeyFile := filepath.Join(dir, "bundle.key")
+	consoleKeyFile := filepath.Join(dir, "console.key")
+	for p, val := range map[string]string{
+		fedKeyFile:     fedSecret + "\n",
+		bundleKeyFile:  bundleSecret + "\n",
+		consoleKeyFile: consoleKey + "\n",
+	} {
+		if err := os.WriteFile(p, []byte(val), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	metaFedSigned, rawFedSigned, err := bundle.Sign(planBytes, []byte(fedSecret), bundle.SignOptions{
+		Revision: 3,
+		Issuer:   "v60-standalone-ci",
+		IssuedAt: time.Now().UTC().Add(-time.Minute),
+		TTL:      48 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign: %v", err)
+	}
+	bundleFile := filepath.Join(dir, "policy.bundle.json")
+	if err := bundle.WriteFileAtomic(bundleFile, rawFedSigned, 0o644); err != nil {
+		t.Fatalf("WriteFileAtomic: %v", err)
+	}
+
+	// 1. Strict CLI configuration error exit codes (exit 2).
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"bundle-key-without-file", []string{"serve", "-listen", "127.0.0.1:0", "-console", "off", "-bundle-key-file", bundleKeyFile}},
+		{"bundle-file-without-any-key", []string{"serve", "-listen", "127.0.0.1:0", "-console", "off", "-bundle-file", bundleFile}},
+		{"unused-fed-key-with-dedicated-bundle-key", []string{"serve", "-listen", "127.0.0.1:0", "-console", "off", "-bundle-file", bundleFile, "-bundle-key-file", bundleKeyFile, "-fed-key-file", fedKeyFile}},
+	} {
+		var out bytes.Buffer
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := run(ctx, tc.args, &out)
+		if exitCodeOf(err) != 2 {
+			t.Errorf("%s: exitCode=%d (err=%v), want 2", tc.name, exitCodeOf(err), err)
+		}
+	}
+
+	// 2. Startup verification failure on wrong key and tampered bundle.
+	{
+		var out bytes.Buffer
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		err := run(ctx, []string{"serve", "-listen", "127.0.0.1:0", "-console", "off", "-bundle-file", bundleFile, "-bundle-key-file", bundleKeyFile}, &out)
+		if err == nil {
+			t.Fatal("expected serve to fail startup with mismatched -bundle-key-file")
+		}
+		if strings.Contains(err.Error(), bundleSecret) || strings.Contains(out.String(), bundleSecret) {
+			t.Fatal("bundle secret leaked on startup failure")
+		}
+	}
+	{
+		tampered := append([]byte(nil), rawFedSigned...)
+		tampered[len(tampered)-2] ^= 0x01
+		tamperedFile := filepath.Join(dir, "tampered.bundle.json")
+		if err := os.WriteFile(tamperedFile, tampered, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if err := run(ctx, []string{"serve", "-listen", "127.0.0.1:0", "-console", "off", "-bundle-file", tamperedFile, "-fed-key-file", fedKeyFile}, &out); err == nil {
+			t.Fatal("expected serve to reject tampered bundle at startup")
+		}
+	}
+
+	// 3. Standalone mode (NO -fed-listen) WITH -bundle-file reusing -fed-key-file:
+	//    GET /control/cluster MUST still expose ClusterProvider (federation.enabled=false + published bundle metadata).
+	client := &http.Client{Timeout: 5 * time.Second}
+	{
+		var out syncBuffer
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- run(ctx, []string{
+				"serve",
+				"-listen", "127.0.0.1:0",
+				"-console", "127.0.0.1:0",
+				"-key-file", consoleKeyFile,
+				"-bundle-file", bundleFile,
+				"-fed-key-file", fedKeyFile,
+				"-node-id", "standalone-bndl-node",
+			}, &out)
+		}()
+
+		var obsBase string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			text := out.String()
+			if strings.Contains(text, "Synthetic active-defense decoy only.") {
+				for _, line := range strings.Split(text, "\n") {
+					if strings.HasPrefix(line, "Observer (loopback-only): ") {
+						obsBase = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): ")), "/")
+					}
+				}
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if obsBase == "" {
+			cancel()
+			t.Fatalf("failed to parse standalone observer URL:\n%s", out.String())
+		}
+		if strings.Contains(out.String(), fedSecret) || strings.Contains(out.String(), consoleKey) {
+			cancel()
+			t.Fatalf("secret leaked in standalone startup output")
+		}
+
+		req, _ := http.NewRequest(http.MethodGet, obsBase+"/control/cluster", nil)
+		req.Header.Set("Authorization", "Bearer "+consoleKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("GET /control/cluster: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			cancel()
+			t.Fatalf("GET /control/cluster status=%d body=%s", resp.StatusCode, string(body))
+		}
+		var st console.ClusterState
+		if err := json.Unmarshal(body, &st); err != nil {
+			cancel()
+			t.Fatalf("unmarshal ClusterState: %v", err)
+		}
+		if st.SchemaVersion != console.ClusterSchemaVersion || st.Build != "v6.0.0" || st.NodeID != "standalone-bndl-node" {
+			t.Errorf("unexpected standalone header fields: %+v", st)
+		}
+		if st.Federation.Enabled || st.Federation.Peers == nil || len(st.Federation.Peers) != 0 {
+			t.Errorf("expected standalone federation disabled with empty peers slice, got %+v", st.Federation)
+		}
+		if !st.Bundle.Published || st.Bundle.Revision != 3 || st.Bundle.BundleID != metaFedSigned.BundleID ||
+			st.Bundle.Issuer != "v60-standalone-ci" || st.Bundle.KeyID != metaFedSigned.KeyID ||
+			st.Bundle.PolicySHA256 != metaFedSigned.PolicySHA256 || st.Bundle.ETag == "" ||
+			st.Bundle.SizeBytes != len(rawFedSigned) || st.Bundle.PublishedAt == "" {
+			t.Errorf("unexpected standalone bundle metadata: %+v", st.Bundle)
+		}
+		for _, sec := range []string{fedSecret, consoleKey, metaFedSigned.SignatureHex} {
+			if strings.Contains(string(body), sec) {
+				t.Errorf("secret leaked in /control/cluster JSON")
+			}
+		}
+
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("standalone shutdown error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("standalone shutdown timed out")
+		}
+	}
+
+	// 4. Federation enabled with -bundle-file reusing -fed-key-file (no -bundle-key-file):
+	//    GET /federation/bundle authenticates with fedKey!
+	{
+		var out syncBuffer
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- run(ctx, []string{
+				"serve",
+				"-listen", "127.0.0.1:0",
+				"-console", "off",
+				"-fed-listen", "127.0.0.1:0",
+				"-fed-key-file", fedKeyFile,
+				"-bundle-file", bundleFile,
+				"-node-id", "reuse-fed-key-node",
+			}, &out)
+		}()
+
+		var fedAddr string
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			text := out.String()
+			if strings.Contains(text, "Synthetic active-defense decoy only.") {
+				for _, line := range strings.Split(text, "\n") {
+					if strings.HasPrefix(line, "Federation: ") {
+						for _, fld := range strings.Fields(strings.TrimPrefix(line, "Federation: ")) {
+							if strings.HasPrefix(fld, "listen=") {
+								fedAddr = strings.TrimPrefix(fld, "listen=")
+							}
+						}
+					}
+				}
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		if fedAddr == "" || fedAddr == "off" {
+			cancel()
+			t.Fatalf("failed to parse federation listen addr:\n%s", out.String())
+		}
+
+		ts, sig := federation.SignBundleRequest([]byte(fedSecret), time.Now().UTC())
+		req, _ := http.NewRequest(http.MethodGet, "http://"+fedAddr+federation.BundlePath, nil)
+		req.Header.Set(federation.TimestampHeader, ts)
+		req.Header.Set(federation.SignatureHeader, sig)
+		resp, err := client.Do(req)
+		if err != nil {
+			cancel()
+			t.Fatalf("GET /federation/bundle with reused fed key: %v", err)
+		}
+		gotRaw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || !bytes.Equal(gotRaw, rawFedSigned) {
+			cancel()
+			t.Fatalf("GET /federation/bundle reuse fed key: status=%d len=%d want=%d", resp.StatusCode, len(gotRaw), len(rawFedSigned))
+		}
+
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("fed-key-reuse shutdown error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("fed-key-reuse shutdown timed out")
+		}
+	}
+}
+
+func TestServeSignedBundleClusterPlaneSIGHUPAndDoctorV600EndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	bridgeDir, planPath, planBytes := buildTestDefensePlanBytes(t, dir)
+
+	const (
+		consoleKey   = "V60ClusterConsoleKeyNeverLeak0123456789ABCD"
+		fedSecret    = "V60ClusterFedKeyNeverLeak0123456789ABCDEFGH"
+		bundleSecret = "V60ClusterBundleKeyNeverLeak9876543210ZYXWV"
+	)
+	consoleKeyFile := filepath.Join(dir, "console.key")
+	fedKeyFile := filepath.Join(dir, "fed.key")
+	bundleKeyFile := filepath.Join(dir, "bundle.key")
+	for p, val := range map[string]string{
+		consoleKeyFile: consoleKey + "\n",
+		fedKeyFile:     fedSecret + "\n",
+		bundleKeyFile:  bundleSecret + "\n",
+	} {
+		if err := os.WriteFile(p, []byte(val), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const cleanScenario = `{
+  "version": "v60-e2e-v1",
+  "product": "Meridian Clearing Fabric",
+  "org": "Meridian Treasury Operations",
+  "domain": "meridian-v60.internal",
+  "server_header": "nginx/1.26.1",
+  "token_prefix": "mv60",
+  "cookie_name": "mv60_sess",
+  "seed": 60601,
+  "deep_loop_depth": 4,
+  "regions": ["us-east-1", "eu-west-1"],
+  "tiers": ["edge-clearing", "ledger-quorum", "treasury-root"],
+  "services": [
+    {
+      "slug": "ledger-gw",
+      "name": "Core Ledger Settlement Gateway",
+      "owner": "clearing-platform",
+      "port": 8443,
+      "summary": "Routes ISO 20022 clearing batches."
+    },
+    {
+      "slug": "vault-hsm",
+      "name": "PKCS11 HSM Signing Broker",
+      "owner": "cryptography-ops",
+      "port": 8200,
+      "summary": "Manages dual-custody HSM key wrapping."
+    }
+  ],
+  "lure_accounts": [
+    {
+      "username": "svc-clearing-relay",
+      "role": "settlement-bot",
+      "scope": "read:services read:ledgers"
+    }
+  ]
+}`
+	scenarioFile := filepath.Join(dir, "clean-scenario.json")
+	if err := os.WriteFile(scenarioFile, []byte(cleanScenario), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Generate a clean TLS cert/key pair (>72h valid, zero OpSec markers) for 8/8 doctor verification.
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nowUTC := time.Now().UTC()
+	certTmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(60001),
+		Subject: pkix.Name{
+			CommonName:   "edge.meridian-v60.internal",
+			Organization: []string{"Meridian Treasury Operations"},
+		},
+		NotBefore:             nowUTC.Add(-time.Hour),
+		NotAfter:              nowUTC.Add(30 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		DNSNames:              []string{"edge.meridian-v60.internal"},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, certTmpl, certTmpl, &leafKey.PublicKey, leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(leafKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tlsCertFile := filepath.Join(dir, "server.crt")
+	tlsKeyFile := filepath.Join(dir, "server.key")
+	if err := os.WriteFile(tlsCertFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tlsKeyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sign Revision 1 and Revision 2 bundles using dedicated bundleSecret (distinct from fedSecret).
+	rev1Meta, rev1Raw, err := bundle.Sign(planBytes, []byte(bundleSecret), bundle.SignOptions{
+		Revision:      1,
+		Issuer:        "meridian-release-ci",
+		ScenarioBytes: []byte(cleanScenario),
+		IssuedAt:      nowUTC.Add(-2 * time.Minute),
+		TTL:           72 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign rev 1: %v", err)
+	}
+	rev2Meta, rev2Raw, err := bundle.Sign(planBytes, []byte(bundleSecret), bundle.SignOptions{
+		Revision:      2,
+		Issuer:        "meridian-release-ci-v2",
+		ScenarioBytes: []byte(cleanScenario),
+		IssuedAt:      nowUTC.Add(-time.Minute),
+		TTL:           96 * time.Hour,
+	})
+	if err != nil {
+		t.Fatalf("bundle.Sign rev 2: %v", err)
+	}
+
+	bundleFile := filepath.Join(dir, "active.bundle.json")
+	if err := bundle.WriteFileAtomic(bundleFile, rev1Raw, 0o644); err != nil {
+		t.Fatalf("write initial rev1 bundle: %v", err)
+	}
+
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"serve",
+			"-scenario", scenarioFile,
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-key-file", consoleKeyFile,
+			"-fed-listen", "127.0.0.1:0",
+			"-fed-key-file", fedKeyFile,
+			"-node-id", "node-v60-bundle",
+			"-bundle-file", bundleFile,
+			"-bundle-key-file", bundleKeyFile,
+			"-delay-min", "0s",
+			"-delay-max", "0s",
+		}, &out)
+	}()
+
+	var obsBase, fedAddr string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					obsBase = strings.TrimRight(strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): ")), "/")
+				case strings.HasPrefix(line, "Federation: "):
+					for _, fld := range strings.Fields(strings.TrimPrefix(line, "Federation: ")) {
+						if strings.HasPrefix(fld, "listen=") {
+							fedAddr = strings.TrimPrefix(fld, "listen=")
+						}
+					}
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if obsBase == "" || fedAddr == "" || fedAddr == "off" {
+		cancel()
+		t.Fatalf("failed to parse v6.0.0 startup addresses:\n%s", out.String())
+	}
+	banner := out.String()
+	if !strings.Contains(banner, "Signed Bundle: id="+rev1Meta.BundleID+" rev=1 key_id="+rev1Meta.KeyID) {
+		t.Fatalf("startup banner missing Signed Bundle summary:\n%s", banner)
+	}
+	for _, sec := range []string{consoleKey, fedSecret, bundleSecret, rev1Meta.SignatureHex} {
+		if strings.Contains(banner, sec) {
+			t.Fatalf("secret leaked in startup banner")
+		}
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	bundleURL := "http://" + fedAddr + federation.BundlePath
+	clusterURL := obsBase + "/control/cluster"
+
+	// 1. GET /federation/bundle: unauthenticated -> 401 (zero ETag/revision/id leak).
+	unauthResp, err := client.Get(bundleURL)
+	if err != nil {
+		t.Fatalf("unauth GET /federation/bundle: %v", err)
+	}
+	_, _ = io.ReadAll(unauthResp.Body)
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth GET /federation/bundle status=%d, want 401", unauthResp.StatusCode)
+	}
+	if unauthResp.Header.Get("ETag") != "" || unauthResp.Header.Get(federation.BundleRevisionHeader) != "" || unauthResp.Header.Get(federation.BundleIDHeader) != "" {
+		t.Fatalf("unauth 401 response leaked bundle headers: %+v", unauthResp.Header)
+	}
+
+	// 2. GET /federation/bundle signed with fedSecret (wrong because dedicated bundleSecret was configured!) -> 401.
+	{
+		ts, sig := federation.SignBundleRequest([]byte(fedSecret), time.Now().UTC())
+		req, _ := http.NewRequest(http.MethodGet, bundleURL, nil)
+		req.Header.Set(federation.TimestampHeader, ts)
+		req.Header.Set(federation.SignatureHeader, sig)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("wrong-key GET /federation/bundle: %v", err)
+		}
+		_, _ = io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("fed-key GET /federation/bundle status=%d, want 401 (bundle auth key must be bundleSecret)", resp.StatusCode)
+		}
+	}
+
+	fetchBundle := func(ifNoneMatch string) (*http.Response, []byte) {
+		t.Helper()
+		ts, sig := federation.SignBundleRequest([]byte(bundleSecret), time.Now().UTC())
+		req, _ := http.NewRequest(http.MethodGet, bundleURL, nil)
+		req.Header.Set(federation.TimestampHeader, ts)
+		req.Header.Set(federation.SignatureHeader, sig)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("signed GET /federation/bundle: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp, body
+	}
+
+	// 3. GET /federation/bundle signed with bundleSecret -> 200 OK + exact Rev 1 bytes + headers, then 304 Not Modified.
+	bResp1, bBody1 := fetchBundle("")
+	if bResp1.StatusCode != http.StatusOK || !bytes.Equal(bBody1, rev1Raw) {
+		t.Fatalf("GET /federation/bundle rev1: status=%d len=%d want=%d", bResp1.StatusCode, len(bBody1), len(rev1Raw))
+	}
+	rev1ETag := bResp1.Header.Get("ETag")
+	if rev1ETag == "" || bResp1.Header.Get(federation.BundleRevisionHeader) != "1" || bResp1.Header.Get(federation.BundleIDHeader) != rev1Meta.BundleID {
+		t.Fatalf("unexpected rev1 bundle headers: etag=%q rev=%q id=%q",
+			rev1ETag, bResp1.Header.Get(federation.BundleRevisionHeader), bResp1.Header.Get(federation.BundleIDHeader))
+	}
+	bResp304, bBody304 := fetchBundle(rev1ETag)
+	if bResp304.StatusCode != http.StatusNotModified || len(bBody304) != 0 || bResp304.Header.Get("ETag") != rev1ETag {
+		t.Fatalf("GET /federation/bundle conditional 304 failed: status=%d bodyLen=%d etag=%q",
+			bResp304.StatusCode, len(bBody304), bResp304.Header.Get("ETag"))
+	}
+
+	fetchCluster := func(ifNoneMatch string) (*http.Response, []byte) {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodGet, clusterURL, nil)
+		req.Header.Set("Authorization", "Bearer "+consoleKey)
+		if ifNoneMatch != "" {
+			req.Header.Set("If-None-Match", ifNoneMatch)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("GET /control/cluster: %v", err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		return resp, body
+	}
+
+	// 4. GET /control/cluster: unauthenticated -> 401; authenticated -> 200 with federation + Rev 1 bundle metadata, then 304.
+	if r, err := client.Get(clusterURL); err != nil {
+		t.Fatalf("unauth GET /control/cluster: %v", err)
+	} else {
+		_, _ = io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("unauth GET /control/cluster status=%d, want 401", r.StatusCode)
+		}
+	}
+
+	cResp1, cBody1 := fetchCluster("")
+	if cResp1.StatusCode != http.StatusOK {
+		t.Fatalf("GET /control/cluster status=%d body=%s", cResp1.StatusCode, string(cBody1))
+	}
+	var st1 console.ClusterState
+	if err := json.Unmarshal(cBody1, &st1); err != nil {
+		t.Fatalf("unmarshal ClusterState rev1: %v", err)
+	}
+	if st1.SchemaVersion != console.ClusterSchemaVersion || st1.Build != "v6.0.0" || st1.NodeID != "node-v60-bundle" {
+		t.Fatalf("unexpected cluster identity: %+v", st1)
+	}
+	if !st1.Federation.Enabled || st1.Federation.NodeID != "node-v60-bundle" || st1.Federation.ListenAddr != fedAddr || st1.Federation.AuthFailures < 2 || st1.Federation.Peers == nil {
+		t.Fatalf("unexpected federation cluster summary: %+v", st1.Federation)
+	}
+	if !st1.Bundle.Published ||
+		st1.Bundle.Revision != 1 ||
+		st1.Bundle.BundleID != rev1Meta.BundleID ||
+		st1.Bundle.Issuer != "meridian-release-ci" ||
+		st1.Bundle.KeyID != rev1Meta.KeyID ||
+		st1.Bundle.IssuedAt != rev1Meta.IssuedAt ||
+		st1.Bundle.ExpiresAt != rev1Meta.ExpiresAt ||
+		st1.Bundle.PolicySHA256 != rev1Meta.PolicySHA256 ||
+		st1.Bundle.ETag != rev1ETag ||
+		st1.Bundle.SizeBytes != len(rev1Raw) ||
+		st1.Bundle.PublishedAt == "" {
+		t.Fatalf("unexpected rev1 ClusterBundle metadata: %+v", st1.Bundle)
+	}
+	for _, sec := range []string{consoleKey, fedSecret, bundleSecret, rev1Meta.SignatureHex} {
+		if strings.Contains(string(cBody1), sec) {
+			t.Fatalf("secret leaked in GET /control/cluster response")
+		}
+	}
+	cTag1 := cResp1.Header.Get("ETag")
+	cResp304, _ := fetchCluster(cTag1)
+	if cResp304.StatusCode != http.StatusNotModified {
+		t.Fatalf("GET /control/cluster conditional status=%d, want 304", cResp304.StatusCode)
+	}
+
+	// 5. Real SIGHUP hot reload on POSIX: Rev 1 -> Rev 2 (ok), Rollback to Rev 1 (fail-safe), Tampered (fail-safe), Idempotent Rev 2 (ok).
+	if runtime.GOOS != "windows" {
+		selfProc, err := os.FindProcess(os.Getpid())
+		if err != nil {
+			t.Fatalf("os.FindProcess: %v", err)
+		}
+
+		// 5a. Upgrade to Rev 2 via atomic file replacement + SIGHUP.
+		if err := bundle.WriteFileAtomic(bundleFile, rev2Raw, 0o644); err != nil {
+			t.Fatalf("write rev2 bundle: %v", err)
+		}
+		if err := selfProc.Signal(syscall.SIGHUP); err != nil {
+			t.Fatalf("send SIGHUP (rev2): %v", err)
+		}
+
+		var st2 console.ClusterState
+		reloadDeadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(reloadDeadline) {
+			_, body := fetchCluster("")
+			_ = json.Unmarshal(body, &st2)
+			if st2.Bundle.Revision == 2 && st2.Bundle.BundleID == rev2Meta.BundleID {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if st2.Bundle.Revision != 2 || st2.Bundle.BundleID != rev2Meta.BundleID || st2.Bundle.Issuer != "meridian-release-ci-v2" || st2.Bundle.ETag == rev1ETag {
+			t.Fatalf("SIGHUP upgrade to rev2 failed: %+v\nlogs:\n%s", st2.Bundle, out.String())
+		}
+
+		bResp2, bBody2 := fetchBundle(rev1ETag)
+		if bResp2.StatusCode != http.StatusOK || !bytes.Equal(bBody2, rev2Raw) ||
+			bResp2.Header.Get(federation.BundleRevisionHeader) != "2" ||
+			bResp2.Header.Get(federation.BundleIDHeader) != rev2Meta.BundleID {
+			t.Fatalf("GET /federation/bundle after SIGHUP rev2 mismatch: status=%d rev=%q id=%q",
+				bResp2.StatusCode, bResp2.Header.Get(federation.BundleRevisionHeader), bResp2.Header.Get(federation.BundleIDHeader))
+		}
+
+		// 5b. Rollback to Rev 1 -> Fail-Safe keeps Rev 2 published!
+		errCountBefore := strings.Count(out.String(), "Bundle Reload: status=error")
+		if err := bundle.WriteFileAtomic(bundleFile, rev1Raw, 0o644); err != nil {
+			t.Fatalf("write rollback rev1 bundle: %v", err)
+		}
+		if err := selfProc.Signal(syscall.SIGHUP); err != nil {
+			t.Fatalf("send SIGHUP (rollback): %v", err)
+		}
+		waitErrDeadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(waitErrDeadline) {
+			if strings.Count(out.String(), "Bundle Reload: status=error") > errCountBefore {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if strings.Count(out.String(), "Bundle Reload: status=error") <= errCountBefore {
+			t.Fatalf("expected rollback SIGHUP error log:\n%s", out.String())
+		}
+		bAfterRollback, bBodyRollback := fetchBundle("")
+		if bAfterRollback.StatusCode != http.StatusOK || !bytes.Equal(bBodyRollback, rev2Raw) || bAfterRollback.Header.Get(federation.BundleRevisionHeader) != "2" {
+			t.Fatalf("rollback SIGHUP corrupted active bundle: status=%d rev=%q", bAfterRollback.StatusCode, bAfterRollback.Header.Get(federation.BundleRevisionHeader))
+		}
+
+		// 5c. Tampered file + SIGHUP -> Fail-Safe keeps Rev 2 published!
+		errCountBefore = strings.Count(out.String(), "Bundle Reload: status=error")
+		if err := bundle.WriteFileAtomic(bundleFile, []byte(`{"schema_version":"ouroboros-bundle-v1","tampered":true}`), 0o644); err != nil {
+			t.Fatalf("write tampered bundle: %v", err)
+		}
+		if err := selfProc.Signal(syscall.SIGHUP); err != nil {
+			t.Fatalf("send SIGHUP (tampered): %v", err)
+		}
+		waitErrDeadline = time.Now().Add(4 * time.Second)
+		for time.Now().Before(waitErrDeadline) {
+			if strings.Count(out.String(), "Bundle Reload: status=error") > errCountBefore {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if strings.Count(out.String(), "Bundle Reload: status=error") <= errCountBefore {
+			t.Fatalf("expected tampered SIGHUP error log:\n%s", out.String())
+		}
+		_, cAfterTamper := fetchCluster("")
+		var stAfterTamper console.ClusterState
+		if err := json.Unmarshal(cAfterTamper, &stAfterTamper); err != nil || stAfterTamper.Bundle.Revision != 2 || stAfterTamper.Bundle.BundleID != rev2Meta.BundleID {
+			t.Fatalf("tampered SIGHUP altered ClusterBundle: err=%v bundle=%+v", err, stAfterTamper.Bundle)
+		}
+
+		// 5d. Restore Rev 2 + idempotent SIGHUP -> succeeds and leaves valid bundle on disk for doctor check.
+		okCountBefore := strings.Count(out.String(), "Bundle Reload: status=ok")
+		if err := bundle.WriteFileAtomic(bundleFile, rev2Raw, 0o644); err != nil {
+			t.Fatalf("restore rev2 bundle: %v", err)
+		}
+		if err := selfProc.Signal(syscall.SIGHUP); err != nil {
+			t.Fatalf("send SIGHUP (idempotent rev2): %v", err)
+		}
+		waitOkDeadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(waitOkDeadline) {
+			if strings.Count(out.String(), "Bundle Reload: status=ok") > okCountBefore {
+				break
+			}
+			time.Sleep(25 * time.Millisecond)
+		}
+		if strings.Count(out.String(), "Bundle Reload: status=ok") <= okCountBefore {
+			t.Fatalf("expected idempotent rev2 SIGHUP ok log:\n%s", out.String())
+		}
+	}
+
+	// 6. Run `ouroboros doctor` with ALL 8 targets (including -bundle-file & -bundle-key-file) against live v6.0.0 console -> 8/8 PASS!
+	var docOut bytes.Buffer
+	if err := run(ctx, []string{
+		"doctor",
+		"-scenario", scenarioFile,
+		"-key-file", consoleKeyFile,
+		"-fed-key-file", fedKeyFile,
+		"-tls-cert", tlsCertFile,
+		"-tls-key", tlsKeyFile,
+		"-plan", planPath,
+		"-dir", bridgeDir,
+		"-bundle-file", bundleFile,
+		"-bundle-key-file", bundleKeyFile,
+		"-live-console", obsBase,
+		"-json",
+	}, &docOut); err != nil {
+		t.Fatalf("ouroboros doctor 8-check live pass failed: err=%v out=%s", err, docOut.String())
+	}
+	var docRep doctor.Report
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
+		t.Fatalf("unmarshal 8-check doctor JSON: %v\nraw=%s", err, docOut.String())
+	}
+	if !docRep.Passed || docRep.Version != "v6.0.0" || len(docRep.Checks) != 8 || docRep.PassCount != 8 || docRep.WarnCount != 0 || docRep.FailCount != 0 {
+		t.Fatalf("expected 8/8 PASS v6.0.0 doctor report, got %+v\nraw=%s", docRep, docOut.String())
+	}
+	if docRep.Checks[7].Name != "signed_bundle_audit" || !docRep.Checks[7].Passed || docRep.Checks[7].Severity != doctor.SeverityPass {
+		t.Fatalf("unexpected 8th doctor check: %+v", docRep.Checks[7])
+	}
+	for _, sec := range []string{consoleKey, fedSecret, bundleSecret, rev1Meta.SignatureHex, rev2Meta.SignatureHex} {
+		if strings.Contains(docOut.String(), sec) {
+			t.Fatalf("secret leaked in 8-check doctor JSON")
+		}
+	}
+
+	// 6b. Missing pair (-bundle-file without -bundle-key-file) -> exit 1 with 8th check FAIL.
+	var docPairFail bytes.Buffer
+	pairErr := run(ctx, []string{"doctor", "-bundle-file", bundleFile, "-json"}, &docPairFail)
+	if exitCodeOf(pairErr) != 1 {
+		t.Fatalf("doctor -bundle-file without -bundle-key-file exit=%d (err=%v), want 1", exitCodeOf(pairErr), pairErr)
+	}
+
+	// 7. Graceful shutdown cleans up HTTP, Console, Federation, and SIGHUP goroutine cleanly.
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve shutdown error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown with signed bundle + SIGHUP")
+	}
+	for _, sec := range []string{consoleKey, fedSecret, bundleSecret} {
+		if strings.Contains(out.String(), sec) {
+			t.Fatalf("secret leaked in full serve output")
 		}
 	}
 }

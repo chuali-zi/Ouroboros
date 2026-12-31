@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v5.3.0.
-# Every metric name and label strictly matches the frozen v5.3.0 OpenMetrics contract (60 Core + 17 Edge = 77 families).
+# Prometheus alerting rules for Ouroboros v6.0.0.
+# Every metric name and label strictly matches the frozen v6.0.0 OpenMetrics contract (60 Core + 20 Edge = 80 families / 32 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -297,6 +297,26 @@ groups:
         annotations:
           summary: "Ouroboros Edge zero-config scanner auto-diversion triggered"
           description: "ouroboros_edge_auto_diverts_total increased by {{ $value | printf \"%.0f\" }} in 5m; edge proxy automatically diverted traffic into the decoy pool via Stage 3(d) per-IP sliding-window request burst detection."
+
+      - alert: OuroborosEdgeBundleRejected
+        expr: increase(ouroboros_edge_bundle_rejections_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge rejected a signed policy bundle"
+          description: "ouroboros_edge_bundle_rejections_total increased by {{ $value | printf \"%.0f\" }} in 5m (signature mismatch, digest tampering, expiration, revision rollback, or invalid policy payload); previous active policy remains enforced in Fail-Safe mode — inspect bundle via ouroboros-bridge verify-bundle."
+
+      - alert: OuroborosEdgeBundleSyncError
+        expr: (ouroboros_edge_bundle_pulls_total > 0 and ouroboros_edge_bundle_revision == 0) or (increase(ouroboros_edge_bundle_pulls_total[5m]) > 0 and increase(ouroboros_edge_policy_reload_errors_total[5m]) > 0)
+        for: 2m
+        labels:
+          severity: warning
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge signed policy bundle synchronization is failing"
+          description: "ouroboros-edge has been polling a remote signed policy bundle without an applied revision or encountering reload/fetch errors for >2m; inspect -policy-url reachability, 0600 -policy-key-file, and federation /federation/bundle availability."
 
       - alert: OuroborosScrapeTargetDown
         expr: up{job=~"ouroboros_core|ouroboros_edge"} == 0

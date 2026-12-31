@@ -24,7 +24,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v5.3.0"
+const version = "v6.0.0"
 
 const maxBaselineBytes = 4 << 20
 

@@ -19,7 +19,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, nil, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-forge v5.3.0") {
+	if !strings.Contains(out.String(), "ouroboros-forge v6.0.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -29,7 +29,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"-h"}, nil, &out, &errBuf); code != 0 {
 		t.Fatalf("help exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "v5.3.0") || !strings.Contains(out.String(), "ouroboros-forge compile") {
+	if !strings.Contains(out.String(), "v6.0.0") || !strings.Contains(out.String(), "ouroboros-forge compile") {
 		t.Fatalf("unexpected help output: %q", out.String())
 	}
 
