@@ -143,6 +143,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	searchKey, _, _ := tx.MintLureToken(scene.ChannelEnv, "search-url", 0)
 	grpcAuthTok, _, _ := tx.MintLureToken(scene.ChannelEnv, "grpc-endpoint", 0)
 	mqttPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "mqtt-url", 0)
+	socksPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "socks5-proxy", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -174,6 +175,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"GRPC_AUTH_TOKEN=" + grpcAuthTok,
 		"MQTT_URL=mqtt://" + svcAccount + ":" + mqttPass + "@mqtt." + w.Domain() + ":1883",
 		"MQTT_CLIENT_ID=" + w.BrandSlug() + "-telemetry-gw-01",
+		"SOCKS5_PROXY=socks5://" + svcAccount + ":" + socksPass + "@egress." + w.Domain() + ":1080",
 		"",
 	}, "\n")
 	return engine.ActionResult{

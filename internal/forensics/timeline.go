@@ -382,16 +382,22 @@ func BuildTimeline(rep *Report) TimelineReport {
 		}
 
 		// Suppress redundant standalone signals when an event already recorded
-		// the exact same (action, worker, protocol) hop for this token.
+		// the exact same (action, worker, protocol) hop for this token, or when
+		// a mint event by the same worker already exists (companion mint signals
+		// lose event_seq and protocol context after JSON Report round-tripping).
 		type dedupKey struct {
 			act    string
 			worker string
 			proto  string
 		}
 		eventSeen := make(map[dedupKey]bool, len(rawRefs))
+		eventMintWorker := make(map[string]bool, 1)
 		for _, r := range rawRefs {
 			if r.kind == "event" && (r.baseAction == "mint" || r.baseAction == "redeem") {
 				eventSeen[dedupKey{act: r.baseAction, worker: r.workerID, proto: r.protocol}] = true
+				if r.baseAction == "mint" {
+					eventMintWorker[r.workerID] = true
+				}
 			}
 		}
 
@@ -399,6 +405,9 @@ func BuildTimeline(rep *Report) TimelineReport {
 		sigSeen := make(map[dedupKey]bool, len(rawRefs))
 		for _, r := range rawRefs {
 			if r.kind == "signal" && (r.baseAction == "mint" || r.baseAction == "redeem") {
+				if r.baseAction == "mint" && eventMintWorker[r.workerID] {
+					continue
+				}
 				k := dedupKey{act: r.baseAction, worker: r.workerID, proto: r.protocol}
 				if eventSeen[k] || sigSeen[k] {
 					continue
@@ -1158,7 +1167,21 @@ func resolveTokenChannels(records []timelineSourceRecord) map[string]string {
 func resolveTokenOrigins(records []timelineSourceRecord, tokenChannels map[string]string) map[string]tokenOriginMeta {
 	origins := make(map[string]tokenOriginMeta)
 
-	// Pass 1: direct mint record provides ground-truth origin worker & protocol.
+	// Pass 1a: direct mint event provides ground-truth origin worker & protocol.
+	for _, rec := range records {
+		if rec.honeyTokenID == "" || rec.kind != "event" || rec.tokenAction != "issued" {
+			continue
+		}
+		key := rec.campaignID + "\x00" + rec.honeyTokenID
+		if _, exists := origins[key]; !exists {
+			origins[key] = tokenOriginMeta{
+				worker:   rec.workerID,
+				protocol: rec.protocol,
+			}
+		}
+	}
+
+	// Pass 1b: fallback to standalone honeytoken_issued signal when no mint event exists.
 	for _, rec := range records {
 		if rec.honeyTokenID == "" {
 			continue
@@ -1168,9 +1191,15 @@ func resolveTokenOrigins(records []timelineSourceRecord, tokenChannels map[strin
 		}
 		key := rec.campaignID + "\x00" + rec.honeyTokenID
 		if _, exists := origins[key]; !exists {
+			proto := rec.protocol
+			if rec.kind == "signal" {
+				if chProto := channelToProtocol(tokenChannels[key]); chProto != "" {
+					proto = chProto
+				}
+			}
 			origins[key] = tokenOriginMeta{
 				worker:   rec.workerID,
-				protocol: rec.protocol,
+				protocol: proto,
 			}
 		}
 	}
@@ -1215,13 +1244,18 @@ func resolveKillChainPhase(mitreIDs []string, proto, routeKind, tokenAction, rul
 			bestIdx = idx
 		}
 	}
+	rk := strings.ToLower(strings.TrimSpace(routeKind))
 	if bestIdx >= 0 {
+		if proto == "socks5" || rk == "socks_decoy" {
+			if lateralIdx, ok := killChainPhaseIndex["lateral_movement"]; ok && bestIdx < lateralIdx {
+				bestIdx = lateralIdx
+			}
+		}
 		spec := canonicalKillChainPhases[bestIdx]
 		return spec.phase, spec.tactic
 	}
 
 	// Fallback phase inference when MITRE techniques are absent.
-	rk := strings.ToLower(strings.TrimSpace(routeKind))
 	switch {
 	case proto == "dns" || rk == "dns_decoy":
 		return "exfiltration", "Exfiltration"
@@ -1231,7 +1265,7 @@ func resolveKillChainPhase(mitreIDs []string, proto, routeKind, tokenAction, rul
 		proto == "mysql" || proto == "memcached" || proto == "ai_gateway" ||
 		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy":
 		return "collection", "Collection"
-	case proto == "ssh" || proto == "websocket" || rk == "ssh_decoy" || rk == "ws_decoy":
+	case proto == "ssh" || proto == "websocket" || proto == "socks5" || rk == "ssh_decoy" || rk == "ws_decoy" || rk == "socks_decoy":
 		return "lateral_movement", "Lateral Movement"
 	case proto == "container_api" || strings.HasPrefix(rk, "container_api_"):
 		return "execution", "Execution"
@@ -1436,6 +1470,8 @@ func inferChannelFromRecord(routeKind, path, proto string) string {
 		return "grpc"
 	case rk == "mqtt_decoy" || proto == "mqtt":
 		return "mqtt"
+	case rk == "socks_decoy" || lp == "/socks5" || strings.HasPrefix(lp, "/socks5/") || proto == "socks5":
+		return "socks5"
 	case strings.HasPrefix(rk, "agent_trap_") || isAgentTrapPath(lp) || proto == "agent_trap":
 		return "agent_trap"
 	case proto == "ssh":
@@ -1471,6 +1507,8 @@ func channelToProtocol(ch string) string {
 		return "grpc"
 	case "mqtt":
 		return "mqtt"
+	case "socks5":
+		return "socks5"
 	case "agent_trap":
 		return "agent_trap"
 	case "mysql":

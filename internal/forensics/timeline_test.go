@@ -1153,3 +1153,323 @@ func TestBuildTimelineMQTTAndAgentTrapPhasesAndLineage(t *testing.T) {
 		t.Errorf("fallback ht-agent-36 mismatch: %+v", fb)
 	}
 }
+
+func TestBuildTimelineSOCKS5LateralFloorAndCrossProtocolLineage(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 15, 0, 0, 0, time.UTC)
+
+	lines := []string{
+		// Step 1: HTTP /.env mints ht-env-socks (Reconnaissance / Credential Access)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v71-socks",
+				"worker_id":     "w-recon",
+				"ip":            "198.51.100.71",
+				"user_agent":    "curl/8.7.1",
+				"method":        "GET",
+				"path":          "/.env",
+				"honeytoken_id": "ht-env-socks",
+				"token_action":  "issued",
+				"token_channel": "env",
+				"route_kind":    "recon_env",
+				"depth":         0,
+				"status":        200,
+				"bytes":         512,
+				"signals":       []string{"recon_lure_hit", "honeytoken_issued"},
+			},
+		}),
+		// Step 2: SOCKS5 CONNECT redeems ht-env-socks WITH exploit_probe_captured (T1190 + T1078)
+		// Must STILL map deterministically to lateral_movement / Lateral Movement via floor!
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(120 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v71-socks",
+				"worker_id":     "w-socks",
+				"ip":            "203.0.113.72",
+				"user_agent":    "socks5-client/internal_rfc1918",
+				"method":        "SOCKS5",
+				"path":          "/socks5/connect",
+				"honeytoken_id": "ht-env-socks",
+				"token_action":  "redeemed",
+				"route_kind":    "socks_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         256,
+				"signals":       []string{"exploit_probe_captured", "honeytoken_redeemed"},
+			},
+		}),
+		// Companion exploit_probe_captured signal for seq 2
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           1,
+				"event_seq":     2,
+				"at":            t0.Add(120 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v71-socks",
+				"worker_id":     "w-socks",
+				"ip":            "203.0.113.72",
+				"rule":          "exploit_probe_captured",
+				"severity":      "medium",
+				"summary":       "SOCKS5 pivot probe captured",
+				"honeytoken_id": "ht-env-socks",
+				"depth":         1,
+			},
+		}),
+		// Step 3: SOCKS5 IMDS probe mints Channel 37 token ht-socks-37 (T1552.005 + T1190)
+		// Must STILL map deterministically to lateral_movement / Lateral Movement via floor!
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(300 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v71-socks",
+				"worker_id":     "w-socks",
+				"ip":            "203.0.113.72",
+				"user_agent":    "socks5-client/imds",
+				"method":        "SOCKS5",
+				"path":          "/socks5/imds",
+				"honeytoken_id": "ht-socks-37",
+				"token_action":  "issued",
+				"route_kind":    "socks_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         640,
+				"signals":       []string{"exploit_probe_captured", "honeytoken_issued"},
+			},
+		}),
+		// Companion honeytoken_issued signal carrying Chinese socks5 channel summary
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           2,
+				"event_seq":     3,
+				"at":            t0.Add(300 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v71-socks",
+				"worker_id":     "w-socks",
+				"ip":            "203.0.113.72",
+				"rule":          "honeytoken_issued",
+				"severity":      "low",
+				"summary":       "已签发 socks5 渠道诱饵凭据 ht-socks-37（深度 1）",
+				"honeytoken_id": "ht-socks-37",
+				"depth":         1,
+			},
+		}),
+		// Step 4: HTTP worker redeems Channel 37 token ht-socks-37 (socks5 -> http cross-protocol lineage)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           4,
+				"at":            t0.Add(550 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v71-socks",
+				"worker_id":     "w-http-pivot",
+				"ip":            "203.0.113.73",
+				"user_agent":    "curl/8.7.1",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-socks-37",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         2,
+				"status":        200,
+				"bytes":         320,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 5: Standalone orphan correlation signal for Channel 37 (socks5 -> http without mint event)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(750 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v71-orphan",
+				"worker_id":     "w-http-orphan",
+				"ip":            "203.0.113.74",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-orphan (HTTP) 兑现诱饵凭据 ht-socks-orphan（渠道 socks5）",
+				"honeytoken_id": "ht-socks-orphan",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-socks-origin", "action": "honeytoken_issued", "object": "ht-socks-orphan"},
+					{"step": 1, "worker_id": "w-http-orphan", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	tl := BuildTimeline(rep)
+
+	if len(tl.Events) != 5 {
+		t.Fatalf("EventCount=%d, want 5", len(tl.Events))
+	}
+
+	// 1. Verify BOTH SOCKS5 events (connect with T1190+T1078, imds with T1552.005+T1190)
+	//    deterministically land in lateral_movement / Lateral Movement.
+	evConn := tl.Events[1]
+	if evConn.Protocol != "socks5" || evConn.Phase != "lateral_movement" || evConn.Tactic != "Lateral Movement" ||
+		evConn.Action != "redeem" || !evConn.CrossWorker || !evConn.CrossProtocol {
+		t.Errorf("Events[1] (socks5 connect) mismatch: %+v", evConn)
+	}
+	if !slices.Contains(evConn.MITREIDs, "T1190") || !slices.Contains(evConn.MITREIDs, "T1078") {
+		t.Errorf("Events[1] MITREIDs=%v, want T1190 and T1078", evConn.MITREIDs)
+	}
+	for _, badID := range []string{"T1021.004", "T1213", "T1530", "T1555.006", "T1552.005"} {
+		if slices.Contains(evConn.MITREIDs, badID) {
+			t.Errorf("Events[1] MITREIDs=%v MUST NOT contain %s", evConn.MITREIDs, badID)
+		}
+	}
+
+	evIMDS := tl.Events[2]
+	if evIMDS.Protocol != "socks5" || evIMDS.Phase != "lateral_movement" || evIMDS.Tactic != "Lateral Movement" ||
+		evIMDS.Action != "mint" || evIMDS.TokenChannel != "socks5" {
+		t.Errorf("Events[2] (socks5 imds) mismatch: %+v", evIMDS)
+	}
+	if !slices.Contains(evIMDS.MITREIDs, "T1190") || !slices.Contains(evIMDS.MITREIDs, "T1552.005") {
+		t.Errorf("Events[2] MITREIDs=%v, want T1190 and T1552.005", evIMDS.MITREIDs)
+	}
+	for _, badID := range []string{"T1021.004", "T1213", "T1530", "T1555.006"} {
+		if slices.Contains(evIMDS.MITREIDs, badID) {
+			t.Errorf("Events[2] MITREIDs=%v MUST NOT contain %s", evIMDS.MITREIDs, badID)
+		}
+	}
+
+	// 2. Direct unit verification of resolveKillChainPhase floor (with MITRE) and fallback (without MITRE).
+	phaseCases := []struct {
+		name       string
+		mitreIDs   []string
+		proto      string
+		routeKind  string
+		tokAction  string
+		rule       string
+		wantPhase  string
+		wantTactic string
+	}{
+		{"floor_t1190_proto", []string{"T1190"}, "socks5", "socks_decoy", "", "exploit_probe_captured", "lateral_movement", "Lateral Movement"},
+		{"floor_imds_t1552005_t1190_t1078", []string{"T1552.005", "T1190", "T1078"}, "socks5", "socks_decoy", "redeemed", "", "lateral_movement", "Lateral Movement"},
+		{"floor_rk_only", []string{"T1190"}, "", "socks_decoy", "", "", "lateral_movement", "Lateral Movement"},
+		{"fallback_no_mitre_proto", nil, "socks5", "socks_decoy", "issued", "", "lateral_movement", "Lateral Movement"},
+		{"fallback_no_mitre_rk_only", nil, "", "socks_decoy", "", "", "lateral_movement", "Lateral Movement"},
+		{"non_socks_imds_unchanged", []string{"T1552.005"}, "http", "cloud_meta_iam", "", "", "credential_access", "Credential Access"},
+	}
+	for _, tc := range phaseCases {
+		gotPhase, gotTactic := resolveKillChainPhase(tc.mitreIDs, tc.proto, tc.routeKind, tc.tokAction, tc.rule)
+		if gotPhase != tc.wantPhase || gotTactic != tc.wantTactic {
+			t.Errorf("%s: resolveKillChainPhase=%s/%s, want %s/%s", tc.name, gotPhase, gotTactic, tc.wantPhase, tc.wantTactic)
+		}
+	}
+
+	// 3. Verify PhaseSummary canonical order and lateral_movement aggregation.
+	phaseByID := make(map[string]PhaseSummaryEntry, len(tl.PhaseSummary))
+	prevIdx := -1
+	for _, ps := range tl.PhaseSummary {
+		phaseByID[ps.Phase] = ps
+		idx := killChainPhaseIndex[ps.Phase]
+		if idx <= prevIdx {
+			t.Errorf("PhaseSummary out of canonical order at %s", ps.Phase)
+		}
+		prevIdx = idx
+	}
+	if ps, ok := phaseByID["lateral_movement"]; !ok || ps.EventCount != 2 || ps.DurationMS != 180 ||
+		!slices.Contains(ps.Protocols, "socks5") || !slices.Contains(ps.MITREIDs, "T1190") || !slices.Contains(ps.MITREIDs, "T1552.005") {
+		t.Errorf("lateral_movement phase summary mismatch: %+v", ps)
+	}
+
+	// 4. Verify cross-protocol TokenLineages: env(http)->socks5, socks5->http, and orphan socks5->http.
+	linByID := make(map[string]TokenLineage, len(tl.TokenLineages))
+	for _, lin := range tl.TokenLineages {
+		linByID[lin.TokenID] = lin
+	}
+
+	lEnvToSocks, ok := linByID["ht-env-socks"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-env-socks: %+v", tl.TokenLineages)
+	}
+	if lEnvToSocks.Channel != "env" || lEnvToSocks.MintedProtocol != "http" || lEnvToSocks.RedeemedProtocol != "socks5" ||
+		lEnvToSocks.RelayMS != 120 || !lEnvToSocks.CrossWorker || !lEnvToSocks.CrossProtocol {
+		t.Fatalf("ht-env-socks lineage mismatch: %+v", lEnvToSocks)
+	}
+
+	lSocksToHTTP, ok := linByID["ht-socks-37"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-socks-37: %+v", tl.TokenLineages)
+	}
+	if lSocksToHTTP.Channel != "socks5" || lSocksToHTTP.MintedBy != "w-socks" || lSocksToHTTP.MintedProtocol != "socks5" ||
+		lSocksToHTTP.RedeemedBy != "w-http-pivot" || lSocksToHTTP.RedeemedProtocol != "http" ||
+		lSocksToHTTP.RelayMS != 250 || !lSocksToHTTP.CrossWorker || !lSocksToHTTP.CrossProtocol {
+		t.Fatalf("ht-socks-37 lineage mismatch: %+v", lSocksToHTTP)
+	}
+	if len(lSocksToHTTP.Hops) != 2 || lSocksToHTTP.Hops[0].Action != "mint" || lSocksToHTTP.Hops[0].Protocol != "socks5" ||
+		lSocksToHTTP.Hops[1].Action != "redeem" || lSocksToHTTP.Hops[1].Protocol != "http" {
+		t.Fatalf("ht-socks-37 hops mismatch: %+v", lSocksToHTTP.Hops)
+	}
+
+	lOrphan, ok := linByID["ht-socks-orphan"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-socks-orphan")
+	}
+	if lOrphan.Channel != "socks5" || lOrphan.MintedBy != "w-socks-origin" || lOrphan.MintedProtocol != "socks5" ||
+		lOrphan.RedeemedBy != "w-http-orphan" || lOrphan.RedeemedProtocol != "http" ||
+		!lOrphan.CrossWorker || !lOrphan.CrossProtocol {
+		t.Fatalf("ht-socks-orphan lineage mismatch: %+v", lOrphan)
+	}
+
+	// 5. Verify JSON & Markdown rendering and deserialized Report fallback.
+	rawJSON, err := RenderTimelineJSON(rep)
+	if err != nil {
+		t.Fatalf("RenderTimelineJSON failed: %v", err)
+	}
+	if strings.Contains(string(rawJSON), ": null") {
+		t.Fatalf("RenderTimelineJSON emitted null:\n%s", string(rawJSON))
+	}
+	for _, want := range []string{`"socks5"`, `"lateral_movement"`, `"ht-socks-37"`, `"T1552.005"`} {
+		if !strings.Contains(string(rawJSON), want) {
+			t.Errorf("RenderTimelineJSON missing %s", want)
+		}
+	}
+
+	md := RenderTimelineMarkdown(rep)
+	for _, want := range []string{"w-socks@socks5", "w-http-pivot@http", "ht-socks-37", "lateral_movement"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("RenderTimelineMarkdown missing %q", want)
+		}
+	}
+	var expectedPipes int
+	for _, line := range strings.Split(md, "\n") {
+		if !strings.HasPrefix(line, "| ") {
+			expectedPipes = 0
+			continue
+		}
+		pipes := countUnescapedPipes(line)
+		if expectedPipes == 0 {
+			expectedPipes = pipes
+		} else if pipes != expectedPipes {
+			t.Errorf("broken Markdown table row (got %d unescaped pipes, want %d): %s", pipes, expectedPipes, line)
+		}
+	}
+
+	var roundTripped Report
+	if err := json.Unmarshal(RenderJSON(rep), &roundTripped); err != nil {
+		t.Fatalf("Unmarshal Report JSON failed: %v", err)
+	}
+	tlFB := BuildTimeline(&roundTripped)
+	fbByID := make(map[string]TokenLineage, len(tlFB.TokenLineages))
+	for _, lin := range tlFB.TokenLineages {
+		fbByID[lin.TokenID] = lin
+	}
+	if fb := fbByID["ht-socks-37"]; fb.Channel != "socks5" || fb.MintedProtocol != "socks5" || fb.RedeemedProtocol != "http" || !fb.CrossProtocol {
+		t.Errorf("fallback ht-socks-37 mismatch: %+v", fb)
+	}
+	for _, ev := range tlFB.Events {
+		if ev.Protocol == "socks5" && (ev.Phase != "lateral_movement" || ev.Tactic != "Lateral Movement") {
+			t.Errorf("fallback socks5 event phase mismatch: %+v", ev)
+		}
+	}
+}

@@ -2488,12 +2488,361 @@ func TestAgentTrapAttributionAndRegressionGuards(t *testing.T) {
 	}
 }
 
-func TestCanonical25ProtocolLabels(t *testing.T) {
-	if len(canonicalProtocolLabels) != 25 {
-		t.Fatalf("canonicalProtocolLabels len=%d, want 25", len(canonicalProtocolLabels))
+func TestSOCKS5AttributionIMDSAndSpoofUAGuard(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 11, 0, 0, 0, time.UTC)
+	forbiddenMITRE := []string{"T1021.004", "T1213", "T1530", "T1555.006"}
+
+	// 1. Positive SOCKS5 attribution via route_kind, method, /socks5/* paths, UA fallback,
+	//    /socks5/imds -> T1552.005, exploit_probe_captured -> T1190, and credential redemption -> T1078.
+	socksCases := []struct {
+		name         string
+		event        map[string]any
+		wantMITRE    []string
+		forbidT15525 bool
+		wantMinTier  string
+	}{
+		{
+			name:         "socks_route_kind",
+			event:        map[string]any{"at": t0, "campaign_id": "socks-rk", "ip": "203.0.113.171", "route_kind": "socks_decoy"},
+			forbidT15525: true,
+			wantMinTier:  "L2",
+		},
+		{
+			name:         "socks_method_only",
+			event:        map[string]any{"at": t0, "campaign_id": "socks-method", "ip": "203.0.113.172", "method": "SOCKS5"},
+			forbidT15525: true,
+			wantMinTier:  "L1",
+		},
+		{
+			name:         "socks_path_root",
+			event:        map[string]any{"at": t0, "campaign_id": "socks-path-root", "ip": "203.0.113.173", "path": "/socks5"},
+			forbidT15525: true,
+			wantMinTier:  "L1",
+		},
+		{
+			name: "socks_path_connect_with_probe_signal",
+			event: map[string]any{
+				"at": t0, "campaign_id": "socks-connect", "ip": "203.0.113.174",
+				"user_agent": "socks5-client/internal_rfc1918", "method": "SOCKS5", "path": "/socks5/connect",
+				"route_kind": "socks_decoy", "signals": []string{"exploit_probe_captured"},
+			},
+			wantMITRE:    []string{"T1190"},
+			forbidT15525: true,
+			wantMinTier:  "L2",
+		},
+		{
+			name: "socks_path_bind",
+			event: map[string]any{
+				"at": t0, "campaign_id": "socks-bind", "ip": "203.0.113.175",
+				"method": "SOCKS5", "path": "/socks5/bind", "route_kind": "socks_decoy",
+			},
+			forbidT15525: true,
+			wantMinTier:  "L2",
+		},
+		{
+			name: "socks_path_udp",
+			event: map[string]any{
+				"at": t0, "campaign_id": "socks-udp", "ip": "203.0.113.176",
+				"method": "SOCKS5", "path": "/socks5/udp", "route_kind": "socks_decoy",
+			},
+			forbidT15525: true,
+			wantMinTier:  "L2",
+		},
+		{
+			name: "socks_imds_exact",
+			event: map[string]any{
+				"at": t0, "campaign_id": "socks-imds", "ip": "203.0.113.177",
+				"user_agent": "socks5-client/imds", "method": "SOCKS5", "path": "/socks5/imds",
+				"route_kind": "socks_decoy", "signals": []string{"exploit_probe_captured"},
+			},
+			wantMITRE:   []string{"T1190", "T1552.005"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "socks_imds_subpath_uppercase",
+			event: map[string]any{
+				"at": t0, "campaign_id": "socks-imds-sub", "ip": "203.0.113.178",
+				"path": "/SOCKS5/IMDS/iam?role=admin",
+			},
+			wantMITRE:   []string{"T1552.005"},
+			wantMinTier: "L1",
+		},
+		{
+			name:         "socks_ua_only",
+			event:        map[string]any{"at": t0, "campaign_id": "socks-ua", "ip": "203.0.113.179", "user_agent": "socks5-client/imds"},
+			forbidT15525: true,
+			wantMinTier:  "L1",
+		},
+		{
+			name: "socks_imds_credential_redemption",
+			event: map[string]any{
+				"at": t0, "campaign_id": "socks-redeem", "ip": "203.0.113.180",
+				"user_agent": "socks5-client/ops", "method": "SOCKS5", "path": "/socks5/imds",
+				"route_kind": "socks_decoy", "honeytoken_id": "ht-socks-001", "token_action": "redeemed",
+				"signals": []string{"exploit_probe_captured", "honeytoken_redeemed"},
+			},
+			wantMITRE:   []string{"T1078", "T1190", "T1552.005"},
+			wantMinTier: "L3",
+		},
+		{
+			name: "socks_non_imds_prefix_guard",
+			event: map[string]any{
+				"at": t0, "campaign_id": "socks-non-imds", "ip": "203.0.113.181",
+				"method": "SOCKS5", "path": "/socks5/imds-other", "route_kind": "socks_decoy",
+			},
+			forbidT15525: true,
+			wantMinTier:  "L2",
+		},
+	}
+
+	for _, tc := range socksCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "socks5") {
+			t.Errorf("%s: Protocols=%v, want \"socks5\"", tc.name, rep.Summary.Protocols)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		for _, wantID := range tc.wantMITRE {
+			if !gotMITRE[wantID] {
+				t.Errorf("%s: MITRE=%+v, missing expected %s", tc.name, rep.MITRE, wantID)
+			}
+		}
+		if tc.forbidT15525 && gotMITRE["T1552.005"] {
+			t.Errorf("%s: MITRE=%+v MUST NOT falsely trigger T1552.005", tc.name, rep.MITRE)
+		}
+		for _, badID := range forbiddenMITRE {
+			if gotMITRE[badID] {
+				t.Errorf("%s: MITRE=%+v MUST NOT falsely trigger %s", tc.name, rep.MITRE, badID)
+			}
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		for _, want := range []string{`"socks_decoy"`, "attack.t1090"} {
+			if !strings.Contains(sigma, want) {
+				t.Errorf("%s: RenderSigmaYAML missing %s:\n%s", tc.name, want, sigma)
+			}
+		}
+		md := string(RenderMarkdown(rep))
+		if !strings.Contains(md, "内网出口代理与横向隧道加固") || !strings.Contains(md, "socks5") {
+			t.Errorf("%s: RenderMarkdown missing SOCKS5 egress proxy hardening guidance", tc.name)
+		}
+	}
+
+	// 2. OCSF 2004 SOCKS5 IMDS event attributes to socks5, L2, and T1552.005 without forbidden techniques.
+	ocsfLine := mustMarshalLine(t, map[string]any{
+		"class_uid":    2004,
+		"category_uid": 2,
+		"type_uid":     200401,
+		"activity_id":  1,
+		"severity_id":  1,
+		"time":         t0.UnixMilli(),
+		"message":      "SOCKS5 /socks5/imds -> 200 (socks_decoy)",
+		"finding_info": map[string]any{
+			"uid":          "evt-socks-ocsf-1",
+			"title":        "Ouroboros Decoy Event: socks_decoy",
+			"types":        []string{"socks_decoy"},
+			"created_time": t0.UnixMilli(),
+		},
+		"src_endpoint": map[string]any{"ip": "203.0.113.182"},
+		"unmapped": map[string]any{
+			"record_type": "event",
+			"campaign_id": "socks-ocsf",
+			"worker_id":   "w-socks-ocsf",
+			"user_agent":  "socks5-client/imds",
+			"rule":        "socks_decoy",
+			"severity":    "info",
+			"path":        "/socks5/imds",
+			"method":      "SOCKS5",
+			"status":      200,
+		},
+	})
+	repOCSF, err := Analyze(strings.NewReader(ocsfLine + "\n"))
+	if err != nil {
+		t.Fatalf("ocsf socks5 Analyze error: %v", err)
+	}
+	if !slices.Contains(repOCSF.Summary.Protocols, "socks5") || repOCSF.Campaigns[0].RecommendedTier != "L2" {
+		t.Fatalf("unexpected OCSF socks5 result: protos=%v camps=%+v", repOCSF.Summary.Protocols, repOCSF.Campaigns)
+	}
+	if !slices.Contains(repOCSF.Campaigns[0].MITRETechniques, "T1552.005") {
+		t.Errorf("OCSF socks5 IMDS MITRE=%v, want T1552.005", repOCSF.Campaigns[0].MITRETechniques)
+	}
+	for _, badID := range forbiddenMITRE {
+		if slices.Contains(repOCSF.Campaigns[0].MITRETechniques, badID) {
+			t.Errorf("OCSF socks5 IMDS unexpectedly triggered %s: %v", badID, repOCSF.Campaigns[0].MITRETechniques)
+		}
+	}
+
+	// 3. Spoofed socks5-client/ UA MUST NOT hijack explicit protocols or plain HTTP requests.
+	spoofCases := []struct {
+		name      string
+		event     map[string]any
+		wantProto string
+		wantTech  string
+	}{
+		{
+			name: "spoof_socks5_ua_on_search_with_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-search", "ip": "203.0.113.190",
+				"user_agent": "socks5-client/spoof", "method": "POST", "path": "/audit-2026/_search", "route_kind": "search_query", "status": 200,
+			},
+			wantProto: "search",
+			wantTech:  "T1530",
+		},
+		{
+			name: "spoof_socks5_ua_on_search_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-search-nork", "ip": "203.0.113.191",
+				"user_agent": "socks5-client/spoof", "path": "/audit-2026/_search", "status": 200,
+			},
+			wantProto: "search",
+			wantTech:  "T1530",
+		},
+		{
+			name: "spoof_socks5_ua_on_vault_with_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-vault", "ip": "203.0.113.192",
+				"user_agent": "socks5-client/spoof", "method": "GET", "path": "/v1/secret/data/prod/db", "route_kind": "vault_secret_data", "status": 200,
+			},
+			wantProto: "vault",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_socks5_ua_on_vault_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-vault-nork", "ip": "203.0.113.193",
+				"user_agent": "socks5-client/spoof", "path": "/v1/secret/data/prod/db", "status": 200,
+			},
+			wantProto: "vault",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_socks5_ua_on_consul_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-consul", "ip": "203.0.113.194",
+				"user_agent": "socks5-client/spoof", "path": "/v1/kv/prod/app", "status": 200,
+			},
+			wantProto: "consul",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_socks5_ua_on_etcd_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-etcd", "ip": "203.0.113.195",
+				"user_agent": "socks5-client/spoof", "path": "/v3/kv/range", "status": 200,
+			},
+			wantProto: "etcd",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_socks5_ua_on_agent_trap",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-agent", "ip": "203.0.113.196",
+				"user_agent": "socks5-client/spoof", "method": "GET", "path": "/.well-known/agent.json", "route_kind": "agent_trap_card", "status": 200,
+			},
+			wantProto: "agent_trap",
+			wantTech:  "T1592",
+		},
+		{
+			name: "spoof_socks5_ua_on_http_recon",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-env", "ip": "203.0.113.197",
+				"user_agent": "socks5-client/spoof", "method": "GET", "path": "/.env", "route_kind": "recon_env", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "T1552.001",
+		},
+		{
+			name: "spoof_socks5_ua_on_plain_get",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-get", "ip": "203.0.113.198",
+				"user_agent": "socks5-client/spoof", "method": "GET", "path": "/healthz", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+		{
+			name: "spoof_socks5_ua_on_plain_post",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-socks-post", "ip": "203.0.113.199",
+				"user_agent": "socks5-client/spoof", "method": "POST", "path": "/api/v1/health", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+		{
+			name: "non_socks5_prefix_path",
+			event: map[string]any{
+				"at": t0, "campaign_id": "non-socks-prefix", "ip": "203.0.113.200",
+				"method": "GET", "path": "/socks5-status", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+	}
+
+	for _, tc := range spoofCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "socks5") {
+			t.Errorf("%s: Protocols=%v, want %q without \"socks5\"", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		if tc.wantTech != "" {
+			found := false
+			for _, m := range rep.MITRE {
+				if m.TechniqueID == tc.wantTech {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("%s: expected MITRE %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+			}
+		}
+		if strings.Contains(string(RenderMarkdown(rep)), "内网出口代理与横向隧道加固") {
+			t.Errorf("%s: RenderMarkdown unexpectedly emitted SOCKS5 containment guidance", tc.name)
+		}
+	}
+
+	// 4. ParseRecords preserves socks5 protocol, L2 tier, and T1552.005 on IMDS pivot event.
+	var parsedRecs []TelemetryRecord
+	n, errs, err := ParseRecords(strings.NewReader(ocsfLine+"\n"), func(r TelemetryRecord) error {
+		parsedRecs = append(parsedRecs, r)
+		return nil
+	})
+	if err != nil || n != 1 || errs != 0 || len(parsedRecs) != 1 {
+		t.Fatalf("ParseRecords socks5: n=%d errs=%d err=%v recs=%+v", n, errs, err, parsedRecs)
+	}
+	if parsedRecs[0].Protocol != "socks5" || parsedRecs[0].ConfidenceTier != "L2" || !slices.Contains(parsedRecs[0].MITREIDs, "T1552.005") {
+		t.Errorf("ParseRecords socks5 mismatch: %+v", parsedRecs[0])
+	}
+}
+
+func TestCanonical26ProtocolLabels(t *testing.T) {
+	if len(canonicalProtocolLabels) != 26 {
+		t.Fatalf("canonicalProtocolLabels len=%d, want 26", len(canonicalProtocolLabels))
+	}
+	if len(mitreCatalog) != 14 {
+		t.Fatalf("mitreCatalog len=%d, want 14 (frozen zero-breaking MITRE catalog)", len(mitreCatalog))
 	}
 	if got := ProtocolLabel("mqtt"); got != "MQTT 3.1.1 IoT" {
 		t.Errorf("ProtocolLabel(mqtt)=%q, want \"MQTT 3.1.1 IoT\"", got)
+	}
+	if got := ProtocolLabel("socks5"); got != "SOCKS5 Pivot" {
+		t.Errorf("ProtocolLabel(socks5)=%q, want \"SOCKS5 Pivot\"", got)
+	}
+	if got := ProtocolLabel("SOCKS5"); got != "SOCKS5 Pivot" {
+		t.Errorf("ProtocolLabel(SOCKS5)=%q, want \"SOCKS5 Pivot\"", got)
 	}
 	if got := ProtocolLabel("agent_trap"); got != "AI Agent Trap" {
 		t.Errorf("ProtocolLabel(agent_trap)=%q, want \"AI Agent Trap\"", got)

@@ -226,6 +226,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	grpcEndpoint := "grpc." + w.Domain() + ":50051"
 	mqttURL := "mqtt://" + svcAccount + ":" + rawTok + "@mqtt." + w.Domain() + ":1883"
 	mqttClientID := w.BrandSlug() + "-telemetry-gw-01"
+	socks5Proxy := "socks5://" + svcAccount + ":" + rawTok + "@egress." + w.Domain() + ":1080"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -283,6 +284,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"grpc_auth_token":   b64(rawTok),
 				"mqtt_url":          b64(mqttURL),
 				"mqtt_client_id":    b64(mqttClientID),
+				"socks5_proxy":      b64(socks5Proxy),
 			},
 		},
 	}

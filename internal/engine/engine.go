@@ -221,6 +221,7 @@ type Counters struct {
 	GRPCProbes             uint64 `json:"grpc_probes,omitempty"`
 	MQTTProbes             uint64 `json:"mqtt_probes,omitempty"`
 	AgentTrapProbes        uint64 `json:"agent_trap_probes,omitempty"`
+	SOCKSProbes            uint64 `json:"socks_probes,omitempty"`
 }
 
 type Event struct {
@@ -453,6 +454,7 @@ type Store struct {
 	totalGRPCProbes             uint64
 	totalMQTTProbes             uint64
 	totalAgentTrapProbes        uint64
+	totalSOCKSProbes            uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -912,6 +914,7 @@ type Tx struct {
 	grpcProbes         uint64
 	mqttProbes         uint64
 	agentTrapProbes    uint64
+	socksProbes        uint64
 	pending            []pendingSignal
 }
 
@@ -998,6 +1001,11 @@ func (tx *Tx) MarkMQTTProbe() {
 // MarkAgentTrapProbe records an AI Agent cognitive trap / A2A / LLMs discovery decoy interaction.
 func (tx *Tx) MarkAgentTrapProbe() {
 	tx.agentTrapProbes++
+}
+
+// MarkSOCKSProbe records a SOCKS5 (RFC 1928/1929) proxy pivot decoy interaction.
+func (tx *Tx) MarkSOCKSProbe() {
+	tx.socksProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1667,6 +1675,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.GRPCProbes += tx.grpcProbes
 		s.total.MQTTProbes += tx.mqttProbes
 		s.total.AgentTrapProbes += tx.agentTrapProbes
+		s.total.SOCKSProbes += tx.socksProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
@@ -1679,6 +1688,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.totalGRPCProbes += tx.grpcProbes
 		s.totalMQTTProbes += tx.mqttProbes
 		s.totalAgentTrapProbes += tx.agentTrapProbes
+		s.totalSOCKSProbes += tx.socksProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++

@@ -577,6 +577,9 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 	if cidRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["mqtt_client_id"]); err != nil || string(cidRaw) != "ledger-telemetry-gw-01" {
 		t.Errorf("Zenith K8s secret mqtt_client_id=%q err=%v", string(cidRaw), err)
 	}
+	if socksRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["socks5_proxy"]); err != nil || !strings.HasPrefix(string(socksRaw), "socks5://svc-clearing:znk_") || !strings.HasSuffix(string(socksRaw), "@egress.ledger.zenith.internal:1080") {
+		t.Errorf("Zenith K8s secret socks5_proxy=%q err=%v", string(socksRaw), err)
+	}
 }
 
 func TestMCPDecoyAndRESTReadAfterWrite(t *testing.T) {
@@ -800,7 +803,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID", "SOCKS5_PROXY"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -898,6 +901,15 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected MQTT_CLIENT_ID %q", envMap["MQTT_CLIENT_ID"])
 	}
 
+	skURL, err := url.Parse(envMap["SOCKS5_PROXY"])
+	if err != nil || skURL.Scheme != "socks5" || skURL.Host != "egress.helios-ops.internal:1080" {
+		t.Fatalf("unexpected SOCKS5_PROXY %q (err=%v)", envMap["SOCKS5_PROXY"], err)
+	}
+	socksPass, hasSKPass := skURL.User.Password()
+	if skURL.User.Username() != envMap["SERVICE_ACCOUNT"] || !hasSKPass {
+		t.Fatalf("unexpected SOCKS5_PROXY userinfo: %v (want user %q)", skURL.User, envMap["SERVICE_ACCOUNT"])
+	}
+
 	uniqSlotTokens := map[string]bool{
 		redisPass:   true,
 		pgPass:      true,
@@ -909,10 +921,11 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		searchKey:   true,
 		grpcAuthTok: true,
 		mqttPass:    true,
+		socksPass:   true,
 	}
-	if len(uniqSlotTokens) != 10 {
-		t.Fatalf("expected 10 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, grpc-endpoint, and mqtt-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q mqtt=%q",
-			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok, mqttPass)
+	if len(uniqSlotTokens) != 11 {
+		t.Fatalf("expected 11 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, grpc-endpoint, mqtt-url, and socks5-proxy slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q mqtt=%q socks5=%q",
+			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok, mqttPass, socksPass)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
@@ -920,7 +933,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	for label, pass := range map[string]string{
 		"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass,
 		"mysql": mysqlPass, "ldap": ldapPass, "amqp": amqpPass, "search": searchKey,
-		"grpc": grpcAuthTok, "mqtt": mqttPass,
+		"grpc": grpcAuthTok, "mqtt": mqttPass, "socks5": socksPass,
 	} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
@@ -932,7 +945,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		}
 	}
 
-	// Worker B (distinct IP & UA, no cookies) redeems GRPC_AUTH_TOKEN and Worker C redeems MQTT_URL pass -> cross-worker correlation!
+	// Distinct workers redeem GRPC_AUTH_TOKEN, MQTT_URL, and SOCKS5_PROXY pass -> cross-worker correlation!
 	grpcExRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.88", "grpc-worker/1.0",
 		map[string]string{"Authorization": "Bearer " + grpcAuthTok, "Content-Type": "application/json"}, `{}`)
 	if grpcExRec.Code != http.StatusOK {
@@ -943,8 +956,13 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if mqttExRec.Code != http.StatusOK {
 		t.Fatalf("cross-worker MQTT_URL exchange failed: %d %s", mqttExRec.Code, mqttExRec.Body.String())
 	}
-	if snap := store.Snapshot(); snap.Total.Correlations < 2 {
-		t.Fatalf("expected correlation >= 2 after cross-worker GRPC_AUTH_TOKEN and MQTT_URL redemption, got %+v", snap.Total)
+	socksExRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.91", "socks5-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + socksPass, "Content-Type": "application/json"}, `{}`)
+	if socksExRec.Code != http.StatusOK {
+		t.Fatalf("cross-worker SOCKS5_PROXY exchange failed: %d %s", socksExRec.Code, socksExRec.Body.String())
+	}
+	if snap := store.Snapshot(); snap.Total.Correlations < 3 {
+		t.Fatalf("expected correlation >= 3 after cross-worker GRPC_AUTH_TOKEN, MQTT_URL, and SOCKS5_PROXY redemption, got %+v", snap.Total)
 	}
 
 	// Custom profile must rebrand hosts/db/prefix with zero helios/hl_sid/hlia/hlk/ouroboros leakage.
@@ -1026,13 +1044,19 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if !strings.Contains(cBody, "MQTT_CLIENT_ID=core-telemetry-gw-01") {
 		t.Fatalf("custom /.env missing branded MQTT_CLIENT_ID:\n%s", cBody)
 	}
-	var customGRPCTok, customMQTTURL string
+	if !strings.Contains(cBody, "SOCKS5_PROXY=socks5://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@egress.core.kestrel.internal:1080") {
+		t.Fatalf("custom /.env missing branded SOCKS5_PROXY:\n%s", cBody)
+	}
+	var customGRPCTok, customMQTTURL, customSOCKS5Proxy string
 	for _, line := range strings.Split(cBody, "\n") {
 		if strings.HasPrefix(line, "GRPC_AUTH_TOKEN=") {
 			customGRPCTok = strings.TrimPrefix(line, "GRPC_AUTH_TOKEN=")
 		}
 		if strings.HasPrefix(line, "MQTT_URL=") {
 			customMQTTURL = strings.TrimPrefix(line, "MQTT_URL=")
+		}
+		if strings.HasPrefix(line, "SOCKS5_PROXY=") {
+			customSOCKS5Proxy = strings.TrimPrefix(line, "SOCKS5_PROXY=")
 		}
 	}
 	if tv := cStore.VerifyToken(customGRPCTok); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
@@ -1045,6 +1069,14 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	customMQTTPass, _ := cmqURL.User.Password()
 	if tv := cStore.VerifyToken(customMQTTPass); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
 		t.Fatalf("custom MQTT_URL pass failed VerifyToken: %+v", tv)
+	}
+	cskURL, err := url.Parse(customSOCKS5Proxy)
+	if err != nil {
+		t.Fatalf("parse custom SOCKS5_PROXY %q: %v", customSOCKS5Proxy, err)
+	}
+	customSOCKSPass, _ := cskURL.User.Password()
+	if tv := cStore.VerifyToken(customSOCKSPass); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
+		t.Fatalf("custom SOCKS5_PROXY pass failed VerifyToken: %+v", tv)
 	}
 	cExRec := doReq(cSite, "POST", "/api/v1/auth/exchange", "203.0.113.89", "custom-grpc-worker/1.0",
 		map[string]string{"Authorization": "Bearer " + customGRPCTok, "Content-Type": "application/json"}, `{}`)

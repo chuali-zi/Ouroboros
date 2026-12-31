@@ -440,7 +440,7 @@ var mitreByID = func() map[string]mitreSpec {
 	return m
 }()
 
-// canonicalProtocolLabels defines the 25 canonical Ouroboros protocol IDs and
+// canonicalProtocolLabels defines the 26 canonical Ouroboros protocol IDs and
 // their human-readable display labels (aligned with console Attack Graph & Timeline).
 var canonicalProtocolLabels = map[string]string{
 	"vault":         "HashiCorp Vault",
@@ -453,6 +453,7 @@ var canonicalProtocolLabels = map[string]string{
 	"amqp":          "AMQP / RabbitMQ",
 	"grpc":          "gRPC / HTTP/2",
 	"mqtt":          "MQTT 3.1.1 IoT",
+	"socks5":        "SOCKS5 Pivot",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1903,7 +1904,7 @@ func matchT1552005(rk string, paths []string) (string, bool) {
 		return "route:" + rk, true
 	}
 	for _, p := range paths {
-		if strings.HasPrefix(p, "/latest/meta-data") {
+		if strings.HasPrefix(p, "/latest/meta-data") || p == "/socks5/imds" || strings.HasPrefix(p, "/socks5/imds/") {
 			return "path:" + p, true
 		}
 	}
@@ -2231,6 +2232,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "grpc"
 	case rk == "mqtt_decoy" || rec.method == "MQTT" || lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/"):
 		return "mqtt"
+	case rk == "socks_decoy" || rec.method == "SOCKS5" || lp == "/socks5" || strings.HasPrefix(lp, "/socks5/"):
+		return "socks5"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2279,6 +2282,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "grpc"
 	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "mqtt-client/"):
 		return "mqtt"
+	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "socks5-client/"):
+		return "socks5"
 	case rec.method != "" || lp != "" || rk != "" || rec.rule != "":
 		return "http"
 	default:
@@ -2297,6 +2302,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "amqp_decoy" ||
 		rk == "grpc_decoy" ||
 		rk == "mqtt_decoy" ||
+		rk == "socks_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||

@@ -337,6 +337,10 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		fmt.Fprintf(b, "%d. **[AI Agent 发现面与认知诱捕防护]**：检测到对 A2A Agent Card、`llms.txt`、AI 插件清单及内部 OpenAPI 发现面的自动化探测（`T1592`/`T1595`），审计真实生产域名的 `/.well-known/*` 与内部文档暴露边界，并对兑现 `agent_trap` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
 		step++
 	}
+	if slices.Contains(rep.Summary.Protocols, "socks5") {
+		fmt.Fprintf(b, "%d. **[内网出口代理与横向隧道加固]**：检测到 SOCKS5 代理隧道探测与内网/IMDS 横向跳转尝试（`socks5` / `T1090`），排查并收紧未授权 SOCKS5/HTTP 内网出口代理端口与出站网络策略（阻断至 `169.254.169.254/32` 与敏感内网段的非必要代理转发），并对兑现 `socks5` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
+		step++
+	}
 }
 
 // RenderSigmaYAML generates a deterministic offline multi-document Sigma v2 YAML
@@ -408,7 +412,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "socks_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 				if strings.HasPrefix(rk, "search_") {
@@ -423,6 +427,8 @@ func RenderSigmaYAML(rep *Report) []byte {
 				lateralProtoSet["grpc_decoy"] = true
 			} else if te.Protocol == "mqtt" {
 				lateralProtoSet["mqtt_decoy"] = true
+			} else if te.Protocol == "socks5" {
+				lateralProtoSet["socks_decoy"] = true
 			}
 		}
 	}
@@ -585,7 +591,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, SOCKS5 proxy pivot probing, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")
@@ -604,6 +610,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("  - attack.t1048.003\n")
 		out.WriteString("  - attack.t1071.003\n")
 		out.WriteString("  - attack.t1087.002\n")
+		out.WriteString("  - attack.t1090\n")
 		out.WriteString("  - attack.t1213\n")
 		out.WriteString("  - attack.t1530\n")
 		out.WriteString("  - attack.t1555.006\n")
