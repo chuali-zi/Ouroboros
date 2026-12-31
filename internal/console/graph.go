@@ -316,6 +316,7 @@ var graphMITRECatalog = []graphMITRESpec{
 	{id: "T1610", name: "Deploy Container", short: "Deploy Container", tactic: "Execution"},
 	{id: "T1087.002", name: "Account Discovery: Domain Account", short: "Domain Account Disc.", tactic: "Discovery"},
 	{id: "T1555.006", name: "Credentials from Password Stores: Cloud Secrets Management Stores", short: "Cloud Secrets Stores", tactic: "Credential Access"},
+	{id: "T1530", name: "Data from Cloud Storage", short: "Cloud Storage Data", tactic: "Collection"},
 }
 
 var graphMITREByID = func() map[string]graphMITRESpec {
@@ -330,9 +331,11 @@ var graphProtocolLabels = map[string]string{
 	"vault":         "HashiCorp Vault",
 	"consul":        "HashiCorp Consul",
 	"etcd":          "etcd v3",
+	"search":        "Search / ES",
 	"container_api": "Docker / OCI",
 	"ldap":          "LDAPv3",
 	"memcached":     "Memcached",
+	"amqp":          "AMQP / RabbitMQ",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
 	"redis":         "Redis RESP",
@@ -917,7 +920,7 @@ func BuildAttackGraphFromSnapshot(snap engine.Snapshot, opts AttackGraphOptions)
 				extraPaths = append(extraPaths, ep.Object)
 			}
 		}
-		hits := matchGraphMITRE("", "", "", "", sig.Rule, nil, extraPaths, sig.Summary)
+		hits := matchGraphMITRE("", "", "", "", "", sig.Rule, nil, extraPaths, sig.Summary)
 		for _, h := range hits {
 			recordMITRE(h.id, h.indicator, cid, sigSev)
 		}
@@ -1014,8 +1017,8 @@ func BuildAttackGraphFromSnapshot(snap engine.Snapshot, opts AttackGraphOptions)
 			}
 		}
 
-		// Evaluate all 13 MITRE ATT&CK techniques for this event.
-		hits := matchGraphMITRE(ev.RouteKind, ev.Method, ev.Path, ev.TokenAction, "", ev.Signals, nil, "")
+		// Evaluate all 14 MITRE ATT&CK techniques for this event.
+		hits := matchGraphMITRE(ev.RouteKind, ev.Method, ev.Path, ev.UserAgent, ev.TokenAction, "", ev.Signals, nil, "")
 		for _, h := range hits {
 			recordMITRE(h.id, h.indicator, cid, evSev)
 			addEdge(protocolNodeID(proto), mitreNodeID(h.id), "protocol_mitre", h.id, 1, false)
@@ -1558,12 +1561,54 @@ func isGraphEtcdPath(p string) bool {
 	return false
 }
 
-// normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path into a canonical
-// protocol identifier aligned with internal/forensics (Vault/Consul/etcd strictly checked before AI Gateway).
+func isGraphSearchPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	switch p {
+	case "/_cluster/health", "/_cat/indices", "/_cat/nodes", "/_mapping", "/_search":
+		return true
+	}
+	const searchSuffix = "/_search"
+	if len(p) <= len(searchSuffix)+1 || !strings.HasPrefix(p, "/") || !strings.HasSuffix(p, searchSuffix) {
+		return false
+	}
+	idx := p[1 : len(p)-len(searchSuffix)]
+	return isGraphValidSearchIndex(idx)
+}
+
+func isGraphValidSearchIndex(idx string) bool {
+	if len(idx) < 1 || len(idx) > 64 {
+		return false
+	}
+	if strings.Contains(idx, "..") {
+		return false
+	}
+	switch idx {
+	case "s3", "v1", "v2", "v3", "api", "apis", "latest", "containers", "images", "mcp", "graphql", "ws":
+		return false
+	}
+	c0 := idx[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+		return false
+	}
+	for i := 1; i < len(idx); i++ {
+		c := idx[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path/user_agent into a canonical
+// protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search checked before AI Gateway/S3,
+// and amqp-client/ UA fallback checked after explicit protocols to prevent UA hijacking).
 func normalizeGraphProtocol(ev engine.Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
 	lp := stripQueryLower(ev.Path)
+	ua := strings.ToLower(strings.TrimSpace(ev.UserAgent))
 	switch {
 	case rk == "ssh_decoy" || method == "SSH" || lp == "/ssh" || strings.HasPrefix(lp, "/ssh/"):
 		return "ssh"
@@ -1577,6 +1622,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "ldap"
 	case rk == "memcached_decoy" || method == "MEMCACHED" || lp == "/memcached" || strings.HasPrefix(lp, "/memcached/"):
 		return "memcached"
+	case rk == "amqp_decoy" || method == "AMQP" || lp == "/amqp" || strings.HasPrefix(lp, "/amqp/"):
+		return "amqp"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1589,6 +1636,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "consul"
 	case strings.HasPrefix(rk, "etcd_") || isGraphEtcdPath(lp):
 		return "etcd"
+	case strings.HasPrefix(rk, "search_") || isGraphSearchPath(lp):
+		return "search"
 	case strings.HasPrefix(rk, "container_api_") ||
 		lp == "/_ping" ||
 		lp == "/version" ||
@@ -1615,6 +1664,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "mcp"
 	case strings.HasPrefix(rk, "graphql_") || lp == "/graphql":
 		return "graphql"
+	case strings.HasPrefix(ua, "amqp-client/"):
+		return "amqp"
 	default:
 		return "http"
 	}
@@ -1628,12 +1679,16 @@ func channelToGraphProtocol(ch string) string {
 		return "consul"
 	case "etcd":
 		return "etcd"
+	case "search":
+		return "search"
 	case "container_api":
 		return "container_api"
 	case "ldap":
 		return "ldap"
 	case "memcached":
 		return "memcached"
+	case "amqp":
+		return "amqp"
 	case "mysql":
 		return "mysql"
 	case "postgres":
@@ -1676,6 +1731,8 @@ func channelToGraphMITRE(ch string) string {
 	switch strings.ToLower(strings.TrimSpace(ch)) {
 	case "vault", "consul", "etcd":
 		return "T1555.006"
+	case "search":
+		return "T1530"
 	case "container_api":
 		return "T1610"
 	case "ldap":
@@ -1684,7 +1741,7 @@ func channelToGraphMITRE(ch string) string {
 		return "T1071.003"
 	case "dns":
 		return "T1048.003"
-	case "redis", "postgres", "mysql", "memcached", "ai_gateway", "object_store":
+	case "redis", "postgres", "mysql", "memcached", "amqp", "ai_gateway", "object_store":
 		return "T1213"
 	case "cloud_meta":
 		return "T1552.005"
@@ -1702,10 +1759,11 @@ type graphMITREHit struct {
 	indicator string
 }
 
-// matchGraphMITRE evaluates all 13 deterministic MITRE ATT&CK rules consistent with internal/forensics.
-func matchGraphMITRE(routeKind, method, path, tokAction, rule string, extraSignals, extraPaths []string, summary string) []graphMITREHit {
+// matchGraphMITRE evaluates all 14 deterministic MITRE ATT&CK rules consistent with internal/forensics.
+func matchGraphMITRE(routeKind, method, path, userAgent, tokAction, rule string, extraSignals, extraPaths []string, summary string) []graphMITREHit {
 	rk := strings.ToLower(strings.TrimSpace(routeKind))
 	meth := strings.ToUpper(strings.TrimSpace(method))
+	ua := strings.ToLower(strings.TrimSpace(userAgent))
 	ta := strings.ToLower(strings.TrimSpace(tokAction))
 
 	paths := make([]string, 0, 1+len(extraPaths))
@@ -1766,7 +1824,7 @@ func matchGraphMITRE(routeKind, method, path, tokAction, rule string, extraSigna
 		hits = append(hits, graphMITREHit{id: "T1048.003", indicator: ind})
 	}
 	// 7. T1213: Data from Information Repositories
-	if ind, ok := matchGraphT1213(rk, meth, paths); ok {
+	if ind, ok := matchGraphT1213(rk, meth, ua, paths); ok {
 		hits = append(hits, graphMITREHit{id: "T1213", indicator: ind})
 	}
 	// 8. T1190: Exploit Public-Facing Application
@@ -1792,6 +1850,10 @@ func matchGraphMITRE(routeKind, method, path, tokAction, rule string, extraSigna
 	// 13. T1555.006: Cloud Secrets Management Stores (Vault/Consul/etcd)
 	if ind, ok := matchGraphT1555006(rk, paths); ok {
 		hits = append(hits, graphMITREHit{id: "T1555.006", indicator: ind})
+	}
+	// 14. T1530: Data from Cloud Storage (Search / Elasticsearch / OpenSearch)
+	if ind, ok := matchGraphT1530(rk, paths); ok {
+		hits = append(hits, graphMITREHit{id: "T1530", indicator: ind})
 	}
 	return hits
 }
@@ -1896,27 +1958,32 @@ func matchGraphT1048003(rk, method string, paths []string) (string, bool) {
 	return "", false
 }
 
-func matchGraphT1213(rk, method string, paths []string) (string, bool) {
+func matchGraphT1213(rk, method, ua string, paths []string) (string, bool) {
 	if rk == "labyrinth_git" ||
 		strings.HasPrefix(rk, "labyrinth_s3_") ||
 		rk == "redis_decoy" ||
 		rk == "pg_decoy" ||
 		rk == "mysql_decoy" ||
 		rk == "memcached_decoy" ||
+		rk == "amqp_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
 		if p == "/s3" || strings.HasPrefix(p, "/s3/") ||
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
 			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
+			p == "/amqp" || strings.HasPrefix(p, "/amqp/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
 		}
+	}
+	if strings.HasPrefix(ua, "amqp-client/") {
+		return "ua:" + ua, true
 	}
 	return "", false
 }
@@ -2014,6 +2081,18 @@ func matchGraphT1555006(rk string, paths []string) (string, bool) {
 	}
 	for _, p := range paths {
 		if isGraphVaultPath(p) || isGraphConsulPath(p) || isGraphEtcdPath(p) {
+			return "path:" + p, true
+		}
+	}
+	return "", false
+}
+
+func matchGraphT1530(rk string, paths []string) (string, bool) {
+	if strings.HasPrefix(rk, "search_") {
+		return "route:" + rk, true
+	}
+	for _, p := range paths {
+		if isGraphSearchPath(p) {
 			return "path:" + p, true
 		}
 	}

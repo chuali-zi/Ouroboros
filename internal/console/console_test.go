@@ -100,13 +100,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v6.0") {
-		t.Fatal("static shell footer missing OUROBOROS v6.0")
+	if !strings.Contains(body, "OUROBOROS v6.1") || strings.Contains(body, "OUROBOROS v6.0") {
+		t.Fatal("static shell missing OUROBOROS v6.1 or retains stale v6.0")
 	}
 	pageText := string(page)
-	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "style=", "http://", "https://", "<foreignobject", "<image"} {
-		if strings.Contains(strings.ToLower(pageText), forbidden) {
+	pageLower := strings.ToLower(pageText)
+	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "onfocus=", "onblur=", "onkeydown=", "onkeyup=", "onmouseover=", "style=", "http://", "https://", "<foreignobject", "<image"} {
+		if strings.Contains(pageLower, forbidden) {
 			t.Fatalf("page.html violates strict CSP/offline invariant (%q found)", forbidden)
+		}
+	}
+	// Reject any inline HTML event handler attribute (on*=) in page.html.
+	for i := 0; i+4 < len(pageLower); i++ {
+		if (pageLower[i] == ' ' || pageLower[i] == '\t' || pageLower[i] == '\n') && pageLower[i+1] == 'o' && pageLower[i+2] == 'n' {
+			j := i + 3
+			for j < len(pageLower) && pageLower[j] >= 'a' && pageLower[j] <= 'z' {
+				j++
+			}
+			if j > i+3 && j < len(pageLower) && pageLower[j] == '=' {
+				t.Fatalf("page.html violates strict CSP invariant (inline handler %q found)", pageLower[i+1:j+1])
+			}
 		}
 	}
 	for _, mustPage := range []string{
@@ -117,13 +130,17 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="cluster"`,
 		`id="clusterPeersRows"`,
 		`id="clusterBundleGrid"`,
-		"OUROBOROS v6.0",
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.1</title>",
+		"<span>OUROBOROS v6.1 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v6.0 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v6.1 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
+	if strings.Contains(scriptText, "60 族 / 66 序列") {
+		t.Fatal("app.js still contains stale v6.0 OpenMetrics count 60 族 / 66 序列")
+	}
 	for _, mustHave := range []string{
 		"/control/verdicts/stream",
 		"/control/attack-graph",
@@ -151,6 +168,13 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"Memcached 缓存诱饵",
 		"memcached_probes",
 		"memcached_decoy",
+		"AMQP / RabbitMQ 诱饵",
+		"amqp_probes",
+		"amqp_decoy",
+		"Search / ES 集群诱饵",
+		"search_probes",
+		"search_",
+		"- amqpProbes - searchProbes",
 		"Docker / OCI 容器 API",
 		"container_api_probes",
 		"container_api_",
@@ -170,15 +194,50 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"60 族 / 66 序列",
+		"62 族 / 68 序列",
+		"T1530",
+		"AG_SEARCH_RESERVED",
+		"agIsSearchPath",
+		"amqp-client/",
 		"v.federated",
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v6.0 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v6.1 feature marker %q", mustHave)
 		}
 	}
-	// Verify the Attack Graph module in app.js strictly obeys zero-innerHTML / zero-el.style / zero-foreignObject invariants.
+	// Verify protoCards defines exactly 18 cards in v6.1.
+	pcStart := strings.Index(scriptText, "const protoCards = [")
+	pcEnd := -1
+	if pcStart >= 0 {
+		pcEnd = strings.Index(scriptText[pcStart:], " ];")
+	}
+	if pcStart < 0 || pcEnd < 0 {
+		t.Fatal("app.js missing protoCards array")
+	}
+	protoCardCount := strings.Count(scriptText[pcStart:pcStart+pcEnd], "\n  [")
+	if protoCardCount != 18 {
+		t.Fatalf("app.js protoCards count=%d, want 18", protoCardCount)
+	}
+	assertNoJSInlineHandler := func(modName, block string) {
+		t.Helper()
+		for i := 0; i+4 < len(block); i++ {
+			if block[i] == '.' && block[i+1] == 'o' && block[i+2] == 'n' {
+				j := i + 3
+				for j < len(block) && block[j] >= 'a' && block[j] <= 'z' {
+					j++
+				}
+				k := j
+				for k < len(block) && (block[k] == ' ' || block[k] == '\t') {
+					k++
+				}
+				if j > i+3 && k < len(block) && block[k] == '=' && (k+1 >= len(block) || block[k+1] != '=') {
+					t.Fatalf("app.js %s violates XSS/CSP invariant (inline DOM handler %q found)", modName, block[i:k+1])
+				}
+			}
+		}
+	}
+	// Verify the Attack Graph module in app.js strictly obeys zero-innerHTML / zero-el.style / zero-foreignObject / zero-.on*= invariants.
 	const agStart = "// === BEGIN ATTACK GRAPH MODULE ==="
 	const agEnd = "// === END ATTACK GRAPH MODULE ==="
 	sIdx := strings.Index(scriptText, agStart)
@@ -187,11 +246,12 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		t.Fatal("app.js missing Attack Graph module delimiters")
 	}
 	agBlock := scriptText[sIdx:eIdx]
-	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput"} {
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput", ".onsubmit"} {
 		if strings.Contains(agBlock, forbidden) {
 			t.Fatalf("app.js Attack Graph module violates XSS/CSP invariant (%q found)", forbidden)
 		}
 	}
+	assertNoJSInlineHandler("Attack Graph module", agBlock)
 	// Verify the Cluster Plane module in app.js strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
 	const clStart = "// === BEGIN CLUSTER PLANE MODULE ==="
 	const clEnd = "// === END CLUSTER PLANE MODULE ==="
@@ -206,6 +266,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 			t.Fatalf("app.js Cluster Plane module violates XSS/CSP invariant (%q found)", forbidden)
 		}
 	}
+	assertNoJSInlineHandler("Cluster Plane module", clBlock)
 	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener"} {
 		if !strings.Contains(clBlock, mustDOM) {
 			t.Fatalf("app.js Cluster Plane module missing safe DOM primitive %q", mustDOM)
@@ -490,7 +551,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 2. Verify headers, no ETag/304 even with If-None-Match, exact 44 families & 50 series order.
+	// 2. Verify headers, no ETag/304 even with If-None-Match, exact 62 families & 68 series order.
 	scrapeHdr := http.Header{
 		"Authorization": {"Bearer " + testKey},
 		"If-None-Match": {`W/"anything"`},
@@ -585,6 +646,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_vault_probes_total", "counter"},
 		{"ouroboros_consul_probes_total", "counter"},
 		{"ouroboros_etcd_probes_total", "counter"},
+		{"ouroboros_amqp_probes_total", "counter"},
+		{"ouroboros_search_probes_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -598,7 +661,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 66)
+		sampleOrder := make([]string, 0, 68)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -622,8 +685,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 60 || len(gotTypes) != 60 || len(sampleOrder) != 66 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 60/60/66)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 62 || len(gotTypes) != 62 || len(sampleOrder) != 68 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 62/62/68)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -665,9 +728,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" {
-		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s",
-			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" {
+		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`])
 	}
 	if s0[`ouroboros_ai_gateway_probes_total`] != "0" ||
 		s0[`ouroboros_container_api_probes_total`] != "0" ||
@@ -677,7 +740,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s0[`ouroboros_tls_fingerprints_total`] != "0" ||
 		s0[`ouroboros_websocket_sessions_total`] != "0" ||
 		s0[`ouroboros_sink_log_rotations_total`] != "0" {
-		t.Fatalf("expected initial v4.0..v5.2 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s",
+		t.Fatalf("expected initial v4.0..v6.1 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s",
 			s0[`ouroboros_ai_gateway_probes_total`], s0[`ouroboros_container_api_probes_total`], s0[`ouroboros_friction_tokens_inflated_total`],
 			s0[`ouroboros_federation_verdicts_ingested_total`], s0[`ouroboros_federation_verdicts_active`],
 			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`])
@@ -692,7 +755,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + Search + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
 	const testJA4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env", JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
@@ -710,6 +773,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		tx.MarkVaultProbe()
 		tx.MarkConsulProbe()
 		tx.MarkEtcdProbe()
+		tx.MarkSearchProbe()
 		tx.MarkWebSocketSession()
 		tx.RecordFrictionInflation(88)
 		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte(strings.Repeat("y", 200))}
@@ -859,6 +923,26 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.RecordAMQPProbe(engine.AMQPProbe{
+		RemoteIP:       "192.0.2.48",
+		ConnectionName: "PrivateAMQPConn",
+		ClientProduct:  "PrivateAMQPClient",
+		Mechanism:      "PLAIN",
+		Username:       "PrivateAMQPUser",
+		VHost:          "/secret_pii_amqp",
+		AuthAttempted:  true,
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		Operations:     []string{"connection.start_ok", "basic.get"},
+		QueuesAccessed: []string{"secret_pii.settlement.jobs"},
+		FramesSeen:     5,
+		BytesWritten:   185,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.RecordStall(out1.CampaignID, 50, true)
 
 	r1 := doGet(c, "GET", "/control/metrics", auth)
@@ -868,10 +952,10 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	body1 := r1.Body.String()
 	// Ensure zero high-cardinality or sensitive values (including JA4) leak into metrics output.
 	for _, forbidden := range []string{
-		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.99",
+		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.99",
 		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
 		"PrivateSmtpRelay", "PrivateSmtpUser", "PrivateMySQLUser", "PrivateMySQLApp",
-		"PrivateLDAPBindDN", "PrivateMemcachedTag",
+		"PrivateLDAPBindDN", "PrivateMemcachedTag", "PrivateAMQPConn", "PrivateAMQPClient", "PrivateAMQPUser",
 		"secret_pii", "secret-peer-node-01", "fed9988776655", out1.CampaignID, out1.WorkerID, rawTok,
 	} {
 		if strings.Contains(body1, forbidden) {
@@ -879,23 +963,25 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "10" || s1["ouroboros_ssh_probes_total"] != "1" ||
+	if s1["ouroboros_requests_total"] != "11" || s1["ouroboros_ssh_probes_total"] != "1" ||
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
 		s1["ouroboros_mysql_probes_total"] != "1" ||
 		s1["ouroboros_ldap_probes_total"] != "1" || s1["ouroboros_memcached_probes_total"] != "1" ||
+		s1["ouroboros_amqp_probes_total"] != "1" || s1["ouroboros_search_probes_total"] != "1" ||
 		s1["ouroboros_vault_probes_total"] != "1" || s1["ouroboros_consul_probes_total"] != "1" || s1["ouroboros_etcd_probes_total"] != "1" ||
 		s1["ouroboros_dns_probes_total"] != "1" || s1["ouroboros_smtp_probes_total"] != "1" ||
 		s1["ouroboros_ai_gateway_probes_total"] != "1" ||
 		s1["ouroboros_container_api_probes_total"] != "1" ||
 		s1["ouroboros_tls_fingerprints_total"] != "2" || s1["ouroboros_websocket_sessions_total"] != "1" ||
 		s1["ouroboros_federation_verdicts_ingested_total"] != "1" || s1["ouroboros_federation_verdicts_active"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "10" ||
-		s1["ouroboros_correlations_total"] != "8" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "11" ||
+		s1["ouroboros_correlations_total"] != "9" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
 			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_mysql_probes_total"],
 			s1["ouroboros_ldap_probes_total"], s1["ouroboros_memcached_probes_total"],
+			s1["ouroboros_amqp_probes_total"], s1["ouroboros_search_probes_total"],
 			s1["ouroboros_vault_probes_total"], s1["ouroboros_consul_probes_total"], s1["ouroboros_etcd_probes_total"],
 			s1["ouroboros_dns_probes_total"], s1["ouroboros_smtp_probes_total"],
 			s1["ouroboros_ai_gateway_probes_total"], s1["ouroboros_container_api_probes_total"], s1["ouroboros_tls_fingerprints_total"], s1["ouroboros_websocket_sessions_total"],
@@ -907,8 +993,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s1["ouroboros_friction_tokens_inflated_total"] == "0" {
 		t.Fatal("expected positive ouroboros_friction_tokens_inflated_total")
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "8" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "8" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "9" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "9" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -935,6 +1021,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_mysql_probes_total"] != s1["ouroboros_mysql_probes_total"] ||
 		s2["ouroboros_ldap_probes_total"] != s1["ouroboros_ldap_probes_total"] ||
 		s2["ouroboros_memcached_probes_total"] != s1["ouroboros_memcached_probes_total"] ||
+		s2["ouroboros_amqp_probes_total"] != s1["ouroboros_amqp_probes_total"] ||
+		s2["ouroboros_search_probes_total"] != s1["ouroboros_search_probes_total"] ||
 		s2["ouroboros_vault_probes_total"] != s1["ouroboros_vault_probes_total"] ||
 		s2["ouroboros_consul_probes_total"] != s1["ouroboros_consul_probes_total"] ||
 		s2["ouroboros_etcd_probes_total"] != s1["ouroboros_etcd_probes_total"] ||
@@ -978,9 +1066,11 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalVaultProbes:            53,
 		TotalConsulProbes:           59,
 		TotalEtcdProbes:             61,
+		TotalAMQPProbes:             67,
+		TotalSearchProbes:           71,
 		LogRotations:                31,
-	}, "v5.2.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v5.2.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	}, "v6.1.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v6.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -1010,13 +1100,15 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_memcached_probes_total 47\n") ||
 		!strings.Contains(rendered, "ouroboros_vault_probes_total 53\n") ||
 		!strings.Contains(rendered, "ouroboros_consul_probes_total 59\n") ||
-		!strings.Contains(rendered, "ouroboros_etcd_probes_total 61\n") {
-		t.Fatalf("enabled epoch/data/v5.2 decoy metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_etcd_probes_total 61\n") ||
+		!strings.Contains(rendered, "ouroboros_amqp_probes_total 67\n") ||
+		!strings.Contains(rendered, "ouroboros_search_probes_total 71\n") {
+		t.Fatalf("enabled epoch/data/v6.1 decoy metrics mismatch:\n%s", rendered)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v5.2.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v6.1.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -1398,7 +1490,7 @@ func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T)
 	c, s, _ := newTestConsole(t)
 	auth := http.Header{"Authorization": {"Bearer " + testKey}}
 
-	// Seed a rich multi-worker, multi-protocol campaign triggering all 13 MITRE techniques & cross-worker relays.
+	// Seed a rich multi-worker, multi-protocol campaign triggering all 14 MITRE techniques & 21 protocols with cross-worker relays.
 	var envTok string
 	outA, err := s.Execute(engine.RequestMeta{IP: "198.51.100.10", UserAgent: "swarm-a/1.0", Method: "GET", Path: "/.env", JA4: "t13d1516h2_8daaf6152771_e5627efa2ab1"}, func(tx *engine.Tx) engine.ActionResult {
 		tx.MarkReconLure("/.env")
@@ -1417,7 +1509,7 @@ func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Exercise Cloud Meta, Docker/OCI, Vault, Consul, etcd, AI Gateway, GraphQL, MCP, WebSocket, Git, S3, and exploit probe on same campaign.
+	// Exercise Cloud Meta, Docker/OCI, Vault, Consul, etcd, Search, AI Gateway, GraphQL, MCP, WebSocket, Git, S3, and exploit probe on same campaign.
 	extraReqs := []struct {
 		ip, method, path, routeKind string
 		ch                          uint8
@@ -1427,6 +1519,7 @@ func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T)
 		{"203.0.113.20", "GET", "/v1/secret/data/prod/db", "vault_secret_data", scene.ChannelVault},
 		{"203.0.113.20", "GET", "/v1/kv/service/prod", "consul_kv", scene.ChannelConsul},
 		{"203.0.113.20", "POST", "/v3/kv/range", "etcd_kv_range", scene.ChannelEtcd},
+		{"203.0.113.20", "POST", "/audit-2026/_search", "search_query", scene.ChannelSearch},
 		{"203.0.113.20", "GET", "/v1/models", "ai_gateway_models", scene.ChannelAIGateway},
 		{"203.0.113.20", "POST", "/graphql", "graphql_introspection", 0},
 		{"203.0.113.20", "POST", "/mcp", "mcp_tools_list", scene.ChannelMCP},
@@ -1439,6 +1532,9 @@ func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T)
 		_, err = s.Execute(engine.RequestMeta{IP: er.ip, UserAgent: "swarm-b/1.0", Method: er.method, Path: er.path, PresentedToken: envTok}, func(tx *engine.Tx) engine.ActionResult {
 			if er.ch != 0 {
 				tx.MintLureToken(er.ch, fmt.Sprintf("slot-%d", i), 1)
+			}
+			if er.routeKind == "search_query" {
+				tx.MarkSearchProbe()
 			}
 			if er.routeKind == "decoy_actuator" {
 				tx.MarkExploitProbe("decoy_actuator", "/actuator/env")
@@ -1477,6 +1573,29 @@ func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T)
 		t.Fatal(err)
 	}
 	if _, err := s.RecordSMTPProbe(engine.SMTPProbe{IP: "192.0.2.47", HeloHost: "mail.local", AuthMechanism: "PLAIN", AuthUser: "ops", AuthAttempted: true, TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, Commands: []string{"EHLO", "AUTH"}, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+	amqpTok, _, mintedAMQP := s.MintDataDecoyToken(outA.CampaignID, "192.0.2.48", scene.ChannelAMQP, 1)
+	if !mintedAMQP {
+		t.Fatal("failed to mint AMQP decoy token")
+	}
+	if _, err := s.RecordAMQPProbe(engine.AMQPProbe{
+		RemoteIP:       "192.0.2.48",
+		ConnectionName: "amqp-worker-1",
+		Mechanism:      "PLAIN",
+		Username:       "ops",
+		VHost:          "/prod",
+		AuthAttempted:  true,
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		TokenIssued:    amqpTok,
+		Operations:     []string{"basic.get"},
+		QueuesAccessed: []string{"helios-ops.settlement.jobs"},
+		FramesSeen:     4,
+		BytesWritten:   120,
+	}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1524,20 +1643,23 @@ func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T)
 			t.Errorf("missing kind %q in projected graph", kind)
 		}
 	}
-	// Verify all 19 normalized protocols are projected.
+	// Verify all 21 normalized protocols are projected.
 	for _, proto := range []string{
-		"vault", "consul", "etcd", "container_api", "ldap", "memcached",
-		"mysql", "postgres", "redis", "smtp", "dns", "ssh",
+		"vault", "consul", "etcd", "search", "container_api", "ldap", "memcached",
+		"amqp", "mysql", "postgres", "redis", "smtp", "dns", "ssh",
 		"graphql", "mcp", "websocket", "ai_gateway", "git", "s3", "http",
 	} {
 		if !nodeIDs["protocol:"+proto] {
 			t.Errorf("missing protocol node protocol:%s", proto)
 		}
 	}
-	// Verify all 13 ATT&CK techniques are projected.
+	if !nodeIDs["channel:amqp"] || !nodeIDs["channel:search"] {
+		t.Errorf("missing amqp/search channel nodes: amqp=%v search=%v", nodeIDs["channel:amqp"], nodeIDs["channel:search"])
+	}
+	// Verify all 14 ATT&CK techniques are projected.
 	for _, tech := range []string{
 		"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003",
-		"T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002", "T1555.006",
+		"T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002", "T1555.006", "T1530",
 	} {
 		if !nodeIDs["mitre:"+tech] {
 			t.Errorf("missing MITRE node mitre:%s", tech)
@@ -1961,4 +2083,206 @@ func TestClusterEndpointSecurityETagProviderAndRace(t *testing.T) {
 		}
 	}()
 	wg.Wait()
+}
+
+func TestAttackGraphAMQPSearchT1530AndGuards(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 9, 0, 0, 0, time.UTC)
+
+	// 1. Canonical Search paths and route_kinds map strictly to protocol:search + mitre:T1530 (NOT s3 or T1213).
+	searchCases := []struct {
+		name      string
+		path      string
+		routeKind string
+	}{
+		{"cluster_health", "/_cluster/health", "search_cluster_health"},
+		{"cat_indices", "/_cat/indices?format=json", "search_cat_indices"},
+		{"cat_nodes", "/_cat/nodes", "search_cat_nodes"},
+		{"mapping", "/_mapping", "search_mapping"},
+		{"root_search", "/_search", "search_query"},
+		{"root_search_slash", "/_search/", ""},
+		{"index_search_path_only", "/audit-2026/_search", ""},
+		{"index_search_complex", "/logs.v1_prod-01/_search?size=10", ""},
+		{"index_search_64b", "/" + strings.Repeat("a", 64) + "/_search", ""},
+	}
+	for _, tc := range searchCases {
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "camp-search", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: "198.51.100.51", Requests: 1}}},
+			},
+			Events: []engine.Event{
+				{Seq: 1, CampaignID: "camp-search", WorkerID: "w1", IP: "198.51.100.51", Method: "GET", Path: tc.path, RouteKind: tc.routeKind},
+			},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+		ids := map[string]bool{}
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:search"] || !ids["mitre:T1530"] {
+			t.Errorf("%s (%s): expected protocol:search and mitre:T1530, got %v", tc.name, tc.path, ids)
+		}
+		if ids["protocol:s3"] || ids["mitre:T1213"] {
+			t.Errorf("%s (%s): misclassified into s3/T1213: %v", tc.name, tc.path, ids)
+		}
+	}
+
+	// 2. /s3/_search, /s3/_search/, and labyrinth_s3_* MUST stay protocol:s3 + mitre:T1213 and NEVER trigger search/T1530.
+	for _, tc := range []struct {
+		name      string
+		path      string
+		routeKind string
+	}{
+		{"s3_search_raw", "/s3/_search", ""},
+		{"s3_search_slash", "/s3/_search/", ""},
+		{"s3_search_route", "/s3/_search", "labyrinth_s3_object"},
+		{"s3_bucket_list", "/s3/prod-backups", "labyrinth_s3_list"},
+	} {
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "camp-s3", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: "198.51.100.52", Requests: 1}}},
+			},
+			Events: []engine.Event{
+				{Seq: 1, CampaignID: "camp-s3", WorkerID: "w1", IP: "198.51.100.52", Method: "GET", Path: tc.path, RouteKind: tc.routeKind},
+			},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+		ids := map[string]bool{}
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:s3"] || !ids["mitre:T1213"] {
+			t.Errorf("%s: expected protocol:s3 + mitre:T1213, got %v", tc.name, ids)
+		}
+		if ids["protocol:search"] || ids["mitre:T1530"] {
+			t.Errorf("%s: S3 path misclassified into search/T1530: %v", tc.name, ids)
+		}
+	}
+
+	// 3. All 12 reserved top-level segments and malformed index names MUST NOT match isGraphSearchPath or trigger search/T1530.
+	reserved12 := []string{"s3", "v1", "v2", "v3", "api", "apis", "latest", "containers", "images", "mcp", "graphql", "ws"}
+	badSearchPaths := []string{
+		"/_bad/_search",
+		"/.hidden/_search",
+		"/-dash/_search",
+		"/a..b/_search",
+		"/a/b/_search",
+		"//" + "_search",
+		"/bad$idx/_search",
+		"/" + strings.Repeat("a", 65) + "/_search",
+		"/_cluster/health/extra",
+	}
+	for _, seg := range reserved12 {
+		badSearchPaths = append(badSearchPaths, "/"+seg+"/_search", "/"+seg+"/_search/")
+	}
+	for _, p := range badSearchPaths {
+		if isGraphSearchPath(stripQueryLower(p)) {
+			t.Errorf("isGraphSearchPath(%q) = true, want false", p)
+		}
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "camp-guard", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: "198.51.100.53", Requests: 1}}},
+			},
+			Events: []engine.Event{
+				{Seq: 1, CampaignID: "camp-guard", WorkerID: "w1", IP: "198.51.100.53", Method: "GET", Path: p},
+			},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		for _, n := range g.Nodes {
+			if n.ID == "protocol:search" || n.ID == "mitre:T1530" {
+				t.Errorf("disallowed search path %q unexpectedly projected %s", p, n.ID)
+			}
+		}
+	}
+
+	// 4. AMQP attribution via route_kind, method, path, and amqp-client/ UA.
+	amqpCases := []struct {
+		name string
+		ev   engine.Event
+	}{
+		{"route_kind", engine.Event{Seq: 1, CampaignID: "c-amqp", WorkerID: "w1", IP: "203.0.113.61", RouteKind: "amqp_decoy"}},
+		{"method", engine.Event{Seq: 1, CampaignID: "c-amqp", WorkerID: "w1", IP: "203.0.113.62", Method: "AMQP"}},
+		{"path_root", engine.Event{Seq: 1, CampaignID: "c-amqp", WorkerID: "w1", IP: "203.0.113.63", Path: "/amqp"}},
+		{"path_sub", engine.Event{Seq: 1, CampaignID: "c-amqp", WorkerID: "w1", IP: "203.0.113.64", Path: "/amqp/get"}},
+		{"ua_only", engine.Event{Seq: 1, CampaignID: "c-amqp", WorkerID: "w1", IP: "203.0.113.65", Method: "GET", Path: "/unknown", UserAgent: "amqp-client/pika-1.3"}},
+	}
+	for _, tc := range amqpCases {
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-amqp", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: tc.ev.IP, Requests: 1}}},
+			},
+			Events: []engine.Event{tc.ev},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+		ids := map[string]bool{}
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:amqp"] || !ids["mitre:T1213"] {
+			t.Errorf("amqp case %s: expected protocol:amqp + mitre:T1213, got %v", tc.name, ids)
+		}
+	}
+
+	// 5. Spoofed amqp-client/ UA on an explicit Search endpoint MUST NOT hijack protocol away from search.
+	spoofSnap := engine.Snapshot{
+		At: t0,
+		Active: []engine.CampaignSummary{
+			{ID: "c-spoof", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: "203.0.113.66", Requests: 1}}},
+		},
+		Events: []engine.Event{
+			{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.66", UserAgent: "amqp-client/spoof", Method: "POST", Path: "/audit-2026/_search", RouteKind: "search_query"},
+		},
+	}
+	spoofG := BuildAttackGraphFromSnapshot(spoofSnap, AttackGraphOptions{})
+	spoofIDs := map[string]bool{}
+	for _, n := range spoofG.Nodes {
+		spoofIDs[n.ID] = true
+	}
+	if !spoofIDs["protocol:search"] || spoofIDs["protocol:amqp"] || !spoofIDs["mitre:T1530"] {
+		t.Errorf("spoofed amqp-client/ UA hijacked explicit search protocol: got %v", spoofIDs)
+	}
+
+	// 6. Channel-level projection (handles event ring wrap) for amqp -> T1213 and search -> T1530.
+	if got := channelToGraphProtocol("amqp"); got != "amqp" {
+		t.Errorf("channelToGraphProtocol(amqp)=%q, want amqp", got)
+	}
+	if got := channelToGraphProtocol("search"); got != "search" {
+		t.Errorf("channelToGraphProtocol(search)=%q, want search", got)
+	}
+	if got := channelToGraphMITRE("amqp"); got != "T1213" {
+		t.Errorf("channelToGraphMITRE(amqp)=%q, want T1213", got)
+	}
+	if got := channelToGraphMITRE("search"); got != "T1530" {
+		t.Errorf("channelToGraphMITRE(search)=%q, want T1530", got)
+	}
+	wrapSnap := engine.Snapshot{
+		At: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID: "c-wrap", State: "active", Steps: 2,
+				Workers: []engine.WorkerSummary{{ID: "w1", IP: "198.51.100.70", Requests: 2}},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-wrap-amqp", Channel: "amqp", OriginWorkerID: "w1"},
+					{TokenID: "ht-wrap-search", Channel: "search", OriginWorkerID: "w1"},
+				},
+			},
+		},
+	}
+	wrapG := BuildAttackGraphFromSnapshot(wrapSnap, AttackGraphOptions{})
+	assertGraphInvariants(t, wrapG, DefaultAttackGraphMaxNodes)
+	wrapIDs := map[string]bool{}
+	for _, n := range wrapG.Nodes {
+		wrapIDs[n.ID] = true
+	}
+	for _, want := range []string{"protocol:amqp", "protocol:search", "channel:amqp", "channel:search", "mitre:T1213", "mitre:T1530"} {
+		if !wrapIDs[want] {
+			t.Errorf("ring-wrap channel projection missing %s (got %v)", want, wrapIDs)
+		}
+	}
 }

@@ -74,6 +74,8 @@ function summary() {
  const mysqlProbes = t.mysql_probes || 0;
  const ldapProbes = t.ldap_probes || 0;
  const memcachedProbes = t.memcached_probes || 0;
+ const amqpProbes = t.amqp_probes || 0;
+ const searchProbes = t.search_probes || 0;
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
@@ -87,7 +89,7 @@ function summary() {
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -97,6 +99,7 @@ function summary() {
  const protoCards = [
   ["HTTP / Labyrinth", num(httpProbes), "REST · MCP · GraphQL · Git/S3 迷宫", ""],
   ["云密钥面 (Vault/Consul/etcd)", num(secretsPlaneProbes), "Vault " + num(vaultProbes) + " · Consul " + num(consulProbes) + " · etcd " + num(etcdProbes), ""],
+  ["Search / ES 集群诱饵", num(searchProbes), "Elasticsearch / OpenSearch · ChannelSearch", ""],
   ["Docker / OCI 容器 API", num(containerAPIProbes), "容器逃逸诱捕 · Registry v2 · ChannelContainerAPI", ""],
   ["WebSocket 双向诱饵", num(wsSessions), "RFC 6455 握手 · ChannelWebSocket 诱捕", ""],
   ["TLS JA4 指纹", num(tlsFingerprints), "ClientHello 零阻塞被动指纹识别", ""],
@@ -107,6 +110,7 @@ function summary() {
   ["MySQL v10 诱饵", num(mysqlProbes), "协议握手 · 敏感表诱捕 · ChannelMySQL", ""],
   ["LDAPv3 目录诱饵", num(ldapProbes), "RFC 4511 BER · RootDSE · ChannelLDAP", ""],
   ["Memcached 缓存诱饵", num(memcachedProbes), "ASCII stats/get/set · ChannelMemcached", ""],
+  ["AMQP / RabbitMQ 诱饵", num(amqpProbes), "AMQP 0-9-1 队列诱捕 · ChannelAMQP", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
@@ -200,18 +204,18 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "mcp_sse_stream" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure" || e.route_kind === "ws_decoy",
+  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "mcp_sse_stream" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure" || e.route_kind === "ws_decoy",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -292,6 +296,7 @@ function rules() {
   ["WebSocket 会话 / TLS JA4", num(t.websocket_sessions || 0) + " / " + num(t.tls_fingerprints || 0)],
   ["MySQL v10 / Docker OCI", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0)],
   ["LDAPv3 / Memcached", num(t.ldap_probes || 0) + " / " + num(t.memcached_probes || 0)],
+  ["AMQP / Search 集群", num(t.amqp_probes || 0) + " / " + num(t.search_probes || 0)],
   ["云密钥面 (Vault / Consul / etcd)", num(t.vault_probes || 0) + " / " + num(t.consul_probes || 0) + " / " + num(t.etcd_probes || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
@@ -307,7 +312,7 @@ function rules() {
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (60 族 / 66 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (62 族 / 68 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
   ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
@@ -847,12 +852,12 @@ const AG_KIND_NAMES = {
 };
 const AG_PROTO_LABELS = {
  vault: "HashiCorp Vault", consul: "HashiCorp Consul", etcd: "etcd v3",
- container_api: "Docker / OCI", ldap: "LDAPv3", memcached: "Memcached",
- mysql: "MySQL v10", postgres: "PostgreSQL", redis: "Redis RESP",
- smtp: "SMTP / ESMTP", dns: "DNS OOB", ssh: "SSH / HASSH",
- graphql: "GraphQL", mcp: "MCP JSON-RPC", websocket: "WebSocket",
- ai_gateway: "AI Gateway", git: "Git Labyrinth", s3: "S3 Labyrinth",
- http: "HTTP / REST"
+ search: "Search / ES", container_api: "Docker / OCI", ldap: "LDAPv3",
+ memcached: "Memcached", amqp: "AMQP / RabbitMQ", mysql: "MySQL v10",
+ postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
+ dns: "DNS OOB", ssh: "SSH / HASSH", graphql: "GraphQL",
+ mcp: "MCP JSON-RPC", websocket: "WebSocket", ai_gateway: "AI Gateway",
+ git: "Git Labyrinth", s3: "S3 Labyrinth", http: "HTTP / REST"
 };
 const AG_MITRE_CATALOG = {
  "T1595": {id: "T1595", name: "Active Scanning", short: "Active Scanning", tactic: "Reconnaissance"},
@@ -867,7 +872,8 @@ const AG_MITRE_CATALOG = {
  "T1071.003": {id: "T1071.003", name: "Application Layer Protocol: Mail Protocols", short: "Mail Protocols", tactic: "Command and Control"},
  "T1610": {id: "T1610", name: "Deploy Container", short: "Deploy Container", tactic: "Execution"},
  "T1087.002": {id: "T1087.002", name: "Account Discovery: Domain Account", short: "Domain Account Disc.", tactic: "Discovery"},
- "T1555.006": {id: "T1555.006", name: "Credentials from Password Stores: Cloud Secrets Management Stores", short: "Cloud Secrets Stores", tactic: "Credential Access"}
+ "T1555.006": {id: "T1555.006", name: "Credentials from Password Stores: Cloud Secrets Management Stores", short: "Cloud Secrets Stores", tactic: "Credential Access"},
+ "T1530": {id: "T1530", name: "Data from Cloud Storage", short: "Cloud Storage Data", tactic: "Collection"}
 };
 
 let graphData = null;
@@ -987,22 +993,41 @@ function agIsEtcdPath(lp) {
  return lp === "/v3/kv/range" || lp === "/v3/maintenance/status" || lp === "/v3/cluster/member/list";
 }
 
+const AG_SEARCH_RESERVED = new Set(["s3", "v1", "v2", "v3", "api", "apis", "latest", "containers", "images", "mcp", "graphql", "ws"]);
+
+function agIsValidSearchIndex(idx) {
+ if (!idx || idx.length > 64 || idx.includes("..") || AG_SEARCH_RESERVED.has(idx)) return false;
+ return /^[a-z0-9][a-z0-9._-]*$/.test(idx);
+}
+
+function agIsSearchPath(lp) {
+ let p = lp;
+ if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+ if (p === "/_cluster/health" || p === "/_cat/indices" || p === "/_cat/nodes" || p === "/_mapping" || p === "/_search") return true;
+ const suffix = "/_search";
+ if (p.length <= suffix.length + 1 || !p.startsWith("/") || !p.endsWith(suffix)) return false;
+ return agIsValidSearchIndex(p.slice(1, p.length - suffix.length));
+}
+
 function agNormalizeProtocol(ev) {
  const rk = String(ev.route_kind || "").toLowerCase();
  const m = String(ev.method || "").toUpperCase();
  const lp = agStripQueryLower(ev.path);
+ const ua = String(ev.user_agent || "").trim().toLowerCase();
  if (rk === "ssh_decoy" || m === "SSH" || lp === "/ssh" || lp.startsWith("/ssh/")) return "ssh";
  if (rk === "redis_decoy" || m === "REDIS") return "redis";
  if (rk === "pg_decoy" || m === "POSTGRES") return "postgres";
  if (rk === "mysql_decoy" || m === "MYSQL" || lp === "/mysql" || lp.startsWith("/mysql/")) return "mysql";
  if (rk === "ldap_decoy" || m === "LDAP" || lp === "/ldap" || lp.startsWith("/ldap/")) return "ldap";
  if (rk === "memcached_decoy" || m === "MEMCACHED" || lp === "/memcached" || lp.startsWith("/memcached/")) return "memcached";
+ if (rk === "amqp_decoy" || m === "AMQP" || lp === "/amqp" || lp.startsWith("/amqp/")) return "amqp";
  if (rk === "dns_decoy" || m === "DNS" || lp === "/dns" || lp.startsWith("/dns/")) return "dns";
  if (rk === "smtp_decoy" || m === "SMTP" || lp === "/smtp" || lp.startsWith("/smtp/")) return "smtp";
  if (rk === "ws_decoy" || rk === "ws_upgrade_required" || m === "WEBSOCKET" || lp === "/ws" || lp.endsWith("/ws")) return "websocket";
  if (rk.startsWith("vault_") || agIsVaultPath(lp)) return "vault";
  if (rk.startsWith("consul_") || agIsConsulPath(lp)) return "consul";
  if (rk.startsWith("etcd_") || agIsEtcdPath(lp)) return "etcd";
+ if (rk.startsWith("search_") || agIsSearchPath(lp)) return "search";
  if (rk.startsWith("container_api_") || lp === "/_ping" || lp === "/version" || lp === "/containers/json" ||
   lp === "/containers/create" || lp.startsWith("/containers/") || lp === "/images/json" || lp.startsWith("/images/") ||
   lp === "/v2" || lp.startsWith("/v2/")) return "container_api";
@@ -1012,6 +1037,7 @@ function agNormalizeProtocol(ev) {
  if (rk.startsWith("labyrinth_s3_") || lp === "/s3" || lp.startsWith("/s3/")) return "s3";
  if (rk.startsWith("mcp_") || lp === "/mcp" || lp.startsWith("/mcp/")) return "mcp";
  if (rk.startsWith("graphql_") || lp === "/graphql") return "graphql";
+ if (ua.startsWith("amqp-client/")) return "amqp";
  return "http";
 }
 
@@ -1020,27 +1046,29 @@ function agChannelToProtocol(ch) {
  if (c === "mcp_jsonrpc") return "mcp";
  if (c === "git" || c === "git_commit") return "git";
  if (c === "object_store") return "s3";
- if (AG_PROTO_LABELS[c]) return c;
+ if (Object.prototype.hasOwnProperty.call(AG_PROTO_LABELS, c)) return c;
  return "http";
 }
 
 function agChannelToMITRE(ch) {
  const c = String(ch || "").toLowerCase();
  if (c === "vault" || c === "consul" || c === "etcd") return "T1555.006";
+ if (c === "search") return "T1530";
  if (c === "container_api") return "T1610";
  if (c === "ldap") return "T1087.002";
  if (c === "smtp") return "T1071.003";
  if (c === "dns") return "T1048.003";
- if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "ai_gateway" || c === "object_store") return "T1213";
+ if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "ai_gateway" || c === "object_store") return "T1213";
  if (c === "cloud_meta") return "T1552.005";
  if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate") return "T1552.001";
  if (c === "openapi" || c === "mcp_jsonrpc") return "T1592";
  return "";
 }
 
-function agMatchMITRE(rkRaw, methodRaw, pathRaw, tokActionRaw, ruleRaw, extraSignals, extraPaths, summaryRaw) {
+function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, extraSignals, extraPaths, summaryRaw) {
  const rk = String(rkRaw || "").toLowerCase();
  const m = String(methodRaw || "").toUpperCase();
+ const ua = String(uaRaw || "").trim().toLowerCase();
  const ta = String(tokActionRaw || "").toLowerCase();
  const paths = [];
  if (pathRaw) paths.push(agStripQueryLower(pathRaw));
@@ -1067,9 +1095,11 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, tokActionRaw, ruleRaw, extraSig
  if (rk === "ssh_decoy" || m === "SSH" || paths.some(p => p === "/ssh" || p.startsWith("/ssh/"))) hits.push("T1021.004");
  if (rk === "dns_decoy" || m === "DNS" || paths.some(p => p === "/dns" || p.startsWith("/dns/"))) hits.push("T1048.003");
  if (rk === "labyrinth_git" || rk.startsWith("labyrinth_s3_") || rk === "redis_decoy" || rk === "pg_decoy" || rk === "mysql_decoy" ||
-  rk === "memcached_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED"].includes(m) ||
+  rk === "memcached_decoy" || rk === "amqp_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP"].includes(m) ||
   paths.some(p => p === "/s3" || p.startsWith("/s3/") || p === "/mysql" || p.startsWith("/mysql/") || p === "/memcached" || p.startsWith("/memcached/") ||
-   p === "/v1/models" || p === "/v1/chat/completions" || p === "/v1/files" || p === "/api/v1/rag" || p.startsWith("/api/v1/rag/"))) {
+   p === "/amqp" || p.startsWith("/amqp/") ||
+   p === "/v1/models" || p === "/v1/chat/completions" || p === "/v1/files" || p === "/api/v1/rag" || p.startsWith("/api/v1/rag/")) ||
+  ua.startsWith("amqp-client/")) {
   hits.push("T1213");
  }
  if (hasRule("exploit_probe_captured") || rk === "mcp_probe" || rk === "graphql_probe" || rk.startsWith("catch_all") || rk === "decoy_actuator" || ta === "invalid") {
@@ -1090,6 +1120,9 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, tokActionRaw, ruleRaw, extraSig
  if (rk.startsWith("vault_") || rk.startsWith("consul_") || rk.startsWith("etcd_") ||
   paths.some(p => agIsVaultPath(p) || agIsConsulPath(p) || agIsEtcdPath(p))) {
   hits.push("T1555.006");
+ }
+ if (rk.startsWith("search_") || paths.some(p => agIsSearchPath(p))) {
+  hits.push("T1530");
  }
  return hits;
 }
@@ -1245,7 +1278,7 @@ function buildAttackGraphFromSnapshotJS(snap, campaignFilter) {
     if (ch) addEdge("worker:" + cid + ":" + rw, "channel:" + ch, "cross_worker_redeem", "cross-worker", 1, true);
    }
   }
-  for (const t of agMatchMITRE("", "", "", "", sig.rule, null, (sig.evidence || []).map(ep => ep.object), sig.summary)) {
+  for (const t of agMatchMITRE("", "", "", "", "", sig.rule, null, (sig.evidence || []).map(ep => ep.object), sig.summary)) {
    recMITRE(t, cid, sSev);
   }
  }
@@ -1268,7 +1301,7 @@ function buildAttackGraphFromSnapshotJS(snap, campaignFilter) {
   if (ev.worker_id) addEdge("worker:" + cid + ":" + ev.worker_id, "protocol:" + proto, "worker_protocol", proto, 1, false);
   if (ev.honeytoken_id && (ev.token_action === "issued" || ev.token_action === "redeemed")) {
    const ti = tokenByID.get(ev.honeytoken_id);
-   const ch = ti?.tok?.channel || (proto === "mcp" ? "mcp_jsonrpc" : proto === "http" ? "exchange" : proto);
+   const ch = ti?.tok?.channel || (proto === "mcp" ? "mcp_jsonrpc" : proto === "s3" ? "object_store" : proto === "http" ? "exchange" : proto);
    const isCross = ev.token_action === "redeemed" && (
     (ti?.tok?.origin_worker_id && ev.worker_id && ti.tok.origin_worker_id !== ev.worker_id) ||
     (ev.signals || []).includes("multi_worker_correlation")
@@ -1285,7 +1318,7 @@ function buildAttackGraphFromSnapshotJS(snap, campaignFilter) {
     }
    }
   }
-  for (const t of agMatchMITRE(ev.route_kind, ev.method, ev.path, ev.token_action, "", ev.signals, null, "")) {
+  for (const t of agMatchMITRE(ev.route_kind, ev.method, ev.path, ev.user_agent, ev.token_action, "", ev.signals, null, "")) {
    recMITRE(t, cid, evSev);
    addEdge("protocol:" + proto, "mitre:" + t, "protocol_mitre", t, 1, false);
   }
