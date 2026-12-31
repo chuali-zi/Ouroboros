@@ -1,7 +1,7 @@
 // Command ouroboros-forge compiles OpenAPI 3.x, Swagger 2.0, HAR 1.2 captures,
 // HTTP access logs, and plain HTTP route lists offline into OpSec-clean,
-// scene.Compile-validated Ouroboros scenario.json profiles, and diffs compiled
-// scenarios offline.
+// scene.Compile-validated Ouroboros scenario.json profiles, diffs compiled
+// scenarios offline, and generates deterministic multi-format canary decoy packs.
 package main
 
 import (
@@ -16,15 +16,19 @@ import (
 	"runtime"
 	"strings"
 
+	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/canary"
 	"github.com/chuali-zi/Ouroboros/internal/forge"
+	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v6.1.0"
+const version = "v6.2.0"
 
-const usage = `ouroboros-forge — Ouroboros v6.1.0 Offline API-to-Scenario Compiler
+const usage = `ouroboros-forge — Ouroboros v6.2.0 Offline API-to-Scenario Compiler & Canary Generator
   ouroboros-forge compile -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-domain ...] [-product ...] [-org ...] [-cookie-name ...] [-token-prefix ...] [-server-header ...] [-seed 0] [-deep-loop-depth 4] [-max-lures 32] [-enable-org-mesh] [-out scenario.json]
   ouroboros-forge inspect -input <file|-> [-format auto|openapi|swagger|har|accesslog|routes] [-json]
   ouroboros-forge diff -old <a.json> -new <b.json> [-json]
+  ouroboros-forge canary [-scenario <file>] [-format all|env,kubeconfig,aws,docker,terraform,ssh_config,svg] [-out <dir|->] [-campaign canary-plant] [-base-url <url>] [-dns-zone <zone>] [-canary-key-file <file>] [-json]
   ouroboros-forge version
 Use a subcommand with -h for detailed flags.
 `
@@ -62,6 +66,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runInspect(args[1:], stdin, stdout, stderr)
 	case "diff":
 		return runDiff(args[1:], stdout, stderr)
+	case "canary":
+		return runCanary(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "ouroboros-forge: unknown command %q\n", cmd)
 		return 2
@@ -294,6 +300,134 @@ func runDiff(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+func runCanary(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("canary", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	scenarioPath := fs.String("scenario", "", "path to custom scenario JSON (empty uses built-in default, max 32 KiB)")
+	formatSpec := fs.String("format", canary.FormatAll, "canary formats: all or comma-separated subset of env,kubeconfig,aws,docker,terraform,ssh_config,svg")
+	outDir := fs.String("out", "-", "output directory for canary files and canary-manifest.json (- for stdout preview only)")
+	campaign := fs.String("campaign", canary.DefaultCampaignLabel, "canary campaign deployment label")
+	baseURL := fs.String("base-url", "", "optional HTTP/HTTPS callback base URL (defaults to https://<domain>)")
+	dnsZone := fs.String("dns-zone", "", "optional OOB DNS telemetry zone (defaults to scenario domain)")
+	canaryKeyFile := fs.String("canary-key-file", "", "optional path to owner-only (0600) 32..128B HMAC key file")
+	asJSON := fs.Bool("json", false, "output canary manifest as JSON on stdout")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "ouroboros-forge canary: unexpected positional arguments")
+		return 2
+	}
+	if strings.TrimSpace(*outDir) == "" {
+		fmt.Fprintln(stderr, "ouroboros-forge canary: -out must not be empty")
+		return 2
+	}
+
+	formats, err := canary.ParseFormats(*formatSpec)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-forge canary: invalid -format: %v\n", err)
+		return 2
+	}
+
+	rawScenario := config.Default
+	if trimmedScenario := strings.TrimSpace(*scenarioPath); trimmedScenario != "" {
+		rawScenario, err = readRegularFileBounded(trimmedScenario, scene.MaxConfigBytes)
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-forge canary: read -scenario: %v\n", err)
+			return 2
+		}
+	}
+	world, err := scene.Compile(rawScenario)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-forge canary: compile scenario: %v\n", err)
+		return 2
+	}
+
+	var explicitKey []byte
+	if trimmedKey := strings.TrimSpace(*canaryKeyFile); trimmedKey != "" {
+		explicitKey, err = canary.LoadCanaryKeyFile(trimmedKey)
+		if err != nil {
+			fmt.Fprintf(stderr, "ouroboros-forge canary: load -canary-key-file: %v\n", err)
+			return 2
+		}
+		defer clear(explicitKey)
+	}
+
+	pack, err := canary.Generate(world, canary.Options{
+		Formats:       formats,
+		CampaignLabel: *campaign,
+		BaseURL:       *baseURL,
+		DNSZone:       *dnsZone,
+		ExplicitKey:   explicitKey,
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-forge canary: %v\n", err)
+		return 2
+	}
+
+	if *outDir != "-" {
+		if err := canary.WritePack(*outDir, pack); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-forge canary: write %s: %v\n", *outDir, err)
+			return 1
+		}
+	}
+
+	if *asJSON {
+		if _, err := stdout.Write(pack.ManifestJSON); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-forge canary: write stdout: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	if _, err := io.WriteString(stdout, pack.FormatText()); err != nil {
+		fmt.Fprintf(stderr, "ouroboros-forge canary: write stdout: %v\n", err)
+		return 1
+	}
+	if *outDir != "-" {
+		fmt.Fprintf(stdout, "Written %d canary artifacts + %s -> %s\n", len(pack.Artifacts), canary.ManifestFile, *outDir)
+	}
+	return 0
+}
+
+func readRegularFileBounded(path string, limit int64) ([]byte, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return nil, errors.New("file must not be a symlink")
+	}
+	if !info.Mode().IsRegular() || info.Size() > limit {
+		return nil, fmt.Errorf("expected a regular file within %d bytes", limit)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(info, opened) || !opened.Mode().IsRegular() || opened.Size() > limit {
+		return nil, errors.New("file changed while opening")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("file exceeds %d bytes", limit)
+	}
+	return b, nil
 }
 
 func writeInspectText(w io.Writer, spec *forge.Spec) {
