@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.1</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.2</title>
 <style>@@STYLE@@</style></head>
 <body>
 <svg class="svgDefs" aria-hidden="true"><defs>
@@ -54,6 +54,15 @@
   <div class="siemMeta"><span id="siemTargetMeta" class="muted">未启用异步 SIEM/SOAR 转发</span><button id="siemRefresh" type="button" class="textbtn">刷新 SIEM</button></div>
  </div>
  <div id="siemStatsGrid" class="siemStatsGrid"></div>
+</section>
+<section id="agentProfilerPanel" class="panel apPanel" aria-label="自主 AI 攻击智能体行为画像">
+ <div class="row sectionTitle">
+  <div class="apHead"><h2>自主 AI 攻击智能体行为画像</h2><span id="apStateBadge" class="pill low">离线投影</span></div>
+  <div class="apMeta"><span id="apMetaText" class="muted">基于 6 维确定性自主度模型实时识别自主 AI 攻击智能体与自适应摩擦建议</span><button id="apRefresh" type="button" class="textbtn">刷新画像</button></div>
+ </div>
+ <p id="apStatus" class="notice" hidden role="status"></p>
+ <div id="apSummaryGrid" class="apSummaryGrid"></div>
+ <div id="apList" class="apList"></div>
 </section>
 <div class="workspace">
 <section class="panel focus">
@@ -247,7 +256,7 @@
  </section>
 </section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v7.1 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v7.2 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <div id="metricsDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="metricsTitle">
  <div class="drawerPanel">

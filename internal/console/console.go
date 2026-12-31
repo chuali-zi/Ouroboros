@@ -75,6 +75,7 @@ type Console struct {
 	timelineLimiter         fixedWindowLimiter
 	evidenceLimiter         fixedWindowLimiter
 	mitigationLimiter       fixedWindowLimiter
+	profilesLimiter         fixedWindowLimiter
 	clusterProvider         atomic.Pointer[ClusterProvider]
 	siemProvider            atomic.Pointer[SIEMStatsProvider]
 	evidenceBundlesExported atomic.Uint64
@@ -107,6 +108,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	c.timelineLimiter.configure(defaultTimelineRateLimit, defaultTimelineRateWindow)
 	c.evidenceLimiter.configure(defaultEvidenceRateLimit, defaultEvidenceRateWindow)
 	c.mitigationLimiter.configure(defaultMitigationRateLimit, defaultMitigationRateWindow)
+	c.profilesLimiter.configure(defaultAgentProfilesRateLimit, defaultAgentProfilesRateWindow)
 	return c, nil
 }
 
@@ -309,6 +311,11 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Path == "/control/mitigations" {
 		c.handleMitigations(w, r)
+		return
+	}
+
+	if r.URL.Path == "/control/agent-profiles" {
+		c.handleAgentProfiles(w, r)
 		return
 	}
 

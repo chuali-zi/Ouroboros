@@ -105,8 +105,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v7.1") || strings.Contains(body, "OUROBOROS v7.0") || strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
-		t.Fatal("static shell missing OUROBOROS v7.1 or retains stale v7.0/v6.x version")
+	if !strings.Contains(body, "OUROBOROS v7.2") || strings.Contains(body, "OUROBOROS v7.1") || strings.Contains(body, "OUROBOROS v7.0") || strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
+		t.Fatal("static shell missing OUROBOROS v7.2 or retains stale v7.1/v7.0/v6.x version")
 	}
 	pageText := string(page)
 	pageLower := strings.ToLower(pageText)
@@ -162,15 +162,29 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="siemTargetMeta"`,
 		`id="siemRefresh"`,
 		`id="siemStatsGrid"`,
-		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.1</title>",
-		"<span>OUROBOROS v7.1 · 主动防御循环蜜罐只读观测台</span>",
+		`id="agentProfilerPanel"`,
+		`id="apStateBadge"`,
+		`id="apMetaText"`,
+		`id="apRefresh"`,
+		`id="apStatus"`,
+		`id="apSummaryGrid"`,
+		`id="apList"`,
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.2</title>",
+		"<span>OUROBOROS v7.2 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v7.1 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v7.2 marker %q", mustPage)
+		}
+	}
+	styleText := string(style)
+	for i := 0; i <= 10; i++ {
+		wantCls := fmt.Sprintf(".apW%d{width:%d%%}", i, i*10)
+		if !strings.Contains(styleText, wantCls) {
+			t.Fatalf("style.css missing quantized agent profiler width class %q", wantCls)
 		}
 	}
 	scriptText := string(script)
-	if strings.Contains(scriptText, "68 族 / 74 序列") || strings.Contains(scriptText, "65 族 / 71 序列") || strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
+	if strings.Contains(scriptText, "70 族 / 76 序列") || strings.Contains(scriptText, "68 族 / 74 序列") || strings.Contains(scriptText, "65 族 / 71 序列") || strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
 		t.Fatal("app.js still contains stale OpenMetrics family/series count")
 	}
 	for _, mustHave := range []string{
@@ -181,12 +195,15 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"/control/taxii2/",
 		"/control/incident-bundle.tar.gz",
 		"/control/mitigations",
+		"/control/agent-profiles",
 		"ouroboros-evidence-v1",
+		"ouroboros-agent-profile-v1",
 		"X-Ouroboros-Evidence-SHA256",
 		"X-Ouroboros-Evidence-Signed",
 		"X-Ouroboros-Evidence-Bundle-ID",
 		"X-Ouroboros-Mitigation-Format",
 		"X-Ouroboros-Mitigation-Rules",
+		"X-Ouroboros-Autonomous-Agents",
 		"exportEvidence",
 		"openMitigations",
 		"mitigationDrawer",
@@ -198,6 +215,14 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"siemTargetMeta",
 		"siemRefresh",
 		"siemStatsGrid",
+		"agentProfilerPanel",
+		"apStateBadge",
+		"apMetaText",
+		"apRefresh",
+		"apStatus",
+		"apSummaryGrid",
+		"apList",
+		"buildAgentProfilesFromSnapshotJS",
 		"application/taxii+json;version=2.1",
 		"ouroboros-cluster-v1",
 		"ouroboros-timeline-v1",
@@ -236,13 +261,16 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"SOCKS5 内网代理诱饵",
 		"socks_probes",
 		"socks_decoy",
+		"MongoDB 线缆诱饵",
+		"mongo_probes",
+		"mongo_decoy",
 		"AI Agent 认知陷阱",
 		"agent_trap_probes",
 		"agent_trap_",
 		"Search / ES 集群诱饵",
 		"search_probes",
 		"search_",
-		"- amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes",
+		"- amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes",
 		"Docker / OCI 容器 API",
 		"container_api_probes",
 		"container_api_",
@@ -262,7 +290,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"70 族 / 76 序列",
+		"72 族 / 78 序列",
 		"T1530",
 		"AG_SEARCH_RESERVED",
 		"agIsSearchPath",
@@ -271,13 +299,16 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"grpc-client/",
 		"mqtt-client/",
 		"socks5-client/",
+		"mongo-client/",
 		"/socks5/imds",
 		`grpc: "gRPC / HTTP/2"`,
 		`mqtt: "MQTT 3.1.1 IoT"`,
 		`socks5: "SOCKS5 Pivot"`,
+		`mongodb: "MongoDB Wire"`,
 		`agent_trap: "AI Agent Trap"`,
 		`c === "grpc"`,
 		`c === "mqtt"`,
+		`c === "mongodb"`,
 		`c === "agent_trap"`,
 		"v.federated",
 		`c === "canary"`,
@@ -285,10 +316,10 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v7.1 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v7.2 feature marker %q", mustHave)
 		}
 	}
-	// Verify protoCards defines exactly 22 cards in v7.1.
+	// Verify protoCards defines exactly 23 cards in v7.2.
 	pcStart := strings.Index(scriptText, "const protoCards = [")
 	pcEnd := -1
 	if pcStart >= 0 {
@@ -298,8 +329,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		t.Fatal("app.js missing protoCards array")
 	}
 	protoCardCount := strings.Count(scriptText[pcStart:pcStart+pcEnd], "\n  [")
-	if protoCardCount != 22 {
-		t.Fatalf("app.js protoCards count=%d, want 22", protoCardCount)
+	if protoCardCount != 23 {
+		t.Fatalf("app.js protoCards count=%d, want 23", protoCardCount)
 	}
 	assertNoJSInlineHandler := func(modName, block string) {
 		t.Helper()
@@ -432,6 +463,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener", "URL.createObjectURL", "new Blob"} {
 		if !strings.Contains(mgBlock, mustDOM) {
 			t.Fatalf("app.js Mitigation Export module missing safe DOM/download primitive %q", mustDOM)
+		}
+	}
+	// Verify the Agent Profiler module (7th CSP-audited section) strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
+	const apStart = "// === BEGIN AGENT PROFILER MODULE ==="
+	const apEnd = "// === END AGENT PROFILER MODULE ==="
+	apSIdx := strings.Index(scriptText, apStart)
+	apEIdx := strings.Index(scriptText, apEnd)
+	if apSIdx < 0 || apEIdx <= apSIdx {
+		t.Fatal("app.js missing Agent Profiler module delimiters")
+	}
+	apBlock := scriptText[apSIdx:apEIdx]
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput", ".onsubmit"} {
+		if strings.Contains(apBlock, forbidden) {
+			t.Fatalf("app.js Agent Profiler module violates XSS/CSP invariant (%q found)", forbidden)
+		}
+	}
+	assertNoJSInlineHandler("Agent Profiler module", apBlock)
+	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener", "apW", "/control/agent-profiles", "ouroboros-agent-profile-v1"} {
+		if !strings.Contains(apBlock, mustDOM) {
+			t.Fatalf("app.js Agent Profiler module missing safe DOM/endpoint primitive %q", mustDOM)
 		}
 	}
 }
@@ -818,6 +869,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_evidence_bundles_exported_total", "counter"},
 		{"ouroboros_socks_probes_total", "counter"},
 		{"ouroboros_mitigation_exports_total", "counter"},
+		{"ouroboros_mongo_probes_total", "counter"},
+		{"ouroboros_autonomous_agents_detected", "gauge"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -830,9 +883,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
-		helpText := make(map[string]string, 70)
+		helpText := make(map[string]string, 72)
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 76)
+		sampleOrder := make([]string, 0, 78)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -857,10 +910,10 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 70 || len(gotTypes) != 70 || len(sampleOrder) != 76 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 70/70/76)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 72 || len(gotTypes) != 72 || len(sampleOrder) != 78 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 72/72/78)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
-		for _, tok := range []string{"gRPC", "MQTT", "SOCKS5", "Agent Trap"} {
+		for _, tok := range []string{"gRPC", "MQTT", "SOCKS5", "MongoDB", "Agent Trap"} {
 			if !strings.Contains(helpText["ouroboros_requests_total"], tok) || !strings.Contains(helpText["ouroboros_probes_total"], tok) {
 				t.Fatalf("expected %q in HELP comments: req=%q probes=%q", tok, helpText["ouroboros_requests_total"], helpText["ouroboros_probes_total"])
 			}
@@ -885,6 +938,12 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		if want := "Total zero-rebuild virtual-patch and containment mitigation rule exports generated via the observer console."; helpText["ouroboros_mitigation_exports_total"] != want {
 			t.Fatalf("ouroboros_mitigation_exports_total HELP=%q, want %q", helpText["ouroboros_mitigation_exports_total"], want)
+		}
+		if want := "Total MongoDB Wire Protocol (OP_MSG/OP_QUERY) document-database decoy probes recorded."; helpText["ouroboros_mongo_probes_total"] != want {
+			t.Fatalf("ouroboros_mongo_probes_total HELP=%q, want %q", helpText["ouroboros_mongo_probes_total"], want)
+		}
+		if want := "Current number of active campaigns classified as autonomous offensive AI agents (autonomy_score >= 60)."; helpText["ouroboros_autonomous_agents_detected"] != want {
+			t.Fatalf("ouroboros_autonomous_agents_detected HELP=%q, want %q", helpText["ouroboros_autonomous_agents_detected"], want)
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -926,9 +985,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" || s0[`ouroboros_mqtt_probes_total`] != "0" || s0[`ouroboros_socks_probes_total`] != "0" || s0[`ouroboros_agent_trap_probes_total`] != "0" {
-		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s agent_trap=%s",
-			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`], s0[`ouroboros_mqtt_probes_total`], s0[`ouroboros_socks_probes_total`], s0[`ouroboros_agent_trap_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" || s0[`ouroboros_mqtt_probes_total`] != "0" || s0[`ouroboros_socks_probes_total`] != "0" || s0[`ouroboros_mongo_probes_total`] != "0" || s0[`ouroboros_agent_trap_probes_total`] != "0" {
+		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s mongo=%s agent_trap=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`], s0[`ouroboros_mqtt_probes_total`], s0[`ouroboros_socks_probes_total`], s0[`ouroboros_mongo_probes_total`], s0[`ouroboros_agent_trap_probes_total`])
 	}
 	if s0[`ouroboros_ai_gateway_probes_total`] != "0" ||
 		s0[`ouroboros_container_api_probes_total`] != "0" ||
@@ -941,12 +1000,13 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s0[`ouroboros_siem_events_delivered_total`] != "0" ||
 		s0[`ouroboros_siem_events_dropped_total`] != "0" ||
 		s0[`ouroboros_evidence_bundles_exported_total`] != "0" ||
-		s0[`ouroboros_mitigation_exports_total`] != "0" {
-		t.Fatalf("expected initial v4.0..v7.1 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s siemDel=%s siemDrop=%s evid=%s mitig=%s",
+		s0[`ouroboros_mitigation_exports_total`] != "0" ||
+		s0[`ouroboros_autonomous_agents_detected`] != "0" {
+		t.Fatalf("expected initial v4.0..v7.2 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s siemDel=%s siemDrop=%s evid=%s mitig=%s autoAgents=%s",
 			s0[`ouroboros_ai_gateway_probes_total`], s0[`ouroboros_container_api_probes_total`], s0[`ouroboros_friction_tokens_inflated_total`],
 			s0[`ouroboros_federation_verdicts_ingested_total`], s0[`ouroboros_federation_verdicts_active`],
 			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`],
-			s0[`ouroboros_siem_events_delivered_total`], s0[`ouroboros_siem_events_dropped_total`], s0[`ouroboros_evidence_bundles_exported_total`], s0[`ouroboros_mitigation_exports_total`])
+			s0[`ouroboros_siem_events_delivered_total`], s0[`ouroboros_siem_events_dropped_total`], s0[`ouroboros_evidence_bundles_exported_total`], s0[`ouroboros_mitigation_exports_total`], s0[`ouroboros_autonomous_agents_detected`])
 	}
 	if s0[`ouroboros_epoch_enabled`] != "0" || s0[`ouroboros_epoch_current_index`] != "0" || s0[`ouroboros_epoch_grace_slots`] != "0" {
 		t.Fatalf("expected disabled epoch metrics at 0, got enabled=%s idx=%s grace=%s",
@@ -971,6 +1031,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	}
 	_, err = s.Execute(engine.RequestMeta{IP: "203.0.113.77", UserAgent: "WorkerTwoUA/1.0", Method: "POST", Path: "/api/v1/auth/exchange", PresentedToken: rawTok, JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
 		tx.AdvanceDepth("auth_exchange", "svc-1")
+		tx.AdvanceDepth("auth_exchange", "svc-2")
+		tx.AdvanceDepth("auth_exchange", "svc-3")
+		tx.AdvanceDepth("auth_exchange", "svc-4")
 		tx.MarkAIGatewayProbe()
 		tx.MarkAgentTrapProbe()
 		tx.MarkContainerAPIProbe()
@@ -1216,6 +1279,28 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.RecordMongoProbe(engine.MongoProbe{
+		RemoteIP:       "192.0.2.52",
+		WireOp:         "OP_MSG",
+		ClientApp:      "PrivateMongoApp",
+		DriverName:     "pymongo",
+		AuthMechanism:  "SCRAM-SHA-256",
+		Username:       "PrivateMongoUser",
+		AuthAttempted:  true,
+		AuthPayloadLen: 64,
+		Commands:       []string{"hello", "saslStart", "find"},
+		CommandCount:   3,
+		Databases:      []string{"admin"},
+		Collections:    []string{"service_tokens"},
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		BytesWritten:   240,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.RecordStall(out1.CampaignID, 50, true)
 
 	r1 := doGet(c, "GET", "/control/metrics", auth)
@@ -1223,14 +1308,14 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		t.Fatalf("second scrape code=%d", r1.Code)
 	}
 	body1 := r1.Body.String()
-	// Ensure zero high-cardinality or sensitive values (including JA4, gRPC, MQTT & SOCKS5 metadata) leak into metrics output.
+	// Ensure zero high-cardinality or sensitive values (including JA4, gRPC, MQTT, SOCKS5 & MongoDB metadata) leak into metrics output.
 	for _, forbidden := range []string{
-		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.50", "192.0.2.51", "192.0.2.99",
+		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.50", "192.0.2.51", "192.0.2.52", "192.0.2.99",
 		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
 		"PrivateSmtpRelay", "PrivateSmtpUser", "PrivateMySQLUser", "PrivateMySQLApp",
 		"PrivateLDAPBindDN", "PrivateMemcachedTag", "PrivateAMQPConn", "PrivateAMQPClient", "PrivateAMQPUser",
 		"PrivateGRPCAuth", "PrivateGRPCUA", "PrivateGRPCTag",
-		"PrivateMQTTClient", "PrivateMQTTUser", "PrivateSOCKSUser",
+		"PrivateMQTTClient", "PrivateMQTTUser", "PrivateSOCKSUser", "PrivateMongoApp", "PrivateMongoUser",
 		"secret_pii", "secret-peer-node-01", "fed9988776655", out1.CampaignID, out1.WorkerID, rawTok,
 	} {
 		if strings.Contains(body1, forbidden) {
@@ -1238,13 +1323,14 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "14" || s1["ouroboros_ssh_probes_total"] != "1" ||
+	if s1["ouroboros_requests_total"] != "15" || s1["ouroboros_ssh_probes_total"] != "1" ||
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
 		s1["ouroboros_mysql_probes_total"] != "1" ||
 		s1["ouroboros_ldap_probes_total"] != "1" || s1["ouroboros_memcached_probes_total"] != "1" ||
 		s1["ouroboros_amqp_probes_total"] != "1" || s1["ouroboros_search_probes_total"] != "1" ||
 		s1["ouroboros_grpc_probes_total"] != "1" || s1["ouroboros_mqtt_probes_total"] != "1" ||
 		s1["ouroboros_socks_probes_total"] != "1" ||
+		s1["ouroboros_mongo_probes_total"] != "1" ||
 		s1["ouroboros_agent_trap_probes_total"] != "1" ||
 		s1["ouroboros_vault_probes_total"] != "1" || s1["ouroboros_consul_probes_total"] != "1" || s1["ouroboros_etcd_probes_total"] != "1" ||
 		s1["ouroboros_dns_probes_total"] != "1" || s1["ouroboros_smtp_probes_total"] != "1" ||
@@ -1252,15 +1338,15 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s1["ouroboros_container_api_probes_total"] != "1" ||
 		s1["ouroboros_tls_fingerprints_total"] != "2" || s1["ouroboros_websocket_sessions_total"] != "1" ||
 		s1["ouroboros_federation_verdicts_ingested_total"] != "1" || s1["ouroboros_federation_verdicts_active"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "14" ||
-		s1["ouroboros_correlations_total"] != "12" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "15" ||
+		s1["ouroboros_correlations_total"] != "13" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s agent_trap=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s mongo=%s agent_trap=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
 			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_mysql_probes_total"],
 			s1["ouroboros_ldap_probes_total"], s1["ouroboros_memcached_probes_total"],
 			s1["ouroboros_amqp_probes_total"], s1["ouroboros_search_probes_total"], s1["ouroboros_grpc_probes_total"],
-			s1["ouroboros_mqtt_probes_total"], s1["ouroboros_socks_probes_total"], s1["ouroboros_agent_trap_probes_total"],
+			s1["ouroboros_mqtt_probes_total"], s1["ouroboros_socks_probes_total"], s1["ouroboros_mongo_probes_total"], s1["ouroboros_agent_trap_probes_total"],
 			s1["ouroboros_vault_probes_total"], s1["ouroboros_consul_probes_total"], s1["ouroboros_etcd_probes_total"],
 			s1["ouroboros_dns_probes_total"], s1["ouroboros_smtp_probes_total"],
 			s1["ouroboros_ai_gateway_probes_total"], s1["ouroboros_container_api_probes_total"], s1["ouroboros_tls_fingerprints_total"], s1["ouroboros_websocket_sessions_total"],
@@ -1269,11 +1355,14 @@ func TestControlMetricsEndpoint(t *testing.T) {
 			s1["ouroboros_correlations_total"], s1["ouroboros_meter_tarpit_ms_total"],
 			s1["ouroboros_meter_client_aborts_total"])
 	}
+	if s1["ouroboros_autonomous_agents_detected"] != "1" {
+		t.Fatalf("expected ouroboros_autonomous_agents_detected=1 for multi-worker cross-protocol campaign, got %q", s1["ouroboros_autonomous_agents_detected"])
+	}
 	if s1["ouroboros_friction_tokens_inflated_total"] == "0" {
 		t.Fatal("expected positive ouroboros_friction_tokens_inflated_total")
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "12" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "12" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "13" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "13" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -1288,9 +1377,10 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	r2 := doGet(c, "GET", "/control/metrics", auth)
 	s2 := parseMetrics(t, r2.Body.String())
 	if s2["ouroboros_campaigns_active"] != "0" || s2["ouroboros_workers_active"] != "0" ||
-		s2["ouroboros_meter_avg_adcr"] != "0.00" || s2["ouroboros_federation_verdicts_active"] != "0" {
-		t.Fatalf("expected zero active gauges post-expiry: camp=%s wk=%s adcr=%s fedAct=%s",
-			s2["ouroboros_campaigns_active"], s2["ouroboros_workers_active"], s2["ouroboros_meter_avg_adcr"], s2["ouroboros_federation_verdicts_active"])
+		s2["ouroboros_meter_avg_adcr"] != "0.00" || s2["ouroboros_federation_verdicts_active"] != "0" ||
+		s2["ouroboros_autonomous_agents_detected"] != "0" {
+		t.Fatalf("expected zero active gauges post-expiry: camp=%s wk=%s adcr=%s fedAct=%s autoAgents=%s",
+			s2["ouroboros_campaigns_active"], s2["ouroboros_workers_active"], s2["ouroboros_meter_avg_adcr"], s2["ouroboros_federation_verdicts_active"], s2["ouroboros_autonomous_agents_detected"])
 	}
 	if s2["ouroboros_campaigns_expired_total"] != "1" ||
 		s2["ouroboros_meter_tokens_burned_total"] != s1["ouroboros_meter_tokens_burned_total"] ||
@@ -1305,6 +1395,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_grpc_probes_total"] != s1["ouroboros_grpc_probes_total"] ||
 		s2["ouroboros_mqtt_probes_total"] != s1["ouroboros_mqtt_probes_total"] ||
 		s2["ouroboros_socks_probes_total"] != s1["ouroboros_socks_probes_total"] ||
+		s2["ouroboros_mongo_probes_total"] != s1["ouroboros_mongo_probes_total"] ||
 		s2["ouroboros_agent_trap_probes_total"] != s1["ouroboros_agent_trap_probes_total"] ||
 		s2["ouroboros_vault_probes_total"] != s1["ouroboros_vault_probes_total"] ||
 		s2["ouroboros_consul_probes_total"] != s1["ouroboros_consul_probes_total"] ||
@@ -1355,9 +1446,11 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalMQTTProbes:             79,
 		TotalAgentTrapProbes:        83,
 		TotalSOCKSProbes:            89,
+		TotalMongoProbes:            97,
+		AutonomousAgentsDetected:    4,
 		LogRotations:                31,
-	}, "v7.1.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v7.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	}, "v7.2.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v7.2.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -1397,15 +1490,19 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_siem_events_dropped_total 0\n") ||
 		!strings.Contains(rendered, "ouroboros_evidence_bundles_exported_total 0\n") ||
 		!strings.Contains(rendered, "ouroboros_socks_probes_total 89\n") ||
-		!strings.Contains(rendered, "ouroboros_mitigation_exports_total 0\n") {
-		t.Fatalf("enabled epoch/data/v7.1 decoy metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_mitigation_exports_total 0\n") ||
+		!strings.Contains(rendered, "ouroboros_mongo_probes_total 97\n") ||
+		!strings.Contains(rendered, "ouroboros_autonomous_agents_detected 4\n") {
+		t.Fatalf("enabled epoch/data/v7.2 decoy metrics mismatch:\n%s", rendered)
 	}
 
 	renderedExtras := string(renderMetricsWithExtras(engine.MetricsSnapshot{
-		Profile:          "p",
-		ScenarioVersion:  "1.0",
-		TotalSOCKSProbes: 12,
-	}, "v7.1.0", consoleMetrics{
+		Profile:                  "p",
+		ScenarioVersion:          "1.0",
+		TotalSOCKSProbes:         12,
+		TotalMongoProbes:         14,
+		AutonomousAgentsDetected: -3,
+	}, "v7.2.0", consoleMetrics{
 		SIEMDelivered:           101,
 		SIEMDropped:             7,
 		EvidenceBundlesExported: 5,
@@ -1415,13 +1512,15 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(renderedExtras, "ouroboros_siem_events_dropped_total 7\n") ||
 		!strings.Contains(renderedExtras, "ouroboros_evidence_bundles_exported_total 5\n") ||
 		!strings.Contains(renderedExtras, "ouroboros_socks_probes_total 12\n") ||
-		!strings.Contains(renderedExtras, "ouroboros_mitigation_exports_total 13\n") {
+		!strings.Contains(renderedExtras, "ouroboros_mitigation_exports_total 13\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_mongo_probes_total 14\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_autonomous_agents_detected 0\n") {
 		t.Fatalf("renderMetricsWithExtras mismatch:\n%s", renderedExtras)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v7.1.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v7.2.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -3735,9 +3834,9 @@ func TestBuildTimelineKillChainLineagesPhasesTruncationAndRingWrap(t *testing.T)
 func TestAttackGraphMQTTAgentTrapAndSpoofGuards(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
 
-	// 1. Canonical 26 protocols + 14 MITRE ATT&CK catalog invariants.
-	if len(graphProtocolLabels) != 26 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 26", len(graphProtocolLabels))
+	// 1. Canonical 27 protocols + 14 MITRE ATT&CK catalog invariants.
+	if len(graphProtocolLabels) != 27 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 27", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -4794,8 +4893,8 @@ func TestSIEMStatsProviderMetricsAndClusterETag(t *testing.T) {
 }
 
 func TestMitigationsEndpointPipelineFormatsETagAndSecurity(t *testing.T) {
-	if EvidenceProductVersion != "v7.1.0" {
-		t.Fatalf("EvidenceProductVersion=%q, want v7.1.0", EvidenceProductVersion)
+	if EvidenceProductVersion != "v7.2.0" {
+		t.Fatalf("EvidenceProductVersion=%q, want v7.2.0", EvidenceProductVersion)
 	}
 
 	c, s, now := newTestConsole(t)
@@ -5400,9 +5499,9 @@ func TestMitigationsEndpointPipelineFormatsETagAndSecurity(t *testing.T) {
 func TestAttackGraphAndTimelineSOCKS5LateralFloorAndSpoofGuards(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
 
-	// 1. Canonical 26 protocols + 14 frozen MITRE ATT&CK catalog + channelToGraphMITRE("socks5") == "".
-	if len(graphProtocolLabels) != 26 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 26", len(graphProtocolLabels))
+	// 1. Canonical 27 protocols + 14 frozen MITRE ATT&CK catalog + channelToGraphMITRE("socks5") == "".
+	if len(graphProtocolLabels) != 27 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 27", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -5702,5 +5801,681 @@ func TestAttackGraphAndTimelineSOCKS5LateralFloorAndSpoofGuards(t *testing.T) {
 	}
 	if !foundCrossLineage {
 		t.Fatalf("expected cross-worker cross-protocol lineage for ChannelSOCKS token %s, got %+v", socksTokID, tl.TokenLineages)
+	}
+}
+
+func TestAgentProfilesEndpointPipelineETagAndSecurity(t *testing.T) {
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// Nil receiver safety & default clamping.
+	var nilConsole *Console
+	nilConsole.SetAgentProfilesRateLimit(10, time.Second)
+	c.SetAgentProfilesRateLimit(0, 0)
+
+	// Verify all 4 mitigation compilers emit v7.2.0 header comments.
+	for _, fmtName := range []string{MitigationFormatNginx, MitigationFormatEnvoy, MitigationFormatK8sNetPol, MitigationFormatModSec} {
+		rec := doGet(c, http.MethodGet, "/control/mitigations?format="+fmtName, auth)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET /control/mitigations?format=%s: code=%d", fmtName, rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "# Ouroboros v7.2.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v7.1.0 ") {
+			t.Fatalf("mitigation format %s missing v7.2.0 header:\n%s", fmtName, rec.Body.String())
+		}
+	}
+
+	// Seed 2 campaigns:
+	// 1) Autonomous AI swarm campaign: multi-worker zero-cookie correlation, MCP surface, deep loop d4, fast cadence -> >= 60.
+	var rawTok1, rawTok2, rawTok3 string
+	outAuto, err := s.Execute(engine.RequestMeta{
+		IP:        "198.51.100.10",
+		UserAgent: "artex-planner/1.0",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		rawTok1, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ENV")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(200 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{
+		IP:             "203.0.113.11",
+		UserAgent:      "artex-mcp/1.0",
+		Method:         "POST",
+		Path:           "/mcp",
+		PresentedToken: rawTok1,
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("mcp_tools_call", "svc-1")
+		_, rawTok2, _ = tx.RotateSecret("sec-1")
+		return engine.ActionResult{Status: 200, RouteKind: "mcp_tools_call", Body: []byte(`{"ok":true}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(200 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{
+		IP:             "192.0.2.12",
+		UserAgent:      "artex-pivot/1.0",
+		Method:         "POST",
+		Path:           "/api/v1/secrets/rotate",
+		PresentedToken: rawTok2,
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("secret_rotate", "key-1")
+		tx.AdvanceDepth("secret_rotate", "key-2")
+		tx.AdvanceDepth("secret_rotate", "key-3")
+		_, rawTok3, _ = tx.RotateSecret("sec-2")
+		return engine.ActionResult{Status: 200, RouteKind: "secret_rotate", Body: []byte(`{"rotated":true}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(200 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{
+		IP:             "198.51.100.13",
+		UserAgent:      "artex-verify/1.0",
+		Method:         "POST",
+		Path:           "/api/v1/deployments/verify",
+		PresentedToken: rawTok3,
+	}, func(tx *engine.Tx) engine.ActionResult {
+		_, _, _ = tx.VerifyDeployment("dep-1")
+		return engine.ActionResult{Status: 200, RouteKind: "deployment_verify", Body: []byte(`{"verified":true}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2) Simple non-autonomous scanner campaign (score < 60).
+	*now = now.Add(5 * time.Second)
+	outScan, err := s.Execute(engine.RequestMeta{
+		IP:        "198.51.100.200",
+		UserAgent: "Nuclei-Scanner/3.2",
+		Method:    "GET",
+		Path:      "/wp-admin/setup-config.php",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkExploitProbe("catch_all", "/wp-admin/setup-config.php")
+		return engine.ActionResult{Status: 404, RouteKind: "catch_all", Body: []byte("not found")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	leakedHeaders := []string{
+		"ETag",
+		"X-Ouroboros-Autonomous-Agents",
+		"Retry-After",
+	}
+
+	// Stage 1: Method gate (only GET and HEAD allowed; others -> 405 + Allow: GET, HEAD).
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		rec := doGet(c, m, "/control/agent-profiles", auth)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+			t.Errorf("%s /control/agent-profiles: code=%d Allow=%q, want 405 / GET, HEAD", m, rec.Code, rec.Header().Get("Allow"))
+		}
+		for _, hdr := range leakedHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("%s leaked header %s=%q on 405", m, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+	// Regression: HEAD /control/cluster MUST remain 405 + Allow: GET.
+	if rec := doGet(c, http.MethodHead, "/control/cluster", auth); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
+		t.Fatalf("HEAD /control/cluster regression: code=%d Allow=%q, want 405 / GET", rec.Code, rec.Header().Get("Allow"))
+	}
+
+	// Stage 2: Request hygiene checks -> 400 with zero header leakage.
+	for _, name := range []string{"force_query", "raw_path", "is_abs", "body", "chunked"} {
+		var req *http.Request
+		switch name {
+		case "force_query":
+			req = httptest.NewRequest(http.MethodGet, "/control/agent-profiles?", nil)
+		case "raw_path":
+			req = httptest.NewRequest(http.MethodGet, "/control/agent-profiles", nil)
+			req.URL.RawPath = "/control/agent-profiles%20"
+		case "is_abs":
+			req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:12345/control/agent-profiles", nil)
+		case "body":
+			req = httptest.NewRequest(http.MethodGet, "/control/agent-profiles", strings.NewReader("payload"))
+		case "chunked":
+			req = httptest.NewRequest(http.MethodGet, "/control/agent-profiles", nil)
+			req.TransferEncoding = []string{"chunked"}
+		}
+		req.Host = consoleHost
+		req.Header = auth.Clone()
+		rec := httptest.NewRecorder()
+		c.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("hygiene %s: code=%d, want 400", name, rec.Code)
+		}
+		for _, hdr := range leakedHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("hygiene %s leaked header %s=%q", name, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+
+	// Stage 3: Pre-Auth 401/403 strictly precedes rate limit, query parsing, and ETag exposure.
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		want         int
+	}{
+		{http.MethodGet, "/control/agent-profiles", nil, http.StatusUnauthorized},
+		{http.MethodHead, "/control/agent-profiles", nil, http.StatusUnauthorized},
+		{http.MethodGet, "/control/agent-profiles?bad=1", nil, http.StatusUnauthorized},
+		{http.MethodGet, "/control/agent-profiles", http.Header{"Authorization": {testKey}}, http.StatusUnauthorized},
+		{http.MethodGet, "/control/agent-profiles", http.Header{"Authorization": {"Bearer " + testKey, "Bearer " + testKey}}, http.StatusUnauthorized},
+		{http.MethodGet, "/control/agent-profiles", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, http.StatusForbidden},
+		{http.MethodGet, "/control/agent-profiles", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, http.StatusForbidden},
+	} {
+		rec := doGet(c, tc.method, tc.path, tc.hdr)
+		if rec.Code != tc.want {
+			t.Errorf("pre-auth %s %s: code=%d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != `Bearer realm="Ouroboros"` {
+			t.Errorf("pre-auth %s %s missing WWW-Authenticate", tc.method, tc.path)
+		}
+		for _, hdr := range leakedHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("pre-auth %s %s leaked header %s=%q", tc.method, tc.path, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+
+	// Stage 5: Strict byte-level query validation (?campaign=<id> only, <=160B).
+	for _, badPath := range []string{
+		"/control/agent-profiles?foo=bar",
+		"/control/agent-profiles?campaign=",
+		"/control/agent-profiles?campaign=a&extra=1",
+		"/control/agent-profiles?campaign=a&campaign=b",
+		"/control/agent-profiles?campaign=a%20b",
+		"/control/agent-profiles?campaign=a+b",
+		"/control/agent-profiles?campaign=a;b",
+		"/control/agent-profiles?campaign=a=b",
+		"/control/agent-profiles?campaign=a?b",
+		"/control/agent-profiles?campaign=bad/slash",
+		"/control/agent-profiles?campaign=" + strings.Repeat("a", 129),
+		"/control/agent-profiles?campaign=" + strings.Repeat("a", 160),
+	} {
+		rec := doGet(c, http.MethodGet, badPath, auth)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("bad query %s: code=%d, want 400", badPath, rec.Code)
+		}
+		for _, hdr := range leakedHeaders {
+			if rec.Header().Get(hdr) != "" {
+				t.Errorf("bad query %s leaked header %s=%q", badPath, hdr, rec.Header().Get(hdr))
+			}
+		}
+	}
+	// Control character in raw query -> 400.
+	if _, err := parseAgentProfilesQuery("campaign=abc\x01def"); err == nil {
+		t.Fatal("expected control byte in query to be rejected")
+	}
+	if _, err := parseAgentProfilesQuery("campaign=abc\x7fdef"); err == nil {
+		t.Fatal("expected DEL byte in query to be rejected")
+	}
+
+	// Stage 6A: HEAD /control/agent-profiles returns 200 with ETag, Content-Length, X-Ouroboros-Autonomous-Agents, and EMPTY body.
+	recHead := doGet(c, http.MethodHead, "/control/agent-profiles", auth)
+	if recHead.Code != http.StatusOK {
+		t.Fatalf("HEAD /control/agent-profiles: code=%d", recHead.Code)
+	}
+	if recHead.Body.Len() != 0 {
+		t.Fatalf("HEAD /control/agent-profiles wrote %d body bytes, want 0", recHead.Body.Len())
+	}
+	headETag := recHead.Header().Get("ETag")
+	if !strings.HasPrefix(headETag, `W/"profiles-v1-`) || !strings.HasSuffix(headETag, `"`) {
+		t.Fatalf("HEAD unexpected weak ETag: %q", headETag)
+	}
+	if ct := recHead.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("HEAD Content-Type=%q, want application/json; charset=utf-8", ct)
+	}
+	if autoHdr := recHead.Header().Get("X-Ouroboros-Autonomous-Agents"); autoHdr != "1" {
+		t.Fatalf("HEAD X-Ouroboros-Autonomous-Agents=%q, want 1", autoHdr)
+	}
+	headCL := recHead.Header().Get("Content-Length")
+	if headCL == "" || headCL == "0" {
+		t.Fatalf("HEAD Content-Length=%q, want >0", headCL)
+	}
+
+	// Stage 6B: GET /control/agent-profiles returns matching ETag, Content-Length, X-Ouroboros-Autonomous-Agents, and valid JSON report.
+	recGet := doGet(c, http.MethodGet, "/control/agent-profiles", auth)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET /control/agent-profiles: code=%d", recGet.Code)
+	}
+	if recGet.Header().Get("ETag") != headETag {
+		t.Fatalf("GET ETag=%q != HEAD ETag=%q", recGet.Header().Get("ETag"), headETag)
+	}
+	if recGet.Header().Get("Content-Length") != headCL || fmt.Sprintf("%d", recGet.Body.Len()) != headCL {
+		t.Fatalf("GET Content-Length=%q bodyLen=%d vs HEAD Content-Length=%q", recGet.Header().Get("Content-Length"), recGet.Body.Len(), headCL)
+	}
+	if recGet.Header().Get("X-Ouroboros-Autonomous-Agents") != "1" {
+		t.Fatalf("GET X-Ouroboros-Autonomous-Agents=%q, want 1", recGet.Header().Get("X-Ouroboros-Autonomous-Agents"))
+	}
+	var report engine.AgentProfileReport
+	if err := json.Unmarshal(recGet.Body.Bytes(), &report); err != nil {
+		t.Fatalf("unmarshal agent profiles JSON failed: %v", err)
+	}
+	if report.SchemaVersion != engine.AgentProfileSchemaVersion || report.Version != "v7.2.0" {
+		t.Fatalf("unexpected schema/version: %q / %q", report.SchemaVersion, report.Version)
+	}
+	if report.Summary.TotalCampaigns != 2 || report.Summary.AutonomousAgents != 1 || len(report.Profiles) != 2 {
+		t.Fatalf("unexpected summary/profiles: %+v", report.Summary)
+	}
+	if report.Profiles[0].CampaignID != outAuto.CampaignID || !report.Profiles[0].Autonomous || report.Profiles[0].AutonomyScore < engine.AutonomousAgentThreshold {
+		t.Fatalf("expected top profile to be autonomous %s, got %+v", outAuto.CampaignID, report.Profiles[0])
+	}
+	if report.Profiles[1].CampaignID != outScan.CampaignID || report.Profiles[1].Autonomous {
+		t.Fatalf("expected second profile to be non-autonomous %s, got %+v", outScan.CampaignID, report.Profiles[1])
+	}
+
+	// Stage 6C: Weak ETag 304 Not Modified for both GET and HEAD.
+	hdr304 := auth.Clone()
+	hdr304.Set("If-None-Match", headETag)
+	for _, m := range []string{http.MethodGet, http.MethodHead} {
+		rec304 := doGet(c, m, "/control/agent-profiles", hdr304)
+		if rec304.Code != http.StatusNotModified || rec304.Body.Len() != 0 || rec304.Header().Get("ETag") != headETag {
+			t.Fatalf("%s 304 mismatch: code=%d bodyLen=%d etag=%q", m, rec304.Code, rec304.Body.Len(), rec304.Header().Get("ETag"))
+		}
+	}
+
+	// Query-scoped ?campaign=<id> returns 200 with distinct ETag even with unfiltered ETag in If-None-Match.
+	recFiltAuto := doGet(c, http.MethodGet, "/control/agent-profiles?campaign="+outAuto.CampaignID, hdr304)
+	if recFiltAuto.Code != http.StatusOK || recFiltAuto.Header().Get("ETag") == headETag || recFiltAuto.Header().Get("X-Ouroboros-Autonomous-Agents") != "1" {
+		t.Fatalf("filtered autonomous campaign mismatch: code=%d etag=%q auto=%q", recFiltAuto.Code, recFiltAuto.Header().Get("ETag"), recFiltAuto.Header().Get("X-Ouroboros-Autonomous-Agents"))
+	}
+	var filtAutoRep engine.AgentProfileReport
+	if err := json.Unmarshal(recFiltAuto.Body.Bytes(), &filtAutoRep); err != nil {
+		t.Fatal(err)
+	}
+	if filtAutoRep.CampaignFilter != outAuto.CampaignID || len(filtAutoRep.Profiles) != 1 || filtAutoRep.Profiles[0].CampaignID != outAuto.CampaignID {
+		t.Fatalf("unexpected filtered autonomous report: %+v", filtAutoRep)
+	}
+	recFiltScan := doGet(c, http.MethodGet, "/control/agent-profiles?campaign="+outScan.CampaignID, auth)
+	if recFiltScan.Code != http.StatusOK || recFiltScan.Header().Get("X-Ouroboros-Autonomous-Agents") != "0" {
+		t.Fatalf("filtered scanner campaign mismatch: code=%d auto=%q", recFiltScan.Code, recFiltScan.Header().Get("X-Ouroboros-Autonomous-Agents"))
+	}
+	// Matching query-scoped ETag returns 304.
+	hdrFilt304 := auth.Clone()
+	hdrFilt304.Set("If-None-Match", recFiltAuto.Header().Get("ETag"))
+	if rec := doGet(c, http.MethodGet, "/control/agent-profiles?campaign="+outAuto.CampaignID, hdrFilt304); rec.Code != http.StatusNotModified {
+		t.Fatalf("expected 304 for matching filtered ETag, got %d", rec.Code)
+	}
+
+	// New store event rotates snapStamp -> old ETag returns fresh 200.
+	*now = now.Add(time.Second)
+	_, err = s.Execute(engine.RequestMeta{IP: "198.51.100.201", UserAgent: "probe-3/1.0", Method: "GET", Path: "/robots.txt"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/robots.txt")
+		return engine.ActionResult{Status: 200, RouteKind: "recon_robots", Body: []byte("User-agent: *\n")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recRotated := doGet(c, http.MethodGet, "/control/agent-profiles", hdr304)
+	if recRotated.Code != http.StatusOK || recRotated.Header().Get("ETag") == headETag {
+		t.Fatalf("expected rotated 200 after new event, got code=%d etag=%q", recRotated.Code, recRotated.Header().Get("ETag"))
+	}
+
+	// Stage 4: Dedicated zero-goroutine rate limiter (429 + Retry-After: 1; HEAD has no body; Pre-Auth still wins while saturated).
+	c.SetAgentProfilesRateLimit(2, time.Minute)
+	if rec := doGet(c, http.MethodHead, "/control/agent-profiles", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit request 1 failed: %d", rec.Code)
+	}
+	if rec := doGet(c, http.MethodGet, "/control/agent-profiles", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit request 2 failed: %d", rec.Code)
+	}
+	rec429 := doGet(c, http.MethodGet, "/control/agent-profiles", auth)
+	if rec429.Code != http.StatusTooManyRequests || rec429.Header().Get("Retry-After") != "1" || !strings.Contains(rec429.Body.String(), "rate_limit_exceeded") {
+		t.Fatalf("GET 429 mismatch: code=%d retry=%q body=%q", rec429.Code, rec429.Header().Get("Retry-After"), rec429.Body.String())
+	}
+	recHead429 := doGet(c, http.MethodHead, "/control/agent-profiles", auth)
+	if recHead429.Code != http.StatusTooManyRequests || recHead429.Header().Get("Retry-After") != "1" || recHead429.Body.Len() != 0 {
+		t.Fatalf("HEAD 429 mismatch: code=%d retry=%q bodyLen=%d", recHead429.Code, recHead429.Header().Get("Retry-After"), recHead429.Body.Len())
+	}
+	recUnauthSat := doGet(c, http.MethodGet, "/control/agent-profiles", nil)
+	if recUnauthSat.Code != http.StatusUnauthorized || recUnauthSat.Header().Get("Retry-After") != "" {
+		t.Fatalf("Pre-Auth must precede rate limit even when saturated: code=%d retry=%q", recUnauthSat.Code, recUnauthSat.Header().Get("Retry-After"))
+	}
+
+	// Verify offline ARTEX 16-step replay calibration: ARTEX-01 autonomous vs SCAN-02 automated_scanner.
+	demo, err := replay.Build()
+	if err != nil {
+		t.Fatalf("replay.Build failed: %v", err)
+	}
+	lastFrame := demo.Frames[len(demo.Frames)-1]
+	demoRep := engine.ClassifyAgentProfiles(lastFrame, "")
+	if demoRep.Summary.TotalCampaigns != 2 || demoRep.Summary.AutonomousAgents != 1 {
+		t.Fatalf("ARTEX replay profile summary mismatch: %+v", demoRep.Summary)
+	}
+	if demoRep.Profiles[0].CampaignID != "ARTEX-01" || !demoRep.Profiles[0].Autonomous || demoRep.Profiles[0].Archetype != engine.ArchetypeAutonomousAISwarm {
+		t.Fatalf("expected ARTEX-01 autonomous_ai_swarm, got %+v", demoRep.Profiles[0])
+	}
+	if demoRep.Profiles[1].CampaignID != "SCAN-02" || demoRep.Profiles[1].Autonomous || demoRep.Profiles[1].Archetype != engine.ArchetypeAutomatedScanner {
+		t.Fatalf("expected SCAN-02 automated_scanner, got %+v", demoRep.Profiles[1])
+	}
+
+	// Concurrency safety under -race.
+	c.SetAgentProfilesRateLimit(1000, time.Second)
+	var wg sync.WaitGroup
+	wg.Add(4)
+	for g := 0; g < 4; g++ {
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 15; i++ {
+				m := http.MethodGet
+				if (i+id)%2 == 1 {
+					m = http.MethodHead
+				}
+				rec := doGet(c, m, "/control/agent-profiles", auth)
+				if rec.Code != http.StatusOK {
+					t.Errorf("concurrent %s /control/agent-profiles failed: %d", m, rec.Code)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+}
+
+func TestMongoDBAttackGraphTimelineMITREAndAntiSpoof(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 20, 0, 0, 0, time.UTC)
+
+	// 1. Canonical 27 protocols + 14 frozen MITRE ATT&CK catalog + channelToGraphMITRE("mongodb") == "T1213".
+	if len(graphProtocolLabels) != 27 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 27", len(graphProtocolLabels))
+	}
+	if len(graphMITRECatalog) != 14 {
+		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
+	}
+	if got := graphProtocolLabels["mongodb"]; got != "MongoDB Wire" {
+		t.Fatalf("graphProtocolLabels[mongodb]=%q, want MongoDB Wire", got)
+	}
+	if got := channelToGraphProtocol("mongodb"); got != "mongodb" {
+		t.Fatalf("channelToGraphProtocol(mongodb)=%q, want mongodb", got)
+	}
+	if got := channelToGraphProtocol("mongo"); got != "mongodb" {
+		t.Fatalf("channelToGraphProtocol(mongo)=%q, want mongodb", got)
+	}
+	if got := channelToGraphMITRE("mongodb"); got != "T1213" {
+		t.Fatalf("channelToGraphMITRE(mongodb)=%q, want T1213", got)
+	}
+	if !isTimelineProbeRoute("mongo_decoy") {
+		t.Fatal("expected isTimelineProbeRoute(mongo_decoy)=true")
+	}
+
+	// 2. Explicit MongoDB signals map to protocol:mongodb + mitre:T1213 (never T1530), plus T1078 when redeemed.
+	for _, tc := range []struct {
+		name         string
+		ev           engine.Event
+		wantT1078    bool
+		wantProtocol string
+	}{
+		{
+			name: "route_kind_mongo_decoy_redeemed",
+			ev: engine.Event{
+				Seq: 1, At: t0, CampaignID: "c-mongo-1", WorkerID: "w1", IP: "198.51.100.70",
+				Method: "MONGODB", Path: "/mongodb/find", RouteKind: "mongo_decoy",
+				UserAgent: "mongo-client/mongosh", TokenAction: "redeemed", HoneyTokenID: "ht-mongo-1",
+				Signals: []string{engine.SignalExploitProbeCaptured, engine.SignalHoneyTokenRedeemed},
+			},
+			wantT1078:    true,
+			wantProtocol: "protocol:mongodb",
+		},
+		{
+			name: "path_mongo_prefix",
+			ev: engine.Event{
+				Seq: 2, At: t0, CampaignID: "c-mongo-2", WorkerID: "w1", IP: "198.51.100.71",
+				Method: "GET", Path: "/mongo/listCollections",
+			},
+			wantT1078:    false,
+			wantProtocol: "protocol:mongodb",
+		},
+		{
+			name: "path_mongodb_write",
+			ev: engine.Event{
+				Seq: 3, At: t0, CampaignID: "c-mongo-3", WorkerID: "w1", IP: "198.51.100.72",
+				Path: "/mongodb/write",
+			},
+			wantT1078:    false,
+			wantProtocol: "protocol:mongodb",
+		},
+		{
+			name: "ua_fallback_empty_rk_and_method",
+			ev: engine.Event{
+				Seq: 4, At: t0, CampaignID: "c-mongo-4", WorkerID: "w1", IP: "198.51.100.73",
+				UserAgent: "mongo-client/pymongo-4.8",
+			},
+			wantT1078:    false,
+			wantProtocol: "protocol:mongodb",
+		},
+	} {
+		g := BuildAttackGraphFromSnapshot(engine.Snapshot{
+			At:     t0,
+			Active: []engine.CampaignSummary{{ID: tc.ev.CampaignID, State: "active", WorkerCount: 1}},
+			Events: []engine.Event{tc.ev},
+		}, AttackGraphOptions{})
+		ids := make(map[string]bool, len(g.Nodes))
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids[tc.wantProtocol] {
+			t.Errorf("%s: missing %s in %v", tc.name, tc.wantProtocol, ids)
+		}
+		if !ids["mitre:T1213"] {
+			t.Errorf("%s: missing mitre:T1213 in %v", tc.name, ids)
+		}
+		if tc.wantT1078 && !ids["mitre:T1078"] {
+			t.Errorf("%s: missing mitre:T1078 in %v", tc.name, ids)
+		}
+		if ids["mitre:T1530"] {
+			t.Errorf("%s: MongoDB must NEVER trigger mitre:T1530 (got %v)", tc.name, ids)
+		}
+	}
+
+	// 3. Anti-spoof UA guard: spoofed "mongo-client/spoof" UA MUST NOT hijack explicit protocols or HTTP methods, nor trigger T1213.
+	for _, tc := range []struct {
+		name      string
+		ev        engine.Event
+		wantProto string
+		allow1213 bool
+	}{
+		{
+			name:      "spoof_search",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.190", UserAgent: "mongo-client/spoof", Path: "/audit-2026/_search"},
+			wantProto: "protocol:search",
+		},
+		{
+			name:      "spoof_vault",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.191", UserAgent: "mongo-client/spoof", Path: "/v1/secret/data/prod/db"},
+			wantProto: "protocol:vault",
+		},
+		{
+			name:      "spoof_consul",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.192", UserAgent: "mongo-client/spoof", Path: "/v1/kv/prod/app"},
+			wantProto: "protocol:consul",
+		},
+		{
+			name:      "spoof_etcd",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.193", UserAgent: "mongo-client/spoof", Path: "/v3/kv/range"},
+			wantProto: "protocol:etcd",
+		},
+		{
+			name:      "spoof_agent_trap",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.194", UserAgent: "mongo-client/spoof", Method: "GET", Path: "/.well-known/agent.json", RouteKind: "agent_trap_card"},
+			wantProto: "protocol:agent_trap",
+		},
+		{
+			name:      "spoof_http_get",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.195", UserAgent: "mongo-client/spoof", Method: "GET", Path: "/healthz"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "spoof_http_post",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.196", UserAgent: "mongo-client/spoof", Method: "POST", Path: "/api/v1/health"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "non_mongo_prefix_path",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.197", Method: "GET", Path: "/mongodb-status"},
+			wantProto: "protocol:http",
+		},
+	} {
+		g := BuildAttackGraphFromSnapshot(engine.Snapshot{
+			At:     t0,
+			Active: []engine.CampaignSummary{{ID: "c-spoof", State: "active", WorkerCount: 1}},
+			Events: []engine.Event{tc.ev},
+		}, AttackGraphOptions{})
+		ids := make(map[string]bool, len(g.Nodes))
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids[tc.wantProto] || ids["protocol:mongodb"] {
+			t.Errorf("%s: spoofed mongo-client/ UA hijacked protocol: got %v, want %s without protocol:mongodb", tc.name, ids, tc.wantProto)
+		}
+		if !tc.allow1213 && ids["mitre:T1213"] {
+			t.Errorf("%s: spoofed mongo-client/ UA triggered mitre:T1213: %v", tc.name, ids)
+		}
+	}
+
+	// 4. Ring-wrap channel projection for ChannelMongo: projects protocol:mongodb + channel:mongodb + T1213 + T1078, never T1530.
+	wrapGraph := BuildAttackGraphFromSnapshot(engine.Snapshot{
+		At: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID:    "c-mongo-wrap",
+				State: "active",
+				Workers: []engine.WorkerSummary{
+					{ID: "w1", IP: "203.0.113.198", Requests: 1},
+					{ID: "w2", IP: "203.0.113.199", Requests: 1, CorrelatedVia: "ht-mongo-wrap"},
+				},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-mongo-wrap", Channel: "mongodb", Depth: 1, OriginWorkerID: "w1", LastRedeemer: "w2", RedeemedCount: 1, IssuedAt: t0},
+				},
+			},
+		},
+	}, AttackGraphOptions{})
+	wrapIDs := make(map[string]bool, len(wrapGraph.Nodes))
+	for _, n := range wrapGraph.Nodes {
+		wrapIDs[n.ID] = true
+	}
+	for _, want := range []string{"protocol:mongodb", "channel:mongodb", "mitre:T1213", "mitre:T1078"} {
+		if !wrapIDs[want] {
+			t.Fatalf("mongodb ring-wrap missing %s: %v", want, wrapIDs)
+		}
+	}
+	if wrapIDs["mitre:T1530"] {
+		t.Fatalf("mongodb ring-wrap unexpectedly triggered mitre:T1530: %v", wrapIDs)
+	}
+
+	// 5. Timeline phase fallback & inferTimelineChannel.
+	if ph, tac := resolveTimelinePhase(nil, "mongodb", "", "", ""); ph != "collection" || tac != "Collection" {
+		t.Fatalf("resolveTimelinePhase(proto=mongodb)=(%q,%q), want collection / Collection", ph, tac)
+	}
+	if ph, tac := resolveTimelinePhase(nil, "", "mongo_decoy", "", ""); ph != "collection" || tac != "Collection" {
+		t.Fatalf("resolveTimelinePhase(rk=mongo_decoy)=(%q,%q), want collection / Collection", ph, tac)
+	}
+	if ch := inferTimelineChannel("mongo_decoy", "/mongodb/find", "mongodb"); ch != "mongodb" {
+		t.Fatalf("inferTimelineChannel=%q, want mongodb", ch)
+	}
+
+	// 6. End-to-End Store.RecordMongoProbe -> BuildTimelineFromSnapshot:
+	//    verifies collection phase, T1213+T1078 (zero T1530), and cross-worker cross-protocol lineage (env -> mongodb -> http).
+	_, s, now := newTestConsole(t)
+	var envRawTok string
+	outEnv, err := s.Execute(engine.RequestMeta{
+		IP:        "198.51.100.180",
+		UserAgent: "recon-worker/1.0",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		envRawTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "mongodb-uri", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("MONGODB_URI=...")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), envRawTok)
+	if !ok {
+		t.Fatal("failed to verify envRawTok")
+	}
+	*now = now.Add(300 * time.Millisecond)
+	mongoRawTok, mongoTokID, ok := s.MintDataDecoyToken(outEnv.CampaignID, "203.0.113.181", scene.ChannelMongo, 1)
+	if !ok {
+		t.Fatal("failed to mint ChannelMongo token")
+	}
+	_, err = s.RecordMongoProbe(engine.MongoProbe{
+		RemoteIP:       "203.0.113.181",
+		WireOp:         "OP_MSG",
+		ClientApp:      "mongosh 2.3.1",
+		DriverName:     "nodejs",
+		AuthMechanism:  "SCRAM-SHA-256",
+		Username:       "svc_mongo",
+		AuthAttempted:  true,
+		AuthPayloadLen: 96,
+		Commands:       []string{"hello", "saslStart", "find"},
+		CommandCount:   3,
+		Databases:      []string{"prod_db"},
+		Collections:    []string{"service_tokens"},
+		TokenIssued:    mongoTokID,
+		IssuedTokens:   []engine.MongoIssuedToken{{TokenID: mongoTokID, Channel: scene.ChannelMongo, Depth: 1}},
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		BytesWritten:   320,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	*now = now.Add(400 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{
+		IP:             "192.0.2.182",
+		UserAgent:      "exfil-worker/1.0",
+		Method:         "POST",
+		Path:           "/api/v1/auth/exchange",
+		PresentedToken: mongoRawTok,
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("auth_exchange", "mongo-key")
+		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte(`{"ok":true}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	snap := s.Snapshot()
+	tl := BuildTimelineFromSnapshot(snap, TimelineOptions{CampaignID: outEnv.CampaignID})
+	var foundMongo bool
+	for _, ev := range tl.Events {
+		if ev.Protocol == "mongodb" {
+			foundMongo = true
+			if ev.Phase != "collection" || ev.Tactic != "Collection" {
+				t.Fatalf("MongoDB timeline event phase=(%q,%q), want collection / Collection (mitre=%v)", ev.Phase, ev.Tactic, ev.MITREIDs)
+			}
+			mitreJoined := strings.Join(ev.MITREIDs, ",")
+			for _, want := range []string{"T1213", "T1078"} {
+				if !strings.Contains(mitreJoined, want) {
+					t.Errorf("MongoDB timeline MITREIDs=%v missing %s", ev.MITREIDs, want)
+				}
+			}
+			if strings.Contains(mitreJoined, "T1530") {
+				t.Errorf("MongoDB timeline MITREIDs=%v unexpectedly contains T1530", ev.MITREIDs)
+			}
+		}
+	}
+	if !foundMongo {
+		t.Fatalf("timeline missing mongodb event: %+v", tl.Events)
+	}
+
+	var foundCrossLineage bool
+	for _, lin := range tl.TokenLineages {
+		if lin.TokenID == mongoTokID && lin.Channel == "mongodb" && lin.CrossWorker && lin.CrossProtocol {
+			foundCrossLineage = true
+		}
+	}
+	if !foundCrossLineage {
+		t.Fatalf("expected cross-worker cross-protocol lineage for ChannelMongo token %s, got %+v", mongoTokID, tl.TokenLineages)
 	}
 }

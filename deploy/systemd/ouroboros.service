@@ -1,5 +1,5 @@
 [Unit]
-Description=Ouroboros v7.1.0 Active-Defense Cyclic Honeypot & Observer Console
+Description=Ouroboros v7.2.0 Active-Defense Cyclic Honeypot & Observer Console
 Documentation=https://github.com/chuali-zi/Ouroboros
 After=network-online.target
 Wants=network-online.target
@@ -27,7 +27,7 @@ ExecStartPre=/usr/local/bin/ouroboros check \
   -trust-proxy \
   -log-format ocsf
 
-# Optional v7.1.0 native HTTPS/WSS + passive TLS JA4, MySQL v10, LDAPv3, Memcached, ESMTP/SMTP, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1, SOCKS5 decoy, cross-node HMAC federation, offline Canary key, real-time SIEM/SOAR export & signed evidence bundle flags:
+# Optional v7.2.0 native HTTPS/WSS + passive TLS JA4, MySQL v10, LDAPv3, Memcached, ESMTP/SMTP, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1, SOCKS5, MongoDB Wire decoy, cross-node HMAC federation, offline Canary key, real-time SIEM/SOAR export & signed evidence bundle flags:
 #   -tls-listen 0.0.0.0:8443  (optional: -tls-cert /etc/ouroboros/tls.crt -tls-key /etc/ouroboros/tls.key with 0600 non-symlink key)
 #   -mysql-listen 0.0.0.0:3306
 #   -ldap-listen 0.0.0.0:1389
@@ -37,6 +37,7 @@ ExecStartPre=/usr/local/bin/ouroboros check \
 #   -grpc-listen 0.0.0.0:50051
 #   -mqtt-listen 0.0.0.0:1883
 #   -socks-listen 0.0.0.0:1080
+#   -mongo-listen 0.0.0.0:27017
 #   -fed-listen 10.0.1.10:8444 -fed-peers https://10.0.1.11:8444/federation/ingest -fed-key-file /etc/ouroboros/fed.key -node-id dmz-node-a
 #   -bundle-file /etc/ouroboros/policy-bundle.json -bundle-key-file /etc/ouroboros/bundle.key
 #   -canary-key-file /etc/ouroboros/canary.key  (optional 0600 non-symlink HMAC shared key for offline HoneyToken Canary verification)

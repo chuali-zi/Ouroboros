@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v7.1.0.
-# Every metric name and label strictly matches the frozen v7.1.0 OpenMetrics contract (70 Core + 20 Edge = 90 families / 41 alerts).
+# Prometheus alerting rules for Ouroboros v7.2.0.
+# Every metric name and label strictly matches the frozen v7.2.0 OpenMetrics contract (72 Core + 20 Edge = 92 families / 43 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -224,6 +224,16 @@ groups:
           summary: "Ouroboros SOCKS5 egress-pivot proxy wire-protocol decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} SOCKS5 egress-pivot decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX socks5-decoy labels, or Sigma T1090 rules for lateral movement, IMDS pivoting, and credential replay."
 
+      - alert: OuroborosMongoDecoyProbed
+        expr: increase(ouroboros_mongo_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros MongoDB wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} MongoDB wire-protocol decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX mongodb-decoy labels, or Sigma T1213 rules for document-store enumeration and credential replay."
+
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0
         for: 0m
@@ -233,6 +243,16 @@ groups:
         annotations:
           summary: "Cross-node federated threat verdicts active"
           description: "Ouroboros currently holds {{ $value | printf \"%.0f\" }} active peer-synchronized federated verdict(s) enforced across cluster nodes and SSE edge proxies."
+
+      - alert: OuroborosAutonomousAgentDetected
+        expr: ouroboros_autonomous_agents_detected > 0
+        for: 0m
+        labels:
+          severity: critical
+          component: ouroboros_core
+        annotations:
+          summary: "Autonomous AI agent behavior profile detected"
+          description: "Ouroboros currently detects {{ $value | printf \"%.0f\" }} active campaign(s) exceeding the autonomous AI agent score threshold; inspect /control/agent-profiles, /control/snapshot, and /control/timeline for multi-worker correlation, AI surface affinity, and recommended friction escalation."
 
   - name: ouroboros_telemetry_health
     rules:

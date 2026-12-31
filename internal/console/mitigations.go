@@ -419,7 +419,7 @@ func compileLiveMitigationNginx(m liveMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1024 + len(m.allAddrs)*32 + len(m.routes)*256 + len(m.tokenIDs)*40)
 
-	b.WriteString("# Ouroboros v7.1.0 Zero-Refactor Virtual Patch & Active Containment (nginx)\n")
+	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Virtual Patch & Active Containment (nginx)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s ips=%d routes=%d tokens=%d\n\n", m.source, m.runID, len(m.allAddrs), len(m.routes), len(m.tokenIDs))
 
 	// 1. Geo block for confirmed L3/L4 blocked IPs (/32 and /128).
@@ -499,7 +499,7 @@ func compileLiveMitigationEnvoy(m liveMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1536 + len(m.allAddrs)*96 + len(m.routes)*160 + len(m.tokenIDs)*96)
 
-	b.WriteString("# Ouroboros v7.1.0 Zero-Refactor Virtual Patch & Active Containment (envoy)\n")
+	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Virtual Patch & Active Containment (envoy)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s ips=%d routes=%d tokens=%d\n", m.source, m.runID, len(m.allAddrs), len(m.routes), len(m.tokenIDs))
 
 	b.WriteString("static_resources:\n")
@@ -632,7 +632,7 @@ func compileLiveMitigationK8sNetPol(m liveMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1024 + len(m.allAddrs)*48)
 
-	b.WriteString("# Ouroboros v7.1.0 Zero-Refactor Active Containment (k8s-netpol)\n")
+	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Active Containment (k8s-netpol)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s ips=%d routes=%d tokens=%d\n", m.source, m.runID, len(m.allAddrs), len(m.routes), len(m.tokenIDs))
 
 	b.WriteString("apiVersion: networking.k8s.io/v1\n")
@@ -731,7 +731,7 @@ func compileLiveMitigationModSec(m liveMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1024 + (len(m.allAddrs)+len(m.routes)+len(m.tokenIDs))*180)
 
-	b.WriteString("# Ouroboros v7.1.0 Zero-Refactor Virtual Patch & Active Containment (modsec / OWASP CRS)\n")
+	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Virtual Patch & Active Containment (modsec / OWASP CRS)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s ips=%d routes=%d tokens=%d\n\n", m.source, m.runID, len(m.allAddrs), len(m.routes), len(m.tokenIDs))
 
 	ruleID := ModSecRuleIDBase

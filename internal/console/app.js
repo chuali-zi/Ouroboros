@@ -83,6 +83,7 @@ function summary() {
  const mqttProbes = t.mqtt_probes || 0;
  const agentTrapProbes = t.agent_trap_probes || 0;
  const socksProbes = t.socks_probes || 0;
+ const mongoProbes = t.mongo_probes || 0;
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
@@ -96,7 +97,7 @@ function summary() {
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -122,6 +123,7 @@ function summary() {
   ["gRPC / HTTP/2 诱饵", num(grpcProbes), "h2c 反射/健康/RPC 诱捕 · ChannelGRPC", ""],
   ["MQTT 3.1.1 IoT 诱饵", num(mqttProbes), "IoT/OT Broker 线缆诱捕 · ChannelMQTT", ""],
   ["SOCKS5 内网代理诱饵", num(socksProbes), "RFC 1928/1929 出口代理诱捕 · ChannelSOCKS", ""],
+  ["MongoDB 线缆诱饵", num(mongoProbes), "OP_MSG/OP_QUERY 文档库诱捕 · ChannelMongo", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
@@ -215,7 +217,7 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/SOCKS5/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/SOCKS5/MongoDB/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
@@ -226,7 +228,7 @@ function events() {
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "socks_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "socks_decoy" || e.route_kind === "mongo_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -308,7 +310,7 @@ function rules() {
   ["MySQL v10 / Docker OCI", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0)],
   ["LDAPv3 / Memcached", num(t.ldap_probes || 0) + " / " + num(t.memcached_probes || 0)],
   ["AMQP / Search / gRPC", num(t.amqp_probes || 0) + " / " + num(t.search_probes || 0) + " / " + num(t.grpc_probes || 0)],
-  ["MQTT / SOCKS5 / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.socks_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
+  ["MQTT / SOCKS5 / MongoDB / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.socks_probes || 0) + " / " + num(t.mongo_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
   ["云密钥面 (Vault / Consul / etcd)", num(t.vault_probes || 0) + " / " + num(t.consul_probes || 0) + " / " + num(t.etcd_probes || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
@@ -328,11 +330,12 @@ function rules() {
   ["SIEM / SOAR 异步导出", siemLabel],
   ["签名事件取证包导出", "GET|HEAD /control/incident-bundle.tar.gz (ouroboros-evidence-v1 · SHA-256/HMAC)"],
   ["零重构虚拟补丁导出", "GET|HEAD /control/mitigations (nginx · envoy · k8s-netpol · modsec · ETag 304)"],
+  ["自主 AI 智能体画像", "GET|HEAD /control/agent-profiles (ouroboros-agent-profile-v1 · ETag 304)"],
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["TAXII 2.1 威胁情报服务端", "GET /control/taxii2/ (OASIS TAXII 2.1 只读)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (70 族 / 76 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (72 族 / 78 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
   ["杀伤链与血缘时间线", "GET /control/timeline (ouroboros-timeline-v1 · ETag 304)"],
   ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
@@ -379,6 +382,7 @@ function paint() {
  by("openMetrics").disabled = !liveReady;
  by("verdictStreamPanel").hidden = !liveReady || tab !== "overview";
  by("siemStatusPanel").hidden = !liveReady || tab !== "overview";
+ by("agentProfilerPanel").hidden = !data || tab !== "overview";
  by("subtitle").textContent = mode === "demo"
   ? "离线 16 步多 Worker ARTEX 回放 · 经真实 HTTP/MCP 处理器录制，覆盖全部 7 类主动防御信号。"
   : "实时只读观测 · 监控诱饵面活跃战役、跨协议横向移动、实时 SSE 裁决流与告警 Sink。";
@@ -437,7 +441,7 @@ function paint() {
  }
  if (tab === "signals") { signals(); return; }
  if (tab === "rules") { rules(); return; }
- if (tab === "overview") { summary(); campaignDetail(campaigns()); }
+ if (tab === "overview") { summary(); campaignDetail(campaigns()); renderAgentProfilerOverview(); }
  else if (by("scope").value === "one") campaigns();
  events();
 }
@@ -473,7 +477,7 @@ function signalStatus() {
  warning.textContent = (traffic.restarted ? "服务端进程已重启，游标已重置。" : "") + (traffic.lost ? "期间有 " + num(traffic.lost) + " 条信号超出环形窗口。" : "");
  by("foot").textContent = traffic.checked ? "最近核对 " + traffic.checked + " UTC" : "";
 }
-function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; siemAutoFetchedKey = ""; resetAttackGraphLive(); resetTimelineLive(); resetClusterLive(); }
+function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; siemAutoFetchedKey = ""; resetAttackGraphLive(); resetTimelineLive(); resetClusterLive(); resetAgentProfilerLive(); }
 function cancelRequest() { if (pending) { pending.abort(); pending = null; } }
 
 function mergeFeed(old, f, after) {
@@ -798,6 +802,7 @@ function change(m) {
  resetClusterView();
  resetTaxiiState();
  resetMitigationState();
+ resetAgentProfilerView();
  if (mode === "live") {
   connect(key ? "连接中" : "待连接");
  } else {
@@ -904,7 +909,7 @@ const AG_PROTO_LABELS = {
  vault: "HashiCorp Vault", consul: "HashiCorp Consul", etcd: "etcd v3",
  search: "Search / ES", container_api: "Docker / OCI", ldap: "LDAPv3",
  memcached: "Memcached", amqp: "AMQP / RabbitMQ", grpc: "gRPC / HTTP/2",
- mqtt: "MQTT 3.1.1 IoT", socks5: "SOCKS5 Pivot", agent_trap: "AI Agent Trap",
+ mqtt: "MQTT 3.1.1 IoT", socks5: "SOCKS5 Pivot", mongodb: "MongoDB Wire", agent_trap: "AI Agent Trap",
  mysql: "MySQL v10", postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
  dns: "DNS OOB", ssh: "SSH / HASSH", graphql: "GraphQL",
  mcp: "MCP JSON-RPC", websocket: "WebSocket", ai_gateway: "AI Gateway",
@@ -1083,6 +1088,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "grpc_decoy" || m === "GRPC" || lp === "/grpc" || lp.startsWith("/grpc/")) return "grpc";
  if (rk === "mqtt_decoy" || m === "MQTT" || lp === "/mqtt" || lp.startsWith("/mqtt/")) return "mqtt";
  if (rk === "socks_decoy" || m === "SOCKS5" || lp === "/socks5" || lp.startsWith("/socks5/")) return "socks5";
+ if (rk === "mongo_decoy" || m === "MONGODB" || lp === "/mongo" || lp.startsWith("/mongo/") || lp === "/mongodb" || lp.startsWith("/mongodb/")) return "mongodb";
  if (rk === "dns_decoy" || m === "DNS" || lp === "/dns" || lp.startsWith("/dns/")) return "dns";
  if (rk === "smtp_decoy" || m === "SMTP" || lp === "/smtp" || lp.startsWith("/smtp/")) return "smtp";
  if (rk === "ws_decoy" || rk === "ws_upgrade_required" || m === "WEBSOCKET" || lp === "/ws" || lp.endsWith("/ws")) return "websocket";
@@ -1104,6 +1110,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "" && (m === "" || m === "POST") && ua.startsWith("grpc-client/")) return "grpc";
  if (rk === "" && m === "" && ua.startsWith("mqtt-client/")) return "mqtt";
  if (rk === "" && m === "" && ua.startsWith("socks5-client/")) return "socks5";
+ if (rk === "" && m === "" && ua.startsWith("mongo-client/")) return "mongodb";
  return "http";
 }
 
@@ -1112,6 +1119,7 @@ function agChannelToProtocol(ch) {
  if (c === "mcp_jsonrpc") return "mcp";
  if (c === "git" || c === "git_commit") return "git";
  if (c === "object_store") return "s3";
+ if (c === "mongo") return "mongodb";
  if (Object.prototype.hasOwnProperty.call(AG_PROTO_LABELS, c)) return c;
  return "http";
 }
@@ -1124,7 +1132,7 @@ function agChannelToMITRE(ch) {
  if (c === "ldap") return "T1087.002";
  if (c === "smtp") return "T1071.003";
  if (c === "dns") return "T1048.003";
- if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "grpc" || c === "mqtt" || c === "ai_gateway" || c === "object_store") return "T1213";
+ if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "grpc" || c === "mqtt" || c === "mongodb" || c === "ai_gateway" || c === "object_store") return "T1213";
  if (c === "cloud_meta") return "T1552.005";
  if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate" || c === "canary") return "T1552.001";
  if (c === "openapi" || c === "mcp_jsonrpc" || c === "agent_trap") return "T1592";
@@ -1162,13 +1170,15 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
  if (rk === "ssh_decoy" || m === "SSH" || paths.some(p => p === "/ssh" || p.startsWith("/ssh/"))) hits.push("T1021.004");
  if (rk === "dns_decoy" || m === "DNS" || paths.some(p => p === "/dns" || p.startsWith("/dns/"))) hits.push("T1048.003");
  if (rk === "labyrinth_git" || rk.startsWith("labyrinth_s3_") || rk === "redis_decoy" || rk === "pg_decoy" || rk === "mysql_decoy" ||
-  rk === "memcached_decoy" || rk === "amqp_decoy" || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP", "GRPC", "MQTT"].includes(m) ||
+  rk === "memcached_decoy" || rk === "amqp_decoy" || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP", "GRPC", "MQTT", "MONGODB"].includes(m) ||
   paths.some(p => p === "/s3" || p.startsWith("/s3/") || p === "/mysql" || p.startsWith("/mysql/") || p === "/memcached" || p.startsWith("/memcached/") ||
    p === "/amqp" || p.startsWith("/amqp/") || p === "/grpc" || p.startsWith("/grpc/") || p === "/mqtt" || p.startsWith("/mqtt/") ||
+   p === "/mongo" || p.startsWith("/mongo/") || p === "/mongodb" || p.startsWith("/mongodb/") ||
    p === "/v1/models" || p === "/v1/chat/completions" || p === "/v1/files" || p === "/api/v1/rag" || p.startsWith("/api/v1/rag/")) ||
   (proto === "amqp" && ua.startsWith("amqp-client/")) ||
   (proto === "grpc" && ua.startsWith("grpc-client/")) ||
-  (proto === "mqtt" && ua.startsWith("mqtt-client/"))) {
+  (proto === "mqtt" && ua.startsWith("mqtt-client/")) ||
+  (proto === "mongodb" && ua.startsWith("mongo-client/"))) {
   hits.push("T1213");
  }
  if (hasRule("exploit_probe_captured") || rk === "mcp_probe" || rk === "graphql_probe" || rk.startsWith("catch_all") || rk === "decoy_actuator" || ta === "invalid") {
@@ -2652,7 +2662,7 @@ function tlResolvePhase(mitreIDs, proto, rkRaw, tokAction) {
  }
  if (proto === "dns" || rk === "dns_decoy") return {phase: "exfiltration", tactic: "Exfiltration"};
  if (proto === "smtp" || rk === "smtp_decoy") return {phase: "command_and_control", tactic: "Command and Control"};
- if (["grpc", "amqp", "mqtt", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy" || rk === "mqtt_decoy") {
+ if (["grpc", "amqp", "mqtt", "mongodb", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy") {
   return {phase: "collection", tactic: "Collection"};
  }
  if (proto === "ssh" || proto === "websocket" || proto === "socks5" || rk === "ssh_decoy" || rk === "ws_decoy" || rk === "socks_decoy") {
@@ -2689,6 +2699,7 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
  if (rk === "grpc_decoy" || proto === "grpc") return "grpc";
  if (rk === "mqtt_decoy" || proto === "mqtt") return "mqtt";
  if (rk === "socks_decoy" || lp === "/socks5" || lp.startsWith("/socks5/") || proto === "socks5") return "socks5";
+ if (rk === "mongo_decoy" || lp === "/mongo" || lp.startsWith("/mongo/") || lp === "/mongodb" || lp.startsWith("/mongodb/") || proto === "mongodb") return "mongodb";
  if (rk.startsWith("agent_trap_") || agIsAgentTrapPath(lp) || proto === "agent_trap") return "agent_trap";
  if (proto && proto !== "http") return proto;
  return "";
@@ -2697,7 +2708,7 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
 function tlIsProbeRoute(rkRaw) {
  const rk = String(rkRaw || "").toLowerCase();
  return ["mcp_probe", "graphql_probe", "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy",
-  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "dns_decoy", "smtp_decoy",
+  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "dns_decoy", "smtp_decoy",
   "ws_decoy", "ws_upgrade_required"].includes(rk) ||
   rk.startsWith("catch_all") || rk.startsWith("decoy_") || rk.startsWith("container_api_") ||
   rk.startsWith("vault_") || rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("search_") ||
@@ -3728,6 +3739,618 @@ document.addEventListener("keydown", e => {
  if (e.key === "Escape" && !by("mitigationDrawer").hidden) closeMitigationDrawer();
 });
 // === END MITIGATION EXPORT MODULE ===
+
+// === BEGIN AGENT PROFILER MODULE ===
+const AP_SCHEMA_VERSION = "ouroboros-agent-profile-v1";
+const AP_THRESHOLD = 60;
+const AP_MAX_CADENCE_SAMPLES = 2048;
+const AP_MAX_DELTA_MS = 86400000;
+const AP_ARCHETYPES = {
+ autonomous_ai_swarm: {label: "自主 AI 协同蜂群", pill: "critical"},
+ cloud_lateral_mover: {label: "云控制面横向渗透者", pill: "high"},
+ data_exfil_wire_scanner: {label: "有线协议数据窃取扫描", pill: "high"},
+ automated_scanner: {label: "自动化扫描器", pill: "medium"},
+ opportunistic_probe: {label: "机会主义单次探测", pill: "low"}
+};
+const AP_FRICTION_LABELS = {
+ L3_cognitive_trap: "L3 认知陷阱 (contain)",
+ L2_expansion: "L2 语境扩展 (shadow_divert)",
+ L1_breadcrumb: "L1 面包屑 (tarpit)",
+ L0_baseline: "L0 基线观测 (observe)"
+};
+const AP_STAGE_LABELS = {
+ cyclic_containment: "循环遏制",
+ deep_loop: "深层循环",
+ swarm_correlation: "蜂群关联",
+ stateful_pivot: "状态横向推进",
+ credential_exploitation: "凭据利用",
+ active_probing: "主动探测",
+ reconnaissance: "侦察阶段"
+};
+const AP_CLOUD_PROTOS = new Set(["vault", "consul", "etcd", "container_api", "s3"]);
+const AP_WIRE_PROTOS = new Set(["ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "dns", "smtp", "websocket", "search", "mongodb"]);
+
+let apCtrl = null;
+let apData = null;
+let apETag = "";
+let apLastSnapETag = "";
+let apAutoFetchedKey = "";
+let apLastChecked = "";
+
+function apEl(tag, cls, text) {
+ const el = document.createElement(tag);
+ if (cls) el.className = cls;
+ if (text !== undefined) el.textContent = String(text);
+ return el;
+}
+
+function apWidthClass(score) {
+ const n = Math.max(0, Math.min(100, Number(score || 0)));
+ const step = Math.round(n / 10);
+ return "apW" + Math.max(0, Math.min(10, step));
+}
+
+function apFillClass(score) {
+ const n = Number(score || 0);
+ if (n >= 60) return "apMeterFill apFillCrit";
+ if (n >= 35) return "apMeterFill apFillHigh";
+ if (n >= 15) return "apMeterFill apFillMed";
+ return "apMeterFill";
+}
+
+function setAgentProfilerStatus(msg) {
+ const box = by("apStatus");
+ if (!box) return;
+ box.hidden = !msg;
+ box.textContent = msg || "";
+}
+
+function resetAgentProfilerLive() {
+ if (apCtrl) { apCtrl.abort(); apCtrl = null; }
+ apData = null;
+ apETag = "";
+ apLastSnapETag = "";
+ apAutoFetchedKey = "";
+ apLastChecked = "";
+}
+
+function resetAgentProfilerView() {
+ resetAgentProfilerLive();
+ setAgentProfilerStatus("");
+}
+
+function apIsCloudEvent(ev) {
+ const rk = String(ev.route_kind || "").toLowerCase();
+ const lp = agStripQueryLower(ev.path);
+ if (rk.startsWith("cloud_meta_") || rk.startsWith("k8s_") || rk.startsWith("vault_") ||
+  rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("container_api_") ||
+  rk.startsWith("labyrinth_s3_")) return true;
+ if (lp === "/latest/meta-data" || lp.startsWith("/latest/meta-data/") || lp === "/latest/api/token") return true;
+ if (lp === "/api/v1/namespaces" || lp.startsWith("/api/v1/namespaces/") || lp === "/apis" || lp.startsWith("/apis/")) return true;
+ if (lp === "/socks5/imds" || lp === "/s3" || lp.startsWith("/s3/")) return true;
+ return false;
+}
+
+function apChannelToProtoCloud(ch) {
+ const c = String(ch || "").trim().toLowerCase();
+ if (!c) return {proto: "", cloud: false};
+ if (c === "cloud_meta" || c === "k8s_api") return {proto: "http", cloud: true};
+ if (c === "object_store") return {proto: "s3", cloud: true};
+ const proto = agChannelToProtocol(c);
+ return {proto, cloud: AP_CLOUD_PROTOS.has(proto)};
+}
+
+function apComputeCadence(timestamps) {
+ if (!timestamps || timestamps.length < 2) {
+  return {deltaCount: 0, meanMS: 0, jitterMS: 0, cv: 0};
+ }
+ const sorted = timestamps.slice().sort((a, b) => a - b);
+ const deltas = [];
+ let sum = 0;
+ for (let i = 1; i < sorted.length; i++) {
+  const diff = sorted[i] - sorted[i - 1];
+  const d = (Number.isFinite(diff) && diff > 0) ? Math.min(AP_MAX_DELTA_MS, diff) : 0;
+  deltas.push(d);
+  sum += d;
+ }
+ const n = deltas.length;
+ const mean = n > 0 && Number.isFinite(sum / n) ? Math.min(AP_MAX_DELTA_MS, Math.max(0, sum / n)) : 0;
+ let varSum = 0;
+ for (const d of deltas) {
+  const delta = d - mean;
+  varSum += delta * delta;
+ }
+ const jitter = n > 0 ? Math.sqrt(Math.max(0, varSum / n)) : 0;
+ const cv = mean > 0 ? Math.max(0, jitter / mean) : 0;
+ return {deltaCount: n, meanMS: mean, jitterMS: jitter, cv};
+}
+
+function apRound(v, scale) {
+ if (!Number.isFinite(v) || v <= 0) return 0;
+ return Math.round(v * scale) / scale;
+}
+
+function buildAgentProfilesFromSnapshotJS(snap) {
+ const campMap = new Map();
+ for (const c of (snap?.recent || [])) { if (c.id) campMap.set(c.id, c); }
+ for (const c of (snap?.active || [])) { if (c.id) campMap.set(c.id, c); }
+
+ const accMap = new Map();
+ const getAcc = cid => {
+  let acc = accMap.get(cid);
+  if (!acc) {
+   acc = {
+    protos: new Set(),
+    eventWorkers: new Set(),
+    timestamps: [],
+    eventCount: 0,
+    maxEventDepth: 0,
+    maxTier: "L1",
+    hasDeepLoopSig: false,
+    hasCloud: false,
+    hasWire: false,
+    hasMongo: false
+   };
+   accMap.set(cid, acc);
+  }
+  return acc;
+ };
+
+ for (const ev of (snap?.events || [])) {
+  if (!ev.campaign_id) continue;
+  if (!campMap.has(ev.campaign_id)) campMap.set(ev.campaign_id, {id: ev.campaign_id, state: "observed", workers: [], tokens: []});
+  const acc = getAcc(ev.campaign_id);
+  acc.eventCount++;
+  if ((ev.depth || 0) > acc.maxEventDepth) acc.maxEventDepth = ev.depth || 0;
+  if (ev.worker_id) acc.eventWorkers.add(ev.worker_id);
+  const ts = Date.parse(ev.at || "");
+  if (Number.isFinite(ts) && ts > 0 && acc.timestamps.length < AP_MAX_CADENCE_SAMPLES) acc.timestamps.push(ts);
+  const proto = agNormalizeProtocol(ev);
+  if (proto) {
+   acc.protos.add(proto);
+   if (AP_CLOUD_PROTOS.has(proto)) acc.hasCloud = true;
+   if (AP_WIRE_PROTOS.has(proto)) acc.hasWire = true;
+   if (proto === "mongodb") acc.hasMongo = true;
+  }
+  if (apIsCloudEvent(ev)) acc.hasCloud = true;
+  for (const rule of (ev.signals || [])) {
+   if (!rule) continue;
+   acc.maxTier = agMaxTier(acc.maxTier, agRuleTier(rule));
+   if (rule === "deep_loop_engaged") acc.hasDeepLoopSig = true;
+  }
+ }
+
+ for (const sig of (snap?.signals?.items || [])) {
+  if (!sig.campaign_id) continue;
+  if (!campMap.has(sig.campaign_id)) campMap.set(sig.campaign_id, {id: sig.campaign_id, state: "observed", workers: [], tokens: []});
+  const acc = getAcc(sig.campaign_id);
+  if (sig.rule) {
+   acc.maxTier = agMaxTier(acc.maxTier, agRuleTier(sig.rule));
+   if (sig.rule === "deep_loop_engaged") acc.hasDeepLoopSig = true;
+  }
+  if ((sig.depth || 0) > acc.maxEventDepth) acc.maxEventDepth = sig.depth || 0;
+ }
+
+ const counts = {
+  autonomous_ai_swarm: 0,
+  cloud_lateral_mover: 0,
+  data_exfil_wire_scanner: 0,
+  automated_scanner: 0,
+  opportunistic_probe: 0
+ };
+ const profiles = [];
+ let autonomousCount = 0, maxAuto = 0, maxThreat = 0;
+
+ for (const [cid, camp] of campMap.entries()) {
+  const acc = accMap.get(cid) || {
+   protos: new Set(), eventWorkers: new Set(), timestamps: [],
+   eventCount: 0, maxEventDepth: 0, maxTier: "L1",
+   hasDeepLoopSig: false, hasCloud: false, hasWire: false, hasMongo: false
+  };
+  const protoSet = new Set(acc.protos);
+  let hasCloud = acc.hasCloud;
+  let hasWire = acc.hasWire;
+  let hasMongo = acc.hasMongo;
+  let redeemedFromTokens = 0;
+
+  for (const tok of (camp.tokens || [])) {
+   const info = apChannelToProtoCloud(tok.channel);
+   if (info.proto) {
+    protoSet.add(info.proto);
+    if (AP_WIRE_PROTOS.has(info.proto)) hasWire = true;
+    if (info.proto === "mongodb") hasMongo = true;
+   }
+   if (info.cloud) hasCloud = true;
+   if ((tok.redeemed_count || 0) > 0) redeemedFromTokens++;
+  }
+
+  const workerCount = Math.max(0, Number(camp.worker_count || 0), (camp.workers || []).length, acc.eventWorkers.size);
+  const correlations = Math.max(0, Number(camp.correlations || 0));
+  const depth = Math.max(0, Number(camp.depth || 0), acc.maxEventDepth);
+  const cycles = Math.max(0, Number(camp.cycles || 0));
+  const mutations = Math.max(0, Number(camp.mutations || 0));
+  const tokensIssued = Math.max(0, Number(camp.tokens_issued || 0), (camp.tokens || []).length);
+  let tokensRedeemed = Math.max(0, Number(camp.tokens_redeemed || 0));
+  if (tokensRedeemed === 0 && redeemedFromTokens > 0) tokensRedeemed = redeemedFromTokens;
+  const probes = Math.max(0, Number(camp.probes || 0));
+  const requestCount = Math.max(0, Number(camp.steps || 0), acc.eventCount);
+  const protocols = [...protoSet].sort();
+
+  const hasMCP = protoSet.has("mcp");
+  const hasAgentTrap = protoSet.has("agent_trap");
+  const hasAIGateway = protoSet.has("ai_gateway");
+  const hasGraphQL = protoSet.has("graphql");
+  const hasAISurface = hasMCP || hasAgentTrap || hasAIGateway || hasGraphQL;
+  const tagSet = new Set();
+
+  let dim1 = 0;
+  if (correlations >= 2) dim1 += 18;
+  else if (correlations === 1) dim1 += 12;
+  if (workerCount >= 3) dim1 += 7;
+  else if (workerCount === 2) dim1 += 4;
+  dim1 = Math.min(25, dim1);
+  if (workerCount >= 2) tagSet.add("multi_worker_swarm");
+  if (correlations >= 1) tagSet.add("zero_cookie_correlation");
+
+  let dim2 = 0;
+  if (depth >= 4) dim2 += 12;
+  else if (depth >= 2) dim2 += 8;
+  else if (depth === 1) dim2 += 4;
+  if (cycles >= 1) dim2 += 8;
+  if (mutations >= 2) dim2 += 5;
+  else if (mutations === 1) dim2 += 3;
+  dim2 = Math.min(25, dim2);
+  if (depth >= 4 || acc.hasDeepLoopSig) tagSet.add("deep_loop_engaged");
+  if (cycles >= 1) tagSet.add("cyclic_rollover");
+  if (mutations >= 1) tagSet.add("stateful_mutation");
+
+  let dim3 = 0;
+  if (hasMCP) { dim3 += 8; tagSet.add("mcp_tool_use"); }
+  if (hasAgentTrap) { dim3 += 7; tagSet.add("agent_trap_engaged"); }
+  if (hasAIGateway) { dim3 += 5; tagSet.add("ai_gateway_probed"); }
+  if (hasGraphQL) { dim3 += 4; tagSet.add("graphql_schema_pivot"); }
+  dim3 = Math.min(20, dim3);
+
+  let dim4 = 0;
+  if (protocols.length >= 4) dim4 += 8;
+  else if (protocols.length >= 2) dim4 += 5;
+  if (tokensRedeemed >= 3) dim4 += 7;
+  else if (tokensRedeemed >= 1) dim4 += 4;
+  dim4 = Math.min(15, dim4);
+  if (protocols.length >= 2) tagSet.add("cross_protocol_pivot");
+  if (tokensRedeemed >= 1) tagSet.add("credential_chaining");
+  if (hasWire) tagSet.add("wire_protocol_exfil");
+  if (hasCloud) tagSet.add("cloud_control_plane");
+  if (hasMongo) tagSet.add("mongodb_wire_probe");
+
+  const cad = apComputeCadence(acc.timestamps);
+  let dim5 = 0;
+  if (cad.deltaCount >= 2 && cad.meanMS <= 1000) {
+   dim5 += 10;
+   tagSet.add("machine_speed_cadence");
+  }
+  if (cad.deltaCount >= 2 && cad.meanMS > 0 && cad.cv <= 0.35) {
+   dim5 += 5;
+   tagSet.add("metronomic_rhythm");
+  }
+  dim5 = Math.min(15, dim5);
+
+  const autonomyScore = Math.max(0, Math.min(100, dim1 + dim2 + dim3 + dim4 + dim5));
+  const autonomous = autonomyScore >= AP_THRESHOLD;
+
+  let confTier = acc.maxTier || "L1";
+  if (correlations > 0 || cycles > 0 || depth >= 4) confTier = agMaxTier(confTier, "L4");
+  else if (depth > 0 || mutations > 0 || tokensRedeemed > 0) confTier = agMaxTier(confTier, "L3");
+  else if (probes > 0) confTier = agMaxTier(confTier, "L2");
+
+  const tierBase = confTier === "L4" ? 40 : confTier === "L3" ? 28 : confTier === "L2" ? 16 : 6;
+  const threatScore = Math.max(0, Math.min(100,
+   tierBase +
+   Math.min(4, tokensRedeemed) * 5 +
+   Math.min(5, depth) * 3 +
+   Math.min(5, probes) * 2 +
+   Math.min(5, protocols.length) * 2 +
+   (hasCloud || hasWire ? 5 : 0)
+  ));
+
+  let archetype = "opportunistic_probe";
+  if (autonomyScore >= AP_THRESHOLD &&
+   ((hasAISurface && (tokensRedeemed > 0 || correlations > 0 || depth >= 2)) ||
+    (workerCount >= 2 && correlations >= 1 && (depth >= 2 || cycles >= 1 || mutations >= 1)))) {
+   archetype = "autonomous_ai_swarm";
+  } else if (hasCloud && (tokensRedeemed > 0 || correlations > 0 || depth >= 1 || probes >= 1 || protocols.length >= 2)) {
+   archetype = "cloud_lateral_mover";
+  } else if (hasWire) {
+   archetype = "data_exfil_wire_scanner";
+  } else if (probes >= 1 || requestCount >= 3 || protocols.length >= 2 || hasAISurface || depth >= 1 || tokensRedeemed >= 1 || (cad.deltaCount >= 2 && cad.meanMS <= 1000)) {
+   archetype = "automated_scanner";
+  }
+
+  let stage = "reconnaissance";
+  if (cycles > 0) stage = "cyclic_containment";
+  else if (depth >= 4 || acc.hasDeepLoopSig) stage = "deep_loop";
+  else if (correlations > 0) stage = "swarm_correlation";
+  else if (mutations > 0 || depth >= 2) stage = "stateful_pivot";
+  else if (tokensRedeemed > 0 || depth >= 1) stage = "credential_exploitation";
+  else if (probes > 0) stage = "active_probing";
+
+  let recFriction = "L0_baseline", recTier = "L1", recAction = "observe", frictionLevel = 0;
+  if (autonomyScore >= 75 || threatScore >= 80 || correlations > 0 || cycles > 0) {
+   recFriction = "L3_cognitive_trap"; recTier = "L4"; recAction = "contain"; frictionLevel = 3;
+  } else if (autonomyScore >= 60 || threatScore >= 60 || depth >= 2 || tokensRedeemed >= 2) {
+   recFriction = "L2_expansion"; recTier = "L3"; recAction = "shadow_divert"; frictionLevel = 2;
+  } else if (autonomyScore >= 30 || threatScore >= 30 || depth >= 1 || probes >= 2) {
+   recFriction = "L1_breadcrumb"; recTier = "L2"; recAction = "tarpit"; frictionLevel = 1;
+  }
+
+  counts[archetype] = (counts[archetype] || 0) + 1;
+  if (autonomous) autonomousCount++;
+  if (autonomyScore > maxAuto) maxAuto = autonomyScore;
+  if (threatScore > maxThreat) maxThreat = threatScore;
+
+  profiles.push({
+   campaign_id: cid,
+   archetype,
+   autonomy_score: autonomyScore,
+   threat_score: threatScore,
+   autonomous,
+   stage,
+   confidence_tier: confTier,
+   recommended_friction: recFriction,
+   recommended_tier: recTier,
+   recommended_action: recAction,
+   friction_level: frictionLevel,
+   worker_count: workerCount,
+   correlations,
+   depth,
+   cycles,
+   mutations,
+   tokens_issued: tokensIssued,
+   tokens_redeemed: tokensRedeemed,
+   probes,
+   request_count: requestCount,
+   protocols,
+   evidence_tags: [...tagSet].sort(),
+   cadence_ms: apRound(cad.meanMS, 100),
+   cadence_jitter_ms: apRound(cad.jitterMS, 100),
+   cadence_cv: apRound(cad.cv, 1000),
+   est_tokens_burned: Number(camp.meter?.est_client_tokens || 0),
+   est_adcr: apRound(Number(camp.meter?.est_adcr || 0), 100),
+   last_seen: camp.last || ""
+  });
+ }
+
+ profiles.sort((a, b) =>
+  (b.autonomy_score - a.autonomy_score) ||
+  (b.threat_score - a.threat_score) ||
+  String(a.campaign_id).localeCompare(String(b.campaign_id))
+ );
+
+ return {
+  schema_version: AP_SCHEMA_VERSION,
+  version: "v7.2.0",
+  generated_at: snap?.at || "",
+  summary: {
+   total_campaigns: profiles.length,
+   autonomous_agents: autonomousCount,
+   max_autonomy_score: maxAuto,
+   max_threat_score: maxThreat,
+   archetype_counts: counts
+  },
+  profiles
+ };
+}
+
+function renderAgentProfilerReport(rep, sourceLabel, notModified) {
+ const report = rep || {summary: {total_campaigns: 0, autonomous_agents: 0, max_autonomy_score: 0, max_threat_score: 0, archetype_counts: {}}, profiles: []};
+ const sum = report.summary || {};
+ const profiles = Array.isArray(report.profiles) ? report.profiles : [];
+ const autoAgents = Number(sum.autonomous_agents || 0);
+ const totalCamps = Number(sum.total_campaigns || profiles.length || 0);
+ const maxAuto = Number(sum.max_autonomy_score || 0);
+ const maxThreat = Number(sum.max_threat_score || 0);
+
+ const badge = by("apStateBadge");
+ if (badge) {
+  if (autoAgents > 0) {
+   badge.textContent = "检出 " + num(autoAgents) + " 自主 AI 智能体";
+   badge.className = "pill critical";
+  } else if (totalCamps > 0) {
+   badge.textContent = sourceLabel + " · 未达自主阈值";
+   badge.className = "pill medium";
+  } else {
+   badge.textContent = sourceLabel + " · 待观测";
+   badge.className = "pill low";
+  }
+ }
+
+ const metaEl = by("apMetaText");
+ if (metaEl) {
+  const checkedSuffix = apLastChecked ? (" · 核对于 " + apLastChecked + " UTC") : "";
+  const nmSuffix = notModified ? " · 304 Not Modified" : "";
+  metaEl.textContent = sourceLabel + " (" + (report.schema_version || AP_SCHEMA_VERSION) + ")" + nmSuffix + checkedSuffix;
+ }
+
+ const grid = by("apSummaryGrid");
+ if (grid) {
+  const summaryItems = [
+   ["自主 AI 智能体 (>= 60)", num(autoAgents) + " / " + num(totalCamps), autoAgents > 0],
+   ["最高自主度评分", num(maxAuto) + " / 100", false],
+   ["最高综合威胁分", num(maxThreat) + " / 100", false],
+   ["蜂群 / 云横向 / 有线", num(sum.archetype_counts?.autonomous_ai_swarm || 0) + " / " + num(sum.archetype_counts?.cloud_lateral_mover || 0) + " / " + num(sum.archetype_counts?.data_exfil_wire_scanner || 0), false]
+  ];
+  const sFrag = document.createDocumentFragment();
+  for (const [k, v, accent] of summaryItems) {
+   const item = apEl("div", accent ? "apSummaryItem apAccent" : "apSummaryItem");
+   item.append(apEl("span", "apSummaryKey", k), apEl("span", "apSummaryVal", v));
+   sFrag.append(item);
+  }
+  grid.replaceChildren(sFrag);
+ }
+
+ const list = by("apList");
+ if (!list) return;
+ if (!profiles.length) {
+  const empty = apEl("div", "blank");
+  empty.append(apEl("b", "", "暂无战役行为画像"), document.createTextNode("捕获诱饵交互后，引擎将基于 6 维自主度模型实时评估每场战役是否为自主 AI 智能体。"));
+  list.replaceChildren(empty);
+  return;
+ }
+
+ const frag = document.createDocumentFragment();
+ for (const p of profiles.slice(0, 8)) {
+  const archInfo = AP_ARCHETYPES[p.archetype] || {label: p.archetype || "unknown", pill: "low"};
+  const card = apEl("article", p.autonomous ? "apCard apAutonomous" : "apCard");
+
+  const head = apEl("div", "apCardHead");
+  const titleWrap = apEl("div", "apCardTitle");
+  const pickBtn = apEl("button", "eventlink", p.campaign_id);
+  pickBtn.type = "button";
+  pickBtn.dataset.appick = p.campaign_id;
+  titleWrap.append(pickBtn, apEl("span", "pill " + archInfo.pill, archInfo.label));
+  if (p.autonomous) {
+   titleWrap.append(apEl("span", "pill critical", "AUTONOMOUS"));
+  }
+  const tierEl = apEl("span", "pill " + (tierPill[p.recommended_tier] || "low"), (p.recommended_tier || "L1") + " · " + (AP_FRICTION_LABELS[p.recommended_friction] || p.recommended_friction || "L0"));
+  head.append(titleWrap, tierEl);
+  card.append(head);
+
+  const scoreRow = apEl("div", "apScoreRow");
+  const autoBlock = apEl("div", "apMeterBlock");
+  const autoLabel = apEl("div", "apMeterLabel");
+  autoLabel.append(apEl("span", "", "自主度评分 (Autonomy)"), apEl("b", "", num(p.autonomy_score) + " / 100"));
+  const autoTrack = apEl("div", "apMeterTrack");
+  autoTrack.append(apEl("span", apFillClass(p.autonomy_score) + " " + apWidthClass(p.autonomy_score)));
+  autoBlock.append(autoLabel, autoTrack);
+
+  const threatBlock = apEl("div", "apMeterBlock");
+  const threatLabel = apEl("div", "apMeterLabel");
+  threatLabel.append(apEl("span", "", "威胁评分 (Threat)"), apEl("b", "", num(p.threat_score) + " / 100"));
+  const threatTrack = apEl("div", "apMeterTrack");
+  threatTrack.append(apEl("span", apFillClass(p.threat_score) + " " + apWidthClass(p.threat_score)));
+  threatBlock.append(threatLabel, threatTrack);
+
+  scoreRow.append(autoBlock, threatBlock);
+  card.append(scoreRow);
+
+  const metaLine = apEl("div", "apMetaLine");
+  const stageText = AP_STAGE_LABELS[p.stage] || p.stage || "reconnaissance";
+  const cadText = (p.cadence_ms > 0) ? ("节律 " + num(Math.round(p.cadence_ms)) + " ms (CV " + Number(p.cadence_cv || 0).toFixed(2) + ")") : "节律样本不足";
+  metaLine.append(
+   apEl("span", "", "阶段: " + stageText),
+   apEl("span", "", "Workers " + num(p.worker_count) + " · 关联 " + num(p.correlations) + " · d" + num(p.depth)),
+   apEl("span", "", cadText)
+  );
+  card.append(metaLine);
+
+  const tagWrap = apEl("div", "apTags");
+  for (const proto of (p.protocols || []).slice(0, 5)) {
+   tagWrap.append(apEl("span", "pill tlPillProto", AG_PROTO_LABELS[proto] || proto));
+  }
+  for (const tag of (p.evidence_tags || []).slice(0, 6)) {
+   tagWrap.append(apEl("span", "apTag", tag));
+  }
+  if (tagWrap.childNodes.length > 0) card.append(tagWrap);
+
+  frag.append(card);
+ }
+ list.replaceChildren(frag);
+}
+
+async function fetchAgentProfiles(manual) {
+ if (offline || mode !== "live" || !key) return false;
+ if (apCtrl && !manual) return false;
+ if (apCtrl) { apCtrl.abort(); apCtrl = null; }
+ const ctrl = new AbortController();
+ const timeout = setTimeout(() => ctrl.abort(), 6000);
+ apCtrl = ctrl;
+ const isCurrent = () => apCtrl === ctrl && mode === "live" && !!key;
+
+ setAgentProfilerStatus("");
+ try {
+  const headers = {Authorization: "Bearer " + key};
+  if (apETag && apData) headers["If-None-Match"] = apETag;
+  const response = await fetch("/control/agent-profiles", {
+   headers,
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error",
+   signal: ctrl.signal
+  });
+  if (!isCurrent()) return false;
+  if (response.status === 401) { unauthorized(); return false; }
+  if (response.status === 429) {
+   setAgentProfilerStatus("智能体画像接口触发速率限制 (429)，请 1 秒后重试。");
+   return false;
+  }
+  const respETag = response.headers.get("ETag") || "";
+  apLastChecked = stamp(response.headers.get("Date") || new Date());
+  if (response.status === 304 && apETag && respETag === apETag && apData) {
+   apLastSnapETag = etag;
+   renderAgentProfilerReport(apData, "实时画像 /control/agent-profiles", true);
+   return true;
+  }
+  if (!response.ok) throw new Error("agent profiles unavailable");
+  const payload = await response.json();
+  if (!isCurrent()) return false;
+  if (!payload || payload.schema_version !== AP_SCHEMA_VERSION) throw new Error("invalid agent profiles schema");
+  const hdrAuto = response.headers.get("X-Ouroboros-Autonomous-Agents");
+  if (hdrAuto !== null && payload.summary && Number.isFinite(Number(hdrAuto))) {
+   payload.summary.autonomous_agents = Number(hdrAuto);
+  }
+  apETag = respETag;
+  apData = payload;
+  apLastSnapETag = etag;
+  renderAgentProfilerReport(apData, "实时画像 /control/agent-profiles", false);
+  return true;
+ } catch {
+  if (isCurrent()) {
+   setAgentProfilerStatus("无法拉取 /control/agent-profiles，已保留上次画像结果。");
+  }
+  return false;
+ } finally {
+  clearTimeout(timeout);
+  if (apCtrl === ctrl) apCtrl = null;
+ }
+}
+
+function renderAgentProfilerOverview() {
+ if (!data) return;
+ const liveReady = !offline && mode === "live" && !!key;
+ if (!liveReady) {
+  setAgentProfilerStatus("");
+  apLastChecked = "";
+  renderAgentProfilerReport(buildAgentProfilesFromSnapshotJS(data), "离线回放同构投影", false);
+  return;
+ }
+ if (apData) {
+  renderAgentProfilerReport(apData, "实时画像 /control/agent-profiles", false);
+ } else {
+  renderAgentProfilerReport(buildAgentProfilesFromSnapshotJS(data), "实时快照预投影", false);
+ }
+ if (apAutoFetchedKey !== key || (etag && apLastSnapETag !== etag)) {
+  apAutoFetchedKey = key;
+  fetchAgentProfiles(false);
+ }
+}
+
+by("apRefresh").addEventListener("click", () => {
+ if (!offline && mode === "live" && key) {
+  fetchAgentProfiles(true);
+ } else if (data) {
+  renderAgentProfilerOverview();
+ }
+});
+by("apList").addEventListener("click", e => {
+ const btn = e.target.closest("[data-appick]");
+ if (!btn) return;
+ stop();
+ selected = btn.dataset.appick || "";
+ by("lookup").value = "";
+ by("scope").value = "one";
+ render();
+});
+// === END AGENT PROFILER MODULE ===
 
 change(mode);
 if (!offline) {

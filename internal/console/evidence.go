@@ -24,7 +24,7 @@ const (
 	// EvidenceSchemaVersion identifies the ouroboros-evidence-v1 archive format
 	// shared identically between live observer console exports and offline tools.
 	EvidenceSchemaVersion  = "ouroboros-evidence-v1"
-	EvidenceProductVersion = "v7.1.0"
+	EvidenceProductVersion = "v7.2.0"
 	EvidenceSourceLive     = "console_live"
 	EvidenceSignatureAlg   = "HMAC-SHA256"
 
