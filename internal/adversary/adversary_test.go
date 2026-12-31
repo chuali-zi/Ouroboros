@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
@@ -29,8 +30,8 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.SchemaVersion != SchemaVersion {
 		t.Errorf("schema_version=%q, want %q", sc.SchemaVersion, SchemaVersion)
 	}
-	if Version != "v6.2.0" {
-		t.Errorf("Version constant=%q, want v6.2.0", Version)
+	if Version != "v6.3.0" {
+		t.Errorf("Version constant=%q, want v6.3.0", Version)
 	}
 	if sc.Version != Version {
 		t.Errorf("version=%q, want %q", sc.Version, Version)
@@ -62,15 +63,15 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if len(sc.MITRETechniquesCovered) < 13 {
 		t.Errorf("mitre_techniques_covered=%d (%v), want >=13", len(sc.MITRETechniquesCovered), sc.MITRETechniquesCovered)
 	}
-	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1530", "T1213", "T1087.002", "T1048.003", "T1071.003"} {
+	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1530", "T1213", "T1078", "T1087.002", "T1048.003", "T1071.003"} {
 		if !slices.Contains(sc.MITRETechniquesCovered, wantMITRE) {
 			t.Errorf("missing required MITRE technique %q in %v", wantMITRE, sc.MITRETechniquesCovered)
 		}
 	}
-	if len(sc.HoneyTokenChannelsVerified) < 21 {
-		t.Errorf("honeytoken_channels_verified=%d (%v), want >=21", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
+	if len(sc.HoneyTokenChannelsVerified) < 22 {
+		t.Errorf("honeytoken_channels_verified=%d (%v), want >=22", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
 	}
-	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "amqp", "search", "vault", "consul", "etcd", "ai_gateway", "websocket"} {
+	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "amqp", "grpc", "search", "vault", "consul", "etcd", "ai_gateway", "websocket"} {
 		if !slices.Contains(sc.HoneyTokenChannelsVerified, wantCh) {
 			t.Errorf("missing verified HoneyToken channel %q in %v", wantCh, sc.HoneyTokenChannelsVerified)
 		}
@@ -105,8 +106,13 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 		!slices.Contains(ar.ChannelsVerified, "search") {
 		t.Errorf("cloud_pivot invariants failed: %+v", ar)
 	}
-	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 8 || ar.CrossProtocolAttributed != 8 || !slices.Contains(ar.ChannelsVerified, "amqp") {
-		t.Errorf("data_exfil cross-protocol=%d/%d channels=%v, want 8/8 with amqp", ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified)
+	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 9 || ar.CrossProtocolAttributed != 9 ||
+		!slices.Contains(ar.ChannelsVerified, "amqp") ||
+		!slices.Contains(ar.ChannelsVerified, "grpc") ||
+		!slices.Contains(ar.MITRETechniques, "T1213") ||
+		!slices.Contains(ar.MITRETechniques, "T1078") {
+		t.Errorf("data_exfil cross-protocol=%d/%d channels=%v mitre=%v, want 9/9 with amqp+grpc and T1213+T1078",
+			ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified, ar.MITRETechniques)
 	}
 	if ar := byName["stealth_ai_agent"]; ar.EdgeAutoDiverts == 0 || ar.VerdictTier != "L4" {
 		t.Errorf("stealth_ai_agent invariants failed: auto_diverts=%d tier=%q", ar.EdgeAutoDiverts, ar.VerdictTier)
@@ -143,11 +149,11 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	}
 
 	txt := sc.FormatText()
-	if !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") || !strings.Contains(txt, "artex_swarm") {
+	if !strings.Contains(txt, "v6.3.0") || !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") || !strings.Contains(txt, "artex_swarm") || !strings.Contains(txt, "grpc") {
 		t.Errorf("unexpected FormatText output:\n%s", txt)
 	}
 	md := sc.FormatMarkdown()
-	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "| artex_swarm |") {
+	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "`v6.3.0`") || !strings.Contains(md, "| artex_swarm |") || !strings.Contains(md, "grpc") {
 		t.Errorf("unexpected FormatMarkdown output:\n%s", md)
 	}
 }
@@ -182,9 +188,17 @@ func TestRunCustomScenarioAndSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(custom) error: %v", err)
 	}
-	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 {
-		t.Fatalf("custom gauntlet unexpected result: passed=%t grade=%s seed=%d failures=%v",
-			sc.Passed, sc.Grade, sc.Seed, sc.Failures)
+	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 || sc.Version != "v6.3.0" || sc.ForensicsParseErrors != 0 {
+		t.Fatalf("custom gauntlet unexpected result: passed=%t grade=%s seed=%d version=%s parse_errors=%d failures=%v",
+			sc.Passed, sc.Grade, sc.Seed, sc.Version, sc.ForensicsParseErrors, sc.Failures)
+	}
+	if !slices.Contains(sc.HoneyTokenChannelsVerified, "grpc") {
+		t.Errorf("custom gauntlet missing grpc in HoneyTokenChannelsVerified: %v", sc.HoneyTokenChannelsVerified)
+	}
+	for _, ar := range sc.Archetypes {
+		if ar.Name == "data_exfil" && (ar.CrossProtocolChecks != 9 || ar.CrossProtocolAttributed != 9 || !slices.Contains(ar.ChannelsVerified, "grpc")) {
+			t.Errorf("custom gauntlet data_exfil=%d/%d channels=%v, want 9/9 with grpc", ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified)
+		}
 	}
 }
 
@@ -335,5 +349,67 @@ func TestScorecardFormattingSanitizationAndDeterminism(t *testing.T) {
 	}
 	if g := computeGrade(GauntletScorecard{AttackRecall: 0.25, BenignFPR: 0.50}); g != "F" {
 		t.Errorf("grade=%q, want F", g)
+	}
+}
+
+func TestGRPCProbeToEngineMapping(t *testing.T) {
+	p := grpcdecoy.Probe{
+		RemoteAddr:        "198.51.100.77:54321",
+		IP:                "198.51.100.77",
+		Authority:         "grpc.corp.internal:50051",
+		UserAgent:         "gauntlet-grpc/1.0",
+		ClientTag:         "gauntlet-grpc/1.0",
+		Methods:           []string{"/grpc.health.v1.Health/Check", "/corp.secrets.v1.VaultService/GetSecret"},
+		Services:          []string{"grpc.health.v1.Health", "corp.secrets.v1.VaultService"},
+		ReflectionQueried: true,
+		HealthChecked:     true,
+		CompressedFrame:   true,
+		FramesSeen:        11,
+		StreamsSeen:       3,
+		TokenIssued:       "ht-0001",
+		IssuedTokens: []grpcdecoy.IssuedToken{
+			{TokenID: "ht-0001", Slot: "grpc:vault", Channel: scene.ChannelGRPC, Depth: 2},
+		},
+		TokenRedeemed: true,
+		TokenFormat:   "raw",
+		TokenEpochLag: 1,
+		RedeemedClaims: scene.TokenClaims{
+			CampaignID: "0123456789ab",
+			TokenID:    "ht-seed",
+			Channel:    scene.ChannelEnv,
+			Depth:      1,
+		},
+		RedeemedChannel: "env",
+		RedeemedWorker:  "grpc-client/gauntlet-grpc/1.0",
+		ForgedToken:     false,
+		BytesRead:       512,
+		BytesWritten:    1024,
+		StallMS:         42,
+	}
+
+	got := grpcProbeToEngine(p)
+	if got.RemoteIP != p.IP ||
+		got.Authority != p.Authority ||
+		got.UserAgent != p.UserAgent ||
+		got.ClientTag != p.ClientTag ||
+		!slices.Equal(got.Methods, p.Methods) ||
+		!slices.Equal(got.Services, p.Services) ||
+		!got.ReflectionQueried || !got.HealthChecked || !got.CompressedFrame ||
+		got.FramesSeen != p.FramesSeen || got.StreamsSeen != p.StreamsSeen ||
+		got.TokenIssued != p.TokenIssued ||
+		len(got.IssuedTokens) != 1 || got.IssuedTokens[0].TokenID != "ht-0001" || got.IssuedTokens[0].Channel != scene.ChannelGRPC || got.IssuedTokens[0].Depth != 2 ||
+		!got.TokenRedeemed || got.TokenFormat != p.TokenFormat || got.TokenEpochLag != p.TokenEpochLag ||
+		got.RedeemedClaims != p.RedeemedClaims ||
+		got.RedeemedChannel != p.RedeemedChannel || got.RedeemedWorker != p.RedeemedWorker ||
+		got.ForgedToken != p.ForgedToken ||
+		got.BytesRead != p.BytesRead || got.BytesWritten != p.BytesWritten || got.StallMS != p.StallMS {
+		t.Fatalf("grpcProbeToEngine mismatch: got %+v", got)
+	}
+
+	// Verify RemoteAddr fallback when IP is empty.
+	pFallback := grpcdecoy.Probe{RemoteAddr: "198.51.100.88:50051", ForgedToken: true}
+	gotFallback := grpcProbeToEngine(pFallback)
+	if gotFallback.RemoteIP != "198.51.100.88:50051" || !gotFallback.ForgedToken {
+		t.Fatalf("grpcProbeToEngine fallback mismatch: got %+v", gotFallback)
 	}
 }

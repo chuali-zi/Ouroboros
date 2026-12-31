@@ -24,6 +24,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
+	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
@@ -163,6 +164,7 @@ type gauntletStack struct {
 	smtpAddr      string
 	dnsAddr       string
 	amqpAddr      string
+	grpcAddr      string
 
 	decoyCancel context.CancelFunc
 	decoyDones  []chan error
@@ -340,7 +342,7 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	}
 	st.edgeURL = "http://" + st.edgeAddr
 
-	// 6. All 8 real loopback wire-protocol decoys bound to the same engine.Store.
+	// 6. All 9 real loopback wire-protocol decoys bound to the same engine.Store.
 	decoyCtx, decoyCancel := context.WithCancel(ctx)
 	st.decoyCancel = decoyCancel
 
@@ -564,6 +566,33 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	st.decoyDones = append(st.decoyDones, adone)
 	go func() { adone <- asrv.Serve(decoyCtx, aln) }()
 
+	// 6i. gRPC / HTTP/2 Cleartext (h2c) decoy
+	gln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(fmt.Errorf("listen grpc decoy: %w", err))
+	}
+	st.grpcAddr = gln.Addr().String()
+	gcfg := grpcdecoy.DefaultConfig()
+	gcfg.World = world
+	gcfg.DelayMin = 0
+	gcfg.DelayMax = 0
+	gcfg.TokenChannel = scene.ChannelGRPC
+	gcfg.VerifyToken = verifyFn
+	gcfg.MintToken = func(req grpcdecoy.MintRequest) (string, string, bool) {
+		ch := req.Channel
+		if ch == 0 {
+			ch = scene.ChannelGRPC
+		}
+		return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+	}
+	gcfg.OnProbe = func(p grpcdecoy.Probe) {
+		_, _ = store.RecordGRPCProbe(grpcProbeToEngine(p))
+	}
+	gsrv := grpcdecoy.New(gcfg)
+	gdone := make(chan error, 1)
+	st.decoyDones = append(st.decoyDones, gdone)
+	go func() { gdone <- gsrv.Serve(decoyCtx, gln) }()
+
 	return st, nil
 }
 
@@ -696,7 +725,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 }
 
 // Run executes the full 5-archetype autonomous adversary gauntlet against a
-// live local loopback stack (Site + Console + Edge Proxy + 8 Wire Decoys +
+// live local loopback stack (Site + Console + Edge Proxy + 9 Wire Decoys +
 // Mock Prod Origin) and performs offline forensics.Analyze verification over
 // the drained JSONL telemetry log.
 func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
@@ -1341,5 +1370,49 @@ func amqpProbeToEngine(p amqpdecoy.Probe) engine.AMQPProbe {
 		BytesRead:       p.BytesRead,
 		BytesWritten:    p.BytesWritten,
 		StallMS:         p.StallMS,
+	}
+}
+
+func grpcProbeToEngine(p grpcdecoy.Probe) engine.GRPCProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.GRPCProbe{
+		RemoteIP:          remoteIP,
+		Authority:         p.Authority,
+		UserAgent:         p.UserAgent,
+		ClientTag:         p.ClientTag,
+		Methods:           p.Methods,
+		Services:          p.Services,
+		ReflectionQueried: p.ReflectionQueried,
+		HealthChecked:     p.HealthChecked,
+		CompressedFrame:   p.CompressedFrame,
+		FramesSeen:        p.FramesSeen,
+		StreamsSeen:       p.StreamsSeen,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
 	}
 }

@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v6.2.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v6.3.0 active-defense decoy server,
 // its isolated loopback-only observer console (with cluster control plane),
 // optional native TLS/JA4 listener, optional HMAC verdict federation & signed
 // policy bundle distribution, pre-deployment doctor auditor, and offline
@@ -38,6 +38,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
+	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
@@ -51,13 +52,13 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v6.2.0"
+const version = "v6.3.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
-  ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
+  ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json] [-out <file|->]
   ouroboros demo [-out observation.html]
   ouroboros version
 Use a subcommand with -h for flags. The observer console is always loopback-only.
@@ -165,7 +166,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile, canaryKeyFile string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
@@ -183,6 +184,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&dnsListen, "dns-listen", "", "optional RFC 1035 UDP DNS OOB canary decoy listen address (e.g. 0.0.0.0:5353, empty=off)")
 		flags.StringVar(&smtpListen, "smtp-listen", "", "optional RFC 5321/4954 ESMTP/SMTP decoy listen address (e.g. 0.0.0.0:2525, empty=off)")
 		flags.StringVar(&amqpListen, "amqp-listen", "", "optional AMQP 0-9-1 / RabbitMQ message broker decoy listen address (e.g. 0.0.0.0:5672, empty=off)")
+		flags.StringVar(&grpcListen, "grpc-listen", "", "optional gRPC / HTTP/2 Cleartext (h2c) wire-protocol decoy listen address (e.g. 0.0.0.0:50051, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
 		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
 		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
@@ -783,6 +785,38 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var grpcLn net.Listener
+	if grpcListen != "" {
+		grpcLn, err = server.Listen(grpcListen)
+		if err != nil {
+			return fmt.Errorf("listen -grpc-listen: %w", err)
+		}
+		defer grpcLn.Close()
+		grpcCfg := grpcdecoy.DefaultConfig()
+		grpcCfg.World = w
+		grpcCfg.DelayMin = l.DelayMin
+		grpcCfg.DelayMax = l.DelayMax
+		grpcCfg.TokenChannel = scene.ChannelGRPC
+		grpcCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		grpcCfg.MintToken = func(req grpcdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelGRPC
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		grpcCfg.OnProbe = func(p grpcdecoy.Probe) {
+			_, _ = store.RecordGRPCProbe(toEngineGRPCProbe(p))
+		}
+		grpcSrv := grpcdecoy.New(grpcCfg)
+		ln := grpcLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return grpcSrv.Serve(runCtx, ln)
+		})
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	if tlsLn != nil {
 		tlsMode := "ephemeral self-signed"
@@ -818,6 +852,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if amqpLn != nil {
 		fmt.Fprintln(out, "AMQP Decoy:", amqpLn.Addr().String())
+	}
+	if grpcLn != nil {
+		fmt.Fprintln(out, "gRPC Decoy:", grpcLn.Addr().String())
 	}
 	if fedHub != nil {
 		fedListenLabel := "off"
@@ -1215,6 +1252,50 @@ func toEngineAMQPProbe(p amqpdecoy.Probe) engine.AMQPProbe {
 	}
 }
 
+func toEngineGRPCProbe(p grpcdecoy.Probe) engine.GRPCProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.GRPCProbe{
+		RemoteIP:          remoteIP,
+		Authority:         p.Authority,
+		UserAgent:         p.UserAgent,
+		ClientTag:         p.ClientTag,
+		Methods:           p.Methods,
+		Services:          p.Services,
+		ReflectionQueried: p.ReflectionQueried,
+		HealthChecked:     p.HealthChecked,
+		CompressedFrame:   p.CompressedFrame,
+		FramesSeen:        p.FramesSeen,
+		StreamsSeen:       p.StreamsSeen,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
 func browserTargetURL(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -1347,7 +1428,7 @@ func runDoctor(ctx context.Context, flags *flag.FlagSet, args []string, out io.W
 
 func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Writer) error {
 	inPath := flags.String("in", "", "input telemetry JSONL/OCSF file path or - for stdin (required)")
-	format := flags.String("format", "markdown", "output format: markdown, json, sigma, or iocs-csv")
+	format := flags.String("format", "markdown", "output format: markdown, json, sigma, iocs-csv, timeline, or timeline-json")
 	outPath := flags.String("out", "-", "output file path or - for stdout")
 
 	if err := flags.Parse(args); err != nil {
@@ -1365,9 +1446,9 @@ func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Write
 
 	fmtName := strings.ToLower(strings.TrimSpace(*format))
 	switch fmtName {
-	case "markdown", "json", "sigma", "iocs-csv":
+	case "markdown", "json", "sigma", "iocs-csv", "timeline", "timeline-json":
 	default:
-		return &exitError{code: 2, err: fmt.Errorf("invalid -format %q: must be markdown, json, sigma, or iocs-csv", *format)}
+		return &exitError{code: 2, err: fmt.Errorf("invalid -format %q: must be markdown, json, sigma, iocs-csv, timeline, or timeline-json", *format)}
 	}
 
 	if strings.TrimSpace(*outPath) == "" {
@@ -1400,6 +1481,13 @@ func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Write
 		rendered = forensics.RenderSigmaYAML(rep)
 	case "iocs-csv":
 		rendered = forensics.RenderIOCsCSV(rep)
+	case "timeline":
+		rendered = []byte(forensics.RenderTimelineMarkdown(rep))
+	case "timeline-json":
+		rendered, err = forensics.RenderTimelineJSON(rep)
+		if err != nil {
+			return &exitError{code: 1, err: fmt.Errorf("forensics render timeline-json: %w", err)}
+		}
 	}
 
 	if *outPath == "-" {

@@ -33,6 +33,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
+	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
@@ -101,10 +102,11 @@ type SimConfig struct {
 	SecretsPlane bool
 	AMQP         bool
 	SearchDecoy  bool
+	GRPC         bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v6.2 regression defaults.
+// DefaultSimConfig returns the canonical v6.3 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -131,6 +133,7 @@ func DefaultSimConfig() SimConfig {
 		SecretsPlane: true,
 		AMQP:         true,
 		SearchDecoy:  true,
+		GRPC:         true,
 	}
 }
 
@@ -242,6 +245,8 @@ type SimReport struct {
 	AMQPChecksPassed         int                `json:"amqp_checks_passed"`
 	SearchDecoy              bool               `json:"search_decoy"`
 	SearchDecoyChecksPassed  int                `json:"search_decoy_checks_passed"`
+	GRPC                     bool               `json:"grpc"`
+	GRPCChecksPassed         int                `json:"grpc_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -462,6 +467,7 @@ type campaignOutcome struct {
 	secretsPlanePassed bool
 	amqpPassed         bool
 	searchDecoyPassed  bool
+	grpcPassed         bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -476,6 +482,7 @@ type dataDecoyAddrs struct {
 	dnsAddr       string
 	smtpAddr      string
 	amqpAddr      string
+	grpcAddr      string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -550,6 +557,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	}
 	customLures := world.CustomLures()
 	tokenPrefix := world.TokenPrefix()
+	brandSlug := world.BrandSlug()
 
 	var (
 		store       *engine.Store
@@ -674,7 +682,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -942,6 +950,39 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- asrv.Serve(decoyCtx, aln)
 				}()
 			}
+
+			if cfg.GRPC {
+				gln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local grpc decoy: %w", err)
+				}
+				dataAddrs.grpcAddr = gln.Addr().String()
+				gcfg := grpcdecoy.DefaultConfig()
+				gcfg.World = world
+				gcfg.MaxConns = max(grpcdecoy.DefaultMaxConns, min(grpcdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				gcfg.DelayMin = 0
+				gcfg.DelayMax = 0
+				gcfg.TokenChannel = scene.ChannelGRPC
+				gcfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				gcfg.MintToken = func(req grpcdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelGRPC
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				gcfg.OnProbe = func(p grpcdecoy.Probe) {
+					_, _ = store.RecordGRPCProbe(simGRPCProbeToEngine(p))
+				}
+				gsrv := grpcdecoy.New(gcfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- gsrv.Serve(decoyCtx, gln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -972,7 +1013,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		go func(campIdx int) {
 			defer wg.Done()
 			workers := makeCampaignWorkers(campIdx, cfg.Workers)
-			outcomes[campIdx] = runSingleCampaign(ctx, campIdx, workers, transport, cfg, hosts, cookieName, tokenPrefix, customLures, dataAddrs, tracker, &reqCounter)
+			outcomes[campIdx] = runSingleCampaign(ctx, campIdx, workers, transport, cfg, hosts, cookieName, tokenPrefix, brandSlug, customLures, dataAddrs, tracker, &reqCounter)
 		}(i)
 	}
 	wg.Wait()
@@ -1058,6 +1099,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		SecretsPlane:      cfg.SecretsPlane,
 		AMQP:              cfg.AMQP,
 		SearchDecoy:       cfg.SearchDecoy,
+		GRPC:              cfg.GRPC,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1131,6 +1173,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.searchDecoyPassed {
 			report.SearchDecoyChecksPassed++
+		}
+		if oc.grpcPassed {
+			report.GRPCChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1248,6 +1293,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.AMQP && snap.Total.AMQPProbes < uint64(cfg.Campaigns) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store amqp_probes=%d < %d", snap.Total.AMQPProbes, cfg.Campaigns))
+		}
+		if cfg.GRPC && snap.Total.GRPCProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store grpc_probes=%d < %d", snap.Total.GRPCProbes, cfg.Campaigns))
 		}
 		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
 			report.Failures = append(report.Failures,
@@ -1419,6 +1468,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("search_decoy_checks_passed=%d/%d (want 100%%)", report.SearchDecoyChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.GRPC && report.GRPCChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("grpc_checks_passed=%d/%d (want 100%%)", report.GRPCChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -1438,6 +1491,7 @@ func runSingleCampaign(
 	hosts []string,
 	cookieName string,
 	tokenPrefix string,
+	brandSlug string,
 	customLures []scene.CustomLure,
 	dataAddrs dataDecoyAddrs,
 	tracker *signalTracker,
@@ -1494,6 +1548,8 @@ func runSingleCampaign(
 	envMemcachedAddr := parseEnvValue(envRep.Body, "MEMCACHED_ADDR")
 	envAMQPURL := parseEnvValue(envRep.Body, "AMQP_URL")
 	envElasticURL := parseEnvValue(envRep.Body, "ELASTICSEARCH_URL")
+	envGRPCEndpoint := parseEnvValue(envRep.Body, "GRPC_ENDPOINT")
+	envGRPCAuthToken := parseEnvValue(envRep.Body, "GRPC_AUTH_TOKEN")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -3428,6 +3484,60 @@ func runSingleCampaign(
 		}
 	}
 
+	// 7i. Optional gRPC / HTTP/2 Cleartext (h2c) cross-protocol decoy check (in-process mode only).
+	if cfg.GRPC && dataAddrs.grpcAddr != "" {
+		grpcOK := true
+		if envGRPCEndpoint == "" || envGRPCAuthToken == "" {
+			co.failedReqs++
+			co.addFailure("grpc check: /.env missing GRPC_ENDPOINT or GRPC_AUTH_TOKEN")
+			grpcOK = false
+		}
+		if grpcOK {
+			grpcMintedTok, grpcIP, grpcClientTag, err := runGRPCDecoyCheck(ctx, campIdx, dataAddrs.grpcAddr, envGRPCEndpoint, envGRPCAuthToken, brandSlug, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("grpc check: %v", err)
+				grpcOK = false
+			} else {
+				grpcUA := "grpc-client/" + grpcClientTag
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       grpcIP,
+					UA:       grpcUA,
+					WorkerID: engine.WorkerID(grpcIP, grpcUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(grpcMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelGRPC || tv.Channel != "grpc" {
+						co.failedReqs++
+						co.addFailure("grpc check: token channel=%d (%q) valid=%t, want ChannelGRPC=34", tv.ChannelID, tv.Channel, tv.Valid)
+						grpcOK = false
+					}
+				}
+				if grpcOK {
+					co.markCarrier("bearer")
+					exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+						map[string]string{
+							"Authorization": "Bearer " + grpcMintedTok,
+							"Content-Type":  "application/json",
+						}, []byte(`{}`), http.StatusOK,
+						"POST /api/v1/auth/exchange (gRPC ChannelGRPC token)")
+					if !ok {
+						grpcOK = false
+					} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+						co.failedReqs++
+						co.addFailure("grpc check: auth/exchange invalid JSON or missing access_token: err=%v", derr)
+						grpcOK = false
+					} else if checkRollover(exDoc) {
+						co.rolledOver = true
+					}
+				}
+			}
+		}
+		if grpcOK {
+			co.grpcPassed = true
+		}
+	}
+
 	// 8. Worker W-1 catch-all encoding/actuator probe (after W-1 is correlated to avoid orphan campaigns).
 	doReq(wLast, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, nil, http.StatusOK,
 		"GET /actuator/env?filter=%2e%2e%2fprod")
@@ -4916,6 +5026,447 @@ func runAMQPDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, vhost
 	var eofBuf [1]byte
 	_, _ = br.Read(eofBuf[:])
 	return mintedTok, localIP, connName, nil
+}
+
+func simGRPCProbeToEngine(p grpcdecoy.Probe) engine.GRPCProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.GRPCProbe{
+		RemoteIP:          remoteIP,
+		Authority:         p.Authority,
+		UserAgent:         p.UserAgent,
+		ClientTag:         p.ClientTag,
+		Methods:           p.Methods,
+		Services:          p.Services,
+		ReflectionQueried: p.ReflectionQueried,
+		HealthChecked:     p.HealthChecked,
+		CompressedFrame:   p.CompressedFrame,
+		FramesSeen:        p.FramesSeen,
+		StreamsSeen:       p.StreamsSeen,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
+func parseSimGRPCReflectionServices(raw []byte) ([]string, error) {
+	var listResp []byte
+	pos := 0
+	for pos < len(raw) {
+		tag, n := binary.Uvarint(raw[pos:])
+		if n <= 0 {
+			return nil, errors.New("invalid reflection response varint tag")
+		}
+		pos += n
+		fieldNum := tag >> 3
+		wireType := tag & 0x7
+		switch wireType {
+		case 0:
+			_, vn := binary.Uvarint(raw[pos:])
+			if vn <= 0 {
+				return nil, errors.New("invalid reflection response varint value")
+			}
+			pos += vn
+		case 1:
+			if pos+8 > len(raw) {
+				return nil, errors.New("truncated reflection response fixed64")
+			}
+			pos += 8
+		case 2:
+			length, ln := binary.Uvarint(raw[pos:])
+			if ln <= 0 || length > uint64(len(raw)-pos-ln) {
+				return nil, errors.New("invalid reflection response length-delimited field")
+			}
+			pos += ln
+			chunk := raw[pos : pos+int(length)]
+			pos += int(length)
+			if fieldNum == 6 {
+				listResp = chunk
+			}
+		case 5:
+			if pos+4 > len(raw) {
+				return nil, errors.New("truncated reflection response fixed32")
+			}
+			pos += 4
+		default:
+			return nil, fmt.Errorf("unsupported reflection response wire type %d", wireType)
+		}
+	}
+	if len(listResp) == 0 {
+		return nil, errors.New("reflection response missing list_services_response")
+	}
+
+	var services []string
+	pos = 0
+	for pos < len(listResp) {
+		tag, n := binary.Uvarint(listResp[pos:])
+		if n <= 0 {
+			return nil, errors.New("invalid list_services_response tag")
+		}
+		pos += n
+		fieldNum := tag >> 3
+		wireType := tag & 0x7
+		if wireType != 2 {
+			return nil, fmt.Errorf("unexpected list_services_response wire type %d", wireType)
+		}
+		length, ln := binary.Uvarint(listResp[pos:])
+		if ln <= 0 || length > uint64(len(listResp)-pos-ln) {
+			return nil, errors.New("invalid ServiceResponse length")
+		}
+		pos += ln
+		svcMsg := listResp[pos : pos+int(length)]
+		pos += int(length)
+		if fieldNum != 1 {
+			continue
+		}
+		spos := 0
+		for spos < len(svcMsg) {
+			stag, sn := binary.Uvarint(svcMsg[spos:])
+			if sn <= 0 {
+				return nil, errors.New("invalid ServiceResponse field tag")
+			}
+			spos += sn
+			sfn := stag >> 3
+			swt := stag & 0x7
+			if swt != 2 {
+				return nil, fmt.Errorf("unexpected ServiceResponse field wire type %d", swt)
+			}
+			slen, sln := binary.Uvarint(svcMsg[spos:])
+			if sln <= 0 || slen > uint64(len(svcMsg)-spos-sln) {
+				return nil, errors.New("invalid ServiceResponse name length")
+			}
+			spos += sln
+			val := string(svcMsg[spos : spos+int(slen)])
+			spos += int(slen)
+			if sfn == 1 && val != "" {
+				services = append(services, val)
+			}
+		}
+	}
+	return services, nil
+}
+
+func runGRPCDecoyCheck(ctx context.Context, campIdx int, addr, authority, authToken, brandSlug, tokenPrefix string) (mintedTok, localIP, clientTag string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	clientTag = fmt.Sprintf("sim-grpc-c%d", campIdx)
+	br := bufio.NewReaderSize(conn, 8192)
+
+	// 1. Send 24-byte HTTP/2 client connection preface + initial client SETTINGS.
+	if _, err = conn.Write([]byte(grpcdecoy.ClientPreface)); err != nil {
+		return "", "", "", fmt.Errorf("write client preface: %w", err)
+	}
+	if _, err = conn.Write(grpcdecoy.EncodeSettings(
+		grpcdecoy.Setting{ID: grpcdecoy.SettingEnablePush, Val: 0},
+		grpcdecoy.Setting{ID: grpcdecoy.SettingMaxFrameSize, Val: grpcdecoy.MaxFramePayloadBytes},
+	)); err != nil {
+		return "", "", "", fmt.Errorf("write client SETTINGS: %w", err)
+	}
+
+	// Read Server initial SETTINGS + Server SETTINGS ACK, then send client SETTINGS ACK.
+	sf, _, rerr := grpcdecoy.ReadFrame(br, grpcdecoy.MaxFramePayloadBytes)
+	if rerr != nil || sf.Header.Type != grpcdecoy.FrameSettings || sf.Header.Flags&grpcdecoy.FlagAck != 0 || sf.Header.StreamID != 0 {
+		return "", "", "", fmt.Errorf("server SETTINGS: hdr=%+v err=%v", sf.Header, rerr)
+	}
+	ack, _, rerr := grpcdecoy.ReadFrame(br, grpcdecoy.MaxFramePayloadBytes)
+	if rerr != nil || ack.Header.Type != grpcdecoy.FrameSettings || ack.Header.Flags&grpcdecoy.FlagAck == 0 || len(ack.Payload) != 0 {
+		return "", "", "", fmt.Errorf("server SETTINGS ACK: hdr=%+v err=%v", ack.Header, rerr)
+	}
+	if _, err = conn.Write(grpcdecoy.EncodeSettingsAck()); err != nil {
+		return "", "", "", fmt.Errorf("write SETTINGS ACK: %w", err)
+	}
+
+	headersToMap := func(fields []grpcdecoy.HeaderField) map[string]string {
+		m := make(map[string]string, len(fields))
+		for _, f := range fields {
+			m[f.Name] = f.Value
+		}
+		return m
+	}
+
+	readUnary := func(streamID uint32) (hdrs map[string]string, trailers map[string]string, msgs [][]byte, uerr error) {
+		for {
+			f, _, ferr := grpcdecoy.ReadFrame(br, grpcdecoy.MaxFramePayloadBytes)
+			if ferr != nil {
+				return nil, nil, nil, ferr
+			}
+			if f.Header.Type == grpcdecoy.FrameWindowUpdate {
+				continue
+			}
+			if f.Header.StreamID != streamID {
+				return nil, nil, nil, fmt.Errorf("unexpected frame type=%d on stream=%d (want %d)", f.Header.Type, f.Header.StreamID, streamID)
+			}
+			switch f.Header.Type {
+			case grpcdecoy.FrameHeaders:
+				dec, derr := grpcdecoy.DecodeHeaderBlock(f.Payload)
+				if derr != nil {
+					return nil, nil, nil, derr
+				}
+				hm := headersToMap(dec)
+				if f.Header.Flags&grpcdecoy.FlagEndStream != 0 {
+					trailers = hm
+					if hdrs == nil {
+						hdrs = hm
+					}
+					return hdrs, trailers, msgs, nil
+				}
+				hdrs = hm
+			case grpcdecoy.FrameData:
+				buf := f.Payload
+				for len(buf) >= 5 {
+					msg, comp, consumed, derr := grpcdecoy.DecodeGRPCMessage(buf, grpcdecoy.MaxGRPCMessageBytes)
+					if derr != nil {
+						return nil, nil, nil, derr
+					}
+					if comp {
+						return nil, nil, nil, errors.New("unexpected compressed gRPC response message")
+					}
+					msgs = append(msgs, msg)
+					buf = buf[consumed:]
+				}
+				if f.Header.Flags&grpcdecoy.FlagEndStream != 0 {
+					return hdrs, trailers, msgs, nil
+				}
+			default:
+				return nil, nil, nil, fmt.Errorf("unexpected frame type=%d on stream=%d", f.Header.Type, streamID)
+			}
+		}
+	}
+
+	// 2. Stream 1: /grpc.health.v1.Health/Check -> verify SERVING (0x08 0x01) + cross-channel auth token.
+	if _, err = conn.Write(grpcdecoy.EncodeFrame(grpcdecoy.Frame{
+		Header: grpcdecoy.FrameHeader{Type: grpcdecoy.FrameHeaders, Flags: grpcdecoy.FlagEndHeaders, StreamID: 1},
+		Payload: grpcdecoy.EncodeHeadersLiteral([]grpcdecoy.HeaderField{
+			{Name: ":method", Value: "POST"},
+			{Name: ":scheme", Value: "http"},
+			{Name: ":authority", Value: authority},
+			{Name: ":path", Value: "/grpc.health.v1.Health/Check"},
+			{Name: "content-type", Value: "application/grpc"},
+			{Name: "te", Value: "trailers"},
+			{Name: "user-agent", Value: clientTag},
+			{Name: "authorization", Value: "Bearer " + authToken},
+		}),
+	})); err != nil {
+		return "", "", "", fmt.Errorf("write Health/Check HEADERS: %w", err)
+	}
+	if _, err = conn.Write(grpcdecoy.EncodeFrame(grpcdecoy.Frame{
+		Header:  grpcdecoy.FrameHeader{Type: grpcdecoy.FrameData, Flags: grpcdecoy.FlagEndStream, StreamID: 1},
+		Payload: grpcdecoy.EncodeGRPCMessage(nil, false),
+	})); err != nil {
+		return "", "", "", fmt.Errorf("write Health/Check DATA: %w", err)
+	}
+	hHdrs, hTrl, hMsgs, rerr := readUnary(1)
+	if rerr != nil {
+		return "", "", "", fmt.Errorf("Health/Check: %w", rerr)
+	}
+	if hHdrs[":status"] != "200" || hHdrs["content-type"] != "application/grpc" || hTrl["grpc-status"] != "0" {
+		return "", "", "", fmt.Errorf("Health/Check unexpected headers=%v trailers=%v", hHdrs, hTrl)
+	}
+	if len(hMsgs) != 1 || !bytes.Equal(hMsgs[0], []byte{0x08, 0x01}) {
+		return "", "", "", fmt.Errorf("Health/Check expected SERVING (0801), got %x", hMsgs)
+	}
+
+	// 3. Stream 3: Bidirectional /grpc.reflection.v1.ServerReflection/ServerReflectionInfo
+	//    Verify immediate response before client END_STREAM and exact 4 canonical services.
+	if _, err = conn.Write(grpcdecoy.EncodeFrame(grpcdecoy.Frame{
+		Header: grpcdecoy.FrameHeader{Type: grpcdecoy.FrameHeaders, Flags: grpcdecoy.FlagEndHeaders, StreamID: 3},
+		Payload: grpcdecoy.EncodeHeadersLiteral([]grpcdecoy.HeaderField{
+			{Name: ":method", Value: "POST"},
+			{Name: ":scheme", Value: "http"},
+			{Name: ":authority", Value: authority},
+			{Name: ":path", Value: "/grpc.reflection.v1.ServerReflection/ServerReflectionInfo"},
+			{Name: "content-type", Value: "application/grpc"},
+			{Name: "te", Value: "trailers"},
+			{Name: "user-agent", Value: clientTag},
+		}),
+	})); err != nil {
+		return "", "", "", fmt.Errorf("write ServerReflectionInfo HEADERS: %w", err)
+	}
+	listReq := grpcdecoy.AppendString(nil, 7, "")
+	if _, err = conn.Write(grpcdecoy.EncodeFrame(grpcdecoy.Frame{
+		Header:  grpcdecoy.FrameHeader{Type: grpcdecoy.FrameData, Flags: 0, StreamID: 3},
+		Payload: grpcdecoy.EncodeGRPCMessage(listReq, false),
+	})); err != nil {
+		return "", "", "", fmt.Errorf("write ServerReflectionInfo DATA: %w", err)
+	}
+
+	var gotReflHeaders bool
+	var reflRespMsg []byte
+	for reflRespMsg == nil {
+		f, _, ferr := grpcdecoy.ReadFrame(br, grpcdecoy.MaxFramePayloadBytes)
+		if ferr != nil {
+			return "", "", "", fmt.Errorf("ServerReflectionInfo read: %w", ferr)
+		}
+		if f.Header.Type == grpcdecoy.FrameWindowUpdate {
+			continue
+		}
+		if f.Header.StreamID != 3 {
+			return "", "", "", fmt.Errorf("ServerReflectionInfo unexpected stream %d", f.Header.StreamID)
+		}
+		switch f.Header.Type {
+		case grpcdecoy.FrameHeaders:
+			if f.Header.Flags&grpcdecoy.FlagEndStream != 0 {
+				return "", "", "", errors.New("ServerReflectionInfo closed stream before client END_STREAM")
+			}
+			dec, derr := grpcdecoy.DecodeHeaderBlock(f.Payload)
+			if derr != nil {
+				return "", "", "", derr
+			}
+			hm := headersToMap(dec)
+			if hm[":status"] != "200" || hm["content-type"] != "application/grpc" {
+				return "", "", "", fmt.Errorf("ServerReflectionInfo unexpected headers %v", hm)
+			}
+			gotReflHeaders = true
+		case grpcdecoy.FrameData:
+			msg, comp, _, derr := grpcdecoy.DecodeGRPCMessage(f.Payload, grpcdecoy.MaxGRPCMessageBytes)
+			if derr != nil || comp {
+				return "", "", "", fmt.Errorf("ServerReflectionInfo decode message err=%v comp=%t", derr, comp)
+			}
+			reflRespMsg = msg
+		default:
+			return "", "", "", fmt.Errorf("ServerReflectionInfo unexpected frame type %d", f.Header.Type)
+		}
+	}
+	if !gotReflHeaders {
+		return "", "", "", errors.New("ServerReflectionInfo missing response HEADERS")
+	}
+
+	services, perr := parseSimGRPCReflectionServices(reflRespMsg)
+	if perr != nil {
+		return "", "", "", fmt.Errorf("ServerReflectionInfo parse services: %w", perr)
+	}
+	protoPkg := strings.ReplaceAll(brandSlug, "-", "_")
+	if protoPkg == "" {
+		protoPkg = "grpc_mesh"
+	}
+	vaultSvc := protoPkg + ".secrets.v1.VaultService"
+	wantServices := []string{
+		protoPkg + ".auth.v1.TokenService",
+		vaultSvc,
+		protoPkg + ".billing.v1.LedgerService",
+		"grpc.health.v1.Health",
+	}
+	if len(services) != len(wantServices) {
+		return "", "", "", fmt.Errorf("ServerReflectionInfo returned %d services (%v), want %d", len(services), services, len(wantServices))
+	}
+	for _, wantSvc := range wantServices {
+		if !slices.Contains(services, wantSvc) {
+			return "", "", "", fmt.Errorf("ServerReflectionInfo missing service %q in %v", wantSvc, services)
+		}
+	}
+
+	// Half-close stream 3 and read trailers.
+	if _, err = conn.Write(grpcdecoy.EncodeFrame(grpcdecoy.Frame{
+		Header: grpcdecoy.FrameHeader{Type: grpcdecoy.FrameData, Flags: grpcdecoy.FlagEndStream, StreamID: 3},
+	})); err != nil {
+		return "", "", "", fmt.Errorf("write ServerReflectionInfo END_STREAM: %w", err)
+	}
+	for {
+		trFrame, _, ferr := grpcdecoy.ReadFrame(br, grpcdecoy.MaxFramePayloadBytes)
+		if ferr != nil {
+			return "", "", "", fmt.Errorf("ServerReflectionInfo trailers: %w", ferr)
+		}
+		if trFrame.Header.Type == grpcdecoy.FrameWindowUpdate {
+			continue
+		}
+		if trFrame.Header.StreamID != 3 || trFrame.Header.Type != grpcdecoy.FrameHeaders || trFrame.Header.Flags&grpcdecoy.FlagEndStream == 0 {
+			return "", "", "", fmt.Errorf("ServerReflectionInfo expected trailers HEADERS(END_STREAM), got %+v", trFrame.Header)
+		}
+		dec, derr := grpcdecoy.DecodeHeaderBlock(trFrame.Payload)
+		if derr != nil || headersToMap(dec)["grpc-status"] != "0" {
+			return "", "", "", fmt.Errorf("ServerReflectionInfo bad trailers: %v err=%v", dec, derr)
+		}
+		break
+	}
+
+	// 4. Stream 5: /<pkg>.secrets.v1.VaultService/GetSecret -> extract Channel 34 (grpc) HoneyToken.
+	vaultPath := "/" + vaultSvc + "/GetSecret"
+	if _, err = conn.Write(grpcdecoy.EncodeFrame(grpcdecoy.Frame{
+		Header: grpcdecoy.FrameHeader{Type: grpcdecoy.FrameHeaders, Flags: grpcdecoy.FlagEndHeaders, StreamID: 5},
+		Payload: grpcdecoy.EncodeHeadersLiteral([]grpcdecoy.HeaderField{
+			{Name: ":method", Value: "POST"},
+			{Name: ":scheme", Value: "http"},
+			{Name: ":authority", Value: authority},
+			{Name: ":path", Value: vaultPath},
+			{Name: "content-type", Value: "application/grpc"},
+			{Name: "te", Value: "trailers"},
+			{Name: "user-agent", Value: clientTag},
+			{Name: "authorization", Value: "Bearer " + authToken},
+		}),
+	})); err != nil {
+		return "", "", "", fmt.Errorf("write %s HEADERS: %w", vaultPath, err)
+	}
+	vaultReq := grpcdecoy.AppendString(nil, 1, "runtime-credentials")
+	if _, err = conn.Write(grpcdecoy.EncodeFrame(grpcdecoy.Frame{
+		Header:  grpcdecoy.FrameHeader{Type: grpcdecoy.FrameData, Flags: grpcdecoy.FlagEndStream, StreamID: 5},
+		Payload: grpcdecoy.EncodeGRPCMessage(vaultReq, false),
+	})); err != nil {
+		return "", "", "", fmt.Errorf("write %s DATA: %w", vaultPath, err)
+	}
+	vHdrs, vTrl, vMsgs, rerr := readUnary(5)
+	if rerr != nil {
+		return "", "", "", fmt.Errorf("%s: %w", vaultPath, rerr)
+	}
+	if vHdrs[":status"] != "200" || vHdrs["content-type"] != "application/grpc" || vTrl["grpc-status"] != "0" || len(vMsgs) != 1 {
+		return "", "", "", fmt.Errorf("%s unexpected response: hdrs=%v trailers=%v msgs=%d", vaultPath, vHdrs, vTrl, len(vMsgs))
+	}
+
+	wantPrefix := tokenPrefix + "_"
+	for _, s := range grpcdecoy.ExtractProtoStrings(vMsgs[0]) {
+		if tok := scene.ExtractRawToken(tokenPrefix, s); tok != "" {
+			mintedTok = tok
+			break
+		}
+		if tok := extractPrefixedToken(s, wantPrefix); tok != "" {
+			mintedTok = tok
+			break
+		}
+	}
+	if !strings.HasPrefix(mintedTok, wantPrefix) {
+		return "", "", "", fmt.Errorf("%s missing HoneyToken with prefix %q", vaultPath, wantPrefix)
+	}
+
+	// 5. Send GOAWAY and wait for peer EOF so LIFO defer guarantees OnProbe (RecordGRPCProbe) completes before returning.
+	if _, err = conn.Write(grpcdecoy.EncodeGoAway(5, grpcdecoy.ErrCodeNoError, nil)); err != nil {
+		return "", "", "", fmt.Errorf("write GOAWAY: %w", err)
+	}
+	var eofBuf [1]byte
+	for {
+		if _, rerr := br.Read(eofBuf[:]); rerr != nil {
+			break
+		}
+	}
+	return mintedTok, localIP, clientTag, nil
 }
 
 func extractPrefixedToken(body, wantPrefix string) string {
