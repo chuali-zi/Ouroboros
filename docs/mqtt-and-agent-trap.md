@@ -1,6 +1,6 @@
 # Ouroboros v6.4.0 MQTT 3.1.1 IoT/OT 诱饵与 AI Agent 认知陷阱手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
 本文档是 **Ouroboros v6.4.0** 两大核心能力支柱的权威工程参考手册。文中全部导出类型、结构体字段、安全上限常量、MQTT 3.1.1/3.1 线缆状态机规则、C8 规范路由表、HTTP 头提取优先级、MITRE ATT&CK 与 9 阶段时间线映射、CLI Flags、OpenMetrics 指标与 Prometheus 告警、Console UI 契约与真机实测基准均 1:1 核验自仓库 Go 1.22 纯标准库源码（全仓 **34/34 有测试覆盖 Go 包**、**5 枚零依赖 CLI (`v6.4.0`)**、**36 HoneyToken 通道**、**10 路解耦有线诱饵（+ SSH 共 11 路非 HTTP 有线诱饵）**、**65 Core (71 序列) + 20 Edge (20 序列) = 85 OpenMetrics 族 / 91 序列**、**37 条 Prometheus 告警**、**14 项 MITRE ATT&CK**、**38 个原生 Go `func Fuzz*`（跨 24 包）**、**25 包 / 69 项微基准**、**23 项 `ouroboros-sim` 专项快测**、**Console UI `OUROBOROS v6.4`（21 协议卡 + 25 规范协议攻击图谱 + 杀伤链时间线）**，零第三方 `require`、零 CGO、零 `os/exec`）：
 
@@ -327,12 +327,13 @@ curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" \
 
 ## 6. 相关文档
 
-- **全仓 25 包 / 69 项微基准**、`ouroboros-sim v6.4.0` 23 项快测与 `-gauntlet` 5 原型 10 路有线诱饵计分卡详见 [量化性能基准报告](benchmarks.md)。
+- **v7.0.0 后续演进：纯 Go 多格式实时 SIEM/SOAR 导出器（`internal/siem`, 第 35 包, Layer-0 纯 stdlib 叶包；CEF / RFC 5424+6587 Syslog / Splunk HEC / Elastic ECS 8.11.0，6 传输协议与 Fail-Open 有界分发）与密码学签名事件取证归档包（`ouroboros-evidence-v1`、`GET|HEAD /control/incident-bundle.tar.gz`、`ouroboros forensics -format bundle` 与 `ouroboros verify-evidence`）**详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)。
+- **全仓 26 包 / 71 项微基准**、`ouroboros-sim v7.0.0` 25 项快测与 `-gauntlet` 5 原型 10 路有线诱饵计分卡详见 [量化性能基准报告](benchmarks.md)。
 - **v6.3.0 纯 Go gRPC / HTTP/2 Cleartext (h2c) 诱饵与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1`）**详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)。
 - **v6.2.0 离线 7 格式金丝雀诱饵资产生成器（`internal/canary`, Channel 33）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - **v6.1.0 AMQP 0-9-1 消息队列诱饵与 C7 搜索集群诱饵**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
-- **34/34 有测 Go 包**严格无环 Import DAG、三级锁序与有界内存常量详见 [系统架构与包契约](architecture.md)。
+- **35/35 有测 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）**严格无环 Import DAG、三级锁序与有界内存常量详见 [系统架构与包契约](architecture.md)。
 - 欺骗面全景、**36 通道 HoneyToken** 与多形态 MTD 窗口详见 [欺骗面与因果循环设计](deception-design.md)。
-- Console UI **`OUROBOROS v6.4`**（**21 协议卡 + 25 协议图谱 + 杀伤链时间线**）、**85 族 OpenMetrics（91 序列）**与 **37 条 Prometheus 告警**详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- 5 枚零依赖二进制全量 CLI 参数（含 `-mqtt-listen`）、Docker/K8s/systemd 清单与升级步骤详见 [构建与生产部署指南](deployment.md)。
-- 严格安全边界、零明文密码与零 C2 中继红线、OpSec/CSP 静态审计与 **38 个 Fuzz 目标**详见 [安全边界与合规](../SECURITY.md)。
+- Console UI **`OUROBOROS v7.0`**（**19 控制面端点 + 21 协议卡 + 25 协议图谱 + 杀伤链时间线 + 一键取证包下载 + SIEM 实时状态面板**）、**88 族 OpenMetrics（94 序列）**与 **39 条 Prometheus 告警**详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 5 枚零依赖二进制全量 CLI 参数（含 `-mqtt-listen`、`-siem-*`、`-evidence-key-file` 与 `verify-evidence`）、Docker/K8s/systemd 清单与升级步骤详见 [构建与生产部署指南](deployment.md)。
+- 严格安全边界、零明文密码与零 C2 中继红线、OpSec/CSP 静态审计与 **40 个 Fuzz 目标（跨 25 包）**详见 [安全边界与合规](../SECURITY.md)。

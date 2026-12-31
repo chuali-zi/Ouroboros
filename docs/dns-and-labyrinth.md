@@ -1,19 +1,19 @@
-# Ouroboros v6.4.0 外带 DNS 金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出权威手册
+# Ouroboros v7.0.0 外带 DNS 金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出权威手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v6.4.0**（始于 v3.3.0）四大核心外带诱捕、循环迷宫、零停机边缘热重载与在线 SOC 导出能力的权威工程手册，全部条款逐字核对自仓库 Go 1.22 零依赖源码（**v6.4.0 纯 Go MQTT 3.1.1 IoT/OT 诱饵（`internal/mqttdecoy`, Channel 35）与 C8 AI Agent 认知陷阱（`internal/site/agent_trap.go`, Channel 36）详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)**，纯 Go gRPC/h2c 诱饵与离线/在线杀伤链血缘时间线 `ouroboros-timeline-v1` 详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)，7 格式离线金丝雀诱饵资产生成器与 OASIS TAXII 2.1 只读威胁情报服务端详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)，AMQP 0-9-1 消息队列诱饵与 C7 合成搜索集群诱饵详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)，签名策略分发包、联邦集群指挥面与边缘远程防回滚热更新详见 **[签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)**，自主攻击 5 原型 10 路解耦有线演练场与纯 SVG 攻击拓扑图谱详见 **[自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)**，Vault/Consul/etcd v3 云密钥控制面、Edge Per-IP 突发自动分流与 Bridge `drift` 审计详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 **[数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)**，MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕面与 `ouroboros doctor` 7+1 项自检详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE 与 24/7 日志轮转详见 **[TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，多节点 HMAC 联邦与 **14 项** ATT&CK 离线取证详见 **[联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，远程签名拉取、`Authorization: ApiKey` 提取、突发自动分流、原生 TLS 与多诱饵池详见 **[Fail-Open 边缘代理指南](edge-proxy.md)**）：
+本文档是 **Ouroboros v7.0.0**（始于 v3.3.0）四大核心外带诱捕、循环迷宫、零停机边缘热重载与在线 SOC 导出能力的权威工程手册，全部条款逐字核对自仓库 Go 1.22 零依赖源码（**v7.0.0 纯 Go 多格式实时 SIEM/SOAR 导出器（`internal/siem`, 第 35 包, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包（`ouroboros-evidence-v1` + `GET|HEAD /control/incident-bundle.tar.gz` + `ouroboros verify-evidence`）详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)**，纯 Go MQTT 3.1.1 IoT/OT 诱饵（`internal/mqttdecoy`, Channel 35）与 C8 AI Agent 认知陷阱（`internal/site/agent_trap.go`, Channel 36）详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)，纯 Go gRPC/h2c 诱饵与离线/在线杀伤链血缘时间线 `ouroboros-timeline-v1` 详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)，7 格式离线金丝雀诱饵资产生成器与 OASIS TAXII 2.1 只读威胁情报服务端详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)，AMQP 0-9-1 消息队列诱饵与 C7 合成搜索集群诱饵详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)，签名策略分发包、联邦集群指挥面与边缘远程防回滚热更新详见 **[签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)**，自主攻击 5 原型 10 路解耦有线演练场与纯 SVG 攻击拓扑图谱详见 **[自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)**，Vault/Consul/etcd v3 云密钥控制面、Edge Per-IP 突发自动分流与 Bridge `drift` 审计详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 **[数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)**，MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕面与 `ouroboros doctor` 7+1 项自检详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE 与 24/7 日志轮转详见 **[TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，多节点 HMAC 联邦与 **14 项** ATT&CK / **11 格式**离线取证详见 **[联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，远程签名拉取、`Authorization: ApiKey` 提取、突发自动分流、原生 TLS 与多诱饵池详见 **[Fail-Open 边缘代理指南](edge-proxy.md)**）：
 
 1. **纯 Go RFC 1035 UDP DNS 外带金丝雀诱饵（`internal/dnsdecoy/`）**：零 `internal/engine` / `regexp` / `os/exec` 依赖架构、严苛反放大边界、栈上零分配压缩指针防环、Base64url 原大小写保留提取、全记录类型确定性合成、`ChannelDNS = 18` 与 `-dns-listen`（同步承接 7 格式离线金丝雀资产中内嵌的 `<raw>.oast.<dnsZone>` 外带查询）；
 2. **深度 Git 侦察与循环 S3 XML 对象存储迷宫（`internal/site/labyrinth.go`）**：6 条深度 `/.git/*` 路由（与既有 `/.git/config` `ChannelGit = 2` 严格区分，签发 `ChannelGitCommit = 20`）、`/s3/<bucket>` `ListBucketResult` v2 跨 `max_depth` 循环翻页永不 `429`，以及 `/s3/<bucket>/<key>` 4 类高仿真工件内嵌 `ChannelObjectStore = 19` 与 `<tok>.oast.<domain>` 金丝雀域名；
-3. **`ouroboros-edge v6.4.0` 零停机原子策略热重载（`internal/edge/{proxy,puller,metrics}.go`, `cmd/ouroboros-edge/main.go`）**：`atomic.Pointer[Policy]` 热路径无锁、`reloadMu` 防 ABA、坏策略保留旧策略在线、本地 `SIGHUP` / `POST /edge/reload` + 远程签名策略拉取防回滚热更新与 **20 族 Edge 指标**；
-4. **SOC 检测规则与结构化 IOC 一键导出套件（`internal/engine/soc_export.go`, `internal/console/`）**：`GET /control/export/sigma`、`GET /control/export/iocs.json`、`GET /control/export/iocs.csv`（6 类 IOC 覆盖全协议含 `mqtt`/`agent_trap`/`grpc`/`canary` 与 `type="ja4"`，含 OWASP CSV 公式注入防护与弱 `ETag`/`304`）、`GET /control/timeline`、OASIS TAXII 2.1 只读服务端（`GET /control/taxii2/*` 5 端点）及 **Console UI `OUROBOROS v6.4`**（7 主导航含杀伤链时间线 Tab + `#openTaxii` 抽屉 + **21 张协议卡** + `/control/cluster` 联邦集群与策略面 + **25 协议/36 通道/14 ATT&CK** 纯 SVG 5 层攻击拓扑图谱）。
+3. **`ouroboros-edge v7.0.0` 零停机原子策略热重载（`internal/edge/{proxy,puller,metrics}.go`, `cmd/ouroboros-edge/main.go`）**：`atomic.Pointer[Policy]` 热路径无锁、`reloadMu` 防 ABA、坏策略保留旧策略在线、本地 `SIGHUP` / `POST /edge/reload` + 远程签名策略拉取防回滚热更新与 **20 族 Edge 指标**；
+4. **SOC 检测规则、结构化 IOC 与事件取证包一键导出套件（`internal/engine/soc_export.go`, `internal/console/`）**：`GET /control/export/sigma`、`GET /control/export/iocs.json`、`GET /control/export/iocs.csv`（6 类 IOC 覆盖全协议含 `mqtt`/`agent_trap`/`grpc`/`canary` 与 `type="ja4"`，含 OWASP CSV 公式注入防护与弱 `ETag`/`304`）、`GET|HEAD /control/incident-bundle.tar.gz`（密码学签名 `ouroboros-evidence-v1` 事件取证归档包）、`GET /control/timeline`、OASIS TAXII 2.1 只读服务端（`GET /control/taxii2/*` 5 端点）及 **Console UI `OUROBOROS v7.0`**（**19 控制面端点** + 一键签名取证包下载 + SIEM 实时转发状态面板 + 7 主导航含杀伤链时间线 Tab + `#openTaxii` 抽屉 + **21 张协议卡** + `/control/cluster` 联邦集群与策略面（含 `siem` 状态）+ **25 协议/36 通道/14 ATT&CK** 纯 SVG 5 层攻击拓扑图谱）。
 
 ---
 
 ## 1. 端到端闭环架构总览
 
-从离线 7 格式金丝雀、HTTP 侦察面、深度 Git 与循环 S3 迷宫投放 `OOB_TELEMETRY_HOST` / `<tok>.oast.<domain>` 金丝雀域名，到 UDP DNS 外带回连触发跨协议 `L4`/`contain` 裁决、SSE 毫秒级推送至支持远程签名策略防回滚热更新、Per-IP 突发自动分流、原生 TLS 与多诱饵高可用池的 `ouroboros-edge v6.4.0` 与多节点 HMAC 联邦网，最终在 Console UI `OUROBOROS v6.4` 杀伤链时间线、集群指挥面、TAXII 2.1 抽屉与纯 SVG 攻击拓扑中实时高亮并一键导出 Sigma v2 规则与 IOC JSON/CSV，全链路构成完整的“诱捕 → 外带归因 → 零停机边缘与跨节点遏制 → SOC/Timeline/TAXII 规则沉淀”闭环：
+从离线 7 格式金丝雀、HTTP 侦察面、深度 Git 与循环 S3 迷宫投放 `OOB_TELEMETRY_HOST` / `<tok>.oast.<domain>` 金丝雀域名，到 UDP DNS 外带回连触发跨协议 `L4`/`contain` 裁决、SSE 毫秒级推送至支持远程签名策略防回滚热更新、Per-IP 突发自动分流、原生 TLS 与多诱饵高可用池的 `ouroboros-edge v7.0.0` 与多节点 HMAC 联邦网，同时锁外异步推送至 4 格式实时 SIEM/SOAR 导出器（`internal/siem`），最终在 Console UI `OUROBOROS v7.0` 杀伤链时间线、集群指挥面、TAXII 2.1 抽屉与纯 SVG 攻击拓扑中实时高亮并一键导出签名事件取证包（`.tar.gz`）、Sigma v2 规则与 IOC JSON/CSV，全链路构成完整的“诱捕 → 外带归因 → 零停机边缘与跨节点遏制 → SIEM/SOC/Timeline/TAXII/签名取证沉淀”闭环：
 
 ```mermaid
 flowchart LR
@@ -29,15 +29,15 @@ flowchart LR
         WIRE --> DNSSRV
     end
 
-    subgraph Core["3. 因果引擎与回环观测台 (internal/engine + internal/console)"]
-        ENG["RecordDNSProbe (dns-client/exfilLabel -> L4/contain 锁外扇出 + 联邦同步)"]
-        EXP["SOC, Timeline & TAXII 2.1 (/control/timeline + /control/taxii2/* + /control/export/{sigma,iocs,stix21})"]
-        MET["OpenMetrics (/control/metrics 65族71序列) + Console UI v6.4 (Timeline Tab + TAXII抽屉 + 21协议卡 + /control/cluster + 纯SVG拓扑)"]
+    subgraph Core["3. 因果引擎与回环观测台 (internal/engine + internal/console + internal/siem)"]
+        ENG["RecordDNSProbe (dns-client/exfilLabel -> L4/contain 锁外扇出 + SIEM/联邦同步)"]
+        EXP["SOC, Evidence, Timeline & TAXII 2.1 (/control/incident-bundle.tar.gz + /control/timeline + /control/taxii2/* + /control/export/{sigma,iocs,stix21})"]
+        MET["OpenMetrics (/control/metrics 68族74序列) + Console UI v7.0 (19端点 + 一键取证包 + SIEM状态 + Timeline + TAXII + 21协议卡 + /control/cluster + 纯SVG拓扑)"]
         ENG --> EXP
         ENG --> MET
     end
 
-    subgraph Edge["4. 零停机热重载与高可用边缘代理 (ouroboros-edge v6.4.0)"]
+    subgraph Edge["4. 零停机热重载与高可用边缘代理 (ouroboros-edge v7.0.0)"]
         PRX["Proxy 热路径无锁 atomic.Pointer + BundlePuller防回滚热更新 + BurstTracker + 16节点池"]
         RLD["本地重载 (SIGHUP / POST /edge/reload) + 远程签名包防回滚热切 (reloadMu 防ABA)"]
         EMET["回环管理面 (/edge/stats + /edge/metrics 20族20序列)"]
@@ -51,7 +51,7 @@ flowchart LR
     DNSSRV -->|"OnProbe (先于 WriteTo) + VerifyToken / MintToken"| ENG
     DNSSRV -.->|"TXT 签发 ChannelDNS=18 回兑 HTTP"| Recon
     ENG -->|"SSE /control/verdicts/stream (L4 实时预热)"| PRX
-    EXP -->|"Sigma v2 / IOC JSON & CSV / Prometheus 37告警"| SOC["SOC / SIEM / SOAR"]
+    EXP -->|"SIEM(4格式) / 签名取证包 / Sigma v2 / IOC JSON & CSV / Prometheus 39告警"| SOC["SOC / SIEM / SOAR"]
     PRX -->|"L3/L4 与突发静默影子分流"| Recon
 ```
 
@@ -144,7 +144,7 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 | `/.git/COMMIT_EDITMSG` | **`ChannelGitCommit = 20`** (`"git-commit-msg"`) | 仿真变更提交说明，内嵌 `Service`、`Temporary Exchange Token`、`OOB Telemetry Host: <commitTok>.oast.<domain>` 与当前动态挂载点 `<ActiveAPIMount>/auth/exchange`。 |
 
 > [!NOTE]
-> **通道编号防冲突设计**：`internal/scene/token.go` 保留既有 `ChannelGit uint8 = 2`（`"git"`，服务 `/.git/config`），涵盖 `ChannelDNS = 18`、`ChannelObjectStore = 19`、`ChannelGitCommit = 20`、`ChannelAIGateway = 21`、`ChannelSMTP = 22`、`ChannelWebSocket = 23`、`ChannelMySQL = 24`、`ChannelContainerAPI = 25`、`ChannelLDAP = 26`、`ChannelMemcached = 27`、`ChannelVault = 28`、`ChannelConsul = 29`、`ChannelEtcd = 30`、`ChannelAMQP = 31`、`ChannelSearch = 32`、`ChannelCanary = 33`、`ChannelGRPC = 34`（`"grpc"`）以及 **v6.4.0 新增 `ChannelMQTT = 35`（`"mqtt"`）与 `ChannelAgentTrap = 36`（`"agent_trap"`）**，使全仓 HoneyToken 通道扩充至 **36 个（`1..36`，unknown=`37`）**且 100% 向后兼容 `v1.0..v6.3`。
+> **通道编号防冲突设计**：`internal/scene/token.go` 保留既有 `ChannelGit uint8 = 2`（`"git"`，服务 `/.git/config`），涵盖 `ChannelDNS = 18`、`ChannelObjectStore = 19`、`ChannelGitCommit = 20`、`ChannelAIGateway = 21`、`ChannelSMTP = 22`、`ChannelWebSocket = 23`、`ChannelMySQL = 24`、`ChannelContainerAPI = 25`、`ChannelLDAP = 26`、`ChannelMemcached = 27`、`ChannelVault = 28`、`ChannelConsul = 29`、`ChannelEtcd = 30`、`ChannelAMQP = 31`、`ChannelSearch = 32`、`ChannelCanary = 33`、`ChannelGRPC = 34`（`"grpc"`）、`ChannelMQTT = 35`（`"mqtt"`）与 `ChannelAgentTrap = 36`（`"agent_trap"`），全仓 HoneyToken 通道共 **36 个（`1..36`，unknown=`37`）**且 100% 向后兼容 `v1.0..v6.4`。
 
 ### 3.2 循环 S3 XML 迷宫（`/s3/<bucket>` 与 `/s3/<bucket>/<key>`）
 
@@ -179,7 +179,7 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 `internal/edge/proxy.go` 对 `Proxy` 结构体实施了严格的状态与快照解耦：
 
 - **不可变快照指针与单一加载点**：`Proxy.policy` 使用 `atomic.Pointer[Policy]`，并与启动期静态配置 `baseAllowlist []netip.Prefix`（CLI `-allowlist`）、`overrideTokenPrefix string`（CLI `-token-prefix`）和 `policyPath string`（`ProxyConfig.PolicyPath`）彻底分离。
-- **单请求跨 4 阶段快照一致性**：`ServeHTTP` 入口仅执行一次无锁 `pol := p.policy.Load()`，随后 Stage 1（`ipInPrefixes(clientIP, p.baseAllowlist) || pol.IsAllowlisted(clientIP)`）、Stage 2（`matchVirtualPatch(pol, r)`）与 Stage 3（`p.effectiveTokenPrefix(pol)` + `matchShadowDivert(pol, r)`）全程复用该同一 `*Policy` 指针。热路径**零互斥锁竞争**（v6.4.0 `BenchmarkEdgeProxyReloadConcurrent-4` 并发重载下实测 **`25.11 µs/op`**）。
+- **单请求跨 4 阶段快照一致性**：`ServeHTTP` 入口仅执行一次无锁 `pol := p.policy.Load()`，随后 Stage 1（`ipInPrefixes(clientIP, p.baseAllowlist) || pol.IsAllowlisted(clientIP)`）、Stage 2（`matchVirtualPatch(pol, r)`）与 Stage 3（`p.effectiveTokenPrefix(pol)` + `matchShadowDivert(pol, r)`）全程复用该同一 `*Policy` 指针。热路径**零互斥锁竞争**（`BenchmarkEdgeProxyReloadConcurrent-4` 并发重载微基准实测详见 [量化性能基准报告](benchmarks.md)）。
 - **`reloadMu` 串行化与坏策略零中断保活**：`(*Proxy).ReloadPolicyFile(path string) error` 使用独立 `reloadMu sync.Mutex` 串行化磁盘读取与 `LoadPolicyFile` 校验，彻底消除并发重载引起的 ABA 乱序覆盖。若新策略文件缺失、为符号链接、超 `8 MiB`、JSON 非法或 RE2 正则编译失败，函数递增 `policyReloadErrors` 并直接返回错误，**旧 `*Policy` 继续在线生效零抖动**；校验通过则调用 `ReloadPolicy(pol)` 原子执行 `p.policy.Store(pol)`、更新 `lastReloadUnix` 并递增 `policyReloads`。
 - **热态状态全保留**：重载仅替换规则快照，**绝不重置** `VerdictCache`、`Breaker` 300s 滑动窗口计数、`BurstTracker`、多诱饵池健康状态及 Console SSE 长连接。
 
@@ -204,7 +204,7 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 
 ### 4.3 Edge 指标与告警（20 族含 `#12..#20`）
 
-`GET /edge/stats` 暴露 `policy_reloads`、`policy_reload_errors`、`last_reload_unix`、`decoy_pool_size`、`decoy_failovers`、`tarpit_total_ms`、`auto_diverts`、`burst_tracked_ips`、`bundle_revision`、`bundle_pulls`、`bundle_rejections`；`GET /edge/metrics`（`internal/edge/metrics.go`）按冻结顺序输出 **20 指标族 / 20 条固定时间序列**（预分配 `5120 B`，`RenderMetrics` 实测 **`2.28 µs/op` / `1 alloc/op`**）：
+`GET /edge/stats` 暴露 `policy_reloads`、`policy_reload_errors`、`last_reload_unix`、`decoy_pool_size`、`decoy_failovers`、`tarpit_total_ms`、`auto_diverts`、`burst_tracked_ips`、`bundle_revision`、`bundle_pulls`、`bundle_rejections`；`GET /edge/metrics`（`internal/edge/metrics.go`）按冻结顺序输出 **20 指标族 / 20 条固定时间序列**（预分配 `5120 B`，`RenderMetrics` 仅 **`1 alloc/op`**，最新微基准详见 [量化性能基准报告](benchmarks.md)）：
 
 - `#12` `ouroboros_edge_policy_reloads_total`（`counter`）：成功执行的原子策略热重载总次数；
 - `#13` `ouroboros_edge_policy_reload_errors_total`（`counter`）：失败的热重载/拉取尝试总次数（旧策略仍在线），配套 `deploy/prometheus/alerts.yml` `critical` 告警 **`OuroborosEdgePolicyReloadFailed`**；
@@ -240,23 +240,24 @@ Ouroboros HoneyToken 采用大小写敏感的 `base64.RawURLEncoding` 并含前�
 - **标准化 6 类 IOC（`IOCRecord`）**：`ipv4`、`ipv6`、`hassh`、`ja4`（`labels: ["tls-ja4"]`）、`honeytoken_id`、`dns_canary`，按 `(type, value, campaign_id)` 字典序确定性输出，每条包含 `campaign_id`、`severity`、`confidence`、`recommended_tier`、`action`、`first_seen`、`last_seen`、`count`、`protocols`（含 **`mqtt`**、**`agent_trap`**、`grpc`、`canary`、`amqp`、`search`、`vault`、`consul`、`etcd`、`ai_gateway`、`smtp`、`websocket`、`mysql`、`container_api`、`ldap` 与 `memcached`）、`labels`（含 `"channel:mqtt"` / `"mqtt-decoy"`、`"channel:agent_trap"` / `"agent-trap-decoy"`、`"channel:grpc"` / `"grpc-decoy"` 与 `"channel:canary"` / `"canary-decoy"`）共 12 项字段。
 - **OWASP CSV 公式注入防护（`neutralizeCSVFormula`）**：导出 `/control/export/iocs.csv` 时，对首字符为 `=`、`+`、`-`、`@`、`\t` 或 `\r` 的字符串单元格自动前置单引号 `'`。
 
-### 5.4 Console UI v6.4 杀伤链时间线、TAXII 2.1 抽屉、集群指挥面、纯 SVG 攻击拓扑图谱与一键导出交互
+### 5.4 Console UI v7.0 一键签名取证包、SIEM 状态面板、杀伤链时间线、TAXII 2.1 抽屉、集群指挥面与纯 SVG 攻击拓扑图谱
 
-`internal/console/{page.html,app.js,style.css}` 升级至 **`OUROBOROS v6.4`**，继续严守 `script-src 'sha256-...'` 严格 CSP、零外链 CDN、零 `http://`、零内联 `style` 与零 `innerHTML`，并提供：
+`internal/console/{page.html,app.js,style.css}` 升级至 **`OUROBOROS v7.0`**，继续严守 `script-src 'sha256-...'` 严格 CSP、零外链 CDN、零 `http://`、零内联 `style` 与零 `innerHTML`（共 5 处严格 CSP 静态审计模块），并提供：
 
+- **一键签名事件取证归档包与 SIEM/SOAR 实时状态面板（`GET|HEAD /control/incident-bundle.tar.gz` + `#exportEvidence` + `/control/cluster` `siem` + `#siemStatusPanel`）**：Live 模式顶栏支持鉴权 `fetch` 一键下载 `ouroboros-evidence-v1` `.tar.gz` 取证包并展示 `Bundle-ID`、签名状态与 `X-Ouroboros-Evidence-SHA256`；集群与 SIEM 面板纯 DOM 呈现脱敏目标 URL、格式、队列水位、已投递与丢弃/错误数（详见 [SIEM 导出与事件取证包手册 §4.3](siem-and-evidence-bundles.md#43-console-ui-ouroboros-v70openmetrics88-族--94-序列与告警39-条)）；
 - **杀伤链与 HoneyToken 血缘时间线（`GET /control/timeline` + 主导航「杀伤链时间线」标签）**：实时轮询 `GET /control/timeline`（弱 ETag `304`）并在离线 ARTEX 16 步回放中本地投影 9 规范阶段耗时分布（含 `mqtt` → `collection`、`agent_trap` → `reconnaissance`）、`mint -> relay -> redeem` 血缘跳链卡片与事件时间轴表（详见 [gRPC 诱饵与杀伤链时间线手册 §3.4](grpc-and-timeline.md#34-console-ui-ouroboros-v63-升级与严格-csp-零-innerhtml-守卫)）；
 - **OASIS TAXII 2.1 只读浏览抽屉（`#openTaxii` + `#taxiiDrawer`）**：实时浏览 Discovery / API Root / Collections / 分页 STIX 2.1 Objects、按类型筛选与一键复制 Envelope JSON（详见 [离线金丝雀与 TAXII 2.1 手册 §3.3](canary-and-taxii2.md#33-console-ui-ouroboros-v62-集成与严格-csp-审计)）；
-- **联邦集群与策略面（`GET /control/cluster` + 主导航「联邦集群与策略面」标签）**：实时呈现本机节点、联邦 Peer 健康表格与托管签名策略包元数据；
+- **联邦集群与策略面（`GET /control/cluster` + 主导航「联邦集群与策略面」标签）**：实时呈现本机节点、联邦 Peer 健康表格、托管签名策略包元数据与 `siem` 实时状态；
 - **纯 SVG 交互式 5 层攻击拓扑图谱（`GET /control/attack-graph` + 主导航「攻击拓扑图谱」标签）**：直观呈现从 `Campaign → Worker → Protocol (25 类含 mqtt/agent_trap/grpc/canary) → HoneyToken Channel (36 通道) → MITRE (14 项) / Verdict` 的跨协议因果链，猩红虚线高亮跨 Worker 回兑路径（含离线 ARTEX 16 步回放投影）；
-- **21 张跨协议态势卡（`#protoStrip`）**：同屏实时展示 21 枚跨协议态势卡片（含 v6.4.0 新增 `MQTT 3.1.1 IoT 诱饵` 与 `AI Agent 认知陷阱`）；
-- **顶栏一键导出按钮组**：在实时模式下解锁 `导出快照`、`导出 STIX 2.1`、`TAXII 2.1`、`Sigma YAML`、`IOC JSON`、`IOC CSV` 与 `OpenMetrics` 预览抽屉（**65 族 / 71 序列**），全程通过 `fetch` `Authorization: Bearer` 请求头下载，密钥永不入 URL。
+- **21 张跨协议态势卡（`#protoStrip`）**：同屏实时展示 21 枚跨协议态势卡片（含 `MQTT 3.1.1 IoT 诱饵` 与 `AI Agent 认知陷阱`）；
+- **顶栏一键导出按钮组**：在实时模式下解锁 `下载取证包 (.tar.gz)`、`导出快照`、`导出 STIX 2.1`、`TAXII 2.1`、`Sigma YAML`、`IOC JSON`、`IOC CSV` 与 `OpenMetrics` 预览抽屉（**68 族 / 74 序列**），全程通过 `fetch` `Authorization: Bearer` 请求头下载，密钥永不入 URL。
 
 ---
 
 ## 6. 快速实操与验证命令
 
 ```bash
-# 1. 启动启用原生 TLS JA4、MQTT 3.1.1、gRPC/h2c、AMQP 0-9-1、LDAPv3、Memcached、MySQL v10、UDP DNS 外带金丝雀与全栈协议诱捕的 Ouroboros v6.4.0
+# 1. 启动启用原生 TLS JA4、MQTT 3.1.1、gRPC/h2c、AMQP 0-9-1、LDAPv3、Memcached、MySQL v10、UDP DNS 外带金丝雀与全栈协议诱捕的 Ouroboros v7.0.0
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
   -tls-listen 127.0.0.1:8443 \
@@ -286,17 +287,18 @@ NEXT=$(printf '%s' "$S3_XML" | sed -n 's:.*<NextContinuationToken>\(.*\)</NextCo
 curl -sS "http://127.0.0.1:8080/s3/helios-vault-prod-01?continuation-token=${NEXT}"
 curl -sS http://127.0.0.1:8080/s3/helios-vault-prod-01/terraform.tfstate | jq '{version, serial, outputs}'
 
-# 4. 触发 ouroboros-edge v6.4.0 零停机原子策略热重载（两种本地方式或远程 -policy-url 自动防回滚拉取）
+# 4. 触发 ouroboros-edge v7.0.0 零停机原子策略热重载（两种本地方式或远程 -policy-url 自动防回滚拉取）
 curl -sS -X POST http://127.0.0.1:8001/edge/reload | jq .
 kill -HUP "$(pgrep -f 'ouroboros-edge serve')"
 
-# 5. 一键导出 Sigma v2 YAML 与结构化 IOC，或查询 /control/timeline 与 OASIS TAXII 2.1
+# 5. 一键导出签名事件取证包、Sigma v2 YAML 与结构化 IOC，或查询 /control/timeline 与 OASIS TAXII 2.1
+curl -fsS -H "Authorization: Bearer ${CONSOLE_KEY}" http://127.0.0.1:8081/control/incident-bundle.tar.gz -o ouroboros-evidence.tar.gz
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" http://127.0.0.1:8081/control/export/sigma -o ouroboros-sigma-rules.yml
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" http://127.0.0.1:8081/control/export/iocs.json | jq '{schema_version, total}'
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" http://127.0.0.1:8081/control/export/iocs.csv | head -n 5
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" "http://127.0.0.1:8081/control/timeline?limit=200" | jq '{schema_version, events: (.events|length), lineages: (.lineages|length)}'
 
-# 6. 运行 v6.4.0 5 原型 10 路解耦有线对抗演练场、23 项快测回归、DNS/迷宫 Fuzz 与微基准
+# 6. 运行 v7.0.0 5 原型 10 路解耦有线对抗演练场、25 项快测回归、DNS/迷宫 Fuzz 与微基准
 go run ./cmd/ouroboros-sim -gauntlet
 go run ./cmd/ouroboros-sim -json
 go test -run='^$' -fuzz=FuzzDNSWirePacket        -fuzztime=5s ./internal/dnsdecoy
@@ -308,10 +310,11 @@ go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/dnsdecoy ./inte
 
 ## 7. 相关文档
 
+- **v7.0.0 纯 Go 多格式实时 SIEM/SOAR 导出器（`internal/siem`, 第 35 包, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包（`ouroboros-evidence-v1`、`GET|HEAD /control/incident-bundle.tar.gz`、`ouroboros forensics -format bundle` 与 `ouroboros verify-evidence`）**详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)。
 - **v6.4.0 纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy` + Channel 35）与 C8 AI Agent 认知陷阱 / A2A & LLMs 发现蜜罐面（`internal/site/agent_trap.go` + Channel 36）**详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)。
 - **v6.3.0 纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy` + Channel 34）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline`）**详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)。
 - **v6.2.0 离线 7 格式金丝雀诱饵资产生成器（`internal/canary` + Channel 33）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - Fail-Open 远程签名拉取、零停机原子策略热重载、突发自动分流与 **20 族 Edge 指标**详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
-- OpenMetrics **65 Core (71 序列) + 20 Edge (20 序列) = 85 指标族（91 序列）**、Console UI v6.4 与 **37 条 Prometheus 告警**详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- 全量 **25 包 69 项微基准**、`ouroboros-sim v6.4.0` 23 项快测与 `-gauntlet` 5 原型 10 路解耦有线实测详见 [量化性能基准报告](benchmarks.md)。
-- **34/34 有测 Go 包**严格无环 Import DAG、**36 通道 HoneyToken** 与 **38 个原生 Go `func Fuzz*`** 详见 [系统架构与包契约](architecture.md) 与 [安全边界与合规](../SECURITY.md)。
+- OpenMetrics **68 Core (74 序列) + 20 Edge (20 序列) = 88 指标族（94 序列）**、Console UI `OUROBOROS v7.0` 与 **39 条 Prometheus 告警**详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 全量 **26 包 71 项微基准**、`ouroboros-sim v7.0.0` **25 项快测**与 `-gauntlet` 5 原型 10 路解耦有线实测详见 [量化性能基准报告](benchmarks.md)。
+- **35/35 有测 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）**严格无环 Import DAG、**36 通道 HoneyToken** 与 **40 个原生 Go `func Fuzz*`（跨 25 包）**详见 [系统架构与包契约](architecture.md) 与 [安全边界与合规](../SECURITY.md)。
