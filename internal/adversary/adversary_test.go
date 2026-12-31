@@ -29,6 +29,9 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.SchemaVersion != SchemaVersion {
 		t.Errorf("schema_version=%q, want %q", sc.SchemaVersion, SchemaVersion)
 	}
+	if Version != "v6.1.0" {
+		t.Errorf("Version constant=%q, want v6.1.0", Version)
+	}
 	if sc.Version != Version {
 		t.Errorf("version=%q, want %q", sc.Version, Version)
 	}
@@ -56,18 +59,18 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.AvgEstADCR <= 0 || sc.EstAttackerTokensBurned == 0 {
 		t.Errorf("meter adcr=%v tokens=%d, want >0", sc.AvgEstADCR, sc.EstAttackerTokensBurned)
 	}
-	if len(sc.MITRETechniquesCovered) < 8 {
-		t.Errorf("mitre_techniques_covered=%d (%v), want >=8", len(sc.MITRETechniquesCovered), sc.MITRETechniquesCovered)
+	if len(sc.MITRETechniquesCovered) < 13 {
+		t.Errorf("mitre_techniques_covered=%d (%v), want >=13", len(sc.MITRETechniquesCovered), sc.MITRETechniquesCovered)
 	}
-	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1213", "T1087.002", "T1048.003", "T1071.003"} {
+	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1530", "T1213", "T1087.002", "T1048.003", "T1071.003"} {
 		if !slices.Contains(sc.MITRETechniquesCovered, wantMITRE) {
 			t.Errorf("missing required MITRE technique %q in %v", wantMITRE, sc.MITRETechniquesCovered)
 		}
 	}
-	if len(sc.HoneyTokenChannelsVerified) < 12 {
-		t.Errorf("honeytoken_channels_verified=%d (%v), want >=12", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
+	if len(sc.HoneyTokenChannelsVerified) < 21 {
+		t.Errorf("honeytoken_channels_verified=%d (%v), want >=21", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
 	}
-	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "vault", "consul", "etcd", "ai_gateway", "websocket"} {
+	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "amqp", "search", "vault", "consul", "etcd", "ai_gateway", "websocket"} {
 		if !slices.Contains(sc.HoneyTokenChannelsVerified, wantCh) {
 			t.Errorf("missing verified HoneyToken channel %q in %v", wantCh, sc.HoneyTokenChannelsVerified)
 		}
@@ -94,11 +97,16 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if ar := byName["artex_swarm"]; ar.Workers < 3 || ar.Cycles < 1 || ar.VerdictTier != "L4" || !slices.Contains(ar.SignalsObserved, "deep_loop_engaged") {
 		t.Errorf("artex_swarm invariants failed: %+v", ar)
 	}
-	if ar := byName["cloud_pivot"]; ar.VerdictTier != "L4" || !slices.Contains(ar.MITRETechniques, "T1552.005") || !slices.Contains(ar.MITRETechniques, "T1610") || !slices.Contains(ar.MITRETechniques, "T1555.006") {
+	if ar := byName["cloud_pivot"]; ar.VerdictTier != "L4" ||
+		!slices.Contains(ar.MITRETechniques, "T1552.005") ||
+		!slices.Contains(ar.MITRETechniques, "T1610") ||
+		!slices.Contains(ar.MITRETechniques, "T1555.006") ||
+		!slices.Contains(ar.MITRETechniques, "T1530") ||
+		!slices.Contains(ar.ChannelsVerified, "search") {
 		t.Errorf("cloud_pivot invariants failed: %+v", ar)
 	}
-	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 7 || ar.CrossProtocolAttributed != 7 {
-		t.Errorf("data_exfil cross-protocol=%d/%d, want 7/7", ar.CrossProtocolAttributed, ar.CrossProtocolChecks)
+	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 8 || ar.CrossProtocolAttributed != 8 || !slices.Contains(ar.ChannelsVerified, "amqp") {
+		t.Errorf("data_exfil cross-protocol=%d/%d channels=%v, want 8/8 with amqp", ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified)
 	}
 	if ar := byName["stealth_ai_agent"]; ar.EdgeAutoDiverts == 0 || ar.VerdictTier != "L4" {
 		t.Errorf("stealth_ai_agent invariants failed: auto_diverts=%d tier=%q", ar.EdgeAutoDiverts, ar.VerdictTier)

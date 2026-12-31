@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v6.0.0.
-# Every metric name and label strictly matches the frozen v6.0.0 OpenMetrics contract (60 Core + 20 Edge = 80 families / 32 alerts).
+# Prometheus alerting rules for Ouroboros v6.1.0.
+# Every metric name and label strictly matches the frozen v6.1.0 OpenMetrics contract (62 Core + 20 Edge = 82 families / 34 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -163,6 +163,26 @@ groups:
         annotations:
           summary: "Ouroboros synthetic AI Gateway or RAG decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} synthetic AI Gateway / RAG probe(s) in the last 5m; inspect /control/snapshot, STIX ai-gateway-decoy labels, and cognitive-friction inflation metrics."
+
+      - alert: OuroborosAMQPDecoyProbed
+        expr: increase(ouroboros_amqp_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros AMQP 0-9-1 message-broker decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} AMQP 0-9-1 decoy session(s) in the last 5m; inspect /control/snapshot, STIX amqp-decoy labels, or Sigma T1213 rules for broker queue enumeration and credential replay."
+
+      - alert: OuroborosSearchDecoyProbed
+        expr: increase(ouroboros_search_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros synthetic Elasticsearch/OpenSearch cluster decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} synthetic search-cluster decoy probe(s) in the last 5m; inspect /control/snapshot, STIX search-decoy labels, or Sigma T1530 rules for data-store reconnaissance and ApiKey credential replay."
 
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0

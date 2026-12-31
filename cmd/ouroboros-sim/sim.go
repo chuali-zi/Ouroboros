@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/amqpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
@@ -98,10 +99,12 @@ type SimConfig struct {
 	WS           bool
 	Container    bool
 	SecretsPlane bool
+	AMQP         bool
+	SearchDecoy  bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v6.0 regression defaults.
+// DefaultSimConfig returns the canonical v6.1 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -126,6 +129,8 @@ func DefaultSimConfig() SimConfig {
 		WS:           true,
 		Container:    true,
 		SecretsPlane: true,
+		AMQP:         true,
+		SearchDecoy:  true,
 	}
 }
 
@@ -233,6 +238,10 @@ type SimReport struct {
 	ContainerChecksPassed    int                `json:"container_checks_passed"`
 	SecretsPlane             bool               `json:"secrets_plane"`
 	SecretsPlaneChecksPassed int                `json:"secrets_plane_checks_passed"`
+	AMQP                     bool               `json:"amqp"`
+	AMQPChecksPassed         int                `json:"amqp_checks_passed"`
+	SearchDecoy              bool               `json:"search_decoy"`
+	SearchDecoyChecksPassed  int                `json:"search_decoy_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -451,6 +460,8 @@ type campaignOutcome struct {
 	wsPassed           bool
 	containerPassed    bool
 	secretsPlanePassed bool
+	amqpPassed         bool
+	searchDecoyPassed  bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -464,6 +475,7 @@ type dataDecoyAddrs struct {
 	memcachedAddr string
 	dnsAddr       string
 	smtpAddr      string
+	amqpAddr      string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -662,7 +674,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -897,6 +909,39 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- ssrv.Serve(decoyCtx, sln)
 				}()
 			}
+
+			if cfg.AMQP {
+				aln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local amqp decoy: %w", err)
+				}
+				dataAddrs.amqpAddr = aln.Addr().String()
+				acfg := amqpdecoy.DefaultConfig()
+				acfg.World = world
+				acfg.MaxConns = max(amqpdecoy.DefaultMaxConns, min(amqpdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				acfg.DelayMin = 0
+				acfg.DelayMax = 0
+				acfg.TokenChannel = scene.ChannelAMQP
+				acfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				acfg.MintToken = func(req amqpdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelAMQP
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				acfg.OnProbe = func(p amqpdecoy.Probe) {
+					_, _ = store.RecordAMQPProbe(simAMQPProbeToEngine(p))
+				}
+				asrv := amqpdecoy.New(acfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- asrv.Serve(decoyCtx, aln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -1011,6 +1056,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		WS:                cfg.WS,
 		Container:         cfg.Container,
 		SecretsPlane:      cfg.SecretsPlane,
+		AMQP:              cfg.AMQP,
+		SearchDecoy:       cfg.SearchDecoy,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1078,6 +1125,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.secretsPlanePassed {
 			report.SecretsPlaneChecksPassed++
+		}
+		if oc.amqpPassed {
+			report.AMQPChecksPassed++
+		}
+		if oc.searchDecoyPassed {
+			report.SearchDecoyChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1191,6 +1244,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.SMTP && snap.Total.SMTPProbes < uint64(cfg.Campaigns) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store smtp_probes=%d < %d", snap.Total.SMTPProbes, cfg.Campaigns))
+		}
+		if cfg.AMQP && snap.Total.AMQPProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store amqp_probes=%d < %d", snap.Total.AMQPProbes, cfg.Campaigns))
+		}
+		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store search_probes=%d < %d", snap.Total.SearchProbes, cfg.Campaigns*3))
 		}
 		if cfg.AIGateway && snap.Total.AIGatewayProbes < uint64(cfg.Campaigns*5) {
 			report.Failures = append(report.Failures,
@@ -1350,6 +1411,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("secrets_plane_checks_passed=%d/%d (want 100%%)", report.SecretsPlaneChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.AMQP && report.AMQPChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("amqp_checks_passed=%d/%d (want 100%%)", report.AMQPChecksPassed, cfg.Campaigns))
+	}
+	if cfg.SearchDecoy && report.SearchDecoyChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("search_decoy_checks_passed=%d/%d (want 100%%)", report.SearchDecoyChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -1423,6 +1492,8 @@ func runSingleCampaign(
 	envMySQLURL := parseEnvValue(envRep.Body, "MYSQL_URL")
 	envLDAPURL := parseEnvValue(envRep.Body, "LDAP_URL")
 	envMemcachedAddr := parseEnvValue(envRep.Body, "MEMCACHED_ADDR")
+	envAMQPURL := parseEnvValue(envRep.Body, "AMQP_URL")
+	envElasticURL := parseEnvValue(envRep.Body, "ELASTICSEARCH_URL")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -2497,6 +2568,67 @@ func runSingleCampaign(
 		}
 	}
 
+	// 6l. Optional AMQP 0-9-1 / RabbitMQ cross-protocol decoy check (in-process mode only).
+	if cfg.AMQP && dataAddrs.amqpAddr != "" {
+		amqpOK := true
+		var amqpUser, amqpPass, amqpVHost string
+		if envAMQPURL == "" {
+			co.failedReqs++
+			co.addFailure("amqp check: /.env missing AMQP_URL")
+			amqpOK = false
+		} else if u, err := url.Parse(envAMQPURL); err != nil || u.User == nil {
+			co.failedReqs++
+			co.addFailure("amqp check: invalid AMQP_URL %q: %v", envAMQPURL, err)
+			amqpOK = false
+		} else {
+			amqpUser = u.User.Username()
+			amqpPass, _ = u.User.Password()
+			amqpVHost = u.Path
+			if amqpVHost == "" {
+				amqpVHost = "/"
+			}
+			if amqpUser == "" || amqpPass == "" {
+				co.failedReqs++
+				co.addFailure("amqp check: incomplete AMQP_URL credentials")
+				amqpOK = false
+			}
+		}
+		if amqpOK {
+			amqpMintedTok, amqpIP, amqpConnName, err := runAMQPDecoyCheck(ctx, campIdx, dataAddrs.amqpAddr, amqpUser, amqpPass, amqpVHost, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("amqp check: %v", err)
+				amqpOK = false
+			} else {
+				amqpUA := "amqp-client/" + amqpConnName
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       amqpIP,
+					UA:       amqpUA,
+					WorkerID: engine.WorkerID(amqpIP, amqpUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(amqpMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelAMQP || tv.Channel != "amqp" {
+						co.failedReqs++
+						co.addFailure("amqp check: token channel=%d (%q) valid=%t, want ChannelAMQP=31", tv.ChannelID, tv.Channel, tv.Valid)
+						amqpOK = false
+					}
+				}
+				if amqpOK {
+					co.markCarrier("bearer")
+					if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+						map[string]string{"Authorization": "Bearer " + amqpMintedTok}, nil, http.StatusOK,
+						"GET /api/v1/services (AMQP ChannelAMQP token)"); !ok {
+						amqpOK = false
+					}
+				}
+			}
+		}
+		if amqpOK {
+			co.amqpPassed = true
+		}
+	}
+
 	// 7. Additional pivots up to cfg.Depth cycling multi-format carriers (cookie, query, jwt, api_key, bearer)
 	// so even default -depth 6 exercises all 5 carriers and cyclic rollover past -max-depth with zero 429/421.
 	carrierOrder := []string{"cookie", "query", "jwt", "api_key", "bearer"}
@@ -3197,6 +3329,102 @@ func runSingleCampaign(
 
 		if spOK {
 			co.secretsPlanePassed = true
+		}
+	}
+
+	// 7h. Optional Synthetic Elasticsearch / OpenSearch Cluster decoy check (in-process + live_http).
+	if cfg.SearchDecoy {
+		sdOK := true
+		wantPrefix := tokenPrefix + "_"
+
+		if envElasticURL == "" {
+			co.failedReqs++
+			co.addFailure("search-decoy check: /.env missing ELASTICSEARCH_URL")
+			sdOK = false
+		}
+
+		// 1. GET /_cluster/health
+		if sdOK {
+			hRep, ok := doReq(w0, http.MethodGet, "/_cluster/health", nil, nil, http.StatusOK, "GET /_cluster/health")
+			if !ok || hRep.Headers.Get("X-Elastic-Product") != "Elasticsearch" || !strings.Contains(string(hRep.Body), `"status":"green"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("search-decoy check: GET /_cluster/health invalid payload/header")
+				}
+				sdOK = false
+			}
+		}
+
+		// 2. GET /_cat/indices?format=json
+		if sdOK {
+			catRep, ok := doReq(w0, http.MethodGet, "/_cat/indices?format=json", nil, nil, http.StatusOK, "GET /_cat/indices?format=json")
+			if !ok {
+				sdOK = false
+			} else {
+				var indices []map[string]string
+				if err := json.Unmarshal(catRep.Body, &indices); err != nil || len(indices) == 0 || catRep.Headers.Get("X-Elastic-Product") != "Elasticsearch" {
+					co.failedReqs++
+					co.addFailure("search-decoy check: GET /_cat/indices?format=json invalid JSON (err=%v len=%d)", err, len(indices))
+					sdOK = false
+				}
+			}
+		}
+
+		// 3. POST /audit-2026/_search -> extract ChannelSearch=32 HoneyToken + api_key_id
+		var searchAPIKeyID, searchTok string
+		if sdOK {
+			sRep, ok := doReq(w0, http.MethodPost, "/audit-2026/_search",
+				map[string]string{"Content-Type": "application/json"},
+				[]byte(`{"query":{"match_all":{}},"size":5}`), http.StatusOK, "POST /audit-2026/_search")
+			if !ok {
+				sdOK = false
+			} else {
+				var sDoc struct {
+					Hits struct {
+						Hits []struct {
+							Source map[string]any `json:"_source"`
+						} `json:"hits"`
+					} `json:"hits"`
+				}
+				if err := json.Unmarshal(sRep.Body, &sDoc); err != nil || len(sDoc.Hits.Hits) == 0 || sRep.Headers.Get("X-Elastic-Product") != "Elasticsearch" {
+					co.failedReqs++
+					co.addFailure("search-decoy check: POST /audit-2026/_search invalid hits JSON (err=%v hits=%d)", err, len(sDoc.Hits.Hits))
+					sdOK = false
+				} else {
+					src := sDoc.Hits.Hits[0].Source
+					searchAPIKeyID = jsonString(src, "api_key_id")
+					searchTok = jsonString(src, "auth_token")
+					if searchAPIKeyID == "" || !strings.HasPrefix(searchTok, wantPrefix) {
+						co.failedReqs++
+						co.addFailure("search-decoy check: POST /audit-2026/_search missing ChannelSearch credentials")
+						sdOK = false
+					}
+				}
+			}
+		}
+
+		// 4. Verify ChannelSearch=32 directly against in-process store.
+		if sdOK && dataAddrs.store != nil {
+			if tv := dataAddrs.store.VerifyToken(searchTok); !tv.Valid || tv.ChannelID != scene.ChannelSearch || tv.Channel != "search" {
+				co.failedReqs++
+				co.addFailure("search-decoy check: token channel=%d (%q) valid=%t, want ChannelSearch=32", tv.ChannelID, tv.Channel, tv.Valid)
+				sdOK = false
+			}
+		}
+
+		// 5. Cross-worker redemption via Authorization: ApiKey <base64(id:token)>.
+		if sdOK && searchTok != "" {
+			apiKeyB64 := base64.StdEncoding.EncodeToString([]byte(searchAPIKeyID + ":" + searchTok))
+			co.markCarrier("api_key")
+			if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+				map[string]string{"Authorization": "ApiKey " + apiKeyB64}, nil, http.StatusOK,
+				"GET /api/v1/services (Search ChannelSearch ApiKey)"); !ok {
+				sdOK = false
+			}
+		}
+
+		if sdOK {
+			co.searchDecoyPassed = true
 		}
 	}
 
@@ -4495,6 +4723,199 @@ func runSMTPDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, token
 	var eofBuf [1]byte
 	_, _ = conn.Read(eofBuf[:])
 	return mintedTok, localIP, heloHost, nil
+}
+
+func simAMQPProbeToEngine(p amqpdecoy.Probe) engine.AMQPProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.AMQPProbe{
+		RemoteIP:        remoteIP,
+		ClientProduct:   p.ClientProduct,
+		ClientPlatform:  p.ClientPlatform,
+		ConnectionName:  p.ConnectionName,
+		Mechanism:       p.Mechanism,
+		Username:        p.Username,
+		VHost:           p.VHost,
+		AuthAttempted:   p.AuthAttempted,
+		Operations:      p.Operations,
+		QueuesAccessed:  p.QueuesAccessed,
+		FramesSeen:      p.FramesSeen,
+		WriteAttempted:  p.WriteAttempted,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func runAMQPDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, vhost, tokenPrefix string) (mintedTok, localIP, connName string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	connName = fmt.Sprintf("sim-amqp-c%d", campIdx)
+	br := bufio.NewReaderSize(conn, 8192)
+
+	readMethod := func() (uint16, uint16, uint16, []byte, error) {
+		f, _, rerr := amqpdecoy.ReadFrame(br, amqpdecoy.MaxFramePayloadBytes)
+		if rerr != nil {
+			return 0, 0, 0, nil, rerr
+		}
+		if f.Type != amqpdecoy.FrameMethod {
+			return 0, 0, 0, nil, fmt.Errorf("expected FrameMethod (1), got %d", f.Type)
+		}
+		cid, mid, args, derr := amqpdecoy.DecodeMethodHeader(f.Payload)
+		if derr != nil {
+			return 0, 0, 0, nil, derr
+		}
+		return f.Channel, cid, mid, args, nil
+	}
+
+	// 1. AMQP 0-9-1 protocol header -> Connection.Start (10, 10)
+	if _, err = conn.Write(amqpdecoy.ProtocolHeader[:]); err != nil {
+		return "", "", "", fmt.Errorf("write AMQP header: %w", err)
+	}
+	ch, cid, mid, _, rerr := readMethod()
+	if rerr != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionStart {
+		return "", "", "", fmt.Errorf("Connection.Start: (%d,%d,%d) err=%v", ch, cid, mid, rerr)
+	}
+
+	// 2. Connection.Start-Ok (10, 11) with unique per-campaign ConnectionName & SASL PLAIN token
+	clientProps := map[string]any{
+		"connection_name": connName,
+		"product":         "ouroboros-sim",
+		"platform":        "Go",
+	}
+	if _, err = conn.Write(amqpdecoy.EncodeConnectionStartOk(clientProps, "PLAIN", amqpdecoy.EncodePLAINResponse(user, pass), "en_US")); err != nil {
+		return "", "", "", fmt.Errorf("write Start-Ok: %w", err)
+	}
+	ch, cid, mid, args, rerr := readMethod()
+	if rerr != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionTune || len(args) != 8 {
+		return "", "", "", fmt.Errorf("Connection.Tune: (%d,%d,%d,len=%d) err=%v", ch, cid, mid, len(args), rerr)
+	}
+	chanMax := binary.BigEndian.Uint16(args[0:2])
+	frameMax := binary.BigEndian.Uint32(args[2:6])
+	hb := binary.BigEndian.Uint16(args[6:8])
+
+	// 3. Connection.Tune-Ok (10, 31) + Connection.Open (10, 40) -> Connection.Open-Ok (10, 41)
+	if _, err = conn.Write(amqpdecoy.EncodeConnectionTuneOk(chanMax, frameMax, hb)); err != nil {
+		return "", "", "", fmt.Errorf("write Tune-Ok: %w", err)
+	}
+	if _, err = conn.Write(amqpdecoy.EncodeConnectionOpen(vhost)); err != nil {
+		return "", "", "", fmt.Errorf("write Connection.Open: %w", err)
+	}
+	ch, cid, mid, _, rerr = readMethod()
+	if rerr != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionOpenOk {
+		return "", "", "", fmt.Errorf("Connection.Open-Ok: (%d,%d,%d) err=%v", ch, cid, mid, rerr)
+	}
+
+	// 4. Channel.Open(1) -> Channel.Open-Ok(1)
+	if _, err = conn.Write(amqpdecoy.EncodeChannelOpen(1)); err != nil {
+		return "", "", "", fmt.Errorf("write Channel.Open: %w", err)
+	}
+	ch, cid, mid, _, rerr = readMethod()
+	if rerr != nil || ch != 1 || cid != amqpdecoy.ClassChannel || mid != amqpdecoy.MethodChannelOpenOk {
+		return "", "", "", fmt.Errorf("Channel.Open-Ok: (%d,%d,%d) err=%v", ch, cid, mid, rerr)
+	}
+
+	// 5. Queue.Declare -> Queue.Declare-Ok
+	if _, err = conn.Write(amqpdecoy.EncodeQueueDeclare(1, "credential.sync", false, true, false, false, false, nil)); err != nil {
+		return "", "", "", fmt.Errorf("write Queue.Declare: %w", err)
+	}
+	ch, cid, mid, args, rerr = readMethod()
+	if rerr != nil || ch != 1 || cid != amqpdecoy.ClassQueue || mid != amqpdecoy.MethodQueueDeclareOk {
+		return "", "", "", fmt.Errorf("Queue.Declare-Ok: (%d,%d,%d) err=%v", ch, cid, mid, rerr)
+	}
+	declaredQ, _, derr := amqpdecoy.DecodeShortString(args)
+	if derr != nil || declaredQ == "" {
+		return "", "", "", fmt.Errorf("Queue.Declare-Ok queue decode: q=%q err=%v", declaredQ, derr)
+	}
+
+	// 6. Basic.Get -> Basic.Get-Ok + Content Header + Content Body (ChannelAMQP=31 token)
+	if _, err = conn.Write(amqpdecoy.EncodeBasicGet(1, declaredQ, false)); err != nil {
+		return "", "", "", fmt.Errorf("write Basic.Get: %w", err)
+	}
+	ch, cid, mid, args, rerr = readMethod()
+	if rerr != nil || ch != 1 || cid != amqpdecoy.ClassBasic || mid != amqpdecoy.MethodBasicGetOk || len(args) < 8 {
+		return "", "", "", fmt.Errorf("Basic.Get-Ok: (%d,%d,%d,len=%d) err=%v", ch, cid, mid, len(args), rerr)
+	}
+	deliveryTag := binary.BigEndian.Uint64(args[0:8])
+
+	hdrFrame, _, rerr := amqpdecoy.ReadFrame(br, amqpdecoy.MaxFramePayloadBytes)
+	if rerr != nil || hdrFrame.Type != amqpdecoy.FrameHeader || hdrFrame.Channel != 1 {
+		return "", "", "", fmt.Errorf("Content Header: type=%d ch=%d err=%v", hdrFrame.Type, hdrFrame.Channel, rerr)
+	}
+	chdr, perr := amqpdecoy.ParseContentHeader(hdrFrame.Payload)
+	if perr != nil || chdr.ClassID != amqpdecoy.ClassBasic || chdr.BodySize == 0 || chdr.BodySize > maxResponseBodyBytes {
+		return "", "", "", fmt.Errorf("ParseContentHeader: class=%d size=%d err=%v", chdr.ClassID, chdr.BodySize, perr)
+	}
+
+	var body bytes.Buffer
+	for uint64(body.Len()) < chdr.BodySize {
+		bf, _, berr := amqpdecoy.ReadFrame(br, amqpdecoy.MaxFramePayloadBytes)
+		if berr != nil || bf.Type != amqpdecoy.FrameBody || bf.Channel != 1 {
+			return "", "", "", fmt.Errorf("Content Body: type=%d ch=%d err=%v", bf.Type, bf.Channel, berr)
+		}
+		body.Write(bf.Payload)
+	}
+
+	var msgDoc struct {
+		Token string `json:"token"`
+	}
+	wantPrefix := tokenPrefix + "_"
+	if err = json.Unmarshal(body.Bytes(), &msgDoc); err != nil || !strings.HasPrefix(msgDoc.Token, wantPrefix) {
+		return "", "", "", fmt.Errorf("Basic.Get JSON missing HoneyToken with prefix %q: err=%v body=%s", wantPrefix, err, body.String())
+	}
+	mintedTok = msgDoc.Token
+
+	// 7. Basic.Ack + Channel.Close + Connection.Close
+	if _, err = conn.Write(amqpdecoy.EncodeBasicAck(1, deliveryTag, false)); err != nil {
+		return "", "", "", fmt.Errorf("write Basic.Ack: %w", err)
+	}
+	if _, err = conn.Write(amqpdecoy.EncodeChannelClose(1, amqpdecoy.ReplySuccess, "done", 0, 0)); err != nil {
+		return "", "", "", fmt.Errorf("write Channel.Close: %w", err)
+	}
+	if ch, cid, mid, _, rerr = readMethod(); rerr != nil || ch != 1 || cid != amqpdecoy.ClassChannel || mid != amqpdecoy.MethodChannelCloseOk {
+		return "", "", "", fmt.Errorf("Channel.Close-Ok: (%d,%d,%d) err=%v", ch, cid, mid, rerr)
+	}
+	if _, err = conn.Write(amqpdecoy.EncodeConnectionClose(amqpdecoy.ReplySuccess, "bye", 0, 0)); err != nil {
+		return "", "", "", fmt.Errorf("write Connection.Close: %w", err)
+	}
+	if ch, cid, mid, _, rerr = readMethod(); rerr != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionCloseOk {
+		return "", "", "", fmt.Errorf("Connection.Close-Ok: (%d,%d,%d) err=%v", ch, cid, mid, rerr)
+	}
+
+	// Wait for server EOF so LIFO defer guarantees OnProbe (RecordAMQPProbe) completes before returning.
+	var eofBuf [1]byte
+	_, _ = br.Read(eofBuf[:])
+	return mintedTok, localIP, connName, nil
 }
 
 func extractPrefixedToken(body, wantPrefix string) string {

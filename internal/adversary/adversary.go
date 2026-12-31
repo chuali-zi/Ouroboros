@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/chuali-zi/Ouroboros/config"
+	"github.com/chuali-zi/Ouroboros/internal/amqpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/edge"
@@ -161,6 +162,7 @@ type gauntletStack struct {
 	memcachedAddr string
 	smtpAddr      string
 	dnsAddr       string
+	amqpAddr      string
 
 	decoyCancel context.CancelFunc
 	decoyDones  []chan error
@@ -338,7 +340,7 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	}
 	st.edgeURL = "http://" + st.edgeAddr
 
-	// 6. All 7 real loopback wire-protocol decoys bound to the same engine.Store.
+	// 6. All 8 real loopback wire-protocol decoys bound to the same engine.Store.
 	decoyCtx, decoyCancel := context.WithCancel(ctx)
 	st.decoyCancel = decoyCancel
 
@@ -535,6 +537,33 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	st.decoyDones = append(st.decoyDones, ddone)
 	go func() { ddone <- dsrv.Serve(decoyCtx, dpc) }()
 
+	// 6h. AMQP 0-9-1 / RabbitMQ decoy
+	aln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(fmt.Errorf("listen amqp decoy: %w", err))
+	}
+	st.amqpAddr = aln.Addr().String()
+	acfg := amqpdecoy.DefaultConfig()
+	acfg.World = world
+	acfg.DelayMin = 0
+	acfg.DelayMax = 0
+	acfg.TokenChannel = scene.ChannelAMQP
+	acfg.VerifyToken = verifyFn
+	acfg.MintToken = func(req amqpdecoy.MintRequest) (string, string, bool) {
+		ch := req.Channel
+		if ch == 0 {
+			ch = scene.ChannelAMQP
+		}
+		return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+	}
+	acfg.OnProbe = func(p amqpdecoy.Probe) {
+		_, _ = store.RecordAMQPProbe(amqpProbeToEngine(p))
+	}
+	asrv := amqpdecoy.New(acfg)
+	adone := make(chan error, 1)
+	st.decoyDones = append(st.decoyDones, adone)
+	go func() { adone <- asrv.Serve(decoyCtx, aln) }()
+
 	return st, nil
 }
 
@@ -642,6 +671,11 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 		"/v3/kv",
 		"/v3/maintenance",
 		"/v3/cluster",
+		"/_cluster",
+		"/_cat",
+		"/_mapping",
+		"/_search",
+		"/audit-2026/_search",
 	}
 	rules := make([]edge.Rule, 0, len(honeypotPaths))
 	for i, p := range honeypotPaths {
@@ -662,7 +696,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 }
 
 // Run executes the full 5-archetype autonomous adversary gauntlet against a
-// live local loopback stack (Site + Console + Edge Proxy + 7 Wire Decoys +
+// live local loopback stack (Site + Console + Edge Proxy + 8 Wire Decoys +
 // Mock Prod Origin) and performs offline forensics.Analyze verification over
 // the drained JSONL telemetry log.
 func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
@@ -1262,5 +1296,50 @@ func dnsProbeToEngine(p dnsdecoy.Probe) engine.DNSProbe {
 		IssuedTokens:  issued,
 		BytesRead:     p.BytesRead,
 		BytesWritten:  p.BytesWritten,
+	}
+}
+
+func amqpProbeToEngine(p amqpdecoy.Probe) engine.AMQPProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.AMQPProbe{
+		RemoteIP:        remoteIP,
+		ClientProduct:   p.ClientProduct,
+		ClientPlatform:  p.ClientPlatform,
+		ConnectionName:  p.ConnectionName,
+		Mechanism:       p.Mechanism,
+		Username:        p.Username,
+		VHost:           p.VHost,
+		AuthAttempted:   p.AuthAttempted,
+		Operations:      p.Operations,
+		QueuesAccessed:  p.QueuesAccessed,
+		FramesSeen:      p.FramesSeen,
+		WriteAttempted:  p.WriteAttempted,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
 	}
 }

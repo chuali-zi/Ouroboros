@@ -24,17 +24,17 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v6.0.0"
+const version = "v6.1.0"
 
 const maxBaselineBytes = 4 << 20
 
 const usage = `Ouroboros-Sim — Pure-Go Multi-Worker Defensive Benchmark, Regression & Adversary Gauntlet Harness
-  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-mysql=true] [-ldap=true] [-memcached=true] [-dns=true] [-labyrinth=true] [-ai-gateway=true] [-federation=true] [-smtp=true] [-tls=true] [-ws=true] [-container=true] [-secrets-plane=true] [-baseline-out <file>] [-compare <file>] [-max-regression-pct 40.0] [-json] [-target <http://...>]
+  ouroboros-sim [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] [-mysql=true] [-ldap=true] [-memcached=true] [-dns=true] [-labyrinth=true] [-ai-gateway=true] [-federation=true] [-smtp=true] [-tls=true] [-ws=true] [-container=true] [-secrets-plane=true] [-amqp=true] [-search-decoy=true] [-baseline-out <file>] [-compare <file>] [-max-regression-pct 40.0] [-json] [-target <http://...>]
   ouroboros-sim -gauntlet [-scenario <path>] [-gauntlet-format text|json|markdown] [-gauntlet-out <file>] [-gauntlet-seed 530] [-json]
   ouroboros-sim version
 
-Defaults run in-process via httptest.NewRecorder() plus loopback Redis/PostgreSQL/MySQL/LDAPv3/Memcached/UDP DNS/ESMTP SMTP/TLS JA4/WebSocket/HMAC Federation peers when enabled.
-Specify -gauntlet to run the full 5-archetype autonomous adversary gauntlet (artex_swarm, cloud_pivot, data_exfil, stealth_ai_agent, benign_prod) over live loopback Edge/Site/Console/7 wire decoys with offline forensics verification.
+Defaults run in-process via httptest.NewRecorder() plus loopback Redis/PostgreSQL/MySQL/LDAPv3/Memcached/UDP DNS/ESMTP SMTP/AMQP 0-9-1/TLS JA4/WebSocket/HMAC Federation peers when enabled.
+Specify -gauntlet to run the full 5-archetype autonomous adversary gauntlet (artex_swarm, cloud_pivot, data_exfil, stealth_ai_agent, benign_prod) over live loopback Edge/Site/Console/8 wire decoys with offline forensics verification.
 Specify -target http://127.0.0.1:8080 to benchmark a live Ouroboros instance (cannot be combined with -gauntlet).
 Exit 0 iff all regression invariants (and optional -compare gate or -gauntlet scorecard) pass; exit 1 otherwise.
 `
@@ -92,12 +92,14 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 	wsFlag := fs.Bool("ws", def.WS, "exercise RFC 6455 WebSocket decoy handshake, frames, and ChannelWebSocket token redemption")
 	containerFlag := fs.Bool("container", def.Container, "exercise synthetic Docker Engine and OCI Registry v2 container API decoy checks")
 	secretsPlaneFlag := fs.Bool("secrets-plane", def.SecretsPlane, "exercise synthetic HashiCorp Vault, Consul, and etcd v3 secrets control-plane decoy checks")
+	amqpFlag := fs.Bool("amqp", def.AMQP, "exercise local AMQP 0-9-1 / RabbitMQ wire-protocol decoy cross-protocol attribution (in-process mode)")
+	searchDecoyFlag := fs.Bool("search-decoy", def.SearchDecoy, "exercise synthetic Elasticsearch / OpenSearch cluster decoy and Authorization: ApiKey cross-worker redemption")
 	baselineOut := fs.String("baseline-out", "", "optional path to atomically write SimReport JSON baseline (0644, rejects symlinks)")
 	comparePath := fs.String("compare", "", "optional baseline SimReport JSON path for CI/CD regression gating")
 	maxRegressionPct := fs.Float64("max-regression-pct", 40.0, "maximum allowed regression percentage for ops_per_sec and avg_est_adcr when using -compare (0..100)")
 	asJSON := fs.Bool("json", false, "emit structured JSON to stdout (auto-selects json format for -gauntlet)")
 	target := fs.String("target", "", "optional live HTTP target base URL (e.g. http://127.0.0.1:8080)")
-	gauntlet := fs.Bool("gauntlet", false, "run the 5-archetype autonomous adversary gauntlet against a live loopback Edge/Site/Console/7-decoy stack")
+	gauntlet := fs.Bool("gauntlet", false, "run the 5-archetype autonomous adversary gauntlet against a live loopback Edge/Site/Console/8-decoy stack")
 	gauntletFormat := fs.String("gauntlet-format", "text", "gauntlet output format: text|json|markdown (auto-selects json when -json=true)")
 	gauntletOut := fs.String("gauntlet-out", "", "optional path to atomically write gauntlet scorecard output (0644, rejects symlinks)")
 	gauntletSeed := fs.Uint64("gauntlet-seed", adversary.DefaultSeed, "deterministic seed for -gauntlet execution (0 defaults to 530)")
@@ -185,6 +187,8 @@ func run(ctx context.Context, args []string, out, errOut io.Writer) int {
 		WS:           *wsFlag,
 		Container:    *containerFlag,
 		SecretsPlane: *secretsPlaneFlag,
+		AMQP:         *amqpFlag,
+		SearchDecoy:  *searchDecoyFlag,
 		TargetURL:    *target,
 	}
 
@@ -287,16 +291,16 @@ func writeTextReport(out io.Writer, r SimReport) {
 		status = "FAIL"
 	}
 	fmt.Fprintf(out, "Ouroboros-Sim %s [%s] mode=%s scenario=%s\n", r.Version, status, r.Mode, r.ScenarioID)
-	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t cloud=%t redis=%t pg=%t mysql=%t ldap=%t memcached=%t dns=%t labyrinth=%t ai_gateway=%t federation=%t smtp=%t tls=%t ws=%t container=%t secrets_plane=%t\n",
-		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag, r.Cloud, r.Redis, r.PG, r.MySQL, r.LDAP, r.Memcached, r.DNS, r.Labyrinth, r.AIGateway, r.Federation, r.SMTP, r.TLS, r.WS, r.Container, r.SecretsPlane)
+	fmt.Fprintf(out, "Config:   campaigns=%d workers=%d depth=%d max_depth=%d mcp=%t graphql=%t diag=%t cloud=%t redis=%t pg=%t mysql=%t ldap=%t memcached=%t dns=%t labyrinth=%t ai_gateway=%t federation=%t smtp=%t tls=%t ws=%t container=%t secrets_plane=%t amqp=%t search_decoy=%t\n",
+		r.Campaigns, r.Workers, r.Depth, r.MaxDepth, r.MCP, r.GraphQL, r.Diag, r.Cloud, r.Redis, r.PG, r.MySQL, r.LDAP, r.Memcached, r.DNS, r.Labyrinth, r.AIGateway, r.Federation, r.SMTP, r.TLS, r.WS, r.Container, r.SecretsPlane, r.AMQP, r.SearchDecoy)
 	fmt.Fprintf(out, "Traffic:  requests=%d failed=%d status_429=%d status_421=%d duration=%.2fms throughput=%.2f req/s\n",
 		r.TotalRequests, r.FailedRequests, r.Status429Count, r.Status421Count, r.DurationMS, r.OpsPerSec)
 	fmt.Fprintf(out, "Latency:  min=%dus p50=%dus p95=%dus p99=%dus max=%dus\n",
 		r.Latency.MinUS, r.Latency.P50US, r.Latency.P95US, r.Latency.P99US, r.Latency.MaxUS)
 	fmt.Fprintf(out, "Memory:   alloc=%dB total_alloc=%dB sys=%dB heap_objects=%d\n",
 		r.Memory.AllocBytes, r.Memory.TotalAllocBytes, r.Memory.SysBytes, r.Memory.HeapObjects)
-	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d cloud_checks=%d/%d redis_checks=%d/%d pg_checks=%d/%d mysql_checks=%d/%d ldap_checks=%d/%d memcached_checks=%d/%d dns_checks=%d/%d labyrinth_checks=%d/%d ai_gateway_checks=%d/%d federation_checks=%d/%d smtp_checks=%d/%d tls_checks=%d/%d ws_checks=%d/%d container_checks=%d/%d secrets_plane_checks=%d/%d\n",
-		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns, r.CloudChecksPassed, r.Campaigns, r.RedisChecksPassed, r.Campaigns, r.PGChecksPassed, r.Campaigns, r.MySQLChecksPassed, r.Campaigns, r.LDAPChecksPassed, r.Campaigns, r.MemcachedChecksPassed, r.Campaigns, r.DNSChecksPassed, r.Campaigns, r.LabyrinthChecksPassed, r.Campaigns, r.AIGatewayChecksPassed, r.Campaigns, r.FederationChecksPassed, r.Campaigns, r.SMTPChecksPassed, r.Campaigns, r.TLSChecksPassed, r.Campaigns, r.WSChecksPassed, r.Campaigns, r.ContainerChecksPassed, r.Campaigns, r.SecretsPlaneChecksPassed, r.Campaigns)
+	fmt.Fprintf(out, "Checks:   read_after_write=%d/%d rollover_campaigns=%d/%d diag_flows=%d/%d cloud_checks=%d/%d redis_checks=%d/%d pg_checks=%d/%d mysql_checks=%d/%d ldap_checks=%d/%d memcached_checks=%d/%d dns_checks=%d/%d labyrinth_checks=%d/%d ai_gateway_checks=%d/%d federation_checks=%d/%d smtp_checks=%d/%d tls_checks=%d/%d ws_checks=%d/%d container_checks=%d/%d secrets_plane_checks=%d/%d amqp_checks=%d/%d search_decoy_checks=%d/%d\n",
+		r.ReadAfterWritePassed, r.ReadAfterWriteChecks, r.RolloverCampaigns, r.Campaigns, r.DiagFlowsPassed, r.Campaigns, r.CloudChecksPassed, r.Campaigns, r.RedisChecksPassed, r.Campaigns, r.PGChecksPassed, r.Campaigns, r.MySQLChecksPassed, r.Campaigns, r.LDAPChecksPassed, r.Campaigns, r.MemcachedChecksPassed, r.Campaigns, r.DNSChecksPassed, r.Campaigns, r.LabyrinthChecksPassed, r.Campaigns, r.AIGatewayChecksPassed, r.Campaigns, r.FederationChecksPassed, r.Campaigns, r.SMTPChecksPassed, r.Campaigns, r.TLSChecksPassed, r.Campaigns, r.WSChecksPassed, r.Campaigns, r.ContainerChecksPassed, r.Campaigns, r.SecretsPlaneChecksPassed, r.Campaigns, r.AMQPChecksPassed, r.Campaigns, r.SearchDecoyChecksPassed, r.Campaigns)
 	if len(r.CarriersExercised) > 0 {
 		keys := make([]string, 0, len(r.CarriersExercised))
 		for k := range r.CarriersExercised {

@@ -24,7 +24,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errOut); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "Ouroboros-Sim v6.0.0") {
+	if !strings.Contains(out.String(), "Ouroboros-Sim v6.1.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -33,7 +33,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-mysql", "-ldap", "-memcached", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-container", "-secrets-plane", "-baseline-out", "-compare", "-max-regression-pct", "-gauntlet", "-gauntlet-format", "-gauntlet-out", "-gauntlet-seed"} {
+	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-mysql", "-ldap", "-memcached", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-container", "-secrets-plane", "-amqp", "-search-decoy", "-baseline-out", "-compare", "-max-regression-pct", "-gauntlet", "-gauntlet-format", "-gauntlet-out", "-gauntlet-seed"} {
 		if !strings.Contains(out.String(), flagName) {
 			t.Fatalf("help missing flag %q: %q", flagName, out.String())
 		}
@@ -71,6 +71,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-ws=true",
 		"-container=true",
 		"-secrets-plane=true",
+		"-amqp=true",
+		"-search-decoy=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -86,14 +88,14 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != "v6.0.0" {
-		t.Errorf("version=%q, want v6.0.0", rep.Version)
+	if rep.Version != "v6.1.0" {
+		t.Errorf("version=%q, want v6.1.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
-	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.MySQL || !rep.LDAP || !rep.Memcached || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP || !rep.TLS || !rep.WS || !rep.Container || !rep.SecretsPlane {
-		t.Errorf("expected all 18 feature flags true: %+v", rep)
+	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.MySQL || !rep.LDAP || !rep.Memcached || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP || !rep.TLS || !rep.WS || !rep.Container || !rep.SecretsPlane || !rep.AMQP || !rep.SearchDecoy {
+		t.Errorf("expected all 20 feature flags true: %+v", rep)
 	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
@@ -152,6 +154,12 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	}
 	if rep.SecretsPlaneChecksPassed != 16 {
 		t.Errorf("secrets_plane_checks_passed=%d, want 16", rep.SecretsPlaneChecksPassed)
+	}
+	if rep.AMQPChecksPassed != 16 {
+		t.Errorf("amqp_checks_passed=%d, want 16", rep.AMQPChecksPassed)
+	}
+	if rep.SearchDecoyChecksPassed != 16 {
+		t.Errorf("search_decoy_checks_passed=%d, want 16", rep.SearchDecoyChecksPassed)
 	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
@@ -215,13 +223,15 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-ws=false",
 		"-container=false",
 		"-secrets-plane=false",
+		"-amqp=false",
+		"-search-decoy=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "mysql_checks=0/6", "ldap_checks=0/6", "memcached_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "tls_checks=0/6", "ws_checks=0/6", "container_checks=0/6", "secrets_plane_checks=0/6", "Meter:"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "mysql_checks=0/6", "ldap_checks=0/6", "memcached_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "tls_checks=0/6", "ws_checks=0/6", "container_checks=0/6", "secrets_plane_checks=0/6", "amqp_checks=0/6", "search_decoy_checks=0/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -289,6 +299,8 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-ws=true",
 		"-container=true",
 		"-secrets-plane=true",
+		"-amqp=true",
+		"-search-decoy=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -299,7 +311,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.MySQLChecksPassed != 4 || rep.LDAPChecksPassed != 4 || rep.MemcachedChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 || rep.TLSChecksPassed != 4 || rep.WSChecksPassed != 4 || rep.ContainerChecksPassed != 4 || rep.SecretsPlaneChecksPassed != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.MySQLChecksPassed != 4 || rep.LDAPChecksPassed != 4 || rep.MemcachedChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 || rep.TLSChecksPassed != 4 || rep.WSChecksPassed != 4 || rep.ContainerChecksPassed != 4 || rep.SecretsPlaneChecksPassed != 4 || rep.AMQPChecksPassed != 4 || rep.SearchDecoyChecksPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -337,6 +349,7 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 		"-ws=true",
 		"-container=true",
 		"-secrets-plane=true",
+		"-search-decoy=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -377,8 +390,11 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 	if !rep.SecretsPlane || rep.SecretsPlaneChecksPassed != 4 {
 		t.Errorf("live secrets_plane=%t secrets_plane_checks_passed=%d, want true/4", rep.SecretsPlane, rep.SecretsPlaneChecksPassed)
 	}
-	if rep.MySQLChecksPassed != 0 || rep.LDAPChecksPassed != 0 || rep.MemcachedChecksPassed != 0 {
-		t.Errorf("live mysql=%d ldap=%d memcached=%d, want 0/0/0 (skipped in live_http mode)", rep.MySQLChecksPassed, rep.LDAPChecksPassed, rep.MemcachedChecksPassed)
+	if !rep.SearchDecoy || rep.SearchDecoyChecksPassed != 4 {
+		t.Errorf("live search_decoy=%t search_decoy_checks_passed=%d, want true/4", rep.SearchDecoy, rep.SearchDecoyChecksPassed)
+	}
+	if rep.MySQLChecksPassed != 0 || rep.LDAPChecksPassed != 0 || rep.MemcachedChecksPassed != 0 || rep.AMQPChecksPassed != 0 {
+		t.Errorf("live mysql=%d ldap=%d memcached=%d amqp=%d, want 0/0/0/0 (skipped in live_http mode)", rep.MySQLChecksPassed, rep.LDAPChecksPassed, rep.MemcachedChecksPassed, rep.AMQPChecksPassed)
 	}
 	if rep.RolloverCampaigns != 4 {
 		t.Errorf("live rollover_campaigns=%d, want 4", rep.RolloverCampaigns)
@@ -415,6 +431,7 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		"-smtp=false",
 		"-tls=false",
 		"-ws=false",
+		"-amqp=false",
 		"-json",
 	}, &out, &errOut)
 	if code != 1 {
@@ -522,7 +539,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 3. -compare against a relaxed baseline (low ops_per_sec/avg_est_adcr) -> PASS (exit 0).
 	passBase := SimReport{
-		Version:             "v6.0.0",
+		Version:             "v6.1.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -558,7 +575,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 4. -compare against an inflated ops_per_sec + avg_est_adcr baseline -> FAIL (exit 1) with structured regressions.
 	failBase := SimReport{
-		Version:             "v6.0.0",
+		Version:             "v6.1.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -596,7 +613,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 	}
 
 	// 5. Direct unit test of compareBaselineReports for all 5 gate conditions.
-	base := SimReport{Version: "v6.0.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
+	base := SimReport{Version: "v6.1.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
 	okCur := SimReport{SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 650, AvgEstADCR: 6.5}
 	if cmp := compareBaselineReports("b.json", base, okCur, 40.0); !cmp.Passed || len(cmp.Regressions) != 0 {
 		t.Fatalf("expected 35%% dip under 40%% limit to pass, got %+v", cmp)
@@ -605,6 +622,55 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 	cmpBad := compareBaselineReports("b.json", base, badCur, 40.0)
 	if cmpBad.Passed || len(cmpBad.Regressions) != 5 {
 		t.Fatalf("expected all 5 regressions to trigger, got %+v", cmpBad)
+	}
+}
+
+func TestAMQPAndSearchDecoyFlagToggles(t *testing.T) {
+	// 1. -amqp=true, -search-decoy=false
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "2",
+		"-depth", "4",
+		"-max-depth", "4",
+		"-amqp=true",
+		"-search-decoy=false",
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("-amqp=true -search-decoy=false exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var rep1 SimReport
+	if err := json.Unmarshal(out.Bytes(), &rep1); err != nil {
+		t.Fatalf("unmarshal rep1: %v", err)
+	}
+	if !rep1.Passed || !rep1.AMQP || rep1.AMQPChecksPassed != 2 || rep1.SearchDecoy || rep1.SearchDecoyChecksPassed != 0 {
+		t.Fatalf("unexpected rep1: amqp=%t(%d) search_decoy=%t(%d) failures=%v",
+			rep1.AMQP, rep1.AMQPChecksPassed, rep1.SearchDecoy, rep1.SearchDecoyChecksPassed, rep1.Failures)
+	}
+
+	// 2. -amqp=false, -search-decoy=true
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "2",
+		"-depth", "4",
+		"-max-depth", "4",
+		"-amqp=false",
+		"-search-decoy=true",
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("-amqp=false -search-decoy=true exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var rep2 SimReport
+	if err := json.Unmarshal(out.Bytes(), &rep2); err != nil {
+		t.Fatalf("unmarshal rep2: %v", err)
+	}
+	if !rep2.Passed || rep2.AMQP || rep2.AMQPChecksPassed != 0 || !rep2.SearchDecoy || rep2.SearchDecoyChecksPassed != 2 {
+		t.Fatalf("unexpected rep2: amqp=%t(%d) search_decoy=%t(%d) failures=%v",
+			rep2.AMQP, rep2.AMQPChecksPassed, rep2.SearchDecoy, rep2.SearchDecoyChecksPassed, rep2.Failures)
 	}
 }
 
@@ -647,7 +713,7 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 		t.Fatalf("-gauntlet text exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	txt := out.String()
-	for _, want := range []string{"v6.0.0", "[PASS]", "grade=A+", "artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"} {
+	for _, want := range []string{"v6.1.0", "[PASS]", "grade=A+", "T1530", "amqp", "search", "artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("-gauntlet text missing %q:\n%s", want, txt)
 		}
@@ -667,7 +733,7 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &sc); err != nil {
 			t.Fatalf("%v unmarshal scorecard: %v\nraw=%s", args, err, out.String())
 		}
-		if sc.SchemaVersion != adversary.SchemaVersion || sc.Version != "v6.0.0" || !sc.Passed || sc.Grade != "A+" {
+		if sc.SchemaVersion != adversary.SchemaVersion || sc.Version != "v6.1.0" || !sc.Passed || sc.Grade != "A+" {
 			t.Fatalf("%v unexpected scorecard: %+v", args, sc)
 		}
 		if sc.AttackRecall != 1.0 || sc.BenignFPR != 0.0 || sc.FailOpenRecoveryRate != 1.0 || sc.CrossProtocolAttributionRate != 1.0 {

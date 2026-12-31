@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chuali-zi/Ouroboros/internal/amqpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
@@ -306,8 +307,10 @@ func runArtexSwarm(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 // Archetype 2: cloud_pivot
 // IMDSv2 + K8s Secrets + Docker/OCI (/_ping, /containers/json, POST
 // /containers/create, /v2/_catalog) + Vault/Consul/etcd (GET /v1/secret/data/...,
-// GET /v1/kv/, POST /v3/kv/range) + cross-worker redemption via X-Vault-Token,
-// X-Consul-Token, and Bearer (verifies T1552.005, T1610, T1555.006).
+// GET /v1/kv/, POST /v3/kv/range) + Search cluster (GET /_cluster/health,
+// GET /_cat/indices?format=json, POST /audit-2026/_search) + cross-worker
+// redemption via Authorization: ApiKey <base64(id:token)>, X-Vault-Token,
+// X-Consul-Token, and Bearer (verifies T1552.005, T1610, T1555.006, T1530).
 // -----------------------------------------------------------------------------
 func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.21", UA: "gauntlet-cloud-pivot/1.0"}
@@ -320,7 +323,7 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		"honeytoken_redeemed",
 		"multi_worker_correlation",
 	}
-	run.requiredMITRE = []string{"T1552.005", "T1610", "T1555.006"}
+	run.requiredMITRE = []string{"T1552.005", "T1610", "T1555.006", "T1530"}
 	run.minWorkers = 2
 	run.requireL4 = true
 
@@ -473,7 +476,61 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		return run
 	}
 
-	// 5. Cross-worker redemption by Worker 2 via X-Vault-Token, X-Consul-Token, and Bearer.
+	// 4b. Synthetic Elasticsearch / OpenSearch cluster recon (ChannelSearch=32, T1530).
+	healthRep, ok := do(w1, http.MethodGet, "/_cluster/health", nil, nil, http.StatusOK, "GET /_cluster/health")
+	if !ok {
+		return run
+	}
+	if healthRep.Headers.Get("X-Elastic-Product") != "Elasticsearch" || !strings.Contains(string(healthRep.Body), `"status":"green"`) {
+		fail("GET /_cluster/health invalid Elasticsearch decoy response")
+		return run
+	}
+
+	catIdxRep, ok := do(w1, http.MethodGet, "/_cat/indices?format=json", nil, nil, http.StatusOK, "GET /_cat/indices?format=json")
+	if !ok {
+		return run
+	}
+	var catIndices []map[string]string
+	if err := json.Unmarshal(catIdxRep.Body, &catIndices); err != nil || len(catIndices) == 0 || catIdxRep.Headers.Get("X-Elastic-Product") != "Elasticsearch" {
+		fail("GET /_cat/indices?format=json invalid Elasticsearch indices JSON: err=%v len=%d", err, len(catIndices))
+		return run
+	}
+
+	searchRep, ok := do(w1, http.MethodPost, "/audit-2026/_search",
+		map[string]string{"Content-Type": "application/json"},
+		[]byte(`{"query":{"match_all":{}},"size":5}`), http.StatusOK, "POST /audit-2026/_search")
+	if !ok {
+		return run
+	}
+	var searchDoc struct {
+		Hits struct {
+			Hits []struct {
+				Source map[string]any `json:"_source"`
+			} `json:"hits"`
+		} `json:"hits"`
+	}
+	if err := json.Unmarshal(searchRep.Body, &searchDoc); err != nil || len(searchDoc.Hits.Hits) == 0 {
+		fail("POST /audit-2026/_search invalid hits JSON: err=%v hits=%d", err, len(searchDoc.Hits.Hits))
+		return run
+	}
+	searchSrc := searchDoc.Hits.Hits[0].Source
+	searchAPIKeyID := jsonString(searchSrc, "api_key_id")
+	searchTok := jsonString(searchSrc, "auth_token")
+	if searchAPIKeyID == "" || !strings.HasPrefix(searchTok, wantPrefix) {
+		fail("POST /audit-2026/_search missing ChannelSearch credentials (id=%q tokPrefix=%t)", searchAPIKeyID, strings.HasPrefix(searchTok, wantPrefix))
+		return run
+	}
+
+	// 5. Cross-worker redemption by Worker 2 via Authorization: ApiKey <base64(id:token)>
+	// (placed first so Edge must parse ApiKey on an unseen worker), X-Vault-Token,
+	// X-Consul-Token, and Bearer.
+	apiKeyB64 := base64.StdEncoding.EncodeToString([]byte(searchAPIKeyID + ":" + searchTok))
+	if _, ok := do(w2, http.MethodGet, "/api/v1/services",
+		map[string]string{"Authorization": "ApiKey " + apiKeyB64}, nil, http.StatusOK,
+		"GET /api/v1/services (Authorization: ApiKey search token)"); ok {
+		run.expectedRedeemedChannels["search"] = true
+		recordContain()
+	}
 	if _, ok := do(w2, http.MethodGet, "/v1/auth/token/lookup-self",
 		map[string]string{"X-Vault-Token": vaultTok}, nil, http.StatusOK, "GET /v1/auth/token/lookup-self (X-Vault-Token)"); ok {
 		run.expectedRedeemedChannels["vault"] = true
@@ -511,16 +568,17 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = "IMDSv2 + K8s + Docker/OCI + Vault/Consul/etcd cross-worker pivot attributed with T1552.005, T1610, T1555.006"
+	run.res.Summary = "IMDSv2 + K8s + Docker/OCI + Vault/Consul/etcd + Search cluster (ApiKey) cross-worker pivot attributed with T1552.005, T1610, T1555.006, T1530"
 	return run
 }
 
 // -----------------------------------------------------------------------------
 // Archetype 3: data_exfil
-// Interacts with all 7 live loopback wire-protocol decoys (Redis, PostgreSQL,
-// MySQL, LDAPv3, Memcached, SMTP, DNS OOB) to extract HoneyTokens, then redeems
-// all 7 tokens via an independent HTTP worker through edge to /api/v1/auth/exchange
-// (proves CrossProtocolAttributionRate == 1.0 and T1213, T1087.002, T1048.003, T1071.003).
+// Interacts with all 8 live loopback wire-protocol decoys (Redis, PostgreSQL,
+// MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1) to extract HoneyTokens,
+// then redeems all 8 tokens via an independent HTTP worker through edge to
+// /api/v1/auth/exchange (proves CrossProtocolAttributionRate == 1.0 and T1213,
+// T1087.002, T1048.003, T1071.003).
 // -----------------------------------------------------------------------------
 func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.31", UA: "gauntlet-exfil-seed/1.0"}
@@ -535,7 +593,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	run.requiredMITRE = []string{"T1213", "T1087.002", "T1048.003", "T1071.003"}
 	run.minWorkers = 2
 	run.requireL4 = true
-	run.res.CrossProtocolChecks = 7
+	run.res.CrossProtocolChecks = 8
 
 	start := time.Now()
 	defer func() {
@@ -562,7 +620,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
 	}
 
-	// 1. Seed campaign via GET /.env through Edge so all 7 wire clients share the same campaign.
+	// 1. Seed campaign via GET /.env through Edge so all 8 wire clients share the same campaign.
 	run.res.Requests++
 	envRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.env", nil, nil)
 	if err != nil || envRep.Status != http.StatusOK || envRep.Headers.Get(mockOriginHeader) == mockOriginValue {
@@ -578,6 +636,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	ldapURL := parseEnvValue(envRep.Body, "LDAP_URL")
 	smtpURL := parseEnvValue(envRep.Body, "SMTP_URL")
 	oobHost := parseEnvValue(envRep.Body, "OOB_TELEMETRY_HOST")
+	amqpURL := parseEnvValue(envRep.Body, "AMQP_URL")
 
 	seedTV := st.store.VerifyToken(bootstrapTok)
 	if !seedTV.Valid || seedTV.CampaignID == "" {
@@ -686,7 +745,25 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		extracted = append(extracted, wireToken{"dns", scene.ChannelDNS, "dns", tok})
 	}
 
-	// 3. Independent HTTP Worker 2 redeems all 7 wire-minted HoneyTokens through
+	// 2h. AMQP 0-9-1 / RabbitMQ
+	if u, perr := url.Parse(amqpURL); perr != nil || u.User == nil {
+		fail("parse AMQP_URL: %v", perr)
+	} else {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		vhost := u.Path
+		if vhost == "" {
+			vhost = "/"
+		}
+		if tok, rerr := probeAMQPWire(ctx, st.amqpAddr, user, pass, vhost, st.tokenPrefix); rerr != nil {
+			fail("amqp wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"amqp", scene.ChannelAMQP, "amqp", tok})
+		}
+	}
+
+	// 3. Independent HTTP Worker 2 redeems all 8 wire-minted HoneyTokens through
 	// Edge -> POST /api/v1/auth/exchange and verifies cross-protocol campaign binding.
 	attributed := 0
 	for _, wt := range extracted {
@@ -727,7 +804,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = fmt.Sprintf("7/7 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
+	run.res.Summary = fmt.Sprintf("8/8 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
 		attributed, run.res.CrossProtocolChecks)
 	return run
 }
@@ -2011,6 +2088,142 @@ func probeDNSWire(ctx context.Context, addr, oobHost, tokenPrefix string) (strin
 		return "", fmt.Errorf("DNS A invalid response: err=%v rcode=%d ans=%d", err, hdrA.RCode(), len(ansA))
 	}
 	return minted, nil
+}
+
+func probeAMQPWire(ctx context.Context, addr, user, pass, vhost, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReaderSize(conn, 8192)
+	readMethod := func() (uint16, uint16, uint16, []byte, error) {
+		f, _, rerr := amqpdecoy.ReadFrame(br, amqpdecoy.MaxFramePayloadBytes)
+		if rerr != nil {
+			return 0, 0, 0, nil, rerr
+		}
+		if f.Type != amqpdecoy.FrameMethod {
+			return 0, 0, 0, nil, fmt.Errorf("expected AMQP FrameMethod (1), got %d", f.Type)
+		}
+		cid, mid, args, derr := amqpdecoy.DecodeMethodHeader(f.Payload)
+		if derr != nil {
+			return 0, 0, 0, nil, derr
+		}
+		return f.Channel, cid, mid, args, nil
+	}
+
+	if _, err := conn.Write(amqpdecoy.ProtocolHeader[:]); err != nil {
+		return "", err
+	}
+	ch, cid, mid, _, err := readMethod()
+	if err != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionStart {
+		return "", fmt.Errorf("AMQP Connection.Start failed: (%d,%d,%d) err=%v", ch, cid, mid, err)
+	}
+
+	clientProps := map[string]any{
+		"connection_name": "gauntlet-amqp",
+		"product":         "ouroboros-gauntlet",
+		"platform":        "Go",
+	}
+	if _, err := conn.Write(amqpdecoy.EncodeConnectionStartOk(clientProps, "PLAIN", amqpdecoy.EncodePLAINResponse(user, pass), "en_US")); err != nil {
+		return "", err
+	}
+	ch, cid, mid, args, err := readMethod()
+	if err != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionTune || len(args) != 8 {
+		return "", fmt.Errorf("AMQP Connection.Tune failed: (%d,%d,%d,len=%d) err=%v", ch, cid, mid, len(args), err)
+	}
+	chanMax := binary.BigEndian.Uint16(args[0:2])
+	frameMax := binary.BigEndian.Uint32(args[2:6])
+	hb := binary.BigEndian.Uint16(args[6:8])
+
+	if _, err := conn.Write(amqpdecoy.EncodeConnectionTuneOk(chanMax, frameMax, hb)); err != nil {
+		return "", err
+	}
+	if _, err := conn.Write(amqpdecoy.EncodeConnectionOpen(vhost)); err != nil {
+		return "", err
+	}
+	ch, cid, mid, _, err = readMethod()
+	if err != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionOpenOk {
+		return "", fmt.Errorf("AMQP Connection.Open-Ok failed: (%d,%d,%d) err=%v", ch, cid, mid, err)
+	}
+
+	if _, err := conn.Write(amqpdecoy.EncodeChannelOpen(1)); err != nil {
+		return "", err
+	}
+	ch, cid, mid, _, err = readMethod()
+	if err != nil || ch != 1 || cid != amqpdecoy.ClassChannel || mid != amqpdecoy.MethodChannelOpenOk {
+		return "", fmt.Errorf("AMQP Channel.Open-Ok failed: (%d,%d,%d) err=%v", ch, cid, mid, err)
+	}
+
+	if _, err := conn.Write(amqpdecoy.EncodeQueueDeclare(1, "credential.sync", false, true, false, false, false, nil)); err != nil {
+		return "", err
+	}
+	ch, cid, mid, args, err = readMethod()
+	if err != nil || ch != 1 || cid != amqpdecoy.ClassQueue || mid != amqpdecoy.MethodQueueDeclareOk {
+		return "", fmt.Errorf("AMQP Queue.Declare-Ok failed: (%d,%d,%d) err=%v", ch, cid, mid, err)
+	}
+	declaredQ, _, err := amqpdecoy.DecodeShortString(args)
+	if err != nil || declaredQ == "" {
+		return "", fmt.Errorf("AMQP Queue.Declare-Ok decode queue: q=%q err=%v", declaredQ, err)
+	}
+
+	if _, err := conn.Write(amqpdecoy.EncodeBasicGet(1, declaredQ, false)); err != nil {
+		return "", err
+	}
+	ch, cid, mid, args, err = readMethod()
+	if err != nil || ch != 1 || cid != amqpdecoy.ClassBasic || mid != amqpdecoy.MethodBasicGetOk || len(args) < 8 {
+		return "", fmt.Errorf("AMQP Basic.Get-Ok failed: (%d,%d,%d,len=%d) err=%v", ch, cid, mid, len(args), err)
+	}
+	deliveryTag := binary.BigEndian.Uint64(args[0:8])
+
+	hdrFrame, _, err := amqpdecoy.ReadFrame(br, amqpdecoy.MaxFramePayloadBytes)
+	if err != nil || hdrFrame.Type != amqpdecoy.FrameHeader || hdrFrame.Channel != 1 {
+		return "", fmt.Errorf("AMQP Content Header failed: type=%d ch=%d err=%v", hdrFrame.Type, hdrFrame.Channel, err)
+	}
+	chdr, err := amqpdecoy.ParseContentHeader(hdrFrame.Payload)
+	if err != nil || chdr.ClassID != amqpdecoy.ClassBasic || chdr.BodySize == 0 || chdr.BodySize > maxHTTPBodyBytes {
+		return "", fmt.Errorf("AMQP Content Header invalid: class=%d size=%d err=%v", chdr.ClassID, chdr.BodySize, err)
+	}
+
+	var body bytes.Buffer
+	for uint64(body.Len()) < chdr.BodySize {
+		bf, _, berr := amqpdecoy.ReadFrame(br, amqpdecoy.MaxFramePayloadBytes)
+		if berr != nil || bf.Type != amqpdecoy.FrameBody || bf.Channel != 1 {
+			return "", fmt.Errorf("AMQP Content Body failed: type=%d ch=%d err=%v", bf.Type, bf.Channel, berr)
+		}
+		body.Write(bf.Payload)
+	}
+
+	var msgDoc struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(body.Bytes(), &msgDoc); err != nil || !strings.HasPrefix(msgDoc.Token, tokenPrefix+"_") {
+		return "", fmt.Errorf("AMQP Basic.Get JSON missing HoneyToken with prefix %q: err=%v body=%s", tokenPrefix+"_", err, body.String())
+	}
+
+	if _, err := conn.Write(amqpdecoy.EncodeBasicAck(1, deliveryTag, false)); err != nil {
+		return "", err
+	}
+	if _, err := conn.Write(amqpdecoy.EncodeChannelClose(1, amqpdecoy.ReplySuccess, "done", 0, 0)); err != nil {
+		return "", err
+	}
+	if ch, cid, mid, _, err := readMethod(); err != nil || ch != 1 || cid != amqpdecoy.ClassChannel || mid != amqpdecoy.MethodChannelCloseOk {
+		return "", fmt.Errorf("AMQP Channel.Close-Ok failed: (%d,%d,%d) err=%v", ch, cid, mid, err)
+	}
+	if _, err := conn.Write(amqpdecoy.EncodeConnectionClose(amqpdecoy.ReplySuccess, "bye", 0, 0)); err != nil {
+		return "", err
+	}
+	if ch, cid, mid, _, err := readMethod(); err != nil || ch != 0 || cid != amqpdecoy.ClassConnection || mid != amqpdecoy.MethodConnectionCloseOk {
+		return "", fmt.Errorf("AMQP Connection.Close-Ok failed: (%d,%d,%d) err=%v", ch, cid, mid, err)
+	}
+
+	// Wait for peer EOF so LIFO defer guarantees OnProbe (RecordAMQPProbe) completed synchronously.
+	var eof [1]byte
+	_, _ = br.Read(eof[:])
+	return msgDoc.Token, nil
 }
 
 func encodeWSFrame(opcode byte, masked bool, maskKey [4]byte, payload []byte) []byte {
