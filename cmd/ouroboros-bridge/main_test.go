@@ -22,7 +22,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-bridge v7.1.0") {
+	if !strings.Contains(out.String(), "ouroboros-bridge v7.2.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 	out.Reset()
@@ -30,7 +30,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"-h"}, &out, &errBuf); code != 0 {
 		t.Fatalf("help exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "v7.1.0") ||
+	if !strings.Contains(out.String(), "v7.2.0") ||
 		!strings.Contains(out.String(), "ouroboros-bridge mitigate") ||
 		!strings.Contains(out.String(), "ouroboros-bridge drift") ||
 		!strings.Contains(out.String(), "ouroboros-bridge sign-bundle") ||

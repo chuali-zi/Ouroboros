@@ -25,6 +25,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
@@ -578,12 +579,12 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 
 // -----------------------------------------------------------------------------
 // Archetype 3: data_exfil
-// Interacts with all 11 live loopback wire-protocol decoys (Redis, PostgreSQL,
+// Interacts with all 12 live loopback wire-protocol decoys (Redis, PostgreSQL,
 // MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1,
-// SOCKS5 RFC 1928/1929) to extract HoneyTokens, then redeems all 11 tokens via
-// an independent HTTP worker through edge to /api/v1/auth/exchange (proves
-// CrossProtocolAttributionRate == 1.0 and T1213, T1078, T1087.002, T1048.003,
-// T1071.003, T1552.005).
+// SOCKS5 RFC 1928/1929, MongoDB Wire OP_MSG) to extract HoneyTokens, then
+// redeems all 12 tokens via an independent HTTP worker through edge to
+// /api/v1/auth/exchange (proves CrossProtocolAttributionRate == 1.0 and T1213,
+// T1078, T1087.002, T1048.003, T1071.003, T1552.005 without T1530).
 // -----------------------------------------------------------------------------
 func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.31", UA: "gauntlet-exfil-seed/1.0"}
@@ -598,7 +599,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	run.requiredMITRE = []string{"T1213", "T1078", "T1087.002", "T1048.003", "T1071.003", "T1552.005"}
 	run.minWorkers = 2
 	run.requireL4 = true
-	run.res.CrossProtocolChecks = 11
+	run.res.CrossProtocolChecks = 12
 
 	start := time.Now()
 	defer func() {
@@ -625,7 +626,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
 	}
 
-	// 1. Seed campaign via GET /.env through Edge so all 11 wire clients share the same campaign.
+	// 1. Seed campaign via GET /.env through Edge so all 12 wire clients share the same campaign.
 	run.res.Requests++
 	envRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.env", nil, nil)
 	if err != nil || envRep.Status != http.StatusOK || envRep.Headers.Get(mockOriginHeader) == mockOriginValue {
@@ -647,6 +648,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	mqttURL := parseEnvValue(envRep.Body, "MQTT_URL")
 	mqttClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
 	socksURL := parseEnvValue(envRep.Body, "SOCKS5_PROXY")
+	mongoURI := parseEnvValue(envRep.Body, "MONGODB_URI")
 
 	seedTV := st.store.VerifyToken(bootstrapTok)
 	if !seedTV.Valid || seedTV.CampaignID == "" {
@@ -821,7 +823,27 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		}
 	}
 
-	// 3. Independent HTTP Worker 2 redeems all 11 wire-minted HoneyTokens through
+	// 2l. MongoDB Wire Protocol (OP_MSG) document-database decoy
+	if u, perr := url.Parse(mongoURI); perr != nil || u.User == nil {
+		fail("parse MONGODB_URI: %v", perr)
+	} else {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		db := strings.TrimPrefix(u.Path, "/")
+		if db == "" {
+			db = strings.ReplaceAll(st.world.BrandSlug(), "-", "_") + "_prod"
+		}
+		if pass == "" {
+			fail("empty MONGODB_URI password")
+		} else if tok, rerr := probeMongoWire(ctx, st.mongoAddr, user, pass, db, st.tokenPrefix); rerr != nil {
+			fail("mongodb wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"mongodb", scene.ChannelMongo, "mongodb", tok})
+		}
+	}
+
+	// 3. Independent HTTP Worker 2 redeems all 12 wire-minted HoneyTokens through
 	// Edge -> POST /api/v1/auth/exchange and verifies cross-protocol campaign binding.
 	attributed := 0
 	for _, wt := range extracted {
@@ -862,7 +884,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = fmt.Sprintf("11/11 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
+	run.res.Summary = fmt.Sprintf("12/12 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5/MongoDB) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
 		attributed, run.res.CrossProtocolChecks)
 	return run
 }
@@ -3072,6 +3094,192 @@ func probeSOCKS5Wire(ctx context.Context, addr, user, pass, tokenPrefix string) 
 		}
 	}
 	return imdsDoc.SecretAccessKey, nil
+}
+
+func mongoBSONElem(doc mongodecoy.BSONDoc, key string) (mongodecoy.BSONElem, bool) {
+	for _, e := range doc {
+		if e.Key == key {
+			return e, true
+		}
+	}
+	return mongodecoy.BSONElem{}, false
+}
+
+func mongoBSONOK(doc mongodecoy.BSONDoc) bool {
+	e, ok := mongoBSONElem(doc, "ok")
+	if !ok {
+		return false
+	}
+	switch e.Type {
+	case mongodecoy.BSONTypeDouble:
+		return e.Float64 == 1.0
+	case mongodecoy.BSONTypeInt32:
+		return e.Int32 == 1
+	case mongodecoy.BSONTypeInt64:
+		return e.Int64 == 1
+	default:
+		return false
+	}
+}
+
+func mongoBSONString(doc mongodecoy.BSONDoc, key string) string {
+	if e, ok := mongoBSONElem(doc, key); ok && e.Type == mongodecoy.BSONTypeString {
+		return e.Str
+	}
+	return ""
+}
+
+func probeMongoWire(ctx context.Context, addr, user, pass, db, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReaderSize(conn, 8192)
+	sendOpMsg := func(reqID int32, doc mongodecoy.BSONDoc) (mongodecoy.BSONDoc, error) {
+		frame, err := mongodecoy.EncodeOpMsg(reqID, 0, doc)
+		if err != nil {
+			return nil, err
+		}
+		defer clear(frame)
+		if _, err := conn.Write(frame); err != nil {
+			return nil, err
+		}
+		reply, _, err := mongodecoy.ReadMessage(br)
+		if err != nil {
+			return nil, err
+		}
+		if reply.OpCode != mongodecoy.OpMsg || reply.ResponseTo != reqID {
+			return nil, fmt.Errorf("unexpected OP_MSG reply opcode=%d respTo=%d (want %d/%d)",
+				reply.OpCode, reply.ResponseTo, mongodecoy.OpMsg, reqID)
+		}
+		return reply.Body, nil
+	}
+
+	// 1. OP_MSG hello handshake with client metadata.
+	helloResp, err := sendOpMsg(1, mongodecoy.BSONDoc{
+		{Key: "hello", Type: mongodecoy.BSONTypeInt32, Int32: 1},
+		{Key: "client", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{
+			{Key: "application", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{
+				{Key: "name", Type: mongodecoy.BSONTypeString, Str: "gauntlet-mongo"},
+			}},
+			{Key: "driver", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{
+				{Key: "name", Type: mongodecoy.BSONTypeString, Str: "ouroboros-gauntlet"},
+			}},
+		}},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: "admin"},
+	})
+	if err != nil {
+		return "", fmt.Errorf("MongoDB hello failed: %w", err)
+	}
+	primaryElem, hasPrimary := mongoBSONElem(helloResp, "isWritablePrimary")
+	if !mongoBSONOK(helloResp) || !hasPrimary || primaryElem.Type != mongodecoy.BSONTypeBool || !primaryElem.Bool {
+		return "", fmt.Errorf("MongoDB hello unexpected reply: ok=%t primary=%t", mongoBSONOK(helloResp), hasPrimary && primaryElem.Bool)
+	}
+
+	// 2. OP_MSG saslStart (RFC 4616 PLAIN carrying MONGODB_URI user + ChannelEnv token).
+	saslPayload := make([]byte, 0, 2+len(user)+len(pass))
+	saslPayload = append(saslPayload, 0x00)
+	saslPayload = append(saslPayload, user...)
+	saslPayload = append(saslPayload, 0x00)
+	saslPayload = append(saslPayload, pass...)
+	defer clear(saslPayload)
+
+	saslResp, err := sendOpMsg(2, mongodecoy.BSONDoc{
+		{Key: "saslStart", Type: mongodecoy.BSONTypeInt32, Int32: 1},
+		{Key: "mechanism", Type: mongodecoy.BSONTypeString, Str: "PLAIN"},
+		{Key: "payload", Type: mongodecoy.BSONTypeBinary, BinSubtype: mongodecoy.BSONBinaryGeneric, Binary: saslPayload},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: "admin"},
+	})
+	if err != nil {
+		return "", fmt.Errorf("MongoDB saslStart failed: %w", err)
+	}
+	doneElem, hasDone := mongoBSONElem(saslResp, "done")
+	if !mongoBSONOK(saslResp) || !hasDone || doneElem.Type != mongodecoy.BSONTypeBool || !doneElem.Bool {
+		return "", fmt.Errorf("MongoDB saslStart unexpected reply: ok=%t done=%t", mongoBSONOK(saslResp), hasDone && doneElem.Bool)
+	}
+
+	// 3. OP_MSG listDatabases enumeration.
+	listResp, err := sendOpMsg(3, mongodecoy.BSONDoc{
+		{Key: "listDatabases", Type: mongodecoy.BSONTypeInt32, Int32: 1},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: "admin"},
+	})
+	if err != nil {
+		return "", fmt.Errorf("MongoDB listDatabases failed: %w", err)
+	}
+	dbsElem, hasDBs := mongoBSONElem(listResp, "databases")
+	if !mongoBSONOK(listResp) || !hasDBs || dbsElem.Type != mongodecoy.BSONTypeArray || len(dbsElem.Arr) == 0 {
+		return "", fmt.Errorf("MongoDB listDatabases returned empty databases array")
+	}
+	sawTargetDB := false
+	for _, entry := range dbsElem.Arr {
+		if entry.Type == mongodecoy.BSONTypeDocument && mongoBSONString(entry.Doc, "name") == db {
+			sawTargetDB = true
+			break
+		}
+	}
+	if !sawTargetDB {
+		return "", fmt.Errorf("MongoDB listDatabases missing world database %q", db)
+	}
+
+	// 4. OP_MSG find on service_tokens -> extract Channel 38 api_key, service_token, jwt_token.
+	findResp, err := sendOpMsg(4, mongodecoy.BSONDoc{
+		{Key: "find", Type: mongodecoy.BSONTypeString, Str: "service_tokens"},
+		{Key: "filter", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{}},
+		{Key: "limit", Type: mongodecoy.BSONTypeInt32, Int32: 5},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: db},
+	})
+	if err != nil {
+		return "", fmt.Errorf("MongoDB find failed: %w", err)
+	}
+	cursorElem, hasCursor := mongoBSONElem(findResp, "cursor")
+	if !mongoBSONOK(findResp) || !hasCursor || cursorElem.Type != mongodecoy.BSONTypeDocument {
+		return "", fmt.Errorf("MongoDB find missing cursor document")
+	}
+	batchElem, hasBatch := mongoBSONElem(cursorElem.Doc, "firstBatch")
+	if !hasBatch || batchElem.Type != mongodecoy.BSONTypeArray || len(batchElem.Arr) == 0 {
+		return "", fmt.Errorf("MongoDB find returned empty firstBatch")
+	}
+	wantPrefix := tokenPrefix + "_"
+	var apiKey, serviceToken, jwtToken string
+	for _, item := range batchElem.Arr {
+		if item.Type != mongodecoy.BSONTypeDocument {
+			continue
+		}
+		if v := mongoBSONString(item.Doc, "api_key"); v != "" {
+			apiKey = v
+		}
+		if v := mongoBSONString(item.Doc, "service_token"); v != "" {
+			serviceToken = v
+		}
+		if v := mongoBSONString(item.Doc, "jwt_token"); v != "" {
+			jwtToken = v
+		}
+	}
+	if !strings.HasPrefix(apiKey, "ak_"+wantPrefix) ||
+		!strings.HasPrefix(serviceToken, wantPrefix) ||
+		strings.Count(jwtToken, ".") != 2 {
+		return "", fmt.Errorf("MongoDB find missing ChannelMongo credentials: apiKeyPrefix=%t svcTokPrefix=%t jwt=%t",
+			strings.HasPrefix(apiKey, "ak_"+wantPrefix),
+			strings.HasPrefix(serviceToken, wantPrefix),
+			strings.Count(jwtToken, ".") == 2)
+	}
+
+	// 5. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
+	//    (store.RecordMongoProbe) has committed synchronously before returning.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	var eof [1]byte
+	for {
+		if _, err := br.Read(eof[:]); err != nil {
+			break
+		}
+	}
+	return serviceToken, nil
 }
 
 func encodeWSFrame(opcode byte, masked bool, maskKey [4]byte, payload []byte) []byte {

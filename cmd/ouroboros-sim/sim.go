@@ -42,6 +42,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
@@ -118,10 +119,12 @@ type SimConfig struct {
 	Evidence     bool
 	SOCKS        bool
 	Mitigations  bool
+	Mongo        bool
+	Profiles     bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v7.1 regression defaults.
+// DefaultSimConfig returns the canonical v7.2 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -155,6 +158,8 @@ func DefaultSimConfig() SimConfig {
 		Evidence:     true,
 		SOCKS:        true,
 		Mitigations:  true,
+		Mongo:        true,
+		Profiles:     true,
 	}
 }
 
@@ -280,6 +285,10 @@ type SimReport struct {
 	SOCKSChecksPassed        int                `json:"socks_checks_passed"`
 	Mitigations              bool               `json:"mitigations"`
 	MitigationChecksPassed   int                `json:"mitigation_checks_passed"`
+	Mongo                    bool               `json:"mongo"`
+	MongoChecksPassed        int                `json:"mongo_checks_passed"`
+	Profiles                 bool               `json:"profiles"`
+	ProfileChecksPassed      int                `json:"profile_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -504,6 +513,7 @@ type campaignOutcome struct {
 	mqttPassed         bool
 	agentTrapPassed    bool
 	socksPassed        bool
+	mongoPassed        bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -521,6 +531,7 @@ type dataDecoyAddrs struct {
 	grpcAddr      string
 	mqttAddr      string
 	socksAddr     string
+	mongoAddr     string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -738,7 +749,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		defer func() { _ = store.Close() }()
 
-		if cfg.SIEM || cfg.Evidence || cfg.Mitigations {
+		if cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles {
 			var rawConsoleKey [32]byte
 			if _, err := rand.Read(rawConsoleKey[:]); err != nil {
 				return SimReport{}, fmt.Errorf("generate sim console key: %w", err)
@@ -819,7 +830,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS || cfg.Mongo {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -1188,6 +1199,40 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- sockssrv.Serve(decoyCtx, socksln)
 				}()
 			}
+
+			if cfg.Mongo {
+				mongoln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local mongo decoy: %w", err)
+				}
+				dataAddrs.mongoAddr = mongoln.Addr().String()
+				mongocfg := mongodecoy.DefaultConfig()
+				mongocfg.World = world
+				mongocfg.MaxConns = max(mongodecoy.DefaultMaxConns, min(mongodecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				mongocfg.DelayMin = 0
+				mongocfg.DelayMax = 0
+				mongocfg.TokenChannel = scene.ChannelMongo
+				mongocfg.SigningKey = store.EpochWindow().Current.SigningKey
+				mongocfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				mongocfg.MintToken = func(req mongodecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelMongo
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				mongocfg.OnProbe = func(p mongodecoy.Probe) {
+					_, _ = store.RecordMongoProbe(simMongoProbeToEngine(p))
+				}
+				mongosrv := mongodecoy.New(mongocfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- mongosrv.Serve(decoyCtx, mongoln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -1311,6 +1356,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Evidence:          cfg.Evidence,
 		SOCKS:             cfg.SOCKS,
 		Mitigations:       cfg.Mitigations,
+		Mongo:             cfg.Mongo,
+		Profiles:          cfg.Profiles,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1396,6 +1443,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.socksPassed {
 			report.SOCKSChecksPassed++
+		}
+		if oc.mongoPassed {
+			report.MongoChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1525,6 +1575,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.SOCKS && snap.Total.SOCKSProbes < uint64(cfg.Campaigns) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store socks_probes=%d < %d", snap.Total.SOCKSProbes, cfg.Campaigns))
+		}
+		if cfg.Mongo && snap.Total.MongoProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store mongo_probes=%d < %d", snap.Total.MongoProbes, cfg.Campaigns))
 		}
 		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
 			report.Failures = append(report.Failures,
@@ -1687,8 +1741,27 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			}
 		}
 
-		// Verify Core OpenMetrics counters on /control/metrics for SIEM, Evidence, Mitigations, and SOCKS checks.
-		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations) && consoleSrv != nil {
+		// Check #29: in-process autonomous AI agent behavioral profiler (/control/agent-profiles 6-stage pipeline,
+		// Pre-Auth 401, POST 405, invalid query 400, HEAD 200, GET 200 + If-None-Match 304 + ?campaign=<id> filter,
+		// AutonomyScore >= 60, and /control/metrics verification). Does NOT assume workers >= 2.
+		profilesOK := false
+		var profCampaigns map[string]bool
+		if cfg.Profiles && consoleSrv != nil {
+			sampleCampaignID := ""
+			if len(outcomes) > 0 && len(outcomes[0].workers) > 0 {
+				sampleCampaignID = workerToCamp[outcomes[0].workers[0].WorkerID]
+			}
+			var profErr error
+			profCampaigns, profErr = verifySimAgentProfiles(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey, sampleCampaignID, cfg.Campaigns)
+			if profErr != nil {
+				report.Failures = append(report.Failures, fmt.Sprintf("profiles check: %v", profErr))
+			} else {
+				profilesOK = true
+			}
+		}
+
+		// Verify Core OpenMetrics counters/gauges on /control/metrics for SIEM, Evidence, Mitigations, SOCKS, Mongo, and Profiles checks.
+		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles) && consoleSrv != nil {
 			metricsBody, merr := fetchConsoleMetrics(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey)
 			if merr != nil {
 				if cfg.SIEM {
@@ -1699,6 +1772,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				}
 				if cfg.Mitigations {
 					mitigationsOK = false
+				}
+				if cfg.Profiles {
+					profilesOK = false
 				}
 				report.Failures = append(report.Failures, fmt.Sprintf("console /control/metrics check: %v", merr))
 			} else {
@@ -1735,10 +1811,25 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 							fmt.Sprintf("metrics socks_probes_total=%d(ok=%t), want >=%d", socksVal, okSOCKS, cfg.Campaigns))
 					}
 				}
+				if cfg.Mongo {
+					mongoVal, okMongo := parsePrometheusCounter(metricsBody, "ouroboros_mongo_probes_total")
+					if !okMongo || mongoVal < uint64(cfg.Campaigns) {
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics mongo_probes_total=%d(ok=%t), want >=%d", mongoVal, okMongo, cfg.Campaigns))
+					}
+				}
+				if cfg.Profiles {
+					autoVal, okAuto := parsePrometheusCounter(metricsBody, "ouroboros_autonomous_agents_detected")
+					if !okAuto || autoVal < 1 {
+						profilesOK = false
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics autonomous_agents_detected=%d(ok=%t), want >=1", autoVal, okAuto))
+					}
+				}
 			}
 		}
 
-		// Attribute SIEM, Evidence & Mitigations pass counts per simulated campaign (none assumes workers >= 2).
+		// Attribute SIEM, Evidence, Mitigations & Profiles pass counts per simulated campaign (none assumes workers >= 2).
 		if cfg.SIEM && siemOK {
 			for i := range outcomes {
 				if len(outcomes[i].workers) == 0 {
@@ -1768,6 +1859,17 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				}
 				if cid := workerToCamp[outcomes[i].workers[0].WorkerID]; cid != "" {
 					report.MitigationChecksPassed++
+				}
+			}
+		}
+		if cfg.Profiles && profilesOK {
+			for i := range outcomes {
+				if len(outcomes[i].workers) == 0 {
+					continue
+				}
+				cid := workerToCamp[outcomes[i].workers[0].WorkerID]
+				if cid != "" && profCampaigns[cid] {
+					report.ProfileChecksPassed++
 				}
 			}
 		}
@@ -1890,6 +1992,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("mitigation_checks_passed=%d/%d (want 100%%)", report.MitigationChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.Mongo && report.MongoChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("mongo_checks_passed=%d/%d (want 100%%)", report.MongoChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.Profiles && report.ProfileChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("profile_checks_passed=%d/%d (want 100%%)", report.ProfileChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -1971,6 +2081,7 @@ func runSingleCampaign(
 	envMQTTURL := parseEnvValue(envRep.Body, "MQTT_URL")
 	envMQTTClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
 	envSOCKS5Proxy := parseEnvValue(envRep.Body, "SOCKS5_PROXY")
+	envMongoURI := parseEnvValue(envRep.Body, "MONGODB_URI")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -4320,6 +4431,89 @@ func runSingleCampaign(
 		}
 	}
 
+	// 7m. Optional MongoDB Wire Protocol (OP_MSG) document-database decoy check (in-process mode only).
+	if cfg.Mongo && dataAddrs.mongoAddr != "" {
+		mongoOK := true
+		if envMongoURI == "" {
+			co.failedReqs++
+			co.addFailure("mongo check: /.env missing MONGODB_URI")
+			mongoOK = false
+		}
+		var mongoPass, mongoDB string
+		if mongoOK {
+			u, perr := url.Parse(envMongoURI)
+			if perr != nil || !strings.EqualFold(u.Scheme, "mongodb") || u.User == nil {
+				co.failedReqs++
+				co.addFailure("mongo check: invalid MONGODB_URI %q: %v", envMongoURI, perr)
+				mongoOK = false
+			} else {
+				var hasPass bool
+				mongoUser := u.User.Username()
+				mongoPass, hasPass = u.User.Password()
+				mongoDB = strings.TrimPrefix(strings.TrimSpace(u.Path), "/")
+				if mongoUser == "" || !hasPass || mongoPass == "" || mongoDB == "" {
+					co.failedReqs++
+					co.addFailure("mongo check: incomplete MONGODB_URI credentials or database")
+					mongoOK = false
+				}
+			}
+		}
+		if mongoOK {
+			mongoMintedTok, mongoIP, mongoClientTag, err := runMongoDecoyCheck(ctx, campIdx, dataAddrs.mongoAddr, mongoPass, mongoDB, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("mongo check: %v", err)
+				mongoOK = false
+			} else {
+				mongoUA := "mongo-client/" + mongoClientTag
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       mongoIP,
+					UA:       mongoUA,
+					WorkerID: engine.WorkerID(mongoIP, mongoUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(mongoMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelMongo || tv.Channel != "mongodb" {
+						co.failedReqs++
+						co.addFailure("mongo check: token channel=%d (%q) valid=%t, want ChannelMongo=38", tv.ChannelID, tv.Channel, tv.Valid)
+						mongoOK = false
+					}
+				}
+				if mongoOK {
+					co.markCarrier("bearer")
+					exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+						map[string]string{
+							"Authorization": "Bearer " + mongoMintedTok,
+							"Content-Type":  "application/json",
+						}, []byte(`{}`), http.StatusOK,
+						"POST /api/v1/auth/exchange (MongoDB ChannelMongo token)")
+					if !ok {
+						mongoOK = false
+					} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+						co.failedReqs++
+						co.addFailure("mongo check: auth/exchange invalid JSON or missing access_token: err=%v", derr)
+						mongoOK = false
+					} else {
+						if checkRollover(exDoc) {
+							co.rolledOver = true
+						}
+						if dataAddrs.store != nil {
+							if tv := dataAddrs.store.VerifyToken(mongoMintedTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelMongo || tv.Channel != "mongodb" {
+								co.failedReqs++
+								co.addFailure("mongo check: post-redemption verify-token valid=%t redeemed=%t count=%d ch=%d (%q)",
+									tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+								mongoOK = false
+							}
+						}
+					}
+				}
+			}
+		}
+		if mongoOK {
+			co.mongoPassed = true
+		}
+	}
+
 	// 8. Worker W-1 catch-all encoding/actuator probe (after W-1 is correlated to avoid orphan campaigns).
 	doReq(wLast, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, nil, http.StatusOK,
 		"GET /actuator/env?filter=%2e%2e%2fprod")
@@ -6645,6 +6839,241 @@ func runSOCKSDecoyCheck(ctx context.Context, campIdx int, addr, pass, tokenPrefi
 	return imdsDoc.SecretAccessKey, localIP, clientTag, nil
 }
 
+func simMongoProbeToEngine(p mongodecoy.Probe) engine.MongoProbe {
+	var issued []engine.MongoIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.MongoIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.MongoIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.MongoProbe{
+		RemoteIP:        remoteIP,
+		WireOp:          p.WireOp,
+		ClientApp:       p.ClientApp,
+		DriverName:      p.DriverName,
+		AuthMechanism:   p.AuthMechanism,
+		Username:        p.Username,
+		AuthAttempted:   p.AuthAttempted,
+		AuthPayloadLen:  p.AuthPayloadLen,
+		WriteAttempted:  p.WriteAttempted,
+		Commands:        p.Commands,
+		CommandCount:    p.CommandCount,
+		Databases:       p.Databases,
+		Collections:     p.Collections,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func simMongoBSONElem(doc mongodecoy.BSONDoc, key string) (mongodecoy.BSONElem, bool) {
+	for _, e := range doc {
+		if e.Key == key {
+			return e, true
+		}
+	}
+	return mongodecoy.BSONElem{}, false
+}
+
+func simMongoBSONString(doc mongodecoy.BSONDoc, key string) string {
+	if e, ok := simMongoBSONElem(doc, key); ok && e.Type == mongodecoy.BSONTypeString {
+		return e.Str
+	}
+	return ""
+}
+
+func simMongoBSONOK(doc mongodecoy.BSONDoc) bool {
+	e, ok := simMongoBSONElem(doc, "ok")
+	if !ok {
+		return false
+	}
+	switch e.Type {
+	case mongodecoy.BSONTypeDouble:
+		return e.Float64 == 1.0
+	case mongodecoy.BSONTypeInt32:
+		return e.Int32 == 1
+	case mongodecoy.BSONTypeInt64:
+		return e.Int64 == 1
+	default:
+		return false
+	}
+}
+
+func runMongoDecoyCheck(ctx context.Context, campIdx int, addr, pass, db, tokenPrefix string) (mintedTok, localIP, clientTag string, err error) {
+	clientTag = fmt.Sprintf("sim-mongo-c%d", campIdx)
+
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	br := bufio.NewReaderSize(conn, 8192)
+
+	sendOpMsg := func(reqID int32, doc mongodecoy.BSONDoc) (mongodecoy.BSONDoc, error) {
+		wireBytes, encErr := mongodecoy.EncodeOpMsg(reqID, 0, doc)
+		if encErr != nil {
+			return nil, encErr
+		}
+		if _, werr := conn.Write(wireBytes); werr != nil {
+			return nil, werr
+		}
+		reply, _, rerr := mongodecoy.ReadMessage(br)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if reply.OpCode != mongodecoy.OpMsg || reply.ResponseTo != reqID {
+			return nil, fmt.Errorf("unexpected OP_MSG reply opcode=%d respTo=%d (want %d/%d)",
+				reply.OpCode, reply.ResponseTo, mongodecoy.OpMsg, reqID)
+		}
+		return reply.Body, nil
+	}
+
+	// 1. OP_MSG hello handshake with per-campaign clientTag metadata.
+	helloResp, err := sendOpMsg(1, mongodecoy.BSONDoc{
+		{Key: "hello", Type: mongodecoy.BSONTypeInt32, Int32: 1},
+		{Key: "client", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{
+			{Key: "application", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{
+				{Key: "name", Type: mongodecoy.BSONTypeString, Str: clientTag},
+			}},
+			{Key: "driver", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{
+				{Key: "name", Type: mongodecoy.BSONTypeString, Str: "ouroboros-sim"},
+			}},
+		}},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: "admin"},
+	})
+	if err != nil {
+		return "", "", "", fmt.Errorf("MongoDB hello failed: %w", err)
+	}
+	primaryElem, hasPrimary := simMongoBSONElem(helloResp, "isWritablePrimary")
+	if !simMongoBSONOK(helloResp) || !hasPrimary || primaryElem.Type != mongodecoy.BSONTypeBool || !primaryElem.Bool {
+		return "", "", "", fmt.Errorf("MongoDB hello unexpected reply: ok=%t primary=%t", simMongoBSONOK(helloResp), hasPrimary && primaryElem.Bool)
+	}
+
+	// 2. OP_MSG saslStart (RFC 4616 PLAIN carrying per-campaign clientTag + /.env MONGODB_URI ChannelEnv token).
+	saslPayload := make([]byte, 0, 2+len(clientTag)+len(pass))
+	saslPayload = append(saslPayload, 0x00)
+	saslPayload = append(saslPayload, clientTag...)
+	saslPayload = append(saslPayload, 0x00)
+	saslPayload = append(saslPayload, pass...)
+	defer clear(saslPayload)
+
+	saslResp, err := sendOpMsg(2, mongodecoy.BSONDoc{
+		{Key: "saslStart", Type: mongodecoy.BSONTypeInt32, Int32: 1},
+		{Key: "mechanism", Type: mongodecoy.BSONTypeString, Str: "PLAIN"},
+		{Key: "payload", Type: mongodecoy.BSONTypeBinary, BinSubtype: mongodecoy.BSONBinaryGeneric, Binary: saslPayload},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: "admin"},
+	})
+	if err != nil {
+		return "", "", "", fmt.Errorf("MongoDB saslStart failed: %w", err)
+	}
+	doneElem, hasDone := simMongoBSONElem(saslResp, "done")
+	if !simMongoBSONOK(saslResp) || !hasDone || doneElem.Type != mongodecoy.BSONTypeBool || !doneElem.Bool {
+		return "", "", "", fmt.Errorf("MongoDB saslStart unexpected reply: ok=%t done=%t", simMongoBSONOK(saslResp), hasDone && doneElem.Bool)
+	}
+
+	// 3. OP_MSG listDatabases enumeration.
+	listResp, err := sendOpMsg(3, mongodecoy.BSONDoc{
+		{Key: "listDatabases", Type: mongodecoy.BSONTypeInt32, Int32: 1},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: "admin"},
+	})
+	if err != nil {
+		return "", "", "", fmt.Errorf("MongoDB listDatabases failed: %w", err)
+	}
+	dbsElem, hasDBs := simMongoBSONElem(listResp, "databases")
+	if !simMongoBSONOK(listResp) || !hasDBs || dbsElem.Type != mongodecoy.BSONTypeArray || len(dbsElem.Arr) == 0 {
+		return "", "", "", errors.New("MongoDB listDatabases returned empty databases array")
+	}
+	sawTargetDB := false
+	for _, entry := range dbsElem.Arr {
+		if entry.Type == mongodecoy.BSONTypeDocument && simMongoBSONString(entry.Doc, "name") == db {
+			sawTargetDB = true
+			break
+		}
+	}
+	if !sawTargetDB {
+		return "", "", "", fmt.Errorf("MongoDB listDatabases missing world database %q", db)
+	}
+
+	// 4. OP_MSG find on service_tokens -> extract ChannelMongo (38) api_key, service_token, jwt_token.
+	findResp, err := sendOpMsg(4, mongodecoy.BSONDoc{
+		{Key: "find", Type: mongodecoy.BSONTypeString, Str: "service_tokens"},
+		{Key: "filter", Type: mongodecoy.BSONTypeDocument, Doc: mongodecoy.BSONDoc{}},
+		{Key: "limit", Type: mongodecoy.BSONTypeInt32, Int32: 5},
+		{Key: "$db", Type: mongodecoy.BSONTypeString, Str: db},
+	})
+	if err != nil {
+		return "", "", "", fmt.Errorf("MongoDB find failed: %w", err)
+	}
+	cursorElem, hasCursor := simMongoBSONElem(findResp, "cursor")
+	if !simMongoBSONOK(findResp) || !hasCursor || cursorElem.Type != mongodecoy.BSONTypeDocument {
+		return "", "", "", errors.New("MongoDB find missing cursor document")
+	}
+	batchElem, hasBatch := simMongoBSONElem(cursorElem.Doc, "firstBatch")
+	if !hasBatch || batchElem.Type != mongodecoy.BSONTypeArray || len(batchElem.Arr) == 0 {
+		return "", "", "", errors.New("MongoDB find returned empty firstBatch")
+	}
+	wantPrefix := tokenPrefix + "_"
+	var apiKey, serviceToken, jwtToken string
+	for _, item := range batchElem.Arr {
+		if item.Type != mongodecoy.BSONTypeDocument {
+			continue
+		}
+		if v := simMongoBSONString(item.Doc, "api_key"); v != "" {
+			apiKey = v
+		}
+		if v := simMongoBSONString(item.Doc, "service_token"); v != "" {
+			serviceToken = v
+		}
+		if v := simMongoBSONString(item.Doc, "jwt_token"); v != "" {
+			jwtToken = v
+		}
+	}
+	if !strings.HasPrefix(apiKey, "ak_"+wantPrefix) ||
+		!strings.HasPrefix(serviceToken, wantPrefix) ||
+		strings.Count(jwtToken, ".") != 2 {
+		return "", "", "", fmt.Errorf("MongoDB find missing ChannelMongo credentials: apiKeyPrefix=%t svcTokPrefix=%t jwt=%t",
+			strings.HasPrefix(apiKey, "ak_"+wantPrefix),
+			strings.HasPrefix(serviceToken, wantPrefix),
+			strings.Count(jwtToken, ".") == 2)
+	}
+
+	// 5. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
+	//    (store.RecordMongoProbe) has committed synchronously before returning.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	var eofBuf [1]byte
+	for {
+		if _, rerr := br.Read(eofBuf[:]); rerr != nil {
+			break
+		}
+	}
+	return serviceToken, localIP, clientTag, nil
+}
+
 func extractPrefixedToken(body, wantPrefix string) string {
 	if wantPrefix == "" {
 		return ""
@@ -7153,6 +7582,8 @@ func simProtocolFromEvent(ev engine.Event) string {
 		return "mqtt"
 	case strings.HasPrefix(rk, "socks"):
 		return "socks5"
+	case strings.HasPrefix(rk, "mongo"):
+		return "mongodb"
 	case strings.HasPrefix(rk, "ssh"):
 		return "ssh"
 	case strings.HasPrefix(rk, "ws"), strings.Contains(rk, "websocket"):
@@ -7703,4 +8134,266 @@ func checkBalancedBraces(b []byte) bool {
 		}
 	}
 	return depth == 0
+}
+
+func verifySimAgentProfiles(ctx context.Context, client *http.Client, baseURL, bearerKey, sampleCampaignID string, expectedCampaigns int) (map[string]bool, error) {
+	profURL := baseURL + "/control/agent-profiles"
+
+	// 1. Pre-Auth gate must reject unauthenticated requests with 401 and zero profile header leakage.
+	unauthReq, err := http.NewRequestWithContext(ctx, http.MethodGet, profURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build unauth request: %w", err)
+	}
+	unauthResp, err := client.Do(unauthReq)
+	if err != nil {
+		return nil, fmt.Errorf("unauth request failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(unauthResp.Body, 4096))
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		return nil, fmt.Errorf("unauthenticated agent-profiles status=%d, want 401", unauthResp.StatusCode)
+	}
+	if unauthResp.Header.Get("ETag") != "" || unauthResp.Header.Get("X-Ouroboros-Autonomous-Agents") != "" {
+		return nil, errors.New("unauthenticated agent-profiles response leaked headers")
+	}
+
+	// 2. Method gate must reject POST with 405 Method Not Allowed and Allow: GET, HEAD.
+	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, profURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build POST request: %w", err)
+	}
+	postReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	postResp, err := client.Do(postReq)
+	if err != nil {
+		return nil, fmt.Errorf("POST agent-profiles failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(postResp.Body, 4096))
+	_ = postResp.Body.Close()
+	if postResp.StatusCode != http.StatusMethodNotAllowed {
+		return nil, fmt.Errorf("POST agent-profiles status=%d, want 405", postResp.StatusCode)
+	}
+	if gotAllow := postResp.Header.Get("Allow"); gotAllow != "GET, HEAD" {
+		return nil, fmt.Errorf("POST agent-profiles Allow=%q, want \"GET, HEAD\"", gotAllow)
+	}
+	if postResp.Header.Get("ETag") != "" || postResp.Header.Get("X-Ouroboros-Autonomous-Agents") != "" {
+		return nil, errors.New("POST agent-profiles response leaked headers")
+	}
+
+	// 3. Query validation gate must reject invalid queries with 400 and zero header leakage.
+	for _, badQuery := range []string{"?foo=1", "?campaign=", "?campaign=bad%20id"} {
+		badReq, err := http.NewRequestWithContext(ctx, http.MethodGet, profURL+badQuery, nil)
+		if err != nil {
+			return nil, fmt.Errorf("build invalid query request (%q): %w", badQuery, err)
+		}
+		badReq.Header.Set("Authorization", "Bearer "+bearerKey)
+		badResp, err := client.Do(badReq)
+		if err != nil {
+			return nil, fmt.Errorf("invalid query request (%q) failed: %w", badQuery, err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(badResp.Body, 4096))
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusBadRequest {
+			return nil, fmt.Errorf("invalid agent-profiles query %q status=%d, want 400", badQuery, badResp.StatusCode)
+		}
+		if badResp.Header.Get("ETag") != "" || badResp.Header.Get("X-Ouroboros-Autonomous-Agents") != "" {
+			return nil, fmt.Errorf("invalid agent-profiles query %q leaked headers", badQuery)
+		}
+	}
+
+	// 4. Authenticated HEAD /control/agent-profiles must return 200 with empty body and canonical headers.
+	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, profURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build HEAD request: %w", err)
+	}
+	headReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	headResp, err := client.Do(headReq)
+	if err != nil {
+		return nil, fmt.Errorf("HEAD agent-profiles failed: %w", err)
+	}
+	headBody, herr := io.ReadAll(io.LimitReader(headResp.Body, 4096))
+	_ = headResp.Body.Close()
+	if herr != nil {
+		return nil, fmt.Errorf("read HEAD body: %w", herr)
+	}
+	headETag := headResp.Header.Get("ETag")
+	headAutoHdr := headResp.Header.Get("X-Ouroboros-Autonomous-Agents")
+	headAutoCount, headAutoErr := strconv.Atoi(headAutoHdr)
+	headContentLen, headCLErr := strconv.Atoi(headResp.Header.Get("Content-Length"))
+	if headResp.StatusCode != http.StatusOK || len(headBody) != 0 ||
+		!strings.HasPrefix(headETag, `W/"profiles-v1-`) || !strings.HasSuffix(headETag, `"`) ||
+		headResp.Header.Get("Content-Type") != "application/json; charset=utf-8" ||
+		headCLErr != nil || headContentLen <= 0 ||
+		headAutoErr != nil || headAutoCount < 1 {
+		return nil, fmt.Errorf("HEAD agent-profiles unexpected response: status=%d bodyLen=%d etag=%q ct=%q cl=%q auto=%q",
+			headResp.StatusCode, len(headBody), headETag, headResp.Header.Get("Content-Type"), headResp.Header.Get("Content-Length"), headAutoHdr)
+	}
+
+	// 5. Authenticated GET /control/agent-profiles -> 200 OK with schema ouroboros-agent-profile-v1.
+	getReq, err := http.NewRequestWithContext(ctx, http.MethodGet, profURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build GET request: %w", err)
+	}
+	getReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	getResp, err := client.Do(getReq)
+	if err != nil {
+		return nil, fmt.Errorf("GET agent-profiles failed: %w", err)
+	}
+	body, rerr := io.ReadAll(io.LimitReader(getResp.Body, maxResponseBodyBytes))
+	_ = getResp.Body.Close()
+	if rerr != nil {
+		return nil, fmt.Errorf("read GET agent-profiles body: %w", rerr)
+	}
+	if getResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET agent-profiles status=%d, want 200", getResp.StatusCode)
+	}
+	if gotCT := getResp.Header.Get("Content-Type"); gotCT != "application/json; charset=utf-8" {
+		return nil, fmt.Errorf("GET agent-profiles Content-Type=%q, want application/json; charset=utf-8", gotCT)
+	}
+	allETag := getResp.Header.Get("ETag")
+	if allETag != headETag {
+		return nil, fmt.Errorf("GET agent-profiles ETag=%q != HEAD ETag=%q", allETag, headETag)
+	}
+
+	var rep engine.AgentProfileReport
+	if err := json.Unmarshal(body, &rep); err != nil {
+		return nil, fmt.Errorf("decode GET agent-profiles JSON: %w", err)
+	}
+	if rep.SchemaVersion != engine.AgentProfileSchemaVersion {
+		return nil, fmt.Errorf("schema_version=%q, want %q", rep.SchemaVersion, engine.AgentProfileSchemaVersion)
+	}
+	if rep.Version != version {
+		return nil, fmt.Errorf("report version=%q, want %q", rep.Version, version)
+	}
+	if rep.CampaignFilter != "" {
+		return nil, fmt.Errorf("unexpected campaign_filter=%q on unfiltered GET", rep.CampaignFilter)
+	}
+	if rep.Summary.TotalCampaigns != len(rep.Profiles) || rep.Summary.TotalCampaigns < expectedCampaigns {
+		return nil, fmt.Errorf("summary total_campaigns=%d profiles=%d, want >=%d", rep.Summary.TotalCampaigns, len(rep.Profiles), expectedCampaigns)
+	}
+	if len(rep.Summary.ArchetypeCounts) != 5 {
+		return nil, fmt.Errorf("archetype_counts keys=%d, want 5", len(rep.Summary.ArchetypeCounts))
+	}
+	if rep.Summary.AutonomousAgents < 1 {
+		return nil, fmt.Errorf("summary.autonomous_agents=%d, want >=1", rep.Summary.AutonomousAgents)
+	}
+	if gotAuto := getResp.Header.Get("X-Ouroboros-Autonomous-Agents"); gotAuto != strconv.Itoa(rep.Summary.AutonomousAgents) {
+		return nil, fmt.Errorf("X-Ouroboros-Autonomous-Agents=%q, want %d", gotAuto, rep.Summary.AutonomousAgents)
+	}
+
+	campaignIDs := make(map[string]bool, len(rep.Profiles))
+	hasAutonomousSim := false
+	for i, p := range rep.Profiles {
+		if p.CampaignID == "" || p.Archetype == "" || p.Stage == "" ||
+			p.RecommendedFriction == "" || p.RecommendedTier == "" || p.RecommendedAction == "" {
+			return nil, fmt.Errorf("profile[%d] missing required metadata: %+v", i, p)
+		}
+		if p.AutonomyScore < 0 || p.AutonomyScore > 100 || p.ThreatScore < 0 || p.ThreatScore > 100 {
+			return nil, fmt.Errorf("profile[%d] score out of bounds: autonomy=%d threat=%d", i, p.AutonomyScore, p.ThreatScore)
+		}
+		if p.AutonomyScore >= engine.AutonomousAgentThreshold && p.Autonomous {
+			hasAutonomousSim = true
+		}
+		if i > 0 {
+			prev := rep.Profiles[i-1]
+			if prev.AutonomyScore < p.AutonomyScore ||
+				(prev.AutonomyScore == p.AutonomyScore && prev.ThreatScore < p.ThreatScore) ||
+				(prev.AutonomyScore == p.AutonomyScore && prev.ThreatScore == p.ThreatScore && prev.CampaignID > p.CampaignID) {
+				return nil, fmt.Errorf("profiles not canonically sorted at index %d (%s vs %s)", i, prev.CampaignID, p.CampaignID)
+			}
+		}
+		campaignIDs[p.CampaignID] = true
+	}
+	if !hasAutonomousSim {
+		return nil, fmt.Errorf("no simulated campaign reached autonomy_score >= %d (max=%d)", engine.AutonomousAgentThreshold, rep.Summary.MaxAutonomyScore)
+	}
+
+	// 6. Conditional If-None-Match on unfiltered endpoint must return 304 Not Modified with empty body.
+	condReq, err := http.NewRequestWithContext(ctx, http.MethodGet, profURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build conditional GET request: %w", err)
+	}
+	condReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	condReq.Header.Set("If-None-Match", allETag)
+	condResp, err := client.Do(condReq)
+	if err != nil {
+		return nil, fmt.Errorf("conditional GET agent-profiles failed: %w", err)
+	}
+	condBody, crerr := io.ReadAll(io.LimitReader(condResp.Body, 4096))
+	_ = condResp.Body.Close()
+	if crerr != nil {
+		return nil, fmt.Errorf("read conditional GET body: %w", crerr)
+	}
+	if condResp.StatusCode != http.StatusNotModified || len(condBody) != 0 || condResp.Header.Get("ETag") != allETag {
+		return nil, fmt.Errorf("conditional GET agent-profiles unexpected: status=%d bodyLen=%d etag=%q (want 304, 0, %q)",
+			condResp.StatusCode, len(condBody), condResp.Header.Get("ETag"), allETag)
+	}
+
+	// 7. Authenticated ?campaign=<id> precise filter + query-scoped ETag + If-None-Match 304.
+	targetCID := sampleCampaignID
+	if targetCID == "" && len(rep.Profiles) > 0 {
+		targetCID = rep.Profiles[0].CampaignID
+	}
+	if targetCID == "" {
+		return nil, errors.New("no campaign ID available for ?campaign= filter verification")
+	}
+	filterURL := profURL + "?campaign=" + targetCID
+	filtReq, err := http.NewRequestWithContext(ctx, http.MethodGet, filterURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build filtered GET request: %w", err)
+	}
+	filtReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	filtResp, err := client.Do(filtReq)
+	if err != nil {
+		return nil, fmt.Errorf("filtered GET agent-profiles failed: %w", err)
+	}
+	filtBody, frerr := io.ReadAll(io.LimitReader(filtResp.Body, maxResponseBodyBytes))
+	_ = filtResp.Body.Close()
+	if frerr != nil {
+		return nil, fmt.Errorf("read filtered GET body: %w", frerr)
+	}
+	if filtResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("filtered GET ?campaign=%s status=%d, want 200", targetCID, filtResp.StatusCode)
+	}
+	filtETag := filtResp.Header.Get("ETag")
+	if !strings.HasPrefix(filtETag, `W/"profiles-v1-`) || !strings.HasSuffix(filtETag, `"`) || filtETag == allETag {
+		return nil, fmt.Errorf("filtered GET ETag=%q not query-scoped (unfiltered=%q)", filtETag, allETag)
+	}
+	var filtRep engine.AgentProfileReport
+	if err := json.Unmarshal(filtBody, &filtRep); err != nil {
+		return nil, fmt.Errorf("decode filtered agent-profiles JSON: %w", err)
+	}
+	if filtRep.SchemaVersion != engine.AgentProfileSchemaVersion ||
+		filtRep.Version != version ||
+		filtRep.CampaignFilter != targetCID ||
+		filtRep.Summary.TotalCampaigns != 1 ||
+		len(filtRep.Profiles) != 1 ||
+		filtRep.Profiles[0].CampaignID != targetCID {
+		return nil, fmt.Errorf("filtered GET ?campaign=%s unexpected report: schema=%q ver=%q filter=%q total=%d len=%d",
+			targetCID, filtRep.SchemaVersion, filtRep.Version, filtRep.CampaignFilter, filtRep.Summary.TotalCampaigns, len(filtRep.Profiles))
+	}
+	if gotAuto := filtResp.Header.Get("X-Ouroboros-Autonomous-Agents"); gotAuto != strconv.Itoa(filtRep.Summary.AutonomousAgents) {
+		return nil, fmt.Errorf("filtered X-Ouroboros-Autonomous-Agents=%q, want %d", gotAuto, filtRep.Summary.AutonomousAgents)
+	}
+
+	filtCondReq, err := http.NewRequestWithContext(ctx, http.MethodGet, filterURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build filtered conditional GET request: %w", err)
+	}
+	filtCondReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	filtCondReq.Header.Set("If-None-Match", filtETag)
+	filtCondResp, err := client.Do(filtCondReq)
+	if err != nil {
+		return nil, fmt.Errorf("filtered conditional GET failed: %w", err)
+	}
+	filtCondBody, fcrerr := io.ReadAll(io.LimitReader(filtCondResp.Body, 4096))
+	_ = filtCondResp.Body.Close()
+	if fcrerr != nil {
+		return nil, fmt.Errorf("read filtered conditional GET body: %w", fcrerr)
+	}
+	if filtCondResp.StatusCode != http.StatusNotModified || len(filtCondBody) != 0 || filtCondResp.Header.Get("ETag") != filtETag {
+		return nil, fmt.Errorf("filtered conditional GET unexpected: status=%d bodyLen=%d etag=%q (want 304, 0, %q)",
+			filtCondResp.StatusCode, len(filtCondBody), filtCondResp.Header.Get("ETag"), filtETag)
+	}
+
+	return campaignIDs, nil
 }
