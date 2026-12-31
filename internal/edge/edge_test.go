@@ -52,7 +52,7 @@ func newTestDecoyAndConsole(t *testing.T) (*engine.Store, *httptest.Server, *htt
 	decoySrv := httptest.NewServer(site.New(store))
 	t.Cleanup(decoySrv.Close)
 
-	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v5.0.0-test")
+	cons, err := console.New(store, decoySrv.URL+"/", testConsoleKey, "v5.1.0-test")
 	if err != nil {
 		t.Fatalf("console.New: %v", err)
 	}
@@ -1700,8 +1700,8 @@ func TestRealConsoleSSESubscriberIntegration(t *testing.T) {
 }
 
 func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
-	if Version != "v5.0.0" {
-		t.Fatalf("Version=%q, want v5.0.0", Version)
+	if Version != "v5.1.0" {
+		t.Fatalf("Version=%q, want v5.1.0", Version)
 	}
 
 	originSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1896,7 +1896,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 	}
 
 	wantSamples := map[string]string{
-		`ouroboros_edge_info{version="v5.0.0",mode="enforce"}`: "1",
+		`ouroboros_edge_info{version="v5.1.0",mode="enforce"}`: "1",
 		"ouroboros_edge_requests_total":                        fmt.Sprintf("%d", st.TotalRequests),
 		"ouroboros_edge_origin_forwarded_total":                fmt.Sprintf("%d", st.OriginForwarded),
 		"ouroboros_edge_shadow_diverted_total":                 fmt.Sprintf("%d", st.ShadowDiverted),
@@ -1930,7 +1930,7 @@ func TestAdminMetricsEndpointAndStatsParity(t *testing.T) {
 		DecoyFailovers:     7,
 		TarpitTotalMS:      420,
 	}))
-	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v5.0.0",mode="alert-only"} 1`+"\n") ||
+	if !strings.Contains(alertRendered, `ouroboros_edge_info{version="v5.1.0",mode="alert-only"} 1`+"\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_policy_reloads_total 2\n") ||
 		!strings.Contains(alertRendered, "ouroboros_edge_policy_reload_errors_total 3\n") ||

@@ -33,6 +33,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/doctor"
+	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -52,7 +53,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v5.0.0"},
+		{"version", true, "Ouroboros v5.1.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -523,7 +524,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v5.0.0"`,
+		`ouroboros_info{version="v5.1.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -546,7 +547,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.0.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v5.1.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -762,12 +763,12 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 55 {
-		t.Fatalf("OpenMetrics family count=%d, want 55", typeLines)
+	if typeLines != 57 {
+		t.Fatalf("OpenMetrics family count=%d, want 57", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v5.0.0"`,
+		`ouroboros_info{version="v5.1.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -809,7 +810,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.0.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v5.1.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1009,19 +1010,19 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 55 {
-		t.Fatalf("OpenMetrics family count=%d, want 55", typeLines)
+	if typeLines != 57 {
+		t.Fatalf("OpenMetrics family count=%d, want 57", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_smtp_probes_total 1\n",
-		`ouroboros_info{version="v5.0.0"`,
+		`ouroboros_info{version="v5.1.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.0.0 log.
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.1.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -1037,7 +1038,7 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.0.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
+	for _, want := range []string{`"v5.1.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1694,7 +1695,7 @@ func TestServeTLSJA4WebSocketAndLogRotationEndToEnd(t *testing.T) {
 		}
 	}
 	combined := combinedBuf.String()
-	for _, want := range []string{`"v5.0.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
+	for _, want := range []string{`"v5.1.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("combined rotated OCSF logs missing %s", want)
 		}
@@ -2040,7 +2041,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	_, _ = io.ReadAll(ctRedeemResp.Body)
 	_ = ctRedeemResp.Body.Close()
 
-	// 5. Run `ouroboros doctor` against the LIVE console (tests 55 OpenMetrics families + 421 StrictAuthority + scenario + 0600 key)!
+	// 5. Run `ouroboros doctor` against the LIVE console (tests 57 OpenMetrics families + 421 StrictAuthority + scenario + 0600 key)!
 	var docOut bytes.Buffer
 	docErr := run(ctx, []string{
 		"doctor",
@@ -2056,7 +2057,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v\nraw=%s", err, docOut.String())
 	}
-	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.0.0" || docRep.FailCount != 0 {
+	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.1.0" || docRep.FailCount != 0 {
 		t.Fatalf("unexpected doctor report: %+v", docRep)
 	}
 	var sawLivePass bool
@@ -2093,7 +2094,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 		}
 	}
 
-	// 6. Verify /control/metrics exposes 55 families with mysql=1 and container_api=2.
+	// 6. Verify /control/metrics exposes 57 families with mysql=1 and container_api=2.
 	mReq, _ := http.NewRequest(http.MethodGet, obsBase+"/control/metrics", nil)
 	mReq.Header.Set("Authorization", "Bearer "+testKey)
 	mResp, err := client.Do(mReq)
@@ -2106,14 +2107,14 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_mysql_probes_total 1\n",
 		"ouroboros_container_api_probes_total 2\n",
-		`ouroboros_info{version="v5.0.0"`,
+		`ouroboros_info{version="v5.1.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.0.0 log.
+	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.1.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2129,11 +2130,428 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.0.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
+	for _, want := range []string{`"v5.1.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
 	}
 }
 
+func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	logFile := filepath.Join(dir, "v51-e2e.ocsf.jsonl")
 
+	keyFile := filepath.Join(dir, "console.key")
+	const testKey = "v51_ldap_memcached_console_key_0123456789abc"
+	if err := os.WriteFile(keyFile, []byte(testKey+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	scenarioFile := filepath.Join(dir, "scenario.json")
+	if err := os.WriteFile(scenarioFile, config.Default, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	var out syncBuffer
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-key-file", keyFile,
+			"-ldap-listen", "127.0.0.1:0",
+			"-memcached-listen", "127.0.0.1:0",
+			"-log", logFile,
+			"-log-format", "ocsf",
+		}, &out)
+	}()
+
+	var targetURL, observerBase, ldapAddr, memcachedAddr string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Target: "):
+					targetURL = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					observerBase = strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): "))
+				case strings.HasPrefix(line, "LDAP Decoy: "):
+					ldapAddr = strings.TrimSpace(strings.TrimPrefix(line, "LDAP Decoy: "))
+				case strings.HasPrefix(line, "Memcached Decoy: "):
+					memcachedAddr = strings.TrimSpace(strings.TrimPrefix(line, "Memcached Decoy: "))
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if targetURL == "" || observerBase == "" || ldapAddr == "" || memcachedAddr == "" {
+		cancel()
+		t.Fatalf("failed to parse v5.1.0 startup addresses:\n%s", out.String())
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	base := strings.TrimRight(targetURL, "/")
+	obsBase := strings.TrimRight(observerBase, "/")
+
+	// 1. Fetch /.env and extract LDAP_URL credentials & MEMCACHED_ADDR.
+	envResp, err := client.Get(base + "/.env")
+	if err != nil {
+		t.Fatalf("GET /.env: %v", err)
+	}
+	envBody, _ := io.ReadAll(envResp.Body)
+	_ = envResp.Body.Close()
+	if envResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /.env status=%d", envResp.StatusCode)
+	}
+	var ldapBindDN, ldapPass, mcEnvAddr string
+	for _, line := range strings.Split(string(envBody), "\n") {
+		if strings.HasPrefix(line, "LDAP_URL=") {
+			u, perr := url.Parse(strings.TrimSpace(strings.TrimPrefix(line, "LDAP_URL=")))
+			if perr != nil || u.User == nil {
+				t.Fatalf("invalid LDAP_URL line %q: %v", line, perr)
+			}
+			ldapBindDN = u.User.Username()
+			ldapPass, _ = u.User.Password()
+		}
+		if strings.HasPrefix(line, "MEMCACHED_ADDR=") {
+			mcEnvAddr = strings.TrimSpace(strings.TrimPrefix(line, "MEMCACHED_ADDR="))
+		}
+	}
+	if ldapBindDN == "" || !strings.HasPrefix(ldapPass, "hlk_") || mcEnvAddr == "" {
+		t.Fatalf("missing LDAP_URL or MEMCACHED_ADDR in /.env:\n%s", string(envBody))
+	}
+
+	// 2. Dial live RFC 4511 LDAPv3 decoy: Simple Bind with LDAP_URL token -> RootDSE -> Directory Search -> ChannelLDAP=26 token.
+	lConn, err := net.DialTimeout("tcp", ldapAddr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial LDAP decoy %s: %v", ldapAddr, err)
+	}
+	_ = lConn.SetDeadline(time.Now().Add(5 * time.Second))
+	lbr := bufio.NewReader(lConn)
+
+	if _, err := lConn.Write(ldapdecoy.EncodeSimpleBindRequest(1, ldapBindDN, ldapPass)); err != nil {
+		_ = lConn.Close()
+		t.Fatalf("write LDAP BindRequest: %v", err)
+	}
+	bindResp, _, err := ldapdecoy.ReadMessage(lbr, ldapdecoy.MaxPacketBytes)
+	if err != nil || bindResp.OpTag != ldapdecoy.AppBindResponse || bindResp.Result == nil || bindResp.Result.ResultCode != ldapdecoy.ResultSuccess {
+		_ = lConn.Close()
+		t.Fatalf("unexpected LDAP BindResponse: msg=%+v err=%v", bindResp, err)
+	}
+
+	// RootDSE search
+	if _, err := lConn.Write(ldapdecoy.EncodeSearchRequest(2, "", ldapdecoy.ScopeBaseObject, ldapdecoy.EncodeFilterPresent("objectClass"), nil)); err != nil {
+		_ = lConn.Close()
+		t.Fatalf("write LDAP RootDSE SearchRequest: %v", err)
+	}
+	var rootNamingCtx string
+	for {
+		msg, _, rerr := ldapdecoy.ReadMessage(lbr, ldapdecoy.MaxPacketBytes)
+		if rerr != nil {
+			_ = lConn.Close()
+			t.Fatalf("read RootDSE response: %v", rerr)
+		}
+		if msg.OpTag == ldapdecoy.AppSearchResultEntry && msg.Entry != nil {
+			for _, attr := range msg.Entry.Attributes {
+				if strings.EqualFold(attr.Type, "namingContexts") && len(attr.Values) > 0 {
+					rootNamingCtx = attr.Values[0]
+				}
+			}
+		} else if msg.OpTag == ldapdecoy.AppSearchResultDone {
+			if msg.Result == nil || msg.Result.ResultCode != ldapdecoy.ResultSuccess {
+				_ = lConn.Close()
+				t.Fatalf("RootDSE SearchResultDone error: %+v", msg.Result)
+			}
+			break
+		}
+	}
+	if rootNamingCtx == "" {
+		_ = lConn.Close()
+		t.Fatal("RootDSE response missing namingContexts")
+	}
+
+	// Directory subtree search -> extract ChannelLDAP=26 token
+	if _, err := lConn.Write(ldapdecoy.EncodeSearchRequest(3, rootNamingCtx, ldapdecoy.ScopeWholeSubtree, ldapdecoy.EncodeFilterPresent("objectClass"), nil)); err != nil {
+		_ = lConn.Close()
+		t.Fatalf("write LDAP directory SearchRequest: %v", err)
+	}
+	var ldapMintedTok string
+	entryCount := 0
+	for {
+		msg, _, rerr := ldapdecoy.ReadMessage(lbr, ldapdecoy.MaxPacketBytes)
+		if rerr != nil {
+			_ = lConn.Close()
+			t.Fatalf("read directory search response: %v", rerr)
+		}
+		if msg.OpTag == ldapdecoy.AppSearchResultEntry && msg.Entry != nil {
+			entryCount++
+			for _, attr := range msg.Entry.Attributes {
+				for _, val := range attr.Values {
+					if tok := scene.ExtractRawToken("hlk", val); tok != "" && ldapMintedTok == "" {
+						ldapMintedTok = tok
+					}
+					for _, field := range strings.Fields(val) {
+						if tok := scene.ExtractRawToken("hlk", strings.Trim(field, `"'.,;:`)); tok != "" && ldapMintedTok == "" {
+							ldapMintedTok = tok
+						}
+					}
+				}
+			}
+		} else if msg.OpTag == ldapdecoy.AppSearchResultDone {
+			if msg.Result == nil || msg.Result.ResultCode != ldapdecoy.ResultSuccess {
+				_ = lConn.Close()
+				t.Fatalf("directory SearchResultDone error: %+v", msg.Result)
+			}
+			break
+		}
+	}
+	if entryCount != 3 || !strings.HasPrefix(ldapMintedTok, "hlk_") {
+		_ = lConn.Close()
+		t.Fatalf("LDAP directory search entries=%d mintedTok=%q", entryCount, ldapMintedTok)
+	}
+
+	// Unbind and wait for server EOF so OnProbe (RecordLDAPProbe) finishes before verification.
+	_, _ = lConn.Write(ldapdecoy.EncodeUnbindRequest(4))
+	var eofBuf [1]byte
+	_, _ = lConn.Read(eofBuf[:])
+	_ = lConn.Close()
+
+	// 3. Redeem ChannelLDAP=26 token on HTTP /api/v1/services -> 200 OK & verify-token.
+	ldapRedeemReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/services", nil)
+	ldapRedeemReq.Header.Set("Authorization", "Bearer "+ldapMintedTok)
+	ldapRedeemReq.Header.Set("User-Agent", "cli-ldap-redeemer/1.0")
+	ldapRedeemResp, err := client.Do(ldapRedeemReq)
+	if err != nil {
+		t.Fatalf("HTTP redeem ChannelLDAP token: %v", err)
+	}
+	_, _ = io.ReadAll(ldapRedeemResp.Body)
+	_ = ldapRedeemResp.Body.Close()
+	if ldapRedeemResp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP redeem ChannelLDAP status=%d, want 200", ldapRedeemResp.StatusCode)
+	}
+
+	verifyToken := func(rawTok string, wantCh uint8, wantName string) {
+		t.Helper()
+		vtReq, _ := http.NewRequest(http.MethodPost, obsBase+"/control/verify-token", strings.NewReader(`{"token":"`+rawTok+`"}`))
+		vtReq.Header.Set("Authorization", "Bearer "+testKey)
+		vtReq.Header.Set("Content-Type", "application/json")
+		vtResp, verr := client.Do(vtReq)
+		if verr != nil {
+			t.Fatalf("verify-token %s: %v", wantName, verr)
+		}
+		vtBody, _ := io.ReadAll(vtResp.Body)
+		_ = vtResp.Body.Close()
+		var tv struct {
+			Valid     bool   `json:"valid"`
+			ChannelID uint8  `json:"channel_id"`
+			Channel   string `json:"channel"`
+		}
+		if err := json.Unmarshal(vtBody, &tv); err != nil || !tv.Valid || tv.ChannelID != wantCh || tv.Channel != wantName {
+			t.Fatalf("unexpected verify-token for %s: status=%d err=%v body=%s", wantName, vtResp.StatusCode, err, string(vtBody))
+		}
+	}
+	verifyToken(ldapMintedTok, scene.ChannelLDAP, "ldap")
+
+	// 4. Dial live Memcached ASCII decoy: version + stats cachedump + set (carrying ldapPass) + get sensitive key -> ChannelMemcached=27 token.
+	mcConn, err := net.DialTimeout("tcp", memcachedAddr, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial Memcached decoy %s: %v", memcachedAddr, err)
+	}
+	_ = mcConn.SetDeadline(time.Now().Add(5 * time.Second))
+	mcbr := bufio.NewReader(mcConn)
+
+	// 4a. version
+	if _, err := fmt.Fprint(mcConn, "version\r\n"); err != nil {
+		_ = mcConn.Close()
+		t.Fatalf("write Memcached version: %v", err)
+	}
+	verLine, err := mcbr.ReadString('\n')
+	if err != nil || !strings.HasPrefix(verLine, "VERSION ") {
+		_ = mcConn.Close()
+		t.Fatalf("unexpected Memcached version reply: %q err=%v", verLine, err)
+	}
+
+	// 4b. stats cachedump 1 10 -> discover sensitive key
+	if _, err := fmt.Fprint(mcConn, "stats cachedump 1 10\r\n"); err != nil {
+		_ = mcConn.Close()
+		t.Fatalf("write Memcached stats cachedump: %v", err)
+	}
+	var sensKey string
+	for {
+		line, rerr := mcbr.ReadString('\n')
+		if rerr != nil {
+			_ = mcConn.Close()
+			t.Fatalf("read Memcached cachedump: %v", rerr)
+		}
+		trim := strings.TrimSpace(line)
+		if trim == "END" {
+			break
+		}
+		if strings.HasPrefix(trim, "ITEM ") {
+			fields := strings.Fields(trim)
+			if len(fields) >= 2 && strings.HasPrefix(fields[1], "session:") && sensKey == "" {
+				sensKey = fields[1]
+			}
+		}
+	}
+	if sensKey == "" {
+		_ = mcConn.Close()
+		t.Fatal("Memcached stats cachedump did not expose session:* sensitive key")
+	}
+
+	// 4c. set client:cli-mc-e2e carrying ldapPass for cross-protocol attribution
+	if _, err := fmt.Fprintf(mcConn, "set client:cli-mc-e2e 0 60 %d\r\n%s\r\n", len(ldapPass), ldapPass); err != nil {
+		_ = mcConn.Close()
+		t.Fatalf("write Memcached set: %v", err)
+	}
+	storedLine, err := mcbr.ReadString('\n')
+	if err != nil || strings.TrimSpace(storedLine) != "STORED" {
+		_ = mcConn.Close()
+		t.Fatalf("unexpected Memcached set reply: %q err=%v", storedLine, err)
+	}
+
+	// 4d. get <sensKey> -> extract ChannelMemcached=27 token from JSON payload
+	if _, err := fmt.Fprintf(mcConn, "get %s\r\n", sensKey); err != nil {
+		_ = mcConn.Close()
+		t.Fatalf("write Memcached get: %v", err)
+	}
+	valHdr, err := mcbr.ReadString('\n')
+	if err != nil || !strings.HasPrefix(valHdr, "VALUE ") {
+		_ = mcConn.Close()
+		t.Fatalf("unexpected Memcached VALUE header: %q err=%v", valHdr, err)
+	}
+	hdrFields := strings.Fields(valHdr)
+	if len(hdrFields) < 4 {
+		_ = mcConn.Close()
+		t.Fatalf("malformed Memcached VALUE header: %q", valHdr)
+	}
+	valLen, err := strconv.Atoi(hdrFields[3])
+	if err != nil || valLen <= 0 || valLen > 16384 {
+		_ = mcConn.Close()
+		t.Fatalf("invalid Memcached VALUE len %q: %v", hdrFields[3], err)
+	}
+	valPayload := make([]byte, valLen+2)
+	if _, err := io.ReadFull(mcbr, valPayload); err != nil {
+		_ = mcConn.Close()
+		t.Fatalf("read Memcached VALUE payload: %v", err)
+	}
+	endLine, err := mcbr.ReadString('\n')
+	if err != nil || strings.TrimSpace(endLine) != "END" {
+		_ = mcConn.Close()
+		t.Fatalf("expected END after Memcached VALUE, got %q err=%v", endLine, err)
+	}
+	var mcDoc map[string]any
+	if err := json.Unmarshal(bytes.TrimSpace(valPayload[:valLen]), &mcDoc); err != nil {
+		_ = mcConn.Close()
+		t.Fatalf("unmarshal Memcached JSON payload: %v (raw=%q)", err, string(valPayload[:valLen]))
+	}
+	var mcMintedTok string
+	for _, v := range mcDoc {
+		if sv, ok := v.(string); ok {
+			if tok := scene.ExtractRawToken("hlk", sv); tok != "" {
+				mcMintedTok = tok
+				break
+			}
+		}
+	}
+	if !strings.HasPrefix(mcMintedTok, "hlk_") {
+		_ = mcConn.Close()
+		t.Fatalf("Memcached get %s payload missing hlk_ HoneyToken: %s", sensKey, string(valPayload[:valLen]))
+	}
+
+	// quit and wait for server EOF so OnProbe (RecordMemcachedProbe) completes before verification.
+	_, _ = fmt.Fprint(mcConn, "quit\r\n")
+	_, _ = mcConn.Read(eofBuf[:])
+	_ = mcConn.Close()
+
+	// 5. Redeem ChannelMemcached=27 token on HTTP /api/v1/services -> 200 OK & verify-token.
+	mcRedeemReq, _ := http.NewRequest(http.MethodGet, base+"/api/v1/services", nil)
+	mcRedeemReq.Header.Set("Authorization", "Bearer "+mcMintedTok)
+	mcRedeemReq.Header.Set("User-Agent", "cli-mc-redeemer/1.0")
+	mcRedeemResp, err := client.Do(mcRedeemReq)
+	if err != nil {
+		t.Fatalf("HTTP redeem ChannelMemcached token: %v", err)
+	}
+	_, _ = io.ReadAll(mcRedeemResp.Body)
+	_ = mcRedeemResp.Body.Close()
+	if mcRedeemResp.StatusCode != http.StatusOK {
+		t.Fatalf("HTTP redeem ChannelMemcached status=%d, want 200", mcRedeemResp.StatusCode)
+	}
+	verifyToken(mcMintedTok, scene.ChannelMemcached, "memcached")
+
+	// 6. Run `ouroboros doctor` against the LIVE console (57 OpenMetrics families + 421 StrictAuthority).
+	var docOut bytes.Buffer
+	if err := run(ctx, []string{
+		"doctor",
+		"-scenario", scenarioFile,
+		"-key-file", keyFile,
+		"-live-console", obsBase,
+		"-json",
+	}, &docOut); err != nil {
+		t.Fatalf("ouroboros doctor v5.1.0 live pass failed: err=%v out=%s", err, docOut.String())
+	}
+	var docRep doctor.Report
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
+		t.Fatalf("unmarshal doctor JSON: %v", err)
+	}
+	if !docRep.Passed || docRep.Version != "v5.1.0" || docRep.FailCount != 0 {
+		t.Fatalf("unexpected v5.1.0 doctor report: %+v", docRep)
+	}
+
+	// 7. Verify /control/metrics exposes 57 families with ldap=1 and memcached=1.
+	mReq, _ := http.NewRequest(http.MethodGet, obsBase+"/control/metrics", nil)
+	mReq.Header.Set("Authorization", "Bearer "+testKey)
+	mResp, err := client.Do(mReq)
+	if err != nil {
+		t.Fatalf("GET /control/metrics: %v", err)
+	}
+	mBody, _ := io.ReadAll(mResp.Body)
+	_ = mResp.Body.Close()
+	mText := string(mBody)
+	typeLines := 0
+	for _, line := range strings.Split(mText, "\n") {
+		if strings.HasPrefix(line, "# TYPE ") {
+			typeLines++
+		}
+	}
+	if typeLines != 57 {
+		t.Fatalf("OpenMetrics family count=%d, want 57", typeLines)
+	}
+	for _, want := range []string{
+		"ouroboros_ldap_probes_total 1\n",
+		"ouroboros_memcached_probes_total 1\n",
+		`ouroboros_info{version="v5.1.0"`,
+	} {
+		if !strings.Contains(mText, want) {
+			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
+		}
+	}
+
+	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v5.1.0 log.
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve returned error on graceful shutdown: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown with LDAP + Memcached decoys")
+	}
+
+	logRaw, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatalf("read OCSF log: %v", err)
+	}
+	logText := string(logRaw)
+	for _, want := range []string{`"v5.1.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
+		if !strings.Contains(logText, want) {
+			t.Errorf("OCSF log missing %s", want)
+		}
+	}
+}

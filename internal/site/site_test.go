@@ -771,7 +771,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -818,21 +818,35 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected MYSQL_URL userinfo: %v (want user %q)", mURL.User, envMap["SERVICE_ACCOUNT"])
 	}
 
+	lURL, err := url.Parse(envMap["LDAP_URL"])
+	if err != nil || lURL.Scheme != "ldap" || lURL.Host != "ldap.helios-ops.internal:389" {
+		t.Fatalf("unexpected LDAP_URL %q (err=%v)", envMap["LDAP_URL"], err)
+	}
+	ldapPass, hasLPass := lURL.User.Password()
+	wantLDAPUser := "cn=" + envMap["SERVICE_ACCOUNT"] + ",ou=svc,dc=helios-ops,dc=internal"
+	if lURL.User.Username() != wantLDAPUser || !hasLPass {
+		t.Fatalf("unexpected LDAP_URL userinfo: %v (want user %q)", lURL.User, wantLDAPUser)
+	}
+	if envMap["MEMCACHED_ADDR"] != "cache.helios-ops.internal:11211" {
+		t.Fatalf("unexpected MEMCACHED_ADDR %q", envMap["MEMCACHED_ADDR"])
+	}
+
 	uniqSlotTokens := map[string]bool{
 		redisPass: true,
 		pgPass:    true,
 		oobTok:    true,
 		smtpPass:  true,
 		mysqlPass: true,
+		ldapPass:  true,
 	}
-	if len(uniqSlotTokens) != 5 {
-		t.Fatalf("expected 5 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, and mysql-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q",
-			redisPass, pgPass, oobTok, smtpPass, mysqlPass)
+	if len(uniqSlotTokens) != 6 {
+		t.Fatalf("expected 6 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, and ldap-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q",
+			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
 	slot := store.EpochWindow().Current
-	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass, "mysql": mysqlPass} {
+	for label, pass := range map[string]string{"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass, "mysql": mysqlPass, "ldap": ldapPass} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
 			t.Fatalf("%s token failed scene.VerifyAnyToken: cl=%+v fmt=%q ok=%v", label, cl, format, ok)
@@ -894,6 +908,12 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	}
 	if !strings.Contains(cBody, "MYSQL_URL=mysql://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@mysql.core.kestrel.internal:3306/core_prod") {
 		t.Fatalf("custom /.env missing branded MYSQL_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "LDAP_URL=ldap://cn=svc-kestrel-db,ou=svc,dc=core,dc=internal:ksk_") || !strings.Contains(cBody, "@ldap.core.kestrel.internal:389") {
+		t.Fatalf("custom /.env missing branded LDAP_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "MEMCACHED_ADDR=cache.core.kestrel.internal:11211") {
+		t.Fatalf("custom /.env missing branded MEMCACHED_ADDR:\n%s", cBody)
 	}
 }
 

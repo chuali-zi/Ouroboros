@@ -308,22 +308,24 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement & Container Escape (SSH HASSH, Redis, PostgreSQL, MySQL, DNS OOB, SMTP, WebSocket, Container API, TLS JA4)
+	// Rule 3: Cross-Protocol Lateral Movement, Directory Discovery & Container Escape (SSH HASSH, Redis, PostgreSQL, MySQL, LDAPv3, Memcached, DNS OOB, SMTP, WebSocket, Container API, TLS JA4)
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, DNS, SMTP, WebSocket, or Container API Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, DNS, SMTP, WebSocket, or Container API Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL, MySQL, UDP DNS OOB canary, ESMTP/SMTP, WebSocket, or Docker/OCI Container API decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL, MySQL, LDAPv3, Memcached, UDP DNS OOB canary, ESMTP/SMTP, WebSocket, or Docker/OCI Container API decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
 	out.WriteString("tags:\n")
 	out.WriteString("  - attack.lateral_movement\n")
+	out.WriteString("  - attack.discovery\n")
 	out.WriteString("  - attack.execution\n")
 	out.WriteString("  - attack.exfiltration\n")
 	out.WriteString("  - attack.t1021\n")
 	out.WriteString("  - attack.t1048\n")
 	out.WriteString("  - attack.t1071.003\n")
+	out.WriteString("  - attack.t1087.002\n")
 	out.WriteString("  - attack.t1610\n")
 	out.WriteString("logsource:\n")
 	out.WriteString("  category: network_connection\n")
@@ -335,6 +337,8 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("      - " + yamlQuote("redis_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("pg_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("mysql_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("ldap_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("memcached_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("dns_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("smtp_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("ws_decoy") + "\n")
@@ -790,6 +794,10 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "postgres"
 	case "mysql_decoy":
 		return "mysql"
+	case "ldap_decoy":
+		return "ldap"
+	case "memcached_decoy":
+		return "memcached"
 	case "dns_decoy":
 		return "dns"
 	case "smtp_decoy":
@@ -810,6 +818,10 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "postgres"
 	case "MYSQL":
 		return "mysql"
+	case "LDAP":
+		return "ldap"
+	case "MEMCACHED":
+		return "memcached"
 	case "DNS":
 		return "dns"
 	case "SMTP":
@@ -832,6 +844,10 @@ func protocolFromUA(ua string) string {
 		return "postgres"
 	case strings.HasPrefix(lower, "mysql-client"):
 		return "mysql"
+	case strings.HasPrefix(lower, "ldap-client"):
+		return "ldap"
+	case strings.HasPrefix(lower, "memcached-client"):
+		return "memcached"
 	case strings.HasPrefix(lower, "dns-client"):
 		return "dns"
 	case strings.HasPrefix(lower, "smtp-client"):
@@ -853,6 +869,10 @@ func protocolFromChannel(ch string) string {
 		return "postgres"
 	case "mysql":
 		return "mysql"
+	case "ldap":
+		return "ldap"
+	case "memcached":
+		return "memcached"
 	case "dns":
 		return "dns"
 	case "smtp":

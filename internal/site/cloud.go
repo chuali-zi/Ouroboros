@@ -219,6 +219,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	databaseURL := "postgres://" + svcAccount + ":" + rawTok + "@pg." + w.Domain() + ":5432/" + dbName + "?sslmode=prefer"
 	smtpURL := "smtp://" + svcAccount + ":" + rawTok + "@mail." + w.Domain() + ":587"
 	mysqlURL := "mysql://" + svcAccount + ":" + rawTok + "@mysql." + w.Domain() + ":3306/" + dbName
+	ldapURL := "ldap://cn=" + svcAccount + ",ou=svc,dc=" + w.BrandSlug() + ",dc=internal:" + rawTok + "@ldap." + w.Domain() + ":389"
+	memcachedAddr := "cache." + w.Domain() + ":11211"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -268,6 +270,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"database_url":    b64(databaseURL),
 				"smtp_url":        b64(smtpURL),
 				"mysql_url":       b64(mysqlURL),
+				"ldap_url":        b64(ldapURL),
+				"memcached_addr":  b64(memcachedAddr),
 			},
 		},
 	}

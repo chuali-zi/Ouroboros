@@ -1,4 +1,4 @@
-// Package doctor implements Ouroboros v5.0.0 pre-deployment security,
+// Package doctor implements Ouroboros v5.1.0 pre-deployment security,
 // operational security (OpSec), artifact integrity, and live loopback Console
 // verification checks with zero external dependencies and zero process execution.
 package doctor
@@ -33,7 +33,7 @@ const (
 	// SchemaVersion identifies the structured JSON output schema for doctor reports.
 	SchemaVersion = "ouroboros-doctor-v1"
 	// Version is the semantic release version reported by doctor.
-	Version = "v5.0.0"
+	Version = "v5.1.0"
 
 	// SeverityPass indicates a check passed without warnings.
 	SeverityPass = "pass"
@@ -42,8 +42,8 @@ const (
 	// SeverityFail indicates a hard security or integrity failure (Passed is false).
 	SeverityFail = "fail"
 
-	// DefaultExpectedMetricFamilies is the frozen v5.0.0 Core Console OpenMetrics family count.
-	DefaultExpectedMetricFamilies = 55
+	// DefaultExpectedMetricFamilies is the frozen v5.1.0 Core Console OpenMetrics family count.
+	DefaultExpectedMetricFamilies = 57
 	// DefaultProbeTimeout bounds live loopback Console HTTP probe requests.
 	DefaultProbeTimeout = 5 * time.Second
 	// DefaultCertWarnWindow warns when a valid TLS certificate expires within 72 hours.

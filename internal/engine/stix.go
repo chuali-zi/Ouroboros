@@ -186,6 +186,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 	campHasWS := make(map[string]bool)
 	campHasMySQL := make(map[string]bool)
 	campHasContainerAPI := make(map[string]bool)
+	campHasLDAP := make(map[string]bool)
+	campHasMemcached := make(map[string]bool)
 	campJA4s := make(map[string]map[string]bool)
 
 	for _, sig := range snap.Signals.Items {
@@ -233,6 +235,10 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			campHasWS[ev.CampaignID] = true
 		case ev.RouteKind == "mysql_decoy":
 			campHasMySQL[ev.CampaignID] = true
+		case ev.RouteKind == "ldap_decoy":
+			campHasLDAP[ev.CampaignID] = true
+		case ev.RouteKind == "memcached_decoy":
+			campHasMemcached[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "container_api_"):
 			campHasContainerAPI[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "ai_gateway"):
@@ -320,6 +326,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		hasWS := campHasWS[camp.ID]
 		hasMySQL := campHasMySQL[camp.ID]
 		hasContainerAPI := campHasContainerAPI[camp.ID]
+		hasLDAP := campHasLDAP[camp.ID]
+		hasMemcached := campHasMemcached[camp.ID]
 		for _, tok := range camp.Tokens {
 			if tok.Channel == "ai_gateway" {
 				hasAIGateway = true
@@ -333,8 +341,14 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			if tok.Channel == "container_api" {
 				hasContainerAPI = true
 			}
+			if tok.Channel == "ldap" {
+				hasLDAP = true
+			}
+			if tok.Channel == "memcached" {
+				hasMemcached = true
+			}
 		}
-		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway, hasWS, hasMySQL, hasContainerAPI)
+		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached)
 
 		ja4Set := make(map[string]bool, len(camp.JA4s)+len(campJA4s[camp.ID]))
 		for _, j := range camp.JA4s {
@@ -508,8 +522,8 @@ func stixIndicatorTypes(camp CampaignSummary, maxSev string) []string {
 	return []string{"anomalous-activity"}
 }
 
-func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway, hasWS, hasMySQL, hasContainerAPI bool) []string {
-	labels := make([]string, 0, 11+len(rules))
+func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached bool) []string {
+	labels := make([]string, 0, 13+len(rules))
 	labels = append(labels, "campaign:"+camp.ID)
 	if camp.State != "" {
 		labels = append(labels, "state:"+camp.State)
@@ -540,6 +554,12 @@ func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, has
 	}
 	if hasContainerAPI {
 		labels = append(labels, "container-api-decoy")
+	}
+	if hasLDAP {
+		labels = append(labels, "ldap-decoy")
+	}
+	if hasMemcached {
+		labels = append(labels, "memcached-decoy")
 	}
 	if len(rules) > 0 {
 		sortedRules := make([]string, 0, len(rules))

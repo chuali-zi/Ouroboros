@@ -32,6 +32,8 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
+	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
@@ -85,6 +87,8 @@ type SimConfig struct {
 	Redis       bool
 	PG          bool
 	MySQL       bool
+	LDAP        bool
+	Memcached   bool
 	DNS         bool
 	Labyrinth   bool
 	AIGateway   bool
@@ -96,7 +100,7 @@ type SimConfig struct {
 	TargetURL   string
 }
 
-// DefaultSimConfig returns the canonical v5.0 regression defaults.
+// DefaultSimConfig returns the canonical v5.1 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:  16,
@@ -110,6 +114,8 @@ func DefaultSimConfig() SimConfig {
 		Redis:      true,
 		PG:         true,
 		MySQL:      true,
+		LDAP:       true,
+		Memcached:  true,
 		DNS:        true,
 		Labyrinth:  true,
 		AIGateway:  true,
@@ -203,6 +209,10 @@ type SimReport struct {
 	PGChecksPassed         int                `json:"pg_checks_passed"`
 	MySQL                  bool               `json:"mysql"`
 	MySQLChecksPassed      int                `json:"mysql_checks_passed"`
+	LDAP                   bool               `json:"ldap"`
+	LDAPChecksPassed       int                `json:"ldap_checks_passed"`
+	Memcached              bool               `json:"memcached"`
+	MemcachedChecksPassed  int                `json:"memcached_checks_passed"`
 	DNS                    bool               `json:"dns"`
 	DNSChecksPassed        int                `json:"dns_checks_passed"`
 	Labyrinth              bool               `json:"labyrinth"`
@@ -426,6 +436,8 @@ type campaignOutcome struct {
 	redisPassed      bool
 	pgPassed         bool
 	mysqlPassed      bool
+	ldapPassed       bool
+	memcachedPassed  bool
 	dnsPassed        bool
 	labyrinthPassed  bool
 	aiGatewayPassed  bool
@@ -440,15 +452,17 @@ type campaignOutcome struct {
 }
 
 type dataDecoyAddrs struct {
-	redisAddr string
-	pgAddr    string
-	mysqlAddr string
-	dnsAddr   string
-	smtpAddr  string
-	tlsAddr   string
-	wsAddr    string
-	wsLiveURL string
-	store     *engine.Store
+	redisAddr     string
+	pgAddr        string
+	mysqlAddr     string
+	ldapAddr      string
+	memcachedAddr string
+	dnsAddr       string
+	smtpAddr      string
+	tlsAddr       string
+	wsAddr        string
+	wsLiveURL     string
+	store         *engine.Store
 }
 
 func (co *campaignOutcome) addFailure(format string, args ...any) {
@@ -643,7 +657,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.DNS || cfg.SMTP {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -744,6 +758,72 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				decoyDones = append(decoyDones, done)
 				go func() {
 					done <- msrv.Serve(decoyCtx, mln)
+				}()
+			}
+
+			if cfg.LDAP {
+				lln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local ldap decoy: %w", err)
+				}
+				dataAddrs.ldapAddr = lln.Addr().String()
+				lcfg := ldapdecoy.DefaultConfig()
+				lcfg.World = world
+				lcfg.MaxConns = max(ldapdecoy.DefaultMaxConns, min(ldapdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				lcfg.DelayMin = 0
+				lcfg.DelayMax = 0
+				lcfg.TokenChannel = scene.ChannelLDAP
+				lcfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				lcfg.MintToken = func(req ldapdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelLDAP
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				lcfg.OnProbe = func(p ldapdecoy.Probe) {
+					_, _ = store.RecordLDAPProbe(simLDAPProbeToEngine(p))
+				}
+				lsrv := ldapdecoy.New(lcfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- lsrv.Serve(decoyCtx, lln)
+				}()
+			}
+
+			if cfg.Memcached {
+				cln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local memcached decoy: %w", err)
+				}
+				dataAddrs.memcachedAddr = cln.Addr().String()
+				ccfg := memcacheddecoy.DefaultConfig()
+				ccfg.World = world
+				ccfg.MaxConns = max(memcacheddecoy.DefaultMaxConns, min(memcacheddecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				ccfg.DelayMin = 0
+				ccfg.DelayMax = 0
+				ccfg.TokenChannel = scene.ChannelMemcached
+				ccfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				ccfg.MintToken = func(req memcacheddecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelMemcached
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				ccfg.OnProbe = func(p memcacheddecoy.Probe) {
+					_, _ = store.RecordMemcachedProbe(simMemcachedProbeToEngine(p))
+				}
+				csrv := memcacheddecoy.New(ccfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- csrv.Serve(decoyCtx, cln)
 				}()
 			}
 
@@ -915,6 +995,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Redis:             cfg.Redis,
 		PG:                cfg.PG,
 		MySQL:             cfg.MySQL,
+		LDAP:              cfg.LDAP,
+		Memcached:         cfg.Memcached,
 		DNS:               cfg.DNS,
 		Labyrinth:         cfg.Labyrinth,
 		AIGateway:         cfg.AIGateway,
@@ -957,6 +1039,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.mysqlPassed {
 			report.MySQLChecksPassed++
+		}
+		if oc.ldapPassed {
+			report.LDAPChecksPassed++
+		}
+		if oc.memcachedPassed {
+			report.MemcachedChecksPassed++
 		}
 		if oc.dnsPassed {
 			report.DNSChecksPassed++
@@ -1026,7 +1114,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		HeapObjects:     memAfter.HeapObjects,
 	}
 
-	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter, TLS JA4, WS, MySQL, Container API).
+	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter, TLS JA4, WS, MySQL, LDAP, Memcached, Container API).
 	if store != nil {
 		snap := store.Snapshot()
 		report.SignalsObserved = make(map[string]int, len(canonicalSignalRules))
@@ -1078,6 +1166,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.MySQL && snap.Total.MySQLProbes < uint64(cfg.Campaigns) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store mysql_probes=%d < %d", snap.Total.MySQLProbes, cfg.Campaigns))
+		}
+		if cfg.LDAP && snap.Total.LDAPProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store ldap_probes=%d < %d", snap.Total.LDAPProbes, cfg.Campaigns))
+		}
+		if cfg.Memcached && snap.Total.MemcachedProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store memcached_probes=%d < %d", snap.Total.MemcachedProbes, cfg.Campaigns))
 		}
 		if cfg.DNS && snap.Total.DNSProbes < uint64(cfg.Campaigns*2) {
 			report.Failures = append(report.Failures,
@@ -1187,6 +1283,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("mysql_checks_passed=%d/%d (want 100%%)", report.MySQLChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.LDAP && report.LDAPChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("ldap_checks_passed=%d/%d (want 100%%)", report.LDAPChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.Memcached && report.MemcachedChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("memcached_checks_passed=%d/%d (want 100%%)", report.MemcachedChecksPassed, cfg.Campaigns))
+	}
 	if mode == modeInProcess && cfg.DNS && report.DNSChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("dns_checks_passed=%d/%d (want 100%%)", report.DNSChecksPassed, cfg.Campaigns))
@@ -1290,6 +1394,8 @@ func runSingleCampaign(
 	envOOBHost := parseEnvValue(envRep.Body, "OOB_TELEMETRY_HOST")
 	envSMTPURL := parseEnvValue(envRep.Body, "SMTP_URL")
 	envMySQLURL := parseEnvValue(envRep.Body, "MYSQL_URL")
+	envLDAPURL := parseEnvValue(envRep.Body, "LDAP_URL")
+	envMemcachedAddr := parseEnvValue(envRep.Body, "MEMCACHED_ADDR")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -2255,6 +2361,112 @@ func runSingleCampaign(
 		}
 		if mysqlOK {
 			co.mysqlPassed = true
+		}
+	}
+
+	// 6j. Optional RFC 4511 LDAPv3 ASN.1 BER directory cross-protocol decoy check (in-process mode only).
+	if cfg.LDAP && dataAddrs.ldapAddr != "" {
+		ldapOK := true
+		var ldapBaseSuffix, ldapPass string
+		if envLDAPURL == "" {
+			co.failedReqs++
+			co.addFailure("ldap check: /.env missing LDAP_URL")
+			ldapOK = false
+		} else if u, err := url.Parse(envLDAPURL); err != nil || u.User == nil {
+			co.failedReqs++
+			co.addFailure("ldap check: invalid LDAP_URL %q: %v", envLDAPURL, err)
+			ldapOK = false
+		} else {
+			envBindDN := u.User.Username()
+			ldapPass, _ = u.User.Password()
+			if _, suffix, ok := strings.Cut(envBindDN, ","); ok && suffix != "" {
+				ldapBaseSuffix = suffix
+			} else {
+				ldapBaseSuffix = "dc=internal"
+			}
+			if envBindDN == "" || ldapPass == "" {
+				co.failedReqs++
+				co.addFailure("ldap check: incomplete LDAP_URL credentials")
+				ldapOK = false
+			}
+		}
+		if ldapOK {
+			ldapMintedTok, ldapIP, ldapBindDN, err := runLDAPDecoyCheck(ctx, campIdx, dataAddrs.ldapAddr, ldapBaseSuffix, ldapPass, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("ldap check: %v", err)
+				ldapOK = false
+			} else {
+				ldapUA := "ldap-client/" + ldapBindDN
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       ldapIP,
+					UA:       ldapUA,
+					WorkerID: engine.WorkerID(ldapIP, ldapUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(ldapMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelLDAP || tv.Channel != "ldap" {
+						co.failedReqs++
+						co.addFailure("ldap check: token channel=%d (%q) valid=%t, want ChannelLDAP=26", tv.ChannelID, tv.Channel, tv.Valid)
+						ldapOK = false
+					}
+				}
+				if ldapOK {
+					co.markCarrier("bearer")
+					if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+						map[string]string{"Authorization": "Bearer " + ldapMintedTok}, nil, http.StatusOK,
+						"GET /api/v1/services (LDAP ChannelLDAP token)"); !ok {
+						ldapOK = false
+					}
+				}
+			}
+		}
+		if ldapOK {
+			co.ldapPassed = true
+		}
+	}
+
+	// 6k. Optional Memcached ASCII cache cross-protocol decoy check (in-process mode only).
+	if cfg.Memcached && dataAddrs.memcachedAddr != "" {
+		mcOK := true
+		if envMemcachedAddr == "" {
+			co.failedReqs++
+			co.addFailure("memcached check: /.env missing MEMCACHED_ADDR")
+			mcOK = false
+		}
+		if mcOK {
+			mcMintedTok, mcIP, mcTag, err := runMemcachedDecoyCheck(ctx, campIdx, dataAddrs.memcachedAddr, bootstrapTok, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("memcached check: %v", err)
+				mcOK = false
+			} else {
+				mcUA := "memcached-client/" + mcTag
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       mcIP,
+					UA:       mcUA,
+					WorkerID: engine.WorkerID(mcIP, mcUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(mcMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelMemcached || tv.Channel != "memcached" {
+						co.failedReqs++
+						co.addFailure("memcached check: token channel=%d (%q) valid=%t, want ChannelMemcached=27", tv.ChannelID, tv.Channel, tv.Valid)
+						mcOK = false
+					}
+				}
+				if mcOK {
+					co.markCarrier("bearer")
+					if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+						map[string]string{"Authorization": "Bearer " + mcMintedTok}, nil, http.StatusOK,
+						"GET /api/v1/services (Memcached ChannelMemcached token)"); !ok {
+						mcOK = false
+					}
+				}
+			}
+		}
+		if mcOK {
+			co.memcachedPassed = true
 		}
 	}
 
@@ -3503,6 +3715,268 @@ func runMySQLDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, db, 
 	var eofBuf [1]byte
 	_, _ = conn.Read(eofBuf[:])
 	return mintedTok, localIP, programName, nil
+}
+
+func simLDAPProbeToEngine(p ldapdecoy.Probe) engine.LDAPProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.LDAPProbe{
+		IP:                p.IP,
+		BindDN:            p.BindDN,
+		AuthMethod:        p.AuthMethod,
+		AuthAttempted:     p.AuthAttempted,
+		TokenValid:        p.TokenValid,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		TokenClaims:       p.TokenClaims,
+		ForgedToken:       p.ForgedToken,
+		StartTLSRequested: p.StartTLSRequested,
+		Operations:        p.Operations,
+		OpCount:           p.OpCount,
+		SearchBases:       p.SearchBases,
+		SearchFilters:     p.SearchFilters,
+		WriteAttempted:    p.WriteAttempted,
+		IssuedTokens:      issued,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
+func simMemcachedProbeToEngine(p memcacheddecoy.Probe) engine.MemcachedProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.MemcachedProbe{
+		IP:              p.IP,
+		ClientTag:       p.ClientTag,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Commands:        p.Commands,
+		CommandCount:    p.CommandCount,
+		SensitiveKeys:   p.SensitiveKeys,
+		WrittenKeys:     p.WrittenKeys,
+		WritesAttempted: p.WritesAttempted,
+		StatsEnumerated: p.StatsEnumerated,
+		IssuedTokens:    issued,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func runLDAPDecoyCheck(ctx context.Context, campIdx int, addr, baseSuffix, pass, tokenPrefix string) (mintedTok, localIP, bindDN string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	bindDN = fmt.Sprintf("cn=sim-ldap-c%04d,%s", campIdx, baseSuffix)
+	br := bufio.NewReader(conn)
+
+	// 1. Simple Bind carrying /.env LDAP_URL HoneyToken + unique per-campaign BindDN.
+	if _, err = conn.Write(ldapdecoy.EncodeSimpleBindRequest(1, bindDN, pass)); err != nil {
+		return "", "", "", fmt.Errorf("write BindRequest: %w", err)
+	}
+	bindResp, _, err := ldapdecoy.ReadMessage(br, ldapdecoy.MaxPacketBytes)
+	if err != nil || bindResp.OpTag != ldapdecoy.AppBindResponse || bindResp.Result == nil || bindResp.Result.ResultCode != ldapdecoy.ResultSuccess {
+		return "", "", "", fmt.Errorf("BindResponse failed: op=0x%02x err=%v", bindResp.OpTag, err)
+	}
+
+	// 2. RootDSE SearchRequest -> discover namingContexts.
+	if _, err = conn.Write(ldapdecoy.EncodeSearchRequest(2, "", ldapdecoy.ScopeBaseObject, ldapdecoy.EncodeFilterPresent("objectClass"), nil)); err != nil {
+		return "", "", "", fmt.Errorf("write RootDSE SearchRequest: %w", err)
+	}
+	var namingCtx string
+	for {
+		msg, _, rerr := ldapdecoy.ReadMessage(br, ldapdecoy.MaxPacketBytes)
+		if rerr != nil {
+			return "", "", "", fmt.Errorf("read RootDSE response: %w", rerr)
+		}
+		if msg.OpTag == ldapdecoy.AppSearchResultEntry && msg.Entry != nil {
+			for _, attr := range msg.Entry.Attributes {
+				if strings.EqualFold(attr.Type, "namingContexts") && len(attr.Values) > 0 {
+					namingCtx = attr.Values[0]
+				}
+			}
+		} else if msg.OpTag == ldapdecoy.AppSearchResultDone {
+			if msg.Result == nil || msg.Result.ResultCode != ldapdecoy.ResultSuccess {
+				return "", "", "", fmt.Errorf("RootDSE SearchResultDone error: %+v", msg.Result)
+			}
+			break
+		}
+	}
+	if namingCtx == "" {
+		return "", "", "", errors.New("RootDSE response missing namingContexts")
+	}
+
+	// 3. Directory Subtree SearchRequest -> extract ChannelLDAP=26 HoneyToken.
+	if _, err = conn.Write(ldapdecoy.EncodeSearchRequest(3, namingCtx, ldapdecoy.ScopeWholeSubtree, ldapdecoy.EncodeFilterPresent("objectClass"), nil)); err != nil {
+		return "", "", "", fmt.Errorf("write directory SearchRequest: %w", err)
+	}
+	for {
+		msg, _, rerr := ldapdecoy.ReadMessage(br, ldapdecoy.MaxPacketBytes)
+		if rerr != nil {
+			return "", "", "", fmt.Errorf("read directory search response: %w", rerr)
+		}
+		if msg.OpTag == ldapdecoy.AppSearchResultEntry && msg.Entry != nil {
+			for _, attr := range msg.Entry.Attributes {
+				for _, val := range attr.Values {
+					if tok := scene.ExtractRawToken(tokenPrefix, val); tok != "" && mintedTok == "" {
+						mintedTok = tok
+					}
+					for _, field := range strings.Fields(val) {
+						if tok := scene.ExtractRawToken(tokenPrefix, strings.Trim(field, `"'.,;:`)); tok != "" && mintedTok == "" {
+							mintedTok = tok
+						}
+					}
+				}
+			}
+		} else if msg.OpTag == ldapdecoy.AppSearchResultDone {
+			if msg.Result == nil || msg.Result.ResultCode != ldapdecoy.ResultSuccess {
+				return "", "", "", fmt.Errorf("directory SearchResultDone error: %+v", msg.Result)
+			}
+			break
+		}
+	}
+	if !strings.HasPrefix(mintedTok, tokenPrefix+"_") {
+		return "", "", "", fmt.Errorf("LDAP directory search did not return HoneyToken with prefix %q", tokenPrefix+"_")
+	}
+
+	// 4. UnbindRequest and wait for server EOF so OnProbe (RecordLDAPProbe) completes before returning.
+	_, _ = conn.Write(ldapdecoy.EncodeUnbindRequest(4))
+	var eofBuf [1]byte
+	_, _ = conn.Read(eofBuf[:])
+	return mintedTok, localIP, bindDN, nil
+}
+
+func runMemcachedDecoyCheck(ctx context.Context, campIdx int, addr, seedToken, tokenPrefix string) (mintedTok, localIP, clientTag string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	clientTag = fmt.Sprintf("sim-mc-c%04d", campIdx)
+	br := bufio.NewReader(conn)
+
+	// 1. version
+	if _, err = fmt.Fprint(conn, "version\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write version: %w", err)
+	}
+	verLine, err := br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(verLine, "VERSION ") {
+		return "", "", "", fmt.Errorf("unexpected version reply %q: %v", verLine, err)
+	}
+
+	// 2. stats cachedump 1 10 -> discover sensitive session:* key
+	if _, err = fmt.Fprint(conn, "stats cachedump 1 10\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write stats cachedump: %w", err)
+	}
+	var sensKey string
+	for {
+		line, rerr := br.ReadString('\n')
+		if rerr != nil {
+			return "", "", "", fmt.Errorf("read stats cachedump: %w", rerr)
+		}
+		trim := strings.TrimSpace(line)
+		if trim == "END" {
+			break
+		}
+		if strings.HasPrefix(trim, "ITEM ") {
+			fields := strings.Fields(trim)
+			if len(fields) >= 2 && strings.HasPrefix(fields[1], "session:") && sensKey == "" {
+				sensKey = fields[1]
+			}
+		}
+	}
+	if sensKey == "" {
+		return "", "", "", errors.New("stats cachedump did not expose session:* key")
+	}
+
+	// 3. set client:sim-mc-c%04d carrying campaign HoneyToken for cross-protocol attribution + worker isolation
+	if _, err = fmt.Fprintf(conn, "set client:%s 0 60 %d\r\n%s\r\n", clientTag, len(seedToken), seedToken); err != nil {
+		return "", "", "", fmt.Errorf("write set: %w", err)
+	}
+	storedLine, err := br.ReadString('\n')
+	if err != nil || strings.TrimSpace(storedLine) != "STORED" {
+		return "", "", "", fmt.Errorf("unexpected set reply %q: %v", storedLine, err)
+	}
+
+	// 4. get <sensKey> -> extract ChannelMemcached=27 HoneyToken from JSON payload
+	if _, err = fmt.Fprintf(conn, "get %s\r\n", sensKey); err != nil {
+		return "", "", "", fmt.Errorf("write get %s: %w", sensKey, err)
+	}
+	valHdr, err := br.ReadString('\n')
+	if err != nil || !strings.HasPrefix(valHdr, "VALUE ") {
+		return "", "", "", fmt.Errorf("unexpected VALUE header %q: %v", valHdr, err)
+	}
+	hdrFields := strings.Fields(valHdr)
+	if len(hdrFields) < 4 {
+		return "", "", "", fmt.Errorf("malformed VALUE header %q", valHdr)
+	}
+	valLen, err := strconv.Atoi(hdrFields[3])
+	if err != nil || valLen <= 0 || valLen > memcacheddecoy.MaxValueBytes {
+		return "", "", "", fmt.Errorf("invalid VALUE length %q: %v", hdrFields[3], err)
+	}
+	valBuf := make([]byte, valLen+2)
+	if _, err = io.ReadFull(br, valBuf); err != nil {
+		return "", "", "", fmt.Errorf("read VALUE payload: %w", err)
+	}
+	endLine, err := br.ReadString('\n')
+	if err != nil || strings.TrimSpace(endLine) != "END" {
+		return "", "", "", fmt.Errorf("expected END after VALUE, got %q: %v", endLine, err)
+	}
+	var doc map[string]any
+	if err = json.Unmarshal(bytes.TrimSpace(valBuf[:valLen]), &doc); err != nil {
+		return "", "", "", fmt.Errorf("unmarshal VALUE JSON: %w", err)
+	}
+	for _, v := range doc {
+		if sv, ok := v.(string); ok {
+			if tok := scene.ExtractRawToken(tokenPrefix, sv); tok != "" {
+				mintedTok = tok
+				break
+			}
+		}
+	}
+	if !strings.HasPrefix(mintedTok, tokenPrefix+"_") {
+		return "", "", "", fmt.Errorf("get %s did not return HoneyToken with prefix %q", sensKey, tokenPrefix+"_")
+	}
+
+	// 5. quit and wait for server EOF so OnProbe (RecordMemcachedProbe) completes before returning.
+	_, _ = fmt.Fprint(conn, "quit\r\n")
+	var eofBuf [1]byte
+	_, _ = conn.Read(eofBuf[:])
+	return mintedTok, localIP, clientTag, nil
 }
 
 func simDNSProbeToEngine(p dnsdecoy.Probe) engine.DNSProbe {

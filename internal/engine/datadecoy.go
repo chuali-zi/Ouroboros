@@ -264,6 +264,8 @@ const (
 	protoDNS
 	protoSMTP
 	protoMySQL
+	protoLDAP
+	protoMemcached
 )
 
 type dataDecoyInput struct {
@@ -857,6 +859,12 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		case protoMySQL:
 			s.total.MySQLProbes++
 			s.totalMySQLProbes++
+		case protoLDAP:
+			s.total.LDAPProbes++
+			s.totalLDAPProbes++
+		case protoMemcached:
+			s.total.MemcachedProbes++
+			s.totalMemcachedProbes++
 		}
 
 		if len(outCorrelatedIPs) > 0 {

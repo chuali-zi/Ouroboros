@@ -53,6 +53,8 @@ type MetricsSnapshot struct {
 	TotalWebSocketSessions      uint64
 	TotalMySQLProbes            uint64
 	TotalContainerAPIProbes     uint64
+	TotalLDAPProbes             uint64
+	TotalMemcachedProbes        uint64
 	LogRotations                uint64
 	SignalsByRule               map[string]uint64
 	SignalsRetained             uint64
@@ -148,6 +150,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalWS := s.totalWebSocketSessions
 	totalMySQL := s.totalMySQLProbes
 	totalContainerAPI := s.totalContainerAPIProbes
+	totalLDAP := s.totalLDAPProbes
+	totalMemcached := s.totalMemcachedProbes
 	started := s.started
 	s.mu.Unlock()
 
@@ -183,6 +187,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 		TotalWebSocketSessions:      totalWS,
 		TotalMySQLProbes:            totalMySQL,
 		TotalContainerAPIProbes:     totalContainerAPI,
+		TotalLDAPProbes:             totalLDAP,
+		TotalMemcachedProbes:        totalMemcached,
 		LogRotations:                lr,
 		SignalsByRule:               sigCopy,
 		SignalsRetained:             signalsRetained,

@@ -399,6 +399,13 @@ var mitreCatalog = []mitreSpec{
 		tacticTag: "attack.execution",
 		techTag:   "attack.t1610",
 	},
+	{
+		id:        "T1087.002",
+		name:      "Account Discovery: Domain Account",
+		tactic:    "Discovery",
+		tacticTag: "attack.discovery",
+		techTag:   "attack.t1087.002",
+	},
 }
 
 var mitreByID = func() map[string]mitreSpec {
@@ -1600,7 +1607,7 @@ type mitreHit struct {
 	indicator string
 }
 
-// matchMITRE evaluates all 11 deterministic MITRE ATT&CK rules against a single
+// matchMITRE evaluates all 12 deterministic MITRE ATT&CK rules against a single
 // normalized telemetry record and returns hits in canonical catalog order.
 func matchMITRE(rec normalizedRecord) []mitreHit {
 	rk := strings.ToLower(rec.routeKind)
@@ -1683,6 +1690,10 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 	// 11. T1610: Deploy Container (Docker Engine / OCI Registry)
 	if ind, ok := matchT1610(rk, paths, rec.summary); ok {
 		hits = append(hits, mitreHit{id: "T1610", indicator: ind})
+	}
+	// 12. T1087.002: Account Discovery: Domain Account (LDAPv3 Directory)
+	if ind, ok := matchT1087002(rk, method, paths); ok {
+		hits = append(hits, mitreHit{id: "T1087.002", indicator: ind})
 	}
 
 	return hits
@@ -1794,15 +1805,17 @@ func matchT1213(rk, method string, paths []string) (string, bool) {
 		rk == "redis_decoy" ||
 		rk == "pg_decoy" ||
 		rk == "mysql_decoy" ||
+		rk == "memcached_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
 		if p == "/s3" || strings.HasPrefix(p, "/s3/") ||
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
+			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
 			strings.HasPrefix(p, "/v1/") ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
@@ -1881,6 +1894,21 @@ func matchT1610(rk string, paths []string, summary string) (string, bool) {
 	return "", false
 }
 
+func matchT1087002(rk, method string, paths []string) (string, bool) {
+	if rk == "ldap_decoy" {
+		return "route:ldap_decoy", true
+	}
+	if method == "LDAP" {
+		return "method:LDAP", true
+	}
+	for _, p := range paths {
+		if p == "/ldap" || strings.HasPrefix(p, "/ldap/") {
+			return "path:" + p, true
+		}
+	}
+	return "", false
+}
+
 func computeOfflineADCR(estClientTokens, eventCount, outboundBytes uint64) float64 {
 	if estClientTokens == 0 {
 		return 0
@@ -1915,6 +1943,10 @@ func inferProtocol(rec normalizedRecord) string {
 		return "postgres"
 	case rk == "mysql_decoy" || rec.method == "MYSQL" || lp == "/mysql" || strings.HasPrefix(lp, "/mysql/"):
 		return "mysql"
+	case rk == "ldap_decoy" || rec.method == "LDAP" || lp == "/ldap" || strings.HasPrefix(lp, "/ldap/"):
+		return "ldap"
+	case rk == "memcached_decoy" || rec.method == "MEMCACHED" || lp == "/memcached" || strings.HasPrefix(lp, "/memcached/"):
+		return "memcached"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1955,6 +1987,8 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "redis_decoy" ||
 		rk == "pg_decoy" ||
 		rk == "mysql_decoy" ||
+		rk == "ldap_decoy" ||
+		rk == "memcached_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||

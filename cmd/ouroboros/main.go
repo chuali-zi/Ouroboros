@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v5.0.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v5.1.0 active-defense decoy server,
 // its isolated loopback-only observer console, optional native TLS/JA4 listener,
 // optional HMAC verdict federation, pre-deployment doctor auditor, and offline
 // campaign forensics analyzer.
@@ -32,6 +32,8 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
+	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
@@ -43,10 +45,10 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v5.0.0"
+const version = "v5.1.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-log-max-bytes 0] [-log-max-backups 3]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-log-max-bytes 0] [-log-max-backups 3]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-live-console <url>] [-json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv] [-out <file|->]
@@ -157,7 +159,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, dnsListen, smtpListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
@@ -170,6 +172,8 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&redisListen, "redis-listen", "", "optional Redis RESP2/RESP3 decoy listen address (e.g. 0.0.0.0:6379, empty=off)")
 		flags.StringVar(&pgListen, "pg-listen", "", "optional PostgreSQL v3.0 wire-protocol decoy listen address (e.g. 0.0.0.0:5432, empty=off)")
 		flags.StringVar(&mysqlListen, "mysql-listen", "", "optional MySQL Protocol v10 wire-protocol decoy listen address (e.g. 0.0.0.0:3306, empty=off)")
+		flags.StringVar(&ldapListen, "ldap-listen", "", "optional RFC 4511 LDAPv3 ASN.1 BER directory decoy listen address (e.g. 0.0.0.0:1389, empty=off)")
+		flags.StringVar(&memcachedListen, "memcached-listen", "", "optional Memcached ASCII cache protocol decoy listen address (e.g. 0.0.0.0:11211, empty=off)")
 		flags.StringVar(&dnsListen, "dns-listen", "", "optional RFC 1035 UDP DNS OOB canary decoy listen address (e.g. 0.0.0.0:5353, empty=off)")
 		flags.StringVar(&smtpListen, "smtp-listen", "", "optional RFC 5321/4954 ESMTP/SMTP decoy listen address (e.g. 0.0.0.0:2525, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
@@ -538,6 +542,70 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var ldapLn net.Listener
+	if ldapListen != "" {
+		ldapLn, err = server.Listen(ldapListen)
+		if err != nil {
+			return fmt.Errorf("listen -ldap-listen: %w", err)
+		}
+		defer ldapLn.Close()
+		ldapCfg := ldapdecoy.DefaultConfig()
+		ldapCfg.World = w
+		ldapCfg.DelayMin = l.DelayMin
+		ldapCfg.DelayMax = l.DelayMax
+		ldapCfg.TokenChannel = scene.ChannelLDAP
+		ldapCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		ldapCfg.MintToken = func(req ldapdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelLDAP
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		ldapCfg.OnProbe = func(p ldapdecoy.Probe) {
+			_, _ = store.RecordLDAPProbe(toEngineLDAPProbe(p))
+		}
+		ldapSrv := ldapdecoy.New(ldapCfg)
+		ln := ldapLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return ldapSrv.Serve(runCtx, ln)
+		})
+	}
+
+	var memcachedLn net.Listener
+	if memcachedListen != "" {
+		memcachedLn, err = server.Listen(memcachedListen)
+		if err != nil {
+			return fmt.Errorf("listen -memcached-listen: %w", err)
+		}
+		defer memcachedLn.Close()
+		mcCfg := memcacheddecoy.DefaultConfig()
+		mcCfg.World = w
+		mcCfg.DelayMin = l.DelayMin
+		mcCfg.DelayMax = l.DelayMax
+		mcCfg.TokenChannel = scene.ChannelMemcached
+		mcCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		mcCfg.MintToken = func(req memcacheddecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelMemcached
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		mcCfg.OnProbe = func(p memcacheddecoy.Probe) {
+			_, _ = store.RecordMemcachedProbe(toEngineMemcachedProbe(p))
+		}
+		mcSrv := memcacheddecoy.New(mcCfg)
+		ln := memcachedLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return mcSrv.Serve(runCtx, ln)
+		})
+	}
+
 	var dnsPC net.PacketConn
 	if dnsListen != "" {
 		dnsPC, err = listenUDP(dnsListen)
@@ -620,6 +688,12 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if mysqlLn != nil {
 		fmt.Fprintln(out, "MySQL Decoy:", mysqlLn.Addr().String())
+	}
+	if ldapLn != nil {
+		fmt.Fprintln(out, "LDAP Decoy:", ldapLn.Addr().String())
+	}
+	if memcachedLn != nil {
+		fmt.Fprintln(out, "Memcached Decoy:", memcachedLn.Addr().String())
 	}
 	if dnsPC != nil {
 		fmt.Fprintln(out, "DNS Decoy:", dnsPC.LocalAddr().String())
@@ -807,6 +881,76 @@ func toEngineMySQLProbe(p mysqldecoy.Probe) engine.MySQLProbe {
 		Queries:         p.Queries,
 		QueryCount:      p.QueryCount,
 		SensitiveTables: p.SensitiveTables,
+		IssuedTokens:    issued,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func toEngineLDAPProbe(p ldapdecoy.Probe) engine.LDAPProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.LDAPProbe{
+		IP:                p.IP,
+		BindDN:            p.BindDN,
+		AuthMethod:        p.AuthMethod,
+		AuthAttempted:     p.AuthAttempted,
+		TokenValid:        p.TokenValid,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		TokenClaims:       p.TokenClaims,
+		ForgedToken:       p.ForgedToken,
+		StartTLSRequested: p.StartTLSRequested,
+		Operations:        p.Operations,
+		OpCount:           p.OpCount,
+		SearchBases:       p.SearchBases,
+		SearchFilters:     p.SearchFilters,
+		WriteAttempted:    p.WriteAttempted,
+		IssuedTokens:      issued,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
+func toEngineMemcachedProbe(p memcacheddecoy.Probe) engine.MemcachedProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	return engine.MemcachedProbe{
+		IP:              p.IP,
+		ClientTag:       p.ClientTag,
+		TokenValid:      p.TokenValid,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		TokenClaims:     p.TokenClaims,
+		ForgedToken:     p.ForgedToken,
+		Commands:        p.Commands,
+		CommandCount:    p.CommandCount,
+		SensitiveKeys:   p.SensitiveKeys,
+		WrittenKeys:     p.WrittenKeys,
+		WritesAttempted: p.WritesAttempted,
+		StatsEnumerated: p.StatsEnumerated,
 		IssuedTokens:    issued,
 		BytesRead:       p.BytesRead,
 		BytesWritten:    p.BytesWritten,

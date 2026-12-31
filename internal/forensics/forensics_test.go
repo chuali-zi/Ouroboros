@@ -541,6 +541,86 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			}),
 			wantTech: "T1610",
 		},
+		{
+			name: "T1087.002 via Native ldap_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c13", "ip": "203.0.113.81", "method": "LDAP", "path": "/ldap/search", "route_kind": "ldap_decoy",
+				},
+			}),
+			wantTech: "T1087.002",
+		},
+		{
+			name: "T1087.002 via OCSF 2004 ldap_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(7 * time.Second).UnixMilli(),
+				"message":      "LDAP /ldap/bind -> 200 (ldap_decoy)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c13-2",
+					"title":        "Ouroboros Decoy Event: ldap_decoy",
+					"types":        []string{"ldap_decoy"},
+					"created_time": t0.Add(7 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.82"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c13",
+					"worker_id":   "w-ldap-ocsf",
+					"rule":        "ldap_decoy",
+					"severity":    "info",
+					"path":        "/ldap/bind",
+					"method":      "LDAP",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1087.002",
+		},
+		{
+			name: "T1213 via Native memcached_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c14", "ip": "203.0.113.83", "method": "MEMCACHED", "path": "/memcached/get", "route_kind": "memcached_decoy",
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1213 via OCSF 2004 memcached_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(8 * time.Second).UnixMilli(),
+				"message":      "MEMCACHED /memcached/stats -> 200 (memcached_decoy)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c14-2",
+					"title":        "Ouroboros Decoy Event: memcached_decoy",
+					"types":        []string{"memcached_decoy"},
+					"created_time": t0.Add(8 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.84"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c14",
+					"worker_id":   "w-mc-ocsf",
+					"rule":        "memcached_decoy",
+					"severity":    "info",
+					"path":        "/memcached/stats",
+					"method":      "MEMCACHED",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1213",
+		},
 	}
 
 	allLines := make([]string, 0, len(tests))
@@ -562,12 +642,12 @@ func TestMITREAllTenTechniques(t *testing.T) {
 		}
 	}
 
-	// Combined log must hit ALL 11 canonical MITRE techniques.
+	// Combined log must hit ALL 12 canonical MITRE techniques.
 	combined, err := Analyze(strings.NewReader(strings.Join(allLines, "\n") + "\n"))
 	if err != nil {
 		t.Fatalf("combined Analyze error: %v", err)
 	}
-	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592", "T1071.003", "T1610"}
+	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002"}
 	gotSet := map[string]bool{}
 	for _, m := range combined.MITRE {
 		gotSet[m.TechniqueID] = true
@@ -577,16 +657,16 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			t.Errorf("combined report missing MITRE technique %s (got %v)", id, gotSet)
 		}
 	}
-	if combined.Summary.MITRECount != 11 {
-		t.Errorf("MITRECount=%d, want 11", combined.Summary.MITRECount)
+	if combined.Summary.MITRECount != 12 {
+		t.Errorf("MITRECount=%d, want 12", combined.Summary.MITRECount)
 	}
-	for _, wantProto := range []string{"smtp", "mysql", "container_api"} {
+	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached"} {
 		if !slices.Contains(combined.Summary.Protocols, wantProto) {
 			t.Errorf("Summary.Protocols missing %s: %v", wantProto, combined.Summary.Protocols)
 		}
 	}
-	// Verify c10 (SMTP), c11 (MySQL), and c12 (Container API) promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
-	var foundC10, foundC11, foundC12 bool
+	// Verify c10 (SMTP), c11 (MySQL), c12 (Container API), c13 (LDAP), and c14 (Memcached) promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
+	var foundC10, foundC11, foundC12, foundC13, foundC14 bool
 	for _, camp := range combined.Campaigns {
 		switch camp.CampaignID {
 		case "c10":
@@ -604,19 +684,29 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "container_api") || !slices.Contains(camp.MITRETechniques, "T1610") {
 				t.Errorf("unexpected c12 Container API campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
 			}
+		case "c13":
+			foundC13 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "ldap") || !slices.Contains(camp.MITRETechniques, "T1087.002") {
+				t.Errorf("unexpected c13 LDAP campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
+		case "c14":
+			foundC14 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "memcached") || !slices.Contains(camp.MITRETechniques, "T1213") {
+				t.Errorf("unexpected c14 Memcached campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
 		}
 	}
-	if !foundC10 || !foundC11 || !foundC12 {
-		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v", foundC10, foundC11, foundC12)
+	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 {
+		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v", foundC10, foundC11, foundC12, foundC13, foundC14)
 	}
 	sigmaYAML := string(RenderSigmaYAML(combined))
-	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, "attack.t1071.003", "attack.execution", "attack.t1610"} {
+	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002"} {
 		if !strings.Contains(sigmaYAML, want) {
 			t.Errorf("RenderSigmaYAML missing %s:\n%s", want, sigmaYAML)
 		}
 	}
 	mdReport := string(RenderMarkdown(combined))
-	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固"} {
+	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固"} {
 		if !strings.Contains(mdReport, want) {
 			t.Errorf("RenderMarkdown missing %q", want)
 		}

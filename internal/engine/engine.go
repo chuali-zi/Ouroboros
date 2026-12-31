@@ -209,6 +209,8 @@ type Counters struct {
 	WebSocketSessions      uint64 `json:"websocket_sessions,omitempty"`
 	MySQLProbes            uint64 `json:"mysql_probes,omitempty"`
 	ContainerAPIProbes     uint64 `json:"container_api_probes,omitempty"`
+	LDAPProbes             uint64 `json:"ldap_probes,omitempty"`
+	MemcachedProbes        uint64 `json:"memcached_probes,omitempty"`
 }
 
 type Event struct {
@@ -429,6 +431,8 @@ type Store struct {
 	totalWebSocketSessions      uint64
 	totalMySQLProbes            uint64
 	totalContainerAPIProbes     uint64
+	totalLDAPProbes             uint64
+	totalMemcachedProbes        uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64

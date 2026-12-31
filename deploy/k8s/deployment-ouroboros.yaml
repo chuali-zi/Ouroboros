@@ -26,7 +26,7 @@ metadata:
     app.kubernetes.io/name: ouroboros
     app.kubernetes.io/component: decoy
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v5.0.0
+    app.kubernetes.io/version: v5.1.0
 spec:
   replicas: 1
   selector:
@@ -39,7 +39,7 @@ spec:
         app.kubernetes.io/name: ouroboros
         app.kubernetes.io/component: decoy
         app.kubernetes.io/part-of: ouroboros
-        app.kubernetes.io/version: v5.0.0
+        app.kubernetes.io/version: v5.1.0
     spec:
       automountServiceAccountToken: false
       securityContext:
@@ -83,7 +83,7 @@ spec:
               memory: 32Mi
       containers:
         - name: ouroboros
-          image: ouroboros:v5.0.0
+          image: ouroboros:v5.1.0
           imagePullPolicy: IfNotPresent
           args:
             - "serve"
@@ -110,26 +110,30 @@ spec:
             - "-"
             - "-log-format"
             - "ocsf"
-            # Optional v5.0.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; prepare 0600 tls.key via initContainer):
+            # Optional v5.1.0 native HTTPS/WSS + passive TLS JA4 fingerprinting (omit -tls-cert/-tls-key for ephemeral self-signed cert; prepare 0600 tls.key via initContainer):
             # - "-tls-listen"
             # - "0.0.0.0:8443"
             # - "-tls-cert"
             # - "/run/ouroboros-key/tls.crt"
             # - "-tls-key"
             # - "/run/ouroboros-key/tls.key"
-            # Optional v5.0.0 bounded 24/7 log file rotation (mount writable emptyDir/PVC at /var/log/ouroboros and set -log to file path):
+            # Optional v5.1.0 bounded 24/7 log file rotation (mount writable emptyDir/PVC at /var/log/ouroboros and set -log to file path):
             # - "-log"
             # - "/var/log/ouroboros/telemetry.jsonl"
             # - "-log-max-bytes"
             # - "52428800"
             # - "-log-max-backups"
             # - "5"
-            # Optional v5.0.0 MySQL v10 & ESMTP/SMTP decoys (disabled by default):
+            # Optional v5.1.0 MySQL v10, LDAPv3, Memcached & ESMTP/SMTP decoys (disabled by default):
             # - "-mysql-listen"
             # - "0.0.0.0:3306"
+            # - "-ldap-listen"
+            # - "0.0.0.0:1389"
+            # - "-memcached-listen"
+            # - "0.0.0.0:11211"
             # - "-smtp-listen"
             # - "0.0.0.0:2525"
-            # Optional v5.0.0 cross-node HMAC federation (prepare 0600 fed.key via initContainer):
+            # Optional v5.1.0 cross-node HMAC federation (prepare 0600 fed.key via initContainer):
             # - "-fed-listen"
             # - "0.0.0.0:8444"
             # - "-fed-peers"
