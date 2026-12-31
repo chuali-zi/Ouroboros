@@ -26,13 +26,17 @@ type EpochSlot struct {
 }
 
 // EpochWindow holds the active epoch slot plus a bounded fixed-size array of
-// previous grace slots for zero-drop moving-target prefix and route rotation.
+// previous grace slots for zero-drop moving-target prefix and route rotation,
+// as well as an optional static-prefix fallback slot restricted strictly to
+// offline ChannelCanary tokens.
 type EpochWindow struct {
-	Enabled  bool
-	Interval time.Duration
-	Current  EpochSlot
-	Grace    [MaxEpochGrace]EpochSlot
-	GraceLen int
+	Enabled      bool
+	Interval     time.Duration
+	Current      EpochSlot
+	Grace        [MaxEpochGrace]EpochSlot
+	GraceLen     int
+	CanaryActive bool
+	Canary       EpochSlot
 }
 
 // NewStaticEpochWindow builds a disabled EpochWindow pinned to the scenario's
@@ -48,6 +52,28 @@ func NewStaticEpochWindow(basePrefix string, masterKey [32]byte) *EpochWindow {
 			SigningKey: masterKey,
 		},
 	}
+}
+
+// WithCanaryKey attaches the domain-isolated static-prefix canary verification
+// slot to ew and returns ew for chaining. Call before publishing ew across
+// goroutines. Fallback verification strictly accepts only ChannelCanary tokens.
+func (ew *EpochWindow) WithCanaryKey(basePrefix string, canaryKey [32]byte) *EpochWindow {
+	if ew == nil {
+		return nil
+	}
+	if basePrefix == "" {
+		ew.CanaryActive = false
+		ew.Canary = EpochSlot{}
+		return ew
+	}
+	ew.CanaryActive = true
+	ew.Canary = EpochSlot{
+		Index:      0,
+		Prefix:     basePrefix,
+		APIMount:   "/api/v1",
+		SigningKey: canaryKey,
+	}
+	return ew
 }
 
 func epochIndexAt(at time.Time, interval time.Duration) int64 {
@@ -141,8 +167,9 @@ func (ew *EpochWindow) MatchAPIRoute(normPath string) (rel string, epochLag int,
 	return "", 0, false
 }
 
-// ExtractRawTokenWindow extracts a HoneyToken candidate matching either the
-// active epoch prefix or any retained grace slot prefix.
+// ExtractRawTokenWindow extracts a HoneyToken candidate matching the active
+// epoch prefix, any retained grace slot prefix, or the static canary prefix
+// when CanaryActive is enabled.
 func ExtractRawTokenWindow(ew *EpochWindow, raw string) string {
 	if ew == nil || raw == "" {
 		return ""
@@ -157,11 +184,17 @@ func ExtractRawTokenWindow(ew *EpochWindow, raw string) string {
 			}
 		}
 	}
+	if ew.CanaryActive && ew.Canary.Prefix != "" {
+		if tok := ExtractRawToken(ew.Canary.Prefix, raw); tok != "" {
+			return tok
+		}
+	}
 	return ""
 }
 
 // VerifyAnyTokenWindow verifies a multi-format HoneyToken against the current
-// epoch slot and all grace slots, reporting the matched epochLag (0 = current).
+// epoch slot, all grace slots, and (when CanaryActive is set) the domain-isolated
+// static canary slot strictly restricted to ChannelCanary tokens (epochLag = 0).
 func VerifyAnyTokenWindow(ew *EpochWindow, raw string) (claims TokenClaims, format string, epochLag int, ok bool) {
 	if ew == nil || raw == "" {
 		return TokenClaims{}, "", 0, false
@@ -175,6 +208,11 @@ func VerifyAnyTokenWindow(ew *EpochWindow, raw string) (claims TokenClaims, form
 			if cl, fmtName, valid := VerifyAnyToken(slot.Prefix, slot.SigningKey, raw); valid {
 				return cl, fmtName, i + 1, true
 			}
+		}
+	}
+	if ew.CanaryActive && ew.Canary.Prefix != "" {
+		if cl, fmtName, valid := VerifyAnyToken(ew.Canary.Prefix, ew.Canary.SigningKey, raw); valid && cl.Channel == ChannelCanary {
+			return cl, fmtName, 0, true
 		}
 	}
 	return TokenClaims{}, "", 0, false

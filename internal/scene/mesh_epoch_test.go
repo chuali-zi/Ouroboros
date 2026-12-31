@@ -179,3 +179,123 @@ func TestEpochWindowRotationAndGrace(t *testing.T) {
 		t.Fatalf("native /api/v1/ failed under epoch window: rel=%q lag=%d ok=%v", rel, lag, ok)
 	}
 }
+
+func TestEpochWindowCanaryFallbackAndChannelIsolation(t *testing.T) {
+	w, err := Compile(config.Default)
+	if err != nil {
+		t.Fatal(err)
+	}
+	master := DeriveSigningKey(w.Seed(), []byte("ephemeral-live-instance-secret!!"))
+	canaryKey := w.DeriveCanarySigningKey(nil)
+	wrongCanaryKey := w.DeriveCanarySigningKey([]byte("different-canary-shared-secret!!"))
+
+	// Nil receiver and empty prefix guards.
+	var nilEW *EpochWindow
+	if nilEW.WithCanaryKey("hlk", canaryKey) != nil {
+		t.Fatal("nil EpochWindow.WithCanaryKey returned non-nil")
+	}
+	emptyPrefixEW := NewStaticEpochWindow("hlk", master).WithCanaryKey("", canaryKey)
+	if emptyPrefixEW.CanaryActive {
+		t.Fatal("empty basePrefix should not activate CanaryActive")
+	}
+
+	// Default windows without WithCanaryKey keep CanaryActive=false.
+	baseTime := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	interval := 5 * time.Minute
+	plainStatic := NewStaticEpochWindow("hlk", master)
+	plainMTD := DeriveEpochWindow("hlk", master, baseTime, interval, 2)
+	if plainStatic.CanaryActive || plainMTD.CanaryActive {
+		t.Fatal("CanaryActive should default to false before WithCanaryKey")
+	}
+
+	cid := "cafebabe0042"
+	canaryRaw, canaryTID, err := EncodeToken("hlk", canaryKey, ChannelCanary, 0, cid, 3)
+	if err != nil {
+		t.Fatalf("EncodeToken ChannelCanary: %v", err)
+	}
+	canaryJWT := FormatToken(TokenFormatJWT, canaryRaw, "app_sid", "svc-canary", w.Domain(), 0, canaryKey)
+	canaryAPIKey := FormatToken(TokenFormatAPIKey, canaryRaw, "app_sid", "svc-canary", w.Domain(), 0, canaryKey)
+	canaryCookie := FormatToken(TokenFormatCookie, canaryRaw, "app_sid", "svc-canary", w.Domain(), 0, canaryKey)
+
+	// Without WithCanaryKey, offline canary token is rejected.
+	if _, _, _, ok := VerifyAnyTokenWindow(plainStatic, canaryRaw); ok {
+		t.Fatal("plainStatic verified canary token without WithCanaryKey")
+	}
+	if _, _, _, ok := VerifyAnyTokenWindow(plainMTD, canaryRaw); ok {
+		t.Fatal("plainMTD verified canary token without WithCanaryKey")
+	}
+
+	// Test both static and MTD-rotated (10 epochs later!) windows with WithCanaryKey attached.
+	staticEW := NewStaticEpochWindow("hlk", master).WithCanaryKey("hlk", canaryKey)
+	mtdEW := DeriveEpochWindow("hlk", master, baseTime.Add(10*interval), interval, 2).WithCanaryKey("hlk", canaryKey)
+
+	for _, wtc := range []struct {
+		name string
+		ew   *EpochWindow
+	}{
+		{"static", staticEW},
+		{"mtd_rotated", mtdEW},
+	} {
+		if !wtc.ew.CanaryActive || wtc.ew.Canary.Prefix != "hlk" || wtc.ew.Canary.SigningKey != canaryKey {
+			t.Fatalf("%s: unexpected Canary slot: active=%v slot=%+v", wtc.name, wtc.ew.CanaryActive, wtc.ew.Canary)
+		}
+
+		for _, carrier := range []struct {
+			in      string
+			wantFmt string
+		}{
+			{canaryRaw, TokenFormatBearer},
+			{"Bearer " + canaryRaw, TokenFormatBearer},
+			{canaryAPIKey, TokenFormatAPIKey},
+			{canaryJWT, TokenFormatJWT},
+			{"Bearer " + canaryJWT, TokenFormatJWT},
+			{canaryCookie, TokenFormatCookie},
+			{"other=1; " + canaryCookie + "; tail=2", TokenFormatCookie},
+			{"other=1; app_sid=" + canaryJWT, TokenFormatCookie},
+		} {
+			if got := ExtractRawTokenWindow(wtc.ew, carrier.in); got != canaryRaw {
+				t.Fatalf("%s: ExtractRawTokenWindow(%q) = %q, want %q", wtc.name, carrier.in, got, canaryRaw)
+			}
+			cl, gotFmt, lag, ok := VerifyAnyTokenWindow(wtc.ew, carrier.in)
+			if !ok || gotFmt != carrier.wantFmt || lag != 0 || cl.Channel != ChannelCanary || cl.TokenID != canaryTID || cl.CampaignID != cid {
+				t.Fatalf("%s: VerifyAnyTokenWindow(%q) = (%+v, %q, lag=%d, ok=%v)", wtc.name, carrier.in, cl, gotFmt, lag, ok)
+			}
+		}
+
+		// Wrong canary key must reject ChannelCanary tokens.
+		wrongTok, _, err := EncodeToken("hlk", wrongCanaryKey, ChannelCanary, 0, cid, 9)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, ok := VerifyAnyTokenWindow(wtc.ew, wrongTok); ok {
+			t.Fatalf("%s: accepted ChannelCanary token signed with wrong key", wtc.name)
+		}
+
+		// SECURITY INVARIANT: canaryKey MUST NEVER validate forged tokens for Channels 1..32!
+		for ch := uint8(1); ch <= 32; ch++ {
+			forgedRaw, _, err := EncodeToken("hlk", canaryKey, ch, 2, cid, uint32(ch))
+			if err != nil {
+				t.Fatalf("EncodeToken ch=%d: %v", ch, err)
+			}
+			forgedAPI := FormatToken(TokenFormatAPIKey, forgedRaw, "app_sid", "svc-evil", w.Domain(), 2, canaryKey)
+			forgedJWT := FormatToken(TokenFormatJWT, forgedRaw, "app_sid", "svc-evil", w.Domain(), 2, canaryKey)
+			forgedCookie := FormatToken(TokenFormatCookie, forgedRaw, "app_sid", "svc-evil", w.Domain(), 2, canaryKey)
+			for _, candidate := range []string{forgedRaw, forgedAPI, forgedJWT, forgedCookie} {
+				if cl, _, _, ok := VerifyAnyTokenWindow(wtc.ew, candidate); ok {
+					t.Fatalf("%s: canary fallback accepted forged channel %d token (%+v)", wtc.name, ch, cl)
+				}
+			}
+		}
+	}
+
+	// Online MTD tokens continue working with current (lag 0) and grace (lag 1) slots alongside CanaryActive.
+	ewPrev := DeriveEpochWindow("hlk", master, baseTime.Add(9*interval), interval, 2)
+	graceTok, graceTID, err := EncodeToken(ewPrev.Current.Prefix, ewPrev.Current.SigningKey, ChannelVault, 2, cid, 11)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, fmtName, lag, ok := VerifyAnyTokenWindow(mtdEW, graceTok)
+	if !ok || fmtName != TokenFormatBearer || lag != 1 || cl.Channel != ChannelVault || cl.TokenID != graceTID {
+		t.Fatalf("MTD grace token failed when CanaryActive=true: cl=%+v fmt=%q lag=%d ok=%v", cl, fmtName, lag, ok)
+	}
+}

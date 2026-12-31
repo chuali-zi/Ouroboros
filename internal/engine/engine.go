@@ -102,6 +102,7 @@ func (l Limits) String() string {
 type Options struct {
 	Clock            func() time.Time
 	InstanceSecret   []byte
+	CanarySecret     []byte
 	DeterministicIDs bool
 	LogWriter        io.Writer
 	LogCloser        io.Closer
@@ -393,6 +394,7 @@ type Store struct {
 	customClock    bool
 	started        time.Time
 	signingKey     [32]byte
+	canaryKey      [32]byte
 	detSeed        []byte
 	detIDs         bool
 	epochWin       atomic.Pointer[scene.EpochWindow]
@@ -493,6 +495,7 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		customClock:    customClock,
 		started:        clock(),
 		signingKey:     scene.DeriveSigningKey(w.Seed(), secret),
+		canaryKey:      w.DeriveCanarySigningKey(opts.CanarySecret),
 		detSeed:        append([]byte(nil), secret...),
 		detIDs:         opts.DeterministicIDs,
 		onLocalVerdict: opts.OnLocalVerdict,
@@ -1414,8 +1417,22 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 				originStep = tokMeta.issuedStep
 				tokMeta.redeemedCount++
 				tokMeta.lastRedeemer = workerID
-			} else if !workerExisted && existingWorkers > 0 {
-				originWorker = c.workerOrder[0]
+			} else {
+				if claims.Channel == scene.ChannelCanary {
+					tx.recordTokenLocked(&issuedToken{
+						tokenID:        claims.TokenID,
+						channel:        claims.Channel,
+						depth:          int(claims.Depth),
+						originWorkerID: "",
+						issuedStep:     0,
+						issuedAt:       startAt,
+						redeemedCount:  1,
+						lastRedeemer:   workerID,
+					})
+				}
+				if !workerExisted && existingWorkers > 0 {
+					originWorker = c.workerOrder[0]
+				}
 			}
 			if c.dedup.markString(c.dedup.redeemed, claims.TokenID+"|"+workerID, maxDedupPerCategory) {
 				tx.redeemedCount++

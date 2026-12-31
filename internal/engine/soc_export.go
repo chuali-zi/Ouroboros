@@ -916,6 +916,8 @@ func protocolFromChannel(ch string) string {
 		return "amqp"
 	case "search":
 		return "search"
+	case "canary":
+		return "canary"
 	case "redis":
 		return "redis"
 	case "postgres":

@@ -619,12 +619,26 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 				originStep = tokMeta.issuedStep
 				tokMeta.redeemedCount++
 				tokMeta.lastRedeemer = workerID
-			} else if !workerExisted && existingWorkers > 0 {
-				originWorker = c.workerOrder[0]
-			} else if claims.Channel != 0 && claims.Channel != in.ownChannel {
-				// Token originally issued on another protocol channel (e.g. HTTP /.env or K8s)
-				// whose original campaign already rotated out still proves cross-protocol pivot.
-				originWorker = "channel:" + scene.ChannelName(claims.Channel)
+			} else {
+				if claims.Channel == scene.ChannelCanary {
+					tx.recordTokenLocked(&issuedToken{
+						tokenID:        claims.TokenID,
+						channel:        claims.Channel,
+						depth:          int(claims.Depth),
+						originWorkerID: "",
+						issuedStep:     0,
+						issuedAt:       startAt,
+						redeemedCount:  1,
+						lastRedeemer:   workerID,
+					})
+				}
+				if !workerExisted && existingWorkers > 0 {
+					originWorker = c.workerOrder[0]
+				} else if claims.Channel != 0 && claims.Channel != in.ownChannel {
+					// Token originally issued on another protocol channel (e.g. HTTP /.env or K8s)
+					// whose original campaign already rotated out still proves cross-protocol pivot.
+					originWorker = "channel:" + scene.ChannelName(claims.Channel)
+				}
 			}
 
 			if c.dedup.markString(c.dedup.redeemed, claims.TokenID+"|"+workerID, maxDedupPerCategory) {

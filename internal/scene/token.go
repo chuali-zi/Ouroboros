@@ -47,6 +47,7 @@ const (
 	ChannelEtcd         uint8 = 30
 	ChannelAMQP         uint8 = 31
 	ChannelSearch       uint8 = 32
+	ChannelCanary       uint8 = 33
 
 	TokenFormatBearer = "bearer"
 	TokenFormatJWT    = "jwt"
@@ -92,6 +93,7 @@ var channelNames = map[uint8]string{
 	ChannelEtcd:         "etcd",
 	ChannelAMQP:         "amqp",
 	ChannelSearch:       "search",
+	ChannelCanary:       "canary",
 }
 
 // ChannelName returns the canonical channel label for a HoneyToken channel ID.
@@ -124,6 +126,53 @@ func DeriveSigningKey(seed uint32, instanceSecret []byte) [32]byte {
 	return out
 }
 
+// DeriveCanarySigningKey derives a domain-isolated 32-byte signing key dedicated
+// exclusively to offline ChannelCanary tokens using the canonical message:
+//
+//	msg = "ouroboros-canary-v1|" || seed_be4 || "|" || worldID || "|" || tokenPrefix || "|" || domain
+//
+// When explicitKey is empty, it returns SHA-256(msg) so offline canary packs
+// and live sensors sharing the same scenario JSON interoperate out of the box.
+// When explicitKey is non-empty, it returns HMAC-SHA256(explicitKey, msg)
+// without modifying explicitKey.
+func DeriveCanarySigningKey(worldID string, seed uint32, tokenPrefix, domain string, explicitKey []byte) [32]byte {
+	var seedBuf [4]byte
+	binary.BigEndian.PutUint32(seedBuf[:], seed)
+
+	writeMsg := func(w interface{ Write([]byte) (int, error) }) {
+		_, _ = w.Write([]byte("ouroboros-canary-v1|"))
+		_, _ = w.Write(seedBuf[:])
+		_, _ = w.Write([]byte("|"))
+		_, _ = w.Write([]byte(worldID))
+		_, _ = w.Write([]byte("|"))
+		_, _ = w.Write([]byte(tokenPrefix))
+		_, _ = w.Write([]byte("|"))
+		_, _ = w.Write([]byte(domain))
+	}
+
+	var out [32]byte
+	if len(explicitKey) == 0 {
+		h := sha256.New()
+		writeMsg(h)
+		copy(out[:], h.Sum(nil))
+		return out
+	}
+	mac := hmac.New(sha256.New, explicitKey)
+	writeMsg(mac)
+	copy(out[:], mac.Sum(nil))
+	return out
+}
+
+// DeriveCanarySigningKey derives the world's domain-isolated ChannelCanary
+// signing key from w.ID(), w.Seed(), w.TokenPrefix(), w.Domain(), and optional
+// explicitKey without modifying explicitKey.
+func (w *World) DeriveCanarySigningKey(explicitKey []byte) [32]byte {
+	if w == nil {
+		return DeriveCanarySigningKey("", 0, "", "", explicitKey)
+	}
+	return DeriveCanarySigningKey(w.id, w.profile.Seed, w.profile.TokenPrefix, w.profile.Domain, explicitKey)
+}
+
 // FormatTokenID returns the canonical display ID ht-<campaignID[:8]>-<04d>.
 func FormatTokenID(campaignID string, seq uint32) string {
 	prefix := campaignID
@@ -135,7 +184,7 @@ func FormatTokenID(campaignID string, seq uint32) string {
 
 // EncodeToken mints a signed HoneyToken following the 24-byte binary layout:
 //   - byte[0]:     Version (0x01)
-//   - byte[1]:     Channel (1..32)
+//   - byte[1]:     Channel (1..33)
 //   - byte[2:4]:   uint16 BigEndian Depth (0..65535)
 //   - byte[4:10]:  Raw 6-byte CampaignID (12 lowercase hex chars)
 //   - byte[10:14]: uint32 BigEndian per-campaign TokenSeq

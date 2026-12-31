@@ -2,6 +2,8 @@ package scene
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"math"
@@ -248,6 +250,7 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 		{ChannelEtcd, "etcd"},
 		{ChannelAMQP, "amqp"},
 		{ChannelSearch, "search"},
+		{ChannelCanary, "canary"},
 	} {
 		if ChannelName(tc.ch) != tc.name {
 			t.Fatalf("ChannelName(%d)=%q, want %q", tc.ch, ChannelName(tc.ch), tc.name)
@@ -306,18 +309,100 @@ func TestMultiFormatHoneyTokensAndNewChannels(t *testing.T) {
 	if ChannelGit != 2 || ChannelName(ChannelGit) != "git" {
 		t.Fatalf("unexpected existing git channel: id=%d name=%q", ChannelGit, ChannelName(ChannelGit))
 	}
-	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 || ChannelMySQL != 24 || ChannelContainerAPI != 25 || ChannelLDAP != 26 || ChannelMemcached != 27 || ChannelVault != 28 || ChannelConsul != 29 || ChannelEtcd != 30 || ChannelAMQP != 31 || ChannelSearch != 32 {
-		t.Fatalf("unexpected v3.2..v6.1 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d mysql=%d container_api=%d ldap=%d memcached=%d vault=%d consul=%d etcd=%d amqp=%d search=%d",
-			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket, ChannelMySQL, ChannelContainerAPI, ChannelLDAP, ChannelMemcached, ChannelVault, ChannelConsul, ChannelEtcd, ChannelAMQP, ChannelSearch)
+	if ChannelRedis != 16 || ChannelPostgres != 17 || ChannelDNS != 18 || ChannelObjectStore != 19 || ChannelGitCommit != 20 || ChannelAIGateway != 21 || ChannelSMTP != 22 || ChannelWebSocket != 23 || ChannelMySQL != 24 || ChannelContainerAPI != 25 || ChannelLDAP != 26 || ChannelMemcached != 27 || ChannelVault != 28 || ChannelConsul != 29 || ChannelEtcd != 30 || ChannelAMQP != 31 || ChannelSearch != 32 || ChannelCanary != 33 {
+		t.Fatalf("unexpected v3.2..v6.2 channel IDs: redis=%d postgres=%d dns=%d object_store=%d git_commit=%d ai_gateway=%d smtp=%d websocket=%d mysql=%d container_api=%d ldap=%d memcached=%d vault=%d consul=%d etcd=%d amqp=%d search=%d canary=%d",
+			ChannelRedis, ChannelPostgres, ChannelDNS, ChannelObjectStore, ChannelGitCommit, ChannelAIGateway, ChannelSMTP, ChannelWebSocket, ChannelMySQL, ChannelContainerAPI, ChannelLDAP, ChannelMemcached, ChannelVault, ChannelConsul, ChannelEtcd, ChannelAMQP, ChannelSearch, ChannelCanary)
 	}
-	if len(channelNames) != 32 {
-		t.Fatalf("expected 32 registered channels, got %d", len(channelNames))
+	if len(channelNames) != 33 {
+		t.Fatalf("expected 33 registered channels, got %d", len(channelNames))
 	}
-	if ChannelName(33) != "unknown" {
-		t.Fatalf("ChannelName(33)=%q, want unknown", ChannelName(33))
+	if ChannelName(34) != "unknown" {
+		t.Fatalf("ChannelName(34)=%q, want unknown", ChannelName(34))
 	}
-	if _, _, err := EncodeToken("dpp", key, 33, 0, cid, 1); err == nil {
-		t.Fatal("EncodeToken accepted unknown channel 33")
+	if _, _, err := EncodeToken("dpp", key, 34, 0, cid, 1); err == nil {
+		t.Fatal("EncodeToken accepted unknown channel 34")
+	}
+}
+
+func TestDeriveCanarySigningKeyDomainIsolation(t *testing.T) {
+	w, err := Compile(config.Default)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default mode (empty explicitKey): SHA-256 over canonical domain-separated message.
+	kNil := w.DeriveCanarySigningKey(nil)
+	kEmpty := w.DeriveCanarySigningKey([]byte{})
+	kFunc := DeriveCanarySigningKey(w.ID(), w.Seed(), w.TokenPrefix(), w.Domain(), nil)
+	if kNil != kEmpty || kNil != kFunc {
+		t.Fatalf("default canary key mismatch: nil=%x empty=%x func=%x", kNil, kEmpty, kFunc)
+	}
+
+	// Verify exact byte-for-byte canonical SHA-256 vector.
+	var wantMsg bytes.Buffer
+	wantMsg.WriteString("ouroboros-canary-v1|")
+	wantMsg.Write([]byte{
+		byte(w.Seed() >> 24),
+		byte(w.Seed() >> 16),
+		byte(w.Seed() >> 8),
+		byte(w.Seed()),
+	})
+	wantMsg.WriteByte('|')
+	wantMsg.WriteString(w.ID())
+	wantMsg.WriteByte('|')
+	wantMsg.WriteString(w.TokenPrefix())
+	wantMsg.WriteByte('|')
+	wantMsg.WriteString(w.Domain())
+
+	wantDefault := sha256.Sum256(wantMsg.Bytes())
+	if kNil != wantDefault {
+		t.Fatalf("default canary key = %x, want SHA256(canonicalMsg) = %x", kNil, wantDefault)
+	}
+
+	// Hardened explicit HMAC-SHA256 mode: must match HMAC and not mutate caller slice.
+	origSecret := []byte("canary-shared-secret-32bytes-key!")
+	secretCopy := append([]byte(nil), origSecret...)
+	kExplicit := w.DeriveCanarySigningKey(secretCopy)
+	if !bytes.Equal(secretCopy, origSecret) {
+		t.Fatal("DeriveCanarySigningKey mutated caller explicitKey slice")
+	}
+	if kExplicit == kNil {
+		t.Fatal("explicit HMAC canary key collided with default scenario-derived key")
+	}
+	mac := hmac.New(sha256.New, origSecret)
+	mac.Write(wantMsg.Bytes())
+	var wantHMAC [32]byte
+	copy(wantHMAC[:], mac.Sum(nil))
+	if kExplicit != wantHMAC {
+		t.Fatalf("explicit canary key = %x, want HMAC-SHA256 = %x", kExplicit, wantHMAC)
+	}
+
+	// Domain isolation against instance signing key and every canonical field.
+	if kExplicit == DeriveSigningKey(w.Seed(), origSecret) {
+		t.Fatal("canary key collided with DeriveSigningKey")
+	}
+	if kNil == DeriveSigningKey(w.Seed(), nil) {
+		t.Fatal("default canary key collided with DeriveSigningKey(seed, nil)")
+	}
+	for _, tc := range []struct {
+		name string
+		got  [32]byte
+	}{
+		{"diff_worldID", DeriveCanarySigningKey(w.ID()+"x", w.Seed(), w.TokenPrefix(), w.Domain(), nil)},
+		{"diff_seed", DeriveCanarySigningKey(w.ID(), w.Seed()+1, w.TokenPrefix(), w.Domain(), nil)},
+		{"diff_prefix", DeriveCanarySigningKey(w.ID(), w.Seed(), "alt", w.Domain(), nil)},
+		{"diff_domain", DeriveCanarySigningKey(w.ID(), w.Seed(), w.TokenPrefix(), "alt.internal", nil)},
+		{"diff_explicit", w.DeriveCanarySigningKey([]byte("other-shared-secret-32bytes-key!!"))},
+	} {
+		if tc.got == kNil || tc.got == kExplicit {
+			t.Errorf("domain isolation failure for %s", tc.name)
+		}
+	}
+
+	// Nil World must not panic.
+	var nilWorld *World
+	if got := nilWorld.DeriveCanarySigningKey(nil); got != DeriveCanarySigningKey("", 0, "", "", nil) {
+		t.Fatalf("nil World DeriveCanarySigningKey mismatch: %x", got)
 	}
 }
 

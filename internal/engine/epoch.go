@@ -11,7 +11,7 @@ func (s *Store) initEpochWindow() {
 		s.started,
 		s.limits.EpochInterval,
 		s.limits.EpochGrace,
-	)
+	).WithCanaryKey(s.w.TokenPrefix(), s.canaryKey)
 	s.epochWin.Store(ew)
 }
 
@@ -20,7 +20,8 @@ func (s *Store) initEpochWindow() {
 func (s *Store) EpochWindow() *scene.EpochWindow {
 	cur := s.epochWin.Load()
 	if cur == nil {
-		ew := scene.DeriveEpochWindow(s.w.TokenPrefix(), s.signingKey, s.now(), s.limits.EpochInterval, s.limits.EpochGrace)
+		ew := scene.DeriveEpochWindow(s.w.TokenPrefix(), s.signingKey, s.now(), s.limits.EpochInterval, s.limits.EpochGrace).
+			WithCanaryKey(s.w.TokenPrefix(), s.canaryKey)
 		s.epochWin.Store(ew)
 		return ew
 	}
@@ -39,7 +40,8 @@ func (s *Store) EpochWindow() *scene.EpochWindow {
 	if cur.Current.Index == idx {
 		return cur
 	}
-	next := scene.DeriveEpochWindow(s.w.TokenPrefix(), s.signingKey, now, cur.Interval, s.limits.EpochGrace)
+	next := scene.DeriveEpochWindow(s.w.TokenPrefix(), s.signingKey, now, cur.Interval, s.limits.EpochGrace).
+		WithCanaryKey(s.w.TokenPrefix(), s.canaryKey)
 	s.epochWin.Store(next)
 	return next
 }
