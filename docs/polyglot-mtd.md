@@ -1,14 +1,14 @@
-# Ouroboros v5.0.0 多协议动态目标欺骗、GraphQL/DiagWorkflow、SSH HASSH 与 STIX 2.1 工程指南
+# Ouroboros v5.1.0 多协议动态目标欺骗、GraphQL/DiagWorkflow、SSH HASSH 与 STIX 2.1 工程指南
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
 
-本文档为 **Ouroboros（起始于 v2.5.0、现已演进至 v5.0.0）** 多协议动态目标（Polyglot MTD）核心内核提供权威工程规范，涵盖 `OrgMesh`、`EpochWindow`、有界 GraphQL、4 态纯内存 `DiagWorkflow` + SSE、RFC 4253 SSH HASSH、确定性 STIX 2.1 Bundle 导出与 `CampaignMeter` 成本不对称计量器；**v5.0.0 纯 Go MySQL Protocol v10 诱饵、Docker Engine & OCI Registry v2 容器逃逸诱捕与 `ouroboros doctor` 7 项自检详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，**原生 TLS ClientHello JA4 被动指纹、RFC 6455 WebSocket 双向诱捕、`GET /mcp` SSE 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，**多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 11 项 ATT&CK 离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，**Redis RESP2/RESP3、PostgreSQL v3.0 与 RFC 5321/4954 ESMTP/SMTP 诱捕详见 [数据面与邮件凭据诱捕手册](data-decoys.md)**，**RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 零停机热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。全部能力严格遵守 **Go 1.22 纯标准库**（`go.mod` 零第三方依赖）、**零 `os/exec`**、**零运行时 LLM**，并对 `v1.0 / v2.0 / v2.5 / v3.0 / v3.1 / v3.2 / v3.3 / v4.0 / v4.1 / v4.2` `scenario.json` 与 `internal/safejson` 保持 **100% 向后兼容**。
+本文档为 **Ouroboros（起始于 v2.5.0、现已演进至 v5.1.0）** 多协议动态目标（Polyglot MTD）核心内核提供权威工程规范，涵盖 `OrgMesh`、`EpochWindow`、有界 GraphQL、4 态纯内存 `DiagWorkflow` + SSE、RFC 4253 SSH HASSH、确定性 STIX 2.1 Bundle 导出与 `CampaignMeter` 成本不对称计量器；**v5.1.0 纯 Go RFC 4511 LDAPv3 目录诱饵、Memcached ASCII 缓存诱饵以及 Redis/PG/SMTP 诱捕详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)**，**MySQL Protocol v10 诱饵、Docker Engine & OCI Registry v2 容器逃逸诱捕与 `ouroboros doctor` 7 项自检详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，**原生 TLS ClientHello JA4 被动指纹、RFC 6455 WebSocket 双向诱捕、`GET /mcp` SSE 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，**多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 12 项 ATT&CK 离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，**RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 零停机热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。全部能力严格遵守 **Go 1.22 纯标准库**（`go.mod` 零第三方依赖）、**零 `os/exec`**、**零运行时 LLM**，并对 `v1.0 / v2.0 / v2.5 / v3.0 / v3.1 / v3.2 / v3.3 / v4.0 / v4.1 / v4.2 / v5.0` `scenario.json` 与 `internal/safejson` 保持 **100% 向后兼容**。
 
 ---
 
-## 1. 多协议动态目标（Polyglot MTD）全景架构（v5.0.0）
+## 1. 多协议动态目标（Polyglot MTD）全景架构（v5.1.0）
 
-Ouroboros 主动防御内核现已完整贯通 **原生 HTTPS/WSS(TLS JA4) + Docker Engine & OCI Registry v2 容器逃逸诱捕（C5）+ RFC 6455 WebSocket 双向诱捕 + HTTP REST + MCP JSON-RPC 2.0（含 `GET /mcp` Streamable HTTP SSE）+ 有界 GraphQL + 合成内部 AI 网关/RAG + 云 IMDS/K8s + 深度 Git/S3 循环迷宫 + RFC 4253 SSH HASSH + Redis RESP2/RESP3 + PostgreSQL v3.0 + MySQL Protocol v10 + RFC 5321/4954 ESMTP/SMTP + RFC 1035 UDP DNS 外带金丝雀** 全栈融合欺骗面，叠加战役级有限多主机拓扑（`OrgMesh`）、无锁时间纪元前缀轮转（`EpochWindow`，覆盖全 **25 通道**）、认知摩擦自适应（L0–L3）、4 态纯内存诊断工作流与 SSE 日志流（`DiagWorkflow`）及多节点 HMAC 威胁裁决联邦网，并在观测面配齐 **Console UI v5.0（13 格态势条含 Docker/OCI & MySQL v10）**、**STIX 2.1 Bundle 导出**（含 `"mysql-decoy"`、`"container-api-decoy"`、`x_ouroboros_ja4` 与 `"websocket-decoy"` 标签）、**Sigma v2 YAML（含 `attack.t1610`、`mysql_decoy`、`container_api_*`、`tls.ja4`、`ws_decoy` 与 `T1071.003`）与 IOC JSON/CSV 一键导出**、**OpenMetrics 55 指标族（61 序列）** 与零额外堆分配的 **`CampaignMeter` 攻防成本不对称计量器**。
+Ouroboros 主动防御内核现已完整贯通 **原生 HTTPS/WSS(TLS JA4) + Docker Engine & OCI Registry v2 容器逃逸诱捕（C5）+ RFC 6455 WebSocket 双向诱捕 + HTTP REST + MCP JSON-RPC 2.0（含 `GET /mcp` Streamable HTTP SSE）+ 有界 GraphQL + 合成内部 AI 网关/RAG + 云 IMDS/K8s + 深度 Git/S3 循环迷宫 + RFC 4253 SSH HASSH + Redis RESP2/RESP3 + PostgreSQL v3.0 + MySQL Protocol v10 + RFC 4511 LDAPv3 企业目录 + Memcached ASCII 缓存 + RFC 5321/4954 ESMTP/SMTP + RFC 1035 UDP DNS 外带金丝雀** 全栈融合欺骗面，叠加战役级有限多主机拓扑（`OrgMesh`）、无锁时间纪元前缀轮转（`EpochWindow`，覆盖全 **27 通道**）、认知摩擦自适应（L0–L3）、4 态纯内存诊断工作流与 SSE 日志流（`DiagWorkflow`）及多节点 HMAC 威胁裁决联邦网，并在观测面配齐 **Console UI v5.1（15 格态势条含 LDAPv3 & Memcached）**、**STIX 2.1 Bundle 导出**（含 `"ldap-decoy"`、`"memcached-decoy"`、`"mysql-decoy"`、`"container-api-decoy"`、`x_ouroboros_ja4` 与 `"websocket-decoy"` 标签）、**Sigma v2 YAML（含 `attack.t1087.002`、`ldap_decoy`、`memcached_decoy`、`attack.t1610`、`mysql_decoy`、`container_api_*`、`tls.ja4`、`ws_decoy` 与 `T1071.003`）与 IOC JSON/CSV 一键导出**、**OpenMetrics 57 指标族（63 序列）** 与零额外堆分配的 **`CampaignMeter` 攻防成本不对称计量器**。
 
 ```mermaid
 flowchart LR
@@ -16,32 +16,32 @@ flowchart LR
         W1["HTTPS/WSS (TLS JA4) / Docker & OCI / WebSocket / AI Gateway & RAG / Cloud / Git & S3"]
         W2["MCP JSON-RPC & SSE / GraphQL Worker"]
         W3["SSH Scanner / Paramiko / OpenSSH"]
-        W4["Redis / PostgreSQL / MySQL v10 / SMTP / UDP DNS OOB 客户端"]
+        W4["Redis / PG / MySQL / LDAPv3 / Memcached / SMTP / UDP DNS 客户端"]
     end
 
-    subgraph Decoy["Ouroboros v5.0.0 多协议与外带动态目标欺骗面"]
+    subgraph Decoy["Ouroboros v5.1.0 多协议与外带动态目标欺骗面"]
         HTTP["-listen & -tls-listen (internal/tlsfp JA4 + internal/site 含 container_decoy/ws/mcp)"]
         MTD["OrgMesh 多虚拟主机 + EpochWindow /api/e6hex/ (含 /ws)"]
         GQL["Bounded GraphQL (8KiB / Depth 6 / 零 regexp)"]
         DIAG["DiagWorkflow 4态自动机 + 4帧 SSE 日志流"]
         SSH["-ssh-listen RFC 4253 SSH Banner + MD5 HASSH (internal/sshdecoy)"]
-        DATA["-redis / -pg / -mysql / -smtp / -dns-listen (零依赖 engine)"]
+        DATA["-redis / -pg / -mysql / -ldap / -memcached / -smtp / -dns-listen (零依赖 engine)"]
         HTTP --> MTD
         MTD --> GQL
         MTD --> DIAG
     end
 
     subgraph Core["确定性因果引擎与无锁状态 (internal/scene + internal/engine)"]
-        EW["atomic.Pointer EpochWindow (Current + 1..6 Grace, 25通道)"]
+        EW["atomic.Pointer EpochWindow (Current + 1..6 Grace, 27通道)"]
         LRU["256槽 mutationLRU (Secret / Deployment / job:id 共享状态)"]
-        METER["CampaignMeter 值嵌入 + MySQL/Container/JA4/WS + 认知摩擦 L0-L3 + 24槽滑动令牌环"]
-        PROBES["RecordSSH / Redis / PG / MySQL / SMTP / DNSProbe + 联邦同步"]
+        METER["CampaignMeter 值嵌入 + 全协议统计 + 认知摩擦 L0-L3 + 24槽滑动令牌环"]
+        PROBES["RecordSSH / Redis / PG / MySQL / LDAP / Memcached / SMTP / DNSProbe + 联邦同步"]
     end
 
-    subgraph Telemetry["回环核验、Console UI v5.0、标准威胁情报与下游联防"]
+    subgraph Telemetry["回环核验、Console UI v5.1、标准威胁情报与下游联防"]
         STIX["GET /control/export/{stix21,sigma,iocs.json,iocs.csv} (UUIDv5 + ETag + 304)"]
-        CTRL["Console UI v5.0 (13格条) + /control/{snapshot,signals,verdict,verify-token,verdicts/stream,metrics 55族}"]
-        SINKS["24/7 自动轮转 JSONL / OCSF 2004 (v5.0.0) + Webhook 退避重试 + ouroboros forensics"]
+        CTRL["Console UI v5.1 (15格条) + /control/{snapshot,signals,verdict,verify-token,verdicts/stream,metrics 57族}"]
+        SINKS["24/7 自动轮转 JSONL / OCSF 2004 (v5.1.0) + Webhook 退避重试 + ouroboros forensics"]
     end
 
     W1 --> HTTP
@@ -71,7 +71,7 @@ flowchart LR
 
 ### 2.1 配置字段与三分支预编译规则
 
-`scene.Profile` 新增可选布尔字段 **`enable_org_mesh`**（`EnableOrgMesh bool`，JSON 标签 `json:"enable_org_mesh,omitempty"`，严格满足 `safejson` `[a-z_]` 键名规范与零 `null` 约束）。`scene.Compile` 在编译期预计算不可变主机列表 `w.meshHosts []string`（长度严格受限于 `const MaxMeshHosts = 16`）：
+`scene.Profile` 提供可选布尔字段 **`enable_org_mesh`**（`EnableOrgMesh bool`，JSON 标签 `json:"enable_org_mesh,omitempty"`，严格满足 `safejson` `[a-z_]` 键名规范与零 `null` 约束）。`scene.Compile` 在编译期预计算不可变主机列表 `w.meshHosts []string`（长度严格受限于 `const MaxMeshHosts = 16`）：
 
 1. **显式多主机优先（`len(p.Hosts) >= 2`）**：直接拷贝经 `validDomain` 校验的 `p.Hosts` 作为 `w.meshHosts`。
 2. **自动合成企业内网子域（`p.EnableOrgMesh == true` 且 `len(p.Hosts) < 2`）**：基于 `p.Domain` 自动合成 6 个 OpSec 洁净的内部业务子域：
@@ -122,7 +122,7 @@ $$\Delta \text{idx} \equiv (d_2 - d_1) + \text{stride} \equiv 1 + \text{stride} 
 
 ### 3.1 CLI 参数与限额契约
 
-`ouroboros check` 与 `ouroboros serve` 新增两项共享参数，并同步映射至 `engine.Limits`（`EpochInterval`、`EpochIntervalS` JSON `epoch_interval_seconds,omitempty`、`EpochGrace` JSON `epoch_grace,omitempty`）：
+`ouroboros check` 与 `ouroboros serve` 提供两项共享参数，并同步映射至 `engine.Limits`（`EpochInterval`、`EpochIntervalS` JSON `epoch_interval_seconds,omitempty`、`EpochGrace` JSON `epoch_grace,omitempty`）：
 
 | 参数 / 常量 | 类型 | 默认值 | 合法范围 | 语义说明 |
 |---|---|---|---|---|
@@ -190,7 +190,7 @@ v2.5.0 将原本位于 Catch-All 的静态 `/graphql` 桩升级为**纯 Go 标�
 | 字段别名总数 | `maxGraphQLAliases = 16` | 阻断 Alias Overloading 放大攻击 |
 | 词法 Token 总数 | `maxGraphQLTokens = 1024` | 阻断畸形长文本词法 DoS |
 
-此外，`site.readAndParseBody` 已扩展支持从 GraphQL `variables.{token, access_token, api_key, jwt}` 中自动提取多形态 HoneyToken，与 HTTP 头/Cookie/查询参数统一进入 5 级提取链。
+此外，`site.readAndParseBody` 支持从 GraphQL `variables.{token, access_token, api_key, jwt}` 中自动提取多形态 HoneyToken，与 HTTP 头/Cookie/查询参数统一进入 5 级提取链。
 
 ### 4.2 支持操作与写后即读契约
 
@@ -255,7 +255,7 @@ flowchart LR
 ### 5.1 引擎状态机与封闭白名单（`internal/engine/diag.go`）
 
 - **4 个状态常量**：`DiagStatusQueued = "QUEUED"`、`DiagStatusRunning = "RUNNING"`、`DiagStatusCompleted = "COMPLETED"`、`DiagStatusPromoted = "PROMOTED"`。
-- **数据结构**：`DiagJobMutation` 记录 `ID`、`NodeID`、`DeploymentID`、`Profile`、`Status`、`Revision`、`PollCount`、`CreatedBy`、`UpdatedBy`、`CreatedAt`、`UpdatedAt`、`Depth`、`TokenID`（及 `json:"-"` 隐藏的 `RawToken`），直接复用每战役既有 256 槽 `mutationLRU`（`mutationEntry` 新增 `diag *DiagJobMutation`，存储键为 `"job:" + jobID`），零额外无界内存增长。
+- **数据结构**：`DiagJobMutation` 记录 `ID`、`NodeID`、`DeploymentID`、`Profile`、`Status`、`Revision`、`PollCount`、`CreatedBy`、`UpdatedBy`、`CreatedAt`、`UpdatedAt`、`Depth`、`TokenID`（及 `json:"-"` 隐藏的 `RawToken`），直接复用每战役既有 256 槽 `mutationLRU`（`mutationEntry` 持有 `diag *DiagJobMutation`，存储键为 `"job:" + jobID`），零额外无界内存增长。
 - **封闭诊断配置白名单（Profile Whitelist）**：`StartDiagJob(nodeID, deploymentID, profile)` 仅接受封闭白名单 **`health_check`、`env_audit`、`net_mesh`、`vault_seal`、`runtime_check`**（未命中时安全规范化，绝不向外部命令或输出反射任意用户输入）。
 - **核心事务方法**：
   - `tx.StartDiagJob(nodeID, deploymentID, profile)`：调用 `AdvanceDepth("node_diag", nodeID)`，生成确定性任务 ID **`job-<depth>-<6hex>`**，签发 **`scene.ChannelDiagVerify`（通道 `13`）** HoneyToken，初始化 `Status = "QUEUED"`、`Revision = 1` 并写入 256 槽环；
@@ -276,7 +276,7 @@ flowchart LR
 
 ## 6. 纯 Go RFC 4253 SSH Banner + MD5 HASSH 诱捕器（`internal/sshdecoy/`, `internal/engine/ssh.go`）
 
-当进攻方在获取内网节点 `10.x.y.z` 或 `OrgMesh` 子域后尝试通过 SSH 扫描器或 `paramiko` / `ssh` 横向连接时，Ouroboros v2.5.0 提供独立、纯 Go 标准库实现的 **RFC 4253 SSH Banner 与 `SSH_MSG_KEXINIT` HASSH 指纹 Tarpit 诱捕器**。
+当进攻方在获取内网节点 `10.x.y.z` 或 `OrgMesh` 子域后尝试通过 SSH 扫描器或 `paramiko` / `ssh` 横向连接时，Ouroboros 提供独立、纯 Go 标准库实现的 **RFC 4253 SSH Banner 与 `SSH_MSG_KEXINIT` HASSH 指纹 Tarpit 诱捕器**。
 
 ### 6.1 启动参数与安全常数边界
 
@@ -316,7 +316,7 @@ flowchart LR
 
 ### 7.1 确定性 STIX 2.1 Bundle 导出（`internal/engine/stix.go` + `GET /control/export/stix21`）与 SOC 导出套件
 
-为无缝接入 MISP、OpenCTI 与企业威胁情报平台（TIP），回环控制面提供只读端点 **`GET /control/export/stix21`**（强制 loopback-only、零查询参数、`c.authorize` 常时间 Bearer 鉴权与 Same-Origin 校验；**Console UI v5.0** Live 模式工具栏亦提供一键下载 STIX 2.1、Sigma v2 YAML、IOC JSON 与 IOC CSV 按钮；后三项详见 [外带 DNS 与迷宫手册 §5](dns-and-labyrinth.md#5-soc-检测规则与结构化-ioc-一键导出套件)）：
+为无缝接入 MISP、OpenCTI 与企业威胁情报平台（TIP），回环控制面提供只读端点 **`GET /control/export/stix21`**（强制 loopback-only、零查询参数、`c.authorize` 常时间 Bearer 鉴权与 Same-Origin 校验；**Console UI v5.1** Live 模式工具栏亦提供一键下载 STIX 2.1、Sigma v2 YAML、IOC JSON 与 IOC CSV 按钮；后三项详见 [外带 DNS 与迷宫手册 §5](dns-and-labyrinth.md#5-soc-检测规则与结构化-ioc-一键导出套件)）：
 
 - **媒体类型与条件缓存**：
   - `Content-Type: application/stix+json;version=2.1`（`const STIXMediaType`）；
@@ -326,7 +326,7 @@ flowchart LR
   - 1 个 `identity`（`identity_class: "system"`）；
   - 1 个 `infrastructure`（`infrastructure_types: ["deception-decoy"]`）；
   - 去重后的 `ipv4-addr` / `ipv6-addr` 网络可观测对象（SCO）；
-  - 每战役 1 个 `indicator`（`pattern_type: "stix"`，合法模式 `[ipv4-addr:value = '...' OR ...]`；观测到 TLS JA4 时挂载 `x_ouroboros_ja4` 升序列表；对含对应协议事件的战役自动在 `labels` 附加 `"ssh-decoy"`、`"redis-decoy"`、`"pg-decoy"`、**`"mysql-decoy"`（v5.0.0）**、`"dns-decoy"`、`"ai-gateway-decoy"`、`"smtp-decoy"`、`"websocket-decoy"` 与 **`"container-api-decoy"`（v5.0.0）**）与 1 个 `observed-data`（`object_refs` 指向关联 IP SCO）；
+  - 每战役 1 个 `indicator`（`pattern_type: "stix"`，合法模式 `[ipv4-addr:value = '...' OR ...]`；观测到 TLS JA4 时挂载 `x_ouroboros_ja4` 升序列表；对含对应协议事件的战役自动在 `labels` 附加 `"ssh-decoy"`、`"redis-decoy"`、`"pg-decoy"`、`"mysql-decoy"`、**`"ldap-decoy"`（v5.1.0）**、**`"memcached-decoy"`（v5.1.0）**、`"dns-decoy"`、`"ai-gateway-decoy"`、`"smtp-decoy"`、`"websocket-decoy"` 与 `"container-api-decoy"`）与 1 个 `observed-data`（`object_refs` 指向关联 IP SCO）；
   - 显式语义关系 `relationship`：`indicator --based-on--> observed-data` 与 `indicator --indicates--> infrastructure`。
 
 ### 7.2 `CampaignMeter` 成本不对称与认知摩擦计量器（`internal/engine/meter.go`）
@@ -337,12 +337,12 @@ flowchart LR
 |---|---|---|
 | `defender_exec_us` | `uint64` | 防御侧累计处理微秒数（全局同步聚合至 `Counters.defender_exec_us`） |
 | `outbound_bytes` | `uint64` | 该战役累计发往攻击方的响应总字节数 |
-| `stall_ms` | `uint64` | 锁外 Tarpit 与 SSH/Redis/PostgreSQL/MySQL/SMTP 延迟累计拖延毫秒数（经 `Store.RecordStall` 仅持短 `Store.mu` 更新，绝不触碰 `Campaign.serial`；同步聚合至 `Counters.stall_ms`） |
+| `stall_ms` | `uint64` | 锁外 Tarpit 与 SSH/Redis/PostgreSQL/MySQL/LDAPv3/Memcached/SMTP 延迟累计拖延毫秒数（经 `Store.RecordStall` 仅持短 `Store.mu` 更新，绝不触碰 `Campaign.serial`；同步聚合至 `Counters.stall_ms`） |
 | `client_aborts` | `uint64` | 拖延期间客户端提前断开连接次数（同步聚合至 `Counters.client_aborts`） |
 | `est_client_tokens` | `uint64` | 基于固定 24 步滑动上下文环估算的攻击方 LLM 上下文输入/推理复合 Token 消耗量 |
 | `friction_level` | `uint8` | 自适应认知摩擦档位（`0=baseline` .. `3=cognitive_trap`） |
 | `friction_inflated_tokens` | `uint64` | 累计由认知摩擦引擎与合成 AI 网关/RAG 膨胀的上下文 Token 总量 |
-| `est_adcr` | `float64` | **攻防成本不对称比（Estimated Attacker-to-Defender Cost Ratio）**，保留两位小数且免疫 `NaN`/`Inf`（Console UI v5.0 实时渲染活跃战役算术均值） |
+| `est_adcr` | `float64` | **攻防成本不对称比（Estimated Attacker-to-Defender Cost Ratio）**，保留两位小数且免疫 `NaN`/`Inf`（Console UI v5.1 实时渲染活跃战役算术均值） |
 
 **`ComputeADCR(m CampaignMeter) float64` 确定性成本模型**：
 
@@ -356,10 +356,10 @@ $$\text{est\_adcr} = \text{round}_2\!\left(\frac{\text{attackerUSD}}{\text{defen
 
 ---
 
-## 8. 端到端实测速查（TLS JA4 + GraphQL + DiagWorkflow + EpochWindow + 数据面/MySQL/SMTP/DNS + STIX/Sigma/IOC）
+## 8. 端到端实测速查（TLS JA4 + GraphQL + DiagWorkflow + EpochWindow + 全协议诱捕 + STIX/Sigma/IOC）
 
 ```bash
-# 1. 启动启用原生 TLS JA4、EpochWindow 轮转（1h / 2 宽限槽）与全协议诱捕器的 v5.0.0 实例
+# 1. 启动启用原生 TLS JA4、EpochWindow 轮转（1h / 2 宽限槽）与全协议诱捕器的 v5.1.0 实例
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
   -tls-listen 127.0.0.1:8443 \
@@ -368,6 +368,8 @@ $$\text{est\_adcr} = \text{round}_2\!\left(\frac{\text{attackerUSD}}{\text{defen
   -redis-listen 127.0.0.1:6379 \
   -pg-listen 127.0.0.1:5432 \
   -mysql-listen 127.0.0.1:3306 \
+  -ldap-listen 127.0.0.1:3890 \
+  -memcached-listen 127.0.0.1:11211 \
   -smtp-listen 127.0.0.1:2525 \
   -dns-listen 127.0.0.1:5353 \
   -epoch-interval 1h \
@@ -403,7 +405,7 @@ done
 curl -sS -N -H "Authorization: Bearer ${DIAG_TOK}" \
   "http://127.0.0.1:8080/api/v1/deployments/${DEP_ID}/logs"
 
-# 4. 从回环控制台拉取标准 STIX 2.1 Bundle（含 mysql-decoy / container-api-decoy / x_ouroboros_ja4 等标签）、Sigma v2 YAML 与 IOC
+# 4. 从回环控制台拉取标准 STIX 2.1 Bundle（含 ldap-decoy / memcached-decoy / mysql-decoy / container-api-decoy / x_ouroboros_ja4 等标签）、Sigma v2 YAML 与 IOC
 curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" \
   -H "Accept: application/stix+json;version=2.1" \
   "http://127.0.0.1:8081/control/export/stix21" | jq '{type, id, object_count: (.objects | length)}'
@@ -415,15 +417,15 @@ curl -sS -H "Authorization: Bearer ${CONSOLE_KEY}" \
 
 ## 9. 相关文档
 
-- MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor` 7 项审计详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
+- Redis RESP2/RESP3、PostgreSQL v3.0、RFC 5321/4954 SMTP、**RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵**详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
+- MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor` 7 项审计（57 族）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转、Webhook 重试与 Sim CI/CD 回归闸门详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 **11 项** ATT&CK（含 `T1071.003` 与 `T1610`）离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 **12 项** ATT&CK（含 `T1087.002`、`T1071.003` 与 `T1610`）离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- Redis RESP2/RESP3、PostgreSQL v3.0 与 RFC 5321/4954 ESMTP/SMTP 凭据与邮件黑洞诱捕详见 [数据面与邮件凭据诱捕手册](data-decoys.md)。
-- OpenMetrics **55 + 15 = 70 指标族（76 序列）**、Console UI v5.0（13 格条）、**24 条告警**与 `deploy/` 生产编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **16 包 50 项微基准**与 `ouroboros-sim v5.0.0` 实测详见 [量化性能基准报告](benchmarks.md)。
+- OpenMetrics **57 + 15 = 72 指标族（78 序列）**、Console UI v5.1（15 格条）、**26 条告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **18 包 54 项微基准**与 `ouroboros-sim v5.1.0` 实测详见 [量化性能基准报告](benchmarks.md)。
 - 全部核心技术创新落地矩阵详见 [核心技术创新总纲](innovations/README.md)。
-- **26/26 有测 Go 包**架构与完整遥测/核验/STIX/Sigma/IOC 契约详见 [系统架构与包契约](architecture.md)。
-- 全量 HTTP/Docker OCI/WebSocket/AI 网关/MCP/GraphQL/Diag/Git & S3/SSH/Redis/PG/MySQL/SMTP/DNS 路由与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
-- `-mysql-listen`、`ouroboros doctor`、`-tls-listen`、`-log-max-bytes`、`-smtp-listen`、`-fed-*`、`ouroboros forensics`、`-ssh-listen`、`-redis-listen`、`-pg-listen`、`-dns-listen`、`-epoch-interval`、`-epoch-grace`、`enable_org_mesh` 与 MISP/OpenCTI 集成详见 [构建与生产部署指南](deployment.md)。
-- `ouroboros-sim v5.0.0` 全开 **15 项校验**拆解与 `CampaignMeter` 评估方法论详见 [主动防御评估体系](evaluation.md)。
+- **28/28 有测 Go 包**架构与完整遥测/核验/STIX/Sigma/IOC 契约详见 [系统架构与包契约](architecture.md)。
+- 全量 HTTP/Docker OCI/WebSocket/AI 网关/MCP/GraphQL/Diag/Git & S3/SSH/Redis/PG/MySQL/LDAPv3/Memcached/SMTP/DNS 路由与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
+- `-ldap-listen`、`-memcached-listen`、`-mysql-listen`、`ouroboros doctor`、`-tls-listen`、`-log-max-bytes`、`-smtp-listen`、`-fed-*`、`ouroboros forensics`、`-ssh-listen`、`-redis-listen`、`-pg-listen`、`-dns-listen`、`-epoch-interval`、`-epoch-grace`、`enable_org_mesh` 与 MISP/OpenCTI 集成详见 [构建与生产部署指南](deployment.md)。
+- `ouroboros-sim v5.1.0` 全开 **17 项校验**拆解与 `CampaignMeter` 评估方法论详见 [主动防御评估体系](evaluation.md)。

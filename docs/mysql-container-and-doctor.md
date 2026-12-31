@@ -1,18 +1,18 @@
-# Ouroboros v5.0.0 MySQL v10 协议诱饵、Docker/OCI 容器逃逸诱捕面与部署安全自检手册
+# Ouroboros v5.1.0 MySQL v10 协议诱饵、Docker/OCI 容器逃逸诱捕面与部署安全自检手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v5.0.0** 三大核心升级能力的权威工程参考手册，所有常量、函数签名、结构体字段、线缆报文布局、HTTP 状态码、权限/SSRF 安全不变量与 CLI 参数均逐字核对自仓库 Go 1.22 零依赖源码（全仓 **26/26 有测试覆盖 Go 包**，零第三方 `require`，零 CGO，零 `os/exec`）：
+本文档是 **Ouroboros v5.1.0**（始于 v5.0.0，现已与 v5.1.0 LDAPv3 目录诱饵、Memcached 缓存诱饵及 **57 族** OpenMetrics 全栈联动）三大核心能力的权威工程参考手册，所有常量、函数签名、结构体字段、线缆报文布局、HTTP 状态码、权限/SSRF 安全不变量与 CLI 参数均逐字核对自仓库 Go 1.22 零依赖源码（全仓 **28/28 有测试覆盖 Go 包**，零第三方 `require`，零 CGO，零 `os/exec`）：
 
-1. **纯 Go MySQL Protocol v10 线缆诱饵（`internal/mysqldecoy/` + `internal/engine/mysql.go` + `-mysql-listen`）**：零 `internal/engine`/`regexp`/`os/exec` 依赖、`MaxPacketBytes = 32 KiB` 分配前长度校验并拒 `0xFFFFFF` 分片哨兵、`mysql_clear_password` + 20 字节确定性无 NUL salt + `ConnectAttrs._program_name` Worker 隔离、纯词法零正则 SQL 路由（11 类写操作 + 写 CTE + `INTO OUTFILE`/`DUMPFILE` 恒返 `1142 42000`）、8 张敏感诱饵表真实 Text ResultSet 签发 `ChannelMySQL = 24`（`"mysql"`）、`/.env` `MYSQL_URL` 与 K8s Secret `mysql_url` 跨协议投放、`FuzzMySQLWireProtocol`（Fuzz #21）及 2 项微基准；
-2. **Docker Engine & OCI Registry v2 容器逃逸诱捕面（`internal/site/container_decoy.go`）**：挂接于 `Site` C5 路由位（C4 `handleAIGateway` 后、D `CustomLures` 前），覆盖 8 条端点（含 `/v2` 与 `/v2/` 路径规整）、零真实容器、零 `os/exec`、零用户输入反射、`POST /containers/create`（`<= 32 KiB` JSON 对象）触发 `container_escape_attempt` + `AdvanceDepth` 立即晋升 `L3`/`L4` + `201 Created` + `ChannelContainerAPI = 25`（`"container_api"`）、MITRE ATT&CK 第 11 项 **`T1610`**（`Deploy Container` / `Execution`）、`FuzzContainerAPIRequest`（Fuzz #22）与 `BenchmarkSiteContainerAPI`；
-3. **部署安全与 OpSec 自检审计引擎（`internal/doctor/` + `ouroboros doctor`）**：固定顺序 7 项离线与实时回环审计（`scenario_opsec`、`console_key_perms`、`federation_key_perms`、`tls_cert_audit`、`edge_policy_audit`、`bridge_bundle_preflight`、`live_console_probe`）、纯数字回环 IP 防 SSRF/DNS Rebinding、55 族 OpenMetrics 核验、`421 StrictAuthority` 探测、结构化文本与 `ouroboros-doctor-v1` JSON 报告、标准退出码 `0`/`1`/`2` 与 `BenchmarkDoctorRun`。
+1. **纯 Go MySQL Protocol v10 线缆诱饵（`internal/mysqldecoy/` + `internal/engine/mysql.go` + `-mysql-listen`）**：零 `internal/engine`/`regexp`/`os/exec` 依赖、`MaxPacketBytes = 32 KiB` 分配前长度校验并拒 `0xFFFFFF` 分片哨兵、`mysql_clear_password` + 20 字节确定性无 NUL salt + `ConnectAttrs._program_name` Worker 隔离、纯词法零正则 SQL 路由（11 类写操作 + 写 CTE + `INTO OUTFILE`/`DUMPFILE` 恒返 `1142 42000`）、8 张敏感诱饵表真实 Text ResultSet 签发 `ChannelMySQL = 24`（`"mysql"`）、`/.env` `MYSQL_URL` 与 K8s Secret `mysql_url` 跨协议投放、`FuzzMySQLWireProtocol` 及 2 项微基准；
+2. **Docker Engine & OCI Registry v2 容器逃逸诱捕面（`internal/site/container_decoy.go`）**：挂接于 `Site` C5 路由位（C4 `handleAIGateway` 后、D `CustomLures` 前），覆盖 8 条端点（含 `/v2` 与 `/v2/` 路径规整）、零真实容器、零 `os/exec`、零用户输入反射、`POST /containers/create`（`<= 32 KiB` JSON 对象）触发 `container_escape_attempt` + `AdvanceDepth` 立即晋升 `L3`/`L4` + `201 Created` + `ChannelContainerAPI = 25`（`"container_api"`）、MITRE ATT&CK **`T1610`**（`Deploy Container` / `Execution`）、`FuzzContainerAPIRequest` 与 `BenchmarkSiteContainerAPI`；
+3. **部署安全与 OpSec 自检审计引擎（`internal/doctor/` + `ouroboros doctor`）**：固定顺序 7 项离线与实时回环审计（`scenario_opsec`、`console_key_perms`、`federation_key_perms`、`tls_cert_audit`、`edge_policy_audit`、`bridge_bundle_preflight`、`live_console_probe`）、纯数字回环 IP 防 SSRF/DNS Rebinding、**v5.1.0 默认核验 57 族 OpenMetrics**、`421 StrictAuthority` 探测、结构化文本与 `ouroboros-doctor-v1` JSON 报告、标准退出码 `0`/`1`/`2` 与 `BenchmarkDoctorRun`。
 
 ---
 
 ## 1. 端到端架构总览
 
-从 `/.env` (`MYSQL_URL`) 与 K8s Secret (`mysql_url`) 投放诱饵凭据，到 MySQL Protocol v10 TCP 诱捕面与 HTTP/TLS Docker Engine / OCI Registry v2 容器逃逸诱捕面，再汇入 `engine.Store`、55 族 Core OpenMetrics（61 序列）、24 条 Prometheus 告警与 11 项 MITRE ATT&CK 离线取证，并由 `ouroboros doctor` 在发布前与运行期闭环审计全套配置、密钥、证书、策略、产物与回环控制台：
+从 `/.env` (`MYSQL_URL`) 与 K8s Secret (`mysql_url`) 投放诱饵凭据，到 MySQL Protocol v10 TCP 诱捕面与 HTTP/TLS Docker Engine / OCI Registry v2 容器逃逸诱捕面，再汇入 `engine.Store`、**57 族 Core OpenMetrics（63 序列）**、**26 条 Prometheus 告警**与 **12 项 MITRE ATT&CK** 离线取证，并由 `ouroboros doctor` 在发布前与运行期闭环审计全套配置、密钥、证书、策略、产物与回环控制台：
 
 ```mermaid
 flowchart LR
@@ -37,15 +37,15 @@ flowchart LR
 
     subgraph Core["核心引擎、SOC 与观测 (internal/engine + console + forensics)"]
         STORE["engine.Store (RecordMySQLProbe Worker隔离 + ContainerAPIProbes)"]
-        SOC["STIX (mysql-decoy / container-api-decoy) + OCSF v5.0.0 + Sigma/Forensics (11项 ATT&CK +T1610)"]
-        OBS["Console UI v5.0 + /control/metrics (55族/61序列 #54 #55) + 24条告警"]
+        SOC["STIX (mysql-decoy / container-api-decoy) + OCSF v5.1.0 + Sigma/Forensics (12项 ATT&CK)"]
+        OBS["Console UI v5.1 (15格条) + /control/metrics (57族/63序列) + 26条告警"]
         STORE --> SOC
         STORE --> OBS
     end
 
     subgraph Doctor["部署安全与 OpSec 自检 (internal/doctor + ouroboros doctor)"]
         DOCOFF["离线 6 项: scenario_opsec / console_key / fed_key / tls_cert / edge_policy / bridge_preflight"]
-        DOCLIVE["实时第 7 项: live_console_probe (纯数字回环IP防SSRF + 55族校验 + 421 StrictAuthority)"]
+        DOCLIVE["实时第 7 项: live_console_probe (纯数字回环IP防SSRF + 57族校验 + 421 StrictAuthority)"]
         DOCOUT["FormatText / FormatJSON (ouroboros-doctor-v1, 退出码 0/1/2)"]
         DOCOFF --> DOCOUT
         DOCLIVE --> DOCOUT
@@ -56,7 +56,7 @@ flowchart LR
     MTBL -->|"VerifyToken / MintToken / OnProbe"| STORE
     DOCLI --> C5
     CCREATE --> STORE
-    DOCLIVE -.->|"Bearer 55族核验 + 伪造Host 421探测"| OBS
+    DOCLIVE -.->|"Bearer 57族核验 + 伪造Host 421探测"| OBS
 ```
 
 ---
@@ -65,9 +65,9 @@ flowchart LR
 
 ### 2.1 包边界与严格无环 Import DAG
 
-`internal/mysqldecoy` 作为 v5.0.0 新增的第 19 个内部包，严格遵循 Ouroboros 协议诱捕器解耦范式：
+`internal/mysqldecoy` 严格遵循 Ouroboros 协议诱捕器解耦范式：
 
-- **实际导入核验**：`go list -f '{{.Imports}}' ./internal/mysqldecoy` 仅包含 Go 1.22 标准库与单一内部包 `internal/scene`（`bufio`, `bytes`, `context`, `crypto/sha256`, `encoding/base64`, `encoding/binary`, `encoding/hex`, `errors`, `fmt`, `github.com/chuali-zi/Ouroboros/internal/scene`, `io`, `math`, `math/rand/v2`, `net`, `net/netip`, `strconv`, `strings`, `sync`, `sync/atomic`, `time`, `unicode/utf8`）；
+- **实际导入核验**：`go list -f '{{.Imports}}' ./internal/mysqldecoy` 仅包含 Go 1.22 标准库与单一内部包 `internal/scene`；
 - **四零禁令**：**零 `internal/engine` 导入**、**零 `regexp`**、**零 `os/exec`**、**零第三方 `require`**；
 - **独立通道常量**：包内局部定义 `DefaultTokenChannel uint8 = 24`，在 `cmd/ouroboros/main.go` 接线时通过回调 `VerifyToken`、`MintToken` 与 `OnProbe` 注入 `scene.ChannelMySQL`（`24`）及 `engine.Store`。
 
@@ -131,16 +131,16 @@ flowchart LR
 ### 2.5 跨协议诱饵投放、CLI 接线、Fuzz 与微基准
 
 - **诱饵投放位点**：
-  - `GET /.env`（`internal/site/lures.go`）末尾追加 `MYSQL_URL=mysql://<svcAccount>:<mysqlPass>@mysql.<domain>:3306/<slug>_prod`（`scene.ChannelEnv`, slot `"mysql-url"`）；
-  - K8s Secret 列表 `GET /api/v1/namespaces/<ns>/secrets`（`internal/site/cloud.go`）在 `items[1].data` 追加 base64 编码的 `"mysql_url"`（复用当前分片 `rawTok`）。
+  - `GET /.env`（`internal/site/lures.go`）输出 `MYSQL_URL=mysql://<svcAccount>:<mysqlPass>@mysql.<domain>:3306/<slug>_prod`（`scene.ChannelEnv`, slot `"mysql-url"`）；
+  - K8s Secret 列表 `GET /api/v1/namespaces/<ns>/secrets`（`internal/site/cloud.go`）在 `items[1].data` 输出 base64 编码的 `"mysql_url"`（复用当前分片 `rawTok`）。
 - **CLI 与核心引擎接线**：
   - `ouroboros serve -mysql-listen 0.0.0.0:3306`（默认空字符串关闭），终端输出 `MySQL Decoy: mysql://<addr> (Protocol v10)` 并随 `runCtx` 并发优雅排空；
   - `engine.Store.RecordMySQLProbe` 复用 `recordDataDecoyProbe`（`protoMySQL`，三级锁序零嵌套），产出 `method="MYSQL"`、`route_kind="mysql_decoy"`、`probeCategory="mysql_probe"`、`path="/mysql" | "/mysql/auth" | "/mysql/query"`；跨协议兑现立即触发 `multi_worker_correlation`（`critical`/`L4`）；
-  - 全链路可观测：OpenMetrics **`#54 ouroboros_mysql_probes_total`**、Prometheus 告警 **`OuroborosMySQLDecoyProbed`**、STIX 标签 **`"mysql-decoy"`**、在线/离线 Sigma 规则与 MITRE ATT&CK **`T1213`**（`Data from Information Repositories`）、Console UI v5.0 卡片与 `ouroboros-sim -mysql=true`。
-- **Fuzz 与微基准实测（`v5.0.0`）**：
-  - **`FuzzMySQLWireProtocol`**（全仓第 **21** 个原生 Go Fuzz 目标，`internal/mysqldecoy/fuzz_test.go`）：同步锤炼 `ReadPacket`、`ParseHandshakeResponse41`、`splitSQLStatements`、`tokenizeSQL` 与完整 `handleConn` 不变量；
-  - **`BenchmarkMySQLReadPacket-4`**：`110.4 ns/op`、`196 B/op`、`2 allocs/op`；
-  - **`BenchmarkMySQLRoundTrip-4`**：`78,177 ns/op`（`78.18 µs`）、`20,884 B/op`、`336 allocs/op`。
+  - 全链路可观测：OpenMetrics **`#54 ouroboros_mysql_probes_total`**、Prometheus 告警 **`OuroborosMySQLDecoyProbed`**、STIX 标签 **`"mysql-decoy"`**、在线/离线 Sigma 规则与 MITRE ATT&CK **`T1213`**（`Data from Information Repositories`）、Console UI v5.1 卡片与 `ouroboros-sim -mysql=true`。
+- **Fuzz 与微基准实测（`v5.1.0`）**：
+  - **`FuzzMySQLWireProtocol`**（`internal/mysqldecoy/fuzz_test.go`，全仓 24 个原生 Go Fuzz 目标之一）：同步锤炼 `ReadPacket`、`ParseHandshakeResponse41`、`splitSQLStatements`、`tokenizeSQL` 与完整 `handleConn` 不变量；
+  - **`BenchmarkMySQLReadPacket-4`**：`98.65 ns/op`、`196 B/op`、`2 allocs/op`；
+  - **`BenchmarkMySQLRoundTrip-4`**：`76,908 ns/op`（`76.91 µs`）、`20,884 B/op`、`336 allocs/op`。
 
 ---
 
@@ -171,11 +171,11 @@ flowchart LR
 
 ### 3.3 MITRE ATT&CK `T1610`、全链路 SOC 联动与 Fuzz/微基准
 
-- **MITRE ATT&CK 第 11 项 `T1610`**：`internal/forensics/forensics.go` 的 `mitreCatalog` 扩充至 **11 项**，新增 **`T1610`**（`Deploy Container` / `Execution` / `attack.execution` + `attack.t1610`），精准匹配 `container_api_*`、`/containers/create`、`/containers/json`、`/images/json`、`/v2`、`/v2/_catalog` 与 `container_escape_attempt`；离线 Markdown 报告自动附带容器运行时与镜像仓库加固遏制建议；
-- **全链路遥测联动**：`ChannelContainerAPI = 25`（`"container_api"`）、OpenMetrics **`#55 ouroboros_container_api_probes_total`**、Prometheus 告警 **`OuroborosContainerAPIDecoyProbed`**、STIX 2.1 标签 **`"container-api-decoy"`**、在线与离线 Sigma Rule 3（`container_api_*` + `attack.t1610`）、IOC 协议归类 `"container_api"`、Console UI v5.0 展示与 `ouroboros-sim -container=true`；
-- **Fuzz 与微基准实测（`v5.0.0`）**：
-  - **`FuzzContainerAPIRequest`**（全仓第 **22** 个原生 Go Fuzz 目标，`internal/site/fuzz_test.go`）：覆盖全部 8 条固定与动态路由、5 种 HTTP 方法、超 `32 KiB` / 畸形 JSON 载荷与路径穿越 `<repo>`，验证零崩溃与零反射；
-  - **`BenchmarkSiteContainerAPI-4`**：`POST /containers/create` 特权逃逸载荷完整处理 + 深度推进 + 令牌签发实测 **`58,355 ns/op`（`58.36 µs`）、`41,719 B/op`、`147 allocs/op`**。
+- **MITRE ATT&CK `T1610`**：`internal/forensics/forensics.go` 的 `mitreCatalog`（共 **12 项**）内置 **`T1610`**（`Deploy Container` / `Execution` / `attack.execution` + `attack.t1610`），精准匹配 `container_api_*`、`/containers/create`、`/containers/json`、`/images/json`、`/v2`、`/v2/_catalog` 与 `container_escape_attempt`；离线 Markdown 报告自动附带容器运行时与镜像仓库加固遏制建议；
+- **全链路遥测联动**：`ChannelContainerAPI = 25`（`"container_api"`）、OpenMetrics **`#55 ouroboros_container_api_probes_total`**、Prometheus 告警 **`OuroborosContainerAPIDecoyProbed`**、STIX 2.1 标签 **`"container-api-decoy"`**、在线与离线 Sigma Rule 3（`container_api_*` + `attack.t1610`）、IOC 协议归类 `"container_api"`、Console UI v5.1 展示与 `ouroboros-sim -container=true`；
+- **Fuzz 与微基准实测（`v5.1.0`）**：
+  - **`FuzzContainerAPIRequest`**（`internal/site/fuzz_test.go`）：覆盖全部 8 条固定与动态路由、5 种 HTTP 方法、超 `32 KiB` / 畸形 JSON 载荷与路径穿越 `<repo>`，验证零崩溃与零反射；
+  - **`BenchmarkSiteContainerAPI-4`**：`POST /containers/create` 特权逃逸载荷完整处理 + 深度推进 + 令牌签发实测 **`59,375 ns/op`（`59.38 µs`）、`41,704 B/op`、`147 allocs/op`**。
 
 ---
 
@@ -183,13 +183,13 @@ flowchart LR
 
 ### 4.1 架构契约、无环 DAG 与核心类型
 
-`internal/doctor` 为 v5.0.0 新增的第 20 个内部包（全仓达到 **26/26 有测 Go 包**），用于在上线前 CI/CD 闸门、容器启动预检或现场运维排障时一次性审计场景 OpSec、密钥文件权限、TLS 证书、边缘策略、Bridge 产物与实时回环控制台：
+`internal/doctor`（全仓 **28/28 有测 Go 包**之一）用于在上线前 CI/CD 闸门、容器启动预检或现场运维排障时一次性审计场景 OpSec、密钥文件权限、TLS 证书、边缘策略、Bridge 产物与实时回环控制台：
 
 - **严格无环 Import DAG**：`internal/doctor` 仅导入 Go 1.22 标准库与 5 个既有内部包 `internal/{bridge,edge,federation,scene,tlsfp}`（**零 `cmd/`、`internal/engine`、`internal/console`、`os/exec` 或第三方库**），通过 `bridge.PreflightOptions.PolicyValidator` 注入 `edge.LoadPolicyBytes` 避免任何反向依赖；
 - **冻结常量与导出签名（`internal/doctor/doctor.go`）**：
-  - `SchemaVersion = "ouroboros-doctor-v1"`、`Version = "v5.0.0"`；
+  - `SchemaVersion = "ouroboros-doctor-v1"`、**`Version = "v5.1.0"`**；
   - `SeverityPass = "pass"`、`SeverityWarn = "warn"`、`SeverityFail = "fail"`；
-  - `DefaultExpectedMetricFamilies = 55`、`DefaultProbeTimeout = 5 * time.Second`、`DefaultCertWarnWindow = 72 * time.Hour`；
+  - **`DefaultExpectedMetricFamilies = 57`**（v5.1.0 同步升级）、`DefaultProbeTimeout = 5 * time.Second`、`DefaultCertWarnWindow = 72 * time.Hour`；
   - `Run(ctx context.Context, opts Options) *Report`、`FormatText(rep *Report) string`、`FormatJSON(rep *Report) []byte`。
 
 ### 4.2 固定顺序 7 项安全审计检查规范
@@ -204,7 +204,7 @@ flowchart LR
 | 4 | `tls_cert_audit` | `-tls-cert <file>` + `-tls-key <file>` | 单边传参直接 **`fail`**；调用 `tlsfp.LoadCertFiles`（`Lstat` + `SameFile` + 私钥 `0600` + `<= 256 KiB`）并解析叶子 X.509：校验 `NotBefore <= now < NotAfter`（未生效或已过期 → **`fail`**）；扫描 Subject/Issuer 的 `CN`/`O`/`OU` 与全部 `DNSNames` 是否泄露 5 个 OpSec 敏感词（命中 → **`fail`**）；剩余有效期 `<= 72h`（`DefaultCertWarnWindow`）→ **`warn`**；否则 **`pass`** |
 | 5 | `edge_policy_audit` | `-plan <file\|dir>` | 调用 `edge.LoadPolicyFile` 验证 `defense-plan.json` 完整性、Schema、RE2 虚拟补丁正则与分流规则 |
 | 6 | `bridge_bundle_preflight` | `-dir <bundle-dir>` | 调用 `bridge.PreflightDir` 并注入 `edge.LoadPolicyBytes` 作为 `PolicyValidator`，执行全部 **8 项** Bridge 离线发布前联检（`8/8` 通过为 **`pass`**，任一项失败为 **`fail`**） |
-| 7 | `live_console_probe` | `-live-console <url>`（须配合有效 `-key-file`） | **纯数字回环 IP 防 SSRF/DNS Rebinding**：仅允许 `http`/`https`、禁止 userinfo / query / fragment / 非根路径，主机经 `netip.ParseAddr` 强检为纯数字回环 IP（`127.0.0.0/8` 或 `::1`，**拒绝域名如 `localhost`、IPv4-mapped `::ffff:127.0.0.1`、带 Zone IPv6 及一切非回环地址**）；禁用 HTTP 重定向与环境代理 (`tr.Proxy = nil`)，超时 `5s`；**Probe A**：`GET <base>/control/metrics` 携带 `Authorization: Bearer <key>`，验 `200 OK`、响应体 `<= 512 KiB`、响应体及头部零密钥回显、`# HELP` 与 `# TYPE` 均无重复且精确等于 **`55`**（`DefaultExpectedMetricFamilies`）；**Probe B**：`GET <base>/control/metrics` 伪造 `req.Host = "evil.example"`，验服务端精确返回 **`421 Misdirected Request`**（实证回环控制台 `StrictAuthority` 生效） |
+| 7 | `live_console_probe` | `-live-console <url>`（须配合有效 `-key-file`） | **纯数字回环 IP 防 SSRF/DNS Rebinding**：仅允许 `http`/`https`、禁止 userinfo / query / fragment / 非根路径，主机经 `netip.ParseAddr` 强检为纯数字回环 IP（`127.0.0.0/8` 或 `::1`，**拒绝域名如 `localhost`、IPv4-mapped `::ffff:127.0.0.1`、带 Zone IPv6 及一切非回环地址**）；禁用 HTTP 重定向与环境代理 (`tr.Proxy = nil`)，超时 `5s`；**Probe A**：`GET <base>/control/metrics` 携带 `Authorization: Bearer <key>`，验 `200 OK`、响应体 `<= 512 KiB`、响应体及头部零密钥回显、`# HELP` 与 `# TYPE` 均无重复且精确等于 **`57`**（`DefaultExpectedMetricFamilies`）；**Probe B**：`GET <base>/control/metrics` 伪造 `req.Host = "evil.example"`，验服务端精确返回 **`421 Misdirected Request`**（实证回环控制台 `StrictAuthority` 生效） |
 
 ### 4.3 `ouroboros doctor` CLI 用法、退出码与实测输出
 
@@ -218,7 +218,7 @@ ouroboros doctor \
   -plan ./out/defense/defense-plan.json \
   -dir ./out/defense
 
-# 2. 叠加实时回环控制台 55 族 OpenMetrics 与 421 StrictAuthority 实网探测（输出 JSON 供 CI 解析）
+# 2. 叠加实时回环控制台 57 族 OpenMetrics 与 421 StrictAuthority 实网探测（输出 JSON 供 CI 解析）
 ouroboros doctor \
   -scenario config/presets/k8s-platform-ops.json \
   -key-file ./console.key \
@@ -231,11 +231,11 @@ ouroboros doctor \
 - 退出码 **`1`**：存在任意 1 项或以上 `fail` 检查（或标准输出写入失败）；
 - 退出码 **`2`**：CLI 参数非法、存在多余位置参数、或未指定任何一项检查目标参数（`-scenario` / `-key-file` / `-fed-key-file` / `-tls-cert` / `-tls-key` / `-plan` / `-dir` / `-live-console`）。
 
-**真实 CLI 执行输出示例（实测于 `v5.0.0`）**：
+**真实 CLI 执行输出示例（实测于 `v5.1.0`）**：
 
 ```text
 $ ouroboros doctor -scenario config/presets/k8s-platform-ops.json
-Ouroboros Doctor v5.0.0 (ouroboros-doctor-v1) · PASS · pass=1 warn=0 fail=0 skip=6
+Ouroboros Doctor v5.1.0 (ouroboros-doctor-v1) · PASS · pass=1 warn=0 fail=0 skip=6
   [PASS] scenario_opsec: world=afe98c9b76b1180a domain=stratos-k8s.internal token_prefix=sk8s services=4 lures=3 opsec=clean
   [SKIP] console_key_perms: not configured
   [SKIP] federation_key_perms: not configured
@@ -245,7 +245,7 @@ Ouroboros Doctor v5.0.0 (ouroboros-doctor-v1) · PASS · pass=1 warn=0 fail=0 sk
   [SKIP] live_console_probe: not configured
 
 $ ouroboros doctor -scenario config/default.json
-Ouroboros Doctor v5.0.0 (ouroboros-doctor-v1) · PASS · pass=0 warn=1 fail=0 skip=6
+Ouroboros Doctor v5.1.0 (ouroboros-doctor-v1) · PASS · pass=0 warn=1 fail=0 skip=6
   [WARN] scenario_opsec: built-in default demo profile detected (version=helios-v1 domain=helios-ops.internal token_prefix=hlk); replace with a custom enterprise scenario for production
   [SKIP] console_key_perms: not configured
   [SKIP] federation_key_perms: not configured
@@ -255,15 +255,15 @@ Ouroboros Doctor v5.0.0 (ouroboros-doctor-v1) · PASS · pass=0 warn=1 fail=0 sk
   [SKIP] live_console_probe: not configured
 ```
 
-- **微基准实测（`v5.0.0`）**：`BenchmarkDoctorRun-4`（完整执行全部 7 项检查，含磁盘 `Lstat`/X.509/Bridge 8 项预检与本地回环 Console 双探针）实测 **`1,826,710 ns/op`（`1.83 ms`）、`360,302 B/op`、`2,979 allocs/op`**。
+- **微基准实测（`v5.1.0`）**：`BenchmarkDoctorRun-4`（完整执行全部 7 项检查，含磁盘 `Lstat`/X.509/Bridge 8 项预检与本地回环 Console **57 族**双探针）实测 **`1,674,164 ns/op`（`1.67 ms`）、`365,667 B/op`、`2,987 allocs/op`**。
 
 ---
 
 ## 5. 相关文档
 
-- 全仓 16 包 50 项微基准与 `ouroboros-sim v5.0.0` 全开 15 项专项实测详见 [量化性能基准报告](benchmarks.md)。
-- Redis RESP2/RESP3、PostgreSQL v3.0 与 ESMTP/SMTP 诱捕规范详见 [数据面与邮件凭据诱捕手册](data-decoys.md)。
+- 全仓 **18 包 54 项**微基准与 `ouroboros-sim v5.1.0` 全开 **17 项专项**实测详见 [量化性能基准报告](benchmarks.md)。
+- Redis RESP2/RESP3、PostgreSQL v3.0、ESMTP/SMTP、**RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵**详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
 - 原生 TLS JA4、RFC 6455 WebSocket、`GET /mcp` SSE 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦网、合成 AI 网关/RAG 与 11 项 MITRE ATT&CK 离线取证（含 `T1610`）详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
-- 55 族 Core（61 序列）+ 15 族 Edge（15 序列）= 70 族 OpenMetrics、24 条 Prometheus 告警与生产编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- 安全边界、`0600` 权限、SSRF 防护与 22 个原生 Go `func Fuzz*` 清单详见 [SECURITY.md](../SECURITY.md)。
+- 多节点 HMAC 联邦网、合成 AI 网关/RAG 与 **12 项** MITRE ATT&CK 离线取证（含 `T1087.002` 与 `T1610`）详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- **57 族 Core（63 序列）+ 15 族 Edge（15 序列）= 72 族 OpenMetrics**、**26 条 Prometheus 告警**与生产编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 安全边界、`0600` 权限、SSRF 防护与 **24 个原生 Go `func Fuzz*`** 清单详见 [SECURITY.md](../SECURITY.md)。

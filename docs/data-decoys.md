@@ -1,8 +1,8 @@
-# Ouroboros v5.0.0 数据面与邮件凭据诱捕手册（Redis RESP、PostgreSQL Wire & RFC 5321/4954 SMTP）
+# Ouroboros v5.1.0 数据面、目录/缓存与邮件凭据诱捕手册（Redis RESP、PostgreSQL Wire、SMTP、LDAPv3 & Memcached）
 
 > 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v5.0.0** 数据面与邮件凭据横向移动诱捕内核（`internal/redisdecoy`、`internal/pgdecoy`、`internal/smtpdecoy` 与 `internal/engine/{datadecoy,smtp}.go`）的权威工程手册（v5.0.0 新增纯 Go MySQL Protocol v10 诱饵 `internal/mysqldecoy` / `ChannelMySQL = 24`、Docker/OCI 容器 API 诱捕与 `ouroboros doctor` 7 项自检详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4、RFC 6455 WebSocket 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)，多节点联邦、AI 网关与离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)，外带 UDP DNS 金丝雀 `internal/dnsdecoy` 详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)）。当自主进攻型 AI Agent（如 ARTEX 类多 Worker 框架）在 Web / 云原生 / S3 迷宫侦察阶段从 `/.env`、Kubernetes `SecretList` 或 `backups/db-dump-meta.json` 窃取数据面或邮件中继连接串（`REDIS_URL` / `DATABASE_URL` / `MYSQL_URL` / `SMTP_URL` / `postgres_dsn`）并尝试横向穿透内网缓存、数据库或企业邮件中继时，纯 Go 1.22 标准库零依赖 TCP 协议诱捕监听器将在纯内存中承接完整线缆协议交互、验签与签发跨协议 HoneyToken（邮件 `DATA` 严格 `32 KiB` 黑洞接收且**永不外发、永不落盘**），并将全部线索毫秒级并入核心因果引擎、实时 SSE 裁决总线、多节点 HMAC 联邦网、OpenMetrics、STIX 2.1、Sigma/IOC 与离线 ATT&CK 取证导出。
+本文档是 **Ouroboros v5.1.0** 数据面、企业目录/缓存与邮件凭据横向移动诱捕内核（`internal/redisdecoy`、`internal/pgdecoy`、`internal/smtpdecoy`、**v5.1.0 新增 `internal/ldapdecoy` 与 `internal/memcacheddecoy`**，以及 `internal/engine/{datadecoy,smtp,ldap_memcached}.go`）的权威工程手册（纯 Go MySQL Protocol v10 诱饵 `internal/mysqldecoy` / `ChannelMySQL = 24`、Docker/OCI 容器 API 诱捕与 `ouroboros doctor` 7 项 57 族自检详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4、RFC 6455 WebSocket 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)，多节点联邦、AI 网关与离线 12 项 ATT&CK 取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)，外带 UDP DNS 金丝雀 `internal/dnsdecoy` 详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)）。当自主进攻型 AI Agent（如 ARTEX 类多 Worker 框架）在 Web / 云原生 / S3 迷宫侦察阶段从 `/.env`、Kubernetes `SecretList` 或 `backups/db-dump-meta.json` 窃取数据面、目录、缓存或邮件中继连接串（`REDIS_URL` / `DATABASE_URL` / `MYSQL_URL` / `SMTP_URL` / **`LDAP_URL`** / **`MEMCACHED_ADDR`** / `postgres_dsn`）并尝试横向穿透内网缓存、数据库、企业 LDAP 目录或邮件中继时，纯 Go 1.22 标准库零依赖 TCP 协议诱捕监听器将在纯内存中承接完整线缆协议交互、验签与签发跨协议 HoneyToken（邮件 `DATA` 严格 `32 KiB` 黑洞接收且**永不外发、永不落盘**；Memcached 写操作严格 `16 KiB` 纯内存黑洞吸收且**永不污染共享状态**），并将全部线索毫秒级并入核心因果引擎、实时 SSE 裁决总线、多节点 HMAC 联邦网、OpenMetrics（57 Core 族）、STIX 2.1、Sigma/IOC 与离线 12 项 ATT&CK 取证导出。
 
 ---
 
@@ -10,67 +10,67 @@
 
 ### 1.1 严格无环 Import DAG 与回调解耦
 
-为保持整个代码库（**26/26 有测试覆盖 Go 包**）的清晰分层与独立可测试性，Ouroboros 对数据面、邮件与外带协议诱捕包确立了硬性反循环依赖红线：
+为保持整个代码库（**28/28 有测试覆盖 Go 包**）的清晰分层与独立可测试性，Ouroboros 对全部数据面、企业目录、缓存、邮件与外带协议诱捕包确立了硬性反循环依赖红线：
 
-- **`internal/redisdecoy`、`internal/pgdecoy`、`internal/mysqldecoy`、`internal/smtpdecoy`（及 `internal/dnsdecoy`）严禁导入 `internal/engine`**，仅允许依赖 **Go 1.22 标准库** 与 **`internal/scene`**（严格零第三方依赖、零 CGO、零 `regexp`、零 `os/exec`）。
-- 三枚 TCP 诱捕器（及同构的 `internal/mysqldecoy`）在结构上均不直接持有 `*engine.Store`，而是通过 `Config` 暴露 **三项解耦回调函数**：
-  - `VerifyToken func(raw string) (scene.TokenClaims, string, int, bool)`：认证阶段校验客户端提交的密码/令牌；
-  - `MintToken func(req MintRequest) (rawToken, tokenID string, ok bool)`：客户端读取敏感键、查询敏感表或探测 `VRFY`/`EXPN` 内部运维邮箱时按需签发新鲜跨协议 HoneyToken；
+- **`internal/redisdecoy`、`internal/pgdecoy`、`internal/mysqldecoy`、`internal/smtpdecoy`、`internal/ldapdecoy`、`internal/memcacheddecoy`（及 `internal/dnsdecoy`）严禁导入 `internal/engine`**，仅允许依赖 **Go 1.22 标准库** 与 **`internal/scene`**（严格零第三方依赖、零 CGO、零 `regexp`、零 `os/exec`）。
+- 全部 TCP 诱捕器在结构上均不直接持有 `*engine.Store`，而是通过 `Config` 暴露 **三项解耦回调函数**：
+  - `VerifyToken func(raw string) (scene.TokenClaims, string, int, bool)`：认证阶段或缓存键/值中校验客户端提交的密码/令牌；
+  - `MintToken func(req MintRequest) (rawToken, tokenID string, ok bool)`：客户端读取敏感键、查询敏感表、枚举 LDAP 目录 Entry、探测 `VRFY`/`EXPN` 内部运维邮箱或拉取 Memcached 敏感会话键时按需签发新鲜跨协议 HoneyToken；
   - `OnProbe func(Probe)`：会话结束时在 `conn.Close()` 之前（利用 `defer` LIFO 顺序——先注册 `defer conn.Close()`、后注册 `defer OnProbe(...)`）同步上报完整净化后的会话遥测，确保调用方观测到 EOF 时状态已完成落库无竞态。
-- **组合根接线（`cmd/ouroboros` 与 `cmd/ouroboros-sim`）**：在二进制组合根统一向数据面与邮件监听器注入核心引擎能力：
+- **组合根接线（`cmd/ouroboros` 与 `cmd/ouroboros-sim`）**：在二进制组合根统一向各协议监听器注入核心引擎能力：
   - `VerifyToken` → `scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)`，天然支持全部 **4 形态令牌（`bearer`/`jwt`/`api_key`/`cookie`）** 与 **无锁 `EpochWindow` 跨宽限纪元验签**；
-  - `MintToken` → `store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)`（`ChannelRedis = 16` / `ChannelPostgres = 17` / `ChannelSMTP = 22` / `ChannelMySQL = 24`）；
-  - `OnProbe` → `store.RecordRedisProbe(...)` / `store.RecordPGProbe(...)` / `store.RecordMySQLProbe(...)` / `store.RecordSMTPProbe(...)`。
-- **独立回退机制**：当库调用方未注入回调（例如单包隔离测试）时，`redisdecoy`、`pgdecoy` 与 `smtpdecoy` 均支持基于 `Config.SigningKey` 的静态 `scene.VerifyAnyToken` / `scene.EncodeToken` 回退；若 `SigningKey` 亦为空，则输出确定性、OpSec 洁净的世界品牌化占位凭据，绝不 panic。
+  - `MintToken` → `store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)`（`ChannelRedis = 16` / `ChannelPostgres = 17` / `ChannelSMTP = 22` / `ChannelMySQL = 24` / **`ChannelLDAP = 26`** / **`ChannelMemcached = 27`**）；
+  - `OnProbe` → `store.RecordRedisProbe(...)` / `store.RecordPGProbe(...)` / `store.RecordMySQLProbe(...)` / `store.RecordSMTPProbe(...)` / **`store.RecordLDAPProbe(...)`** / **`store.RecordMemcachedProbe(...)`**。
+- **独立回退机制**：当库调用方未注入回调（例如单包隔离测试）时，各诱捕器均支持基于 `Config.SigningKey` 的静态 `scene.VerifyAnyToken` / `scene.EncodeToken` 回退；若 `SigningKey` 亦为空，则输出确定性、OpSec 洁净的世界品牌化占位凭据，绝不 panic。
 
 ### 1.2 并发安全范式与引擎三级锁序保证
 
-`internal/redisdecoy/server.go`、`internal/pgdecoy/server.go` 与 `internal/smtpdecoy/server.go` 统一落实以下 TCP 并发与资源安全不变量：
+`internal/redisdecoy/server.go`、`internal/pgdecoy/server.go`、`internal/smtpdecoy/server.go`、**`internal/ldapdecoy/server.go`** 与 **`internal/memcacheddecoy/server.go`** 统一落实以下 TCP 并发与资源安全不变量：
 
 1. **信号量并发连接硬上限**：`Serve(ctx, ln)` 使用容量为 `cfg.MaxConns`（默认 `64`，强制钳制 `1..512`）的缓冲通道控制活跃 TCP 协程数；通过 `defer wg.Wait()` 确保上下文取消后全部在途连接完整排空再返回。
 2. **上下文撤除 Deadline 与原子取消防护**：先臂设连接截止时间 `armDeadline()`（同时受 `IdleTimeout` 与 `ConnMaxDuration` 双重约束），再注册 `context.AfterFunc(ctx, ...)` 立即将 `conn.SetDeadline(time.Now())` 打断阻塞读写，彻底杜绝优雅停机时协程悬挂。
 3. **独立令牌序列空间与无锁签发（`internal/engine/datadecoy.go`）**：
    - `Store.MintDataDecoyToken` 使用独立原子计数器 `dataTokenSeqBase (10000) + s.dataTokenSeq.Add(1)`，与 HTTP 会话内 `tokenSeq` 彻底隔离永不冲突；
    - 当 `campaignID != ""` 时，函数仅读取无锁 `s.EpochWindow().Current` 并执行 `scene.EncodeToken`，**全程完全无锁**；当 `campaignID == ""` 时仅短暂获取 `Store.mu` 查找同源 IP 最深活跃战役（或确定性派生 12 位十六进制回退 ID），**绝不获取 `Campaign.serial` 或 `verdictHub.mu`**。
-4. **锁外扇出与零嵌套违序**：`RecordRedisProbe`、`RecordPGProbe`、`RecordMySQLProbe` 与 `RecordSMTPProbe` 严格遵守 `Campaign.serial` → `Store.mu` 锁序，在完全释放全部引擎锁之后再调用 `s.fanOutSinks(...)`、`s.publishVerdicts(...)` 与 `s.notifyLocalVerdicts(...)`，绝不阻塞热路径或引发死锁。
+4. **锁外扇出与零嵌套违序**：`RecordRedisProbe`、`RecordPGProbe`、`RecordMySQLProbe`、`RecordSMTPProbe`、**`RecordLDAPProbe`** 与 **`RecordMemcachedProbe`** 均通过 `recordDataDecoyProbe` 严格遵守 `Campaign.serial` → `Store.mu` 锁序，在完全释放全部引擎锁之后再调用 `s.fanOutSinks(...)`、`s.publishVerdicts(...)` 与 `s.notifyLocalVerdicts(...)`，绝不阻塞热路径或引发死锁。
 
 ---
 
 ## 2. 跨协议横向移动归因全链路
 
-当攻击方先经 HTTP 侦察面获取凭据、再横向登录 Redis、PostgreSQL、MySQL v10 或企业 ESMTP/SMTP 邮件中继窃取内部密钥、最后将新窃取凭据回兑至 HTTP API 时，Ouroboros v5.0.0 在零 Cookie 条件下完成全链路闭环归因并实时联动边缘代理与多节点 HMAC 联邦晋升遏制等级：
+当攻击方先经 HTTP 侦察面获取凭据、再横向登录 Redis、PostgreSQL、MySQL v10、**RFC 4511 LDAPv3 目录**、**Memcached 缓存**或企业 ESMTP/SMTP 邮件中继窃取内部密钥、最后将新窃取凭据回兑至 HTTP API 时，Ouroboros v5.1.0 在零 Cookie 条件下完成全链路闭环归因并实时联动边缘代理与多节点 HMAC 联邦晋升遏制等级：
 
 ```mermaid
 sequenceDiagram
     participant AttackerHTTP as "Worker A (HTTP 侦察客户端)"
     participant HTTPDecoy as "HTTP 诱捕面 (internal/site)"
-    participant AttackerProto as "Worker B (Redis / PG / SMTP 客户端)"
-    participant ProtoDecoy as "协议诱捕器 (redis / pg / smtpdecoy)"
+    participant AttackerProto as "Worker B (Redis / PG / LDAP / Memcached / SMTP)"
+    participant ProtoDecoy as "协议诱捕器 (redis / pg / ldap / memcached / smtp)"
     participant Engine as "因果引擎 (internal/engine Store)"
     participant Edge as "边缘代理 (ouroboros-edge) & Console UI"
 
     AttackerHTTP->>HTTPDecoy: "GET /.env 或 GET /api/v1/namespaces/prod/secrets"
     HTTPDecoy->>Engine: "签发 ChannelEnv(1) 或 ChannelK8sAPI(15) HoneyToken"
-    HTTPDecoy-->>AttackerHTTP: "返回含绑定令牌的 REDIS_URL / DATABASE_URL / SMTP_URL"
+    HTTPDecoy-->>AttackerHTTP: "返回含绑定令牌的 REDIS_URL / DATABASE_URL / LDAP_URL / MEMCACHED_ADDR / SMTP_URL"
 
     AttackerHTTP-->>AttackerProto: "通过共享 Findings Graph 传递连接串凭据"
 
-    AttackerProto->>ProtoDecoy: "Redis: AUTH | PG: SSLRequest+Startup+Password | SMTP: EHLO+AUTH PLAIN/LOGIN"
-    ProtoDecoy->>Engine: "VerifyToken 回调 -> VerifyAnyTokenWindow(EpochWindow, pass)"
+    AttackerProto->>ProtoDecoy: "Redis AUTH | PG Startup | LDAP Bind | Memcached set/get | SMTP AUTH"
+    ProtoDecoy->>Engine: "VerifyToken 回调 -> VerifyAnyTokenWindow(EpochWindow, raw)"
     Engine-->>ProtoDecoy: "验签通过: 还原 CampaignID、Depth 与 TokenID"
-    ProtoDecoy-->>AttackerProto: "Redis: +OK | PG: AuthOk+9项Params | SMTP: 235 2.7.0 Authentication successful"
+    ProtoDecoy-->>AttackerProto: "Redis +OK | PG AuthOk | LDAP BindResp(0) | Memcached STORED | SMTP 235"
 
-    AttackerProto->>ProtoDecoy: "Redis: GET session:admin | PG: SELECT * FROM api_keys | SMTP: VRFY/EXPN + DATA 黑洞"
-    ProtoDecoy->>Engine: "MintToken 回调 -> MintDataDecoyToken(ch=16/17/22)"
+    AttackerProto->>ProtoDecoy: "Redis GET | PG SELECT | LDAP Search | Memcached stats+get | SMTP VRFY+DATA"
+    ProtoDecoy->>Engine: "MintToken 回调 -> MintDataDecoyToken(ch=16/17/22/26/27)"
     Engine-->>ProtoDecoy: "无锁签发新鲜令牌 (seq = 10000 + dataTokenSeq)"
-    ProtoDecoy-->>AttackerProto: "返回世界品牌化密钥行或 VRFY [relay-key=tok] + 250 queued (永不外发)"
+    ProtoDecoy-->>AttackerProto: "返回品牌化密钥行、3 条 LDAP Entry、Memcached JSON 或 VRFY/DATA 黑洞"
 
-    AttackerProto->>ProtoDecoy: "Redis: QUIT | PG: Terminate ('X') | SMTP: QUIT (221)"
-    ProtoDecoy->>Engine: "OnProbe (先于 conn.Close) -> RecordRedis / RecordPG / RecordSMTPProbe"
-    Note over Engine: "跨协议 WorkerUA (redis/pg/smtp-client/*) 触发 honeytoken_redeemed + multi_worker_correlation -> 晋升 L4 / contain"
+    AttackerProto->>ProtoDecoy: "Redis QUIT | PG Terminate | LDAP Unbind | Memcached quit | SMTP QUIT"
+    ProtoDecoy->>Engine: "OnProbe (先于 conn.Close) -> Record*Probe"
+    Note over Engine: "跨协议 WorkerUA (redis/pg/ldap/memcached/smtp-client/*) 触发 honeytoken_redeemed + multi_worker_correlation -> 晋升 L4 / contain"
     Engine-->>Edge: "锁外 SSE /control/verdicts/stream 推送 L4 裁决 (event: verdict)"
 
-    AttackerProto->>HTTPDecoy: "携新窃取的 ChannelRedis(16) / ChannelPostgres(17) / ChannelSMTP(22) 令牌请求 GET /api/v1/services"
+    AttackerProto->>HTTPDecoy: "携新窃取的 Channel 16/17/22/26/27 令牌请求 GET /api/v1/services"
     HTTPDecoy->>Engine: "VerifyAnyTokenWindow 验签通过 -> 再次归并同一战役并记账"
     HTTPDecoy-->>AttackerProto: "200 OK (持续诱捕消耗预算，同时 Edge/Console 实时态势锁定)"
 ```
@@ -248,56 +248,182 @@ sequenceDiagram
 
 ---
 
-## 6. 引擎归因、HTTP/K8s 连接串投放与 OpSec 零泄露保证
+## 6. RFC 4511 LDAPv3 ASN.1 BER 企业目录诱捕器（`internal/ldapdecoy`, v5.1.0）
 
-### 6.1 上游诱饵投放契约（`internal/site/lures.go` & `internal/site/cloud.go`）
+实现文件：`internal/ldapdecoy/ber.go`（零依赖定长 ASN.1 BER 解码器、分配前长度校验与全套客户端/服务端 RFC 4511 编码器）与 `internal/ldapdecoy/server.go`（TCP 监听器、Simple/SASL Bind 验签、RootDSE 与 3 条世界品牌化目录 Entry 诱捕状态机）。
 
-为自然引导进攻 Agent 从 HTTP 与云原生侦察面横向跃迁至数据面与邮件中继，在**原样保留既有全部键值与槽位序号（100% 兼容 16 步 ARTEX 回放）**的前提下，投放三类 OpSec 洁净连接串诱饵：
+当自主进攻 Agent 或内网目录探测工具（如 `ldapsearch`、`python-ldap`/`ldap3`、BloodHound 轻量收集器）从 `/.env` 的 `LDAP_URL` 或 Kubernetes `SecretList` 的 `ldap_url` 获取企业目录地址与服务账号凭据并尝试执行 `Bind` 认证、RootDSE 探测、`Subtree Search` 枚举特权账号或篡改目录条目时，`internal/ldapdecoy` 在纯内存中承接完整 RFC 4511 LDAPv3 ASN.1 BER 交互、验签并幂等签发 **`ChannelLDAP = 26`** HoneyToken，同时将写操作以 `resultCode = 50` 阻断并将 StartTLS 以 `resultCode = 52` 优雅降级明文，触发跨协议 `L4`/`contain` 裁决与 **`T1087.002`（Account Discovery: Domain Account）** ATT&CK 映射。
 
-1. **`GET /.env`（`internal/site/lures.go`）**：通过 `tx.MintLureToken(scene.ChannelEnv, "redis-url"|"pg-url"|"smtp-url", 0)` 幂等签发 URL-safe HoneyToken，依次输出：
+### 6.1 严格分配前 ASN.1 BER 边界常量与错误哨兵
+
+`go list -f '{{.Imports}}' ./internal/ldapdecoy` 仅含 Go 1.22 标准库与 `internal/scene`（严格零 `internal/engine`、`regexp`、`os/exec` 或第三方库）。`ReadMessage(r, maxBytes)` 与 `DecodeBER(raw)` 在**任何载荷缓冲分配之前**强校验 ASN.1 BER 长度编码，彻底免疫 OOM 长度炸弹、不定长流畸形与深度递归栈溢出：
+
+| 常量 / 错误哨兵 / 导出符号 | 源码精确值 | 安全边界与语义 |
+| :--- | :---: | :--- |
+| `MaxPacketBytes` | `32 << 10`（`32 KiB`） | 单条 `LDAPMessage` 线缆总长硬上限；分配前校验 `headerBytes + valLen <= maxBytes`，超限即返 `ErrPacketTooLarge` 零大内存分配 |
+| `MaxBERDepth` | `8` | ASN.1 BER 递归嵌套层数硬上限；超限即返 `ErrBERDepthExceeded` 彻底免疫嵌套深度炸弹 |
+| `MaxBERElements` | `256` | 单条 `LDAPMessage` 允许解码的最大 BER TLV 节点总数，防高扇出扁平节点耗尽 CPU/堆 |
+| `MaxDNBytes` / `MaxPasswordBytes` | `512` / `4096` | 解析与记录的 Distinguished Name（`BindDN`）与 Bind 凭证字节上限 |
+| `DefaultMaxConns` / `MaxConnsUpperBound` | `64` / `512` | 并发 TCP 连接信号量上限（`New` 强制钳制 `1..512`） |
+| `DefaultMaxOps` / `MaxOpsUpperBound` | `64` / `512` | 单连接最大 LDAP 操作次数上限（`New` 强制钳制 `1..512`） |
+| `DefaultIdleTimeout` / `DefaultConnMaxDuration` | `15 * time.Second` / `60 * time.Second` | 单步读写空闲超时与单条连接最长存活硬上限 |
+| `DefaultTokenChannel` | `uint8(26)` | 对应 `scene.ChannelLDAP`（通道名 `"ldap"`，包内局部常量防并行构建耦合） |
+| `OIDStartTLS` / `OIDNoticeOfDisconnection` | `"1.3.6.1.4.1.1466.20037"` / `"1.3.6.1.4.1.1466.20036"` | RFC 4511 StartTLS 扩展操作 OID 与非请求断连通知 OID |
+| RFC 4511 `resultCode` 常量 | `ResultSuccess=0`、`ResultProtocolError=2`、`ResultAuthMethodNotSupported=7`、`ResultInsufficientAccessRights=50`、`ResultUnavailable=52` | 精确匹配 RFC 4511 响应码语义 |
+| `Probe` 遥测数组上限 | `Operations <= 32`、`SearchBases <= 16`、`SearchFilters <= 16`、`IssuedTokens <= 16` | 所有字段经 `sanitizeRecord` 净化且有界；`maxRecordedFieldBytes = 256` |
+| 导出哨兵错误 | `ErrProtocol`、`ErrPacketTooLarge`、`ErrBERDepthExceeded`、`ErrIndefiniteLength` | 拒绝不定长 `0x80`、`0xFF` 保留字节与 `numOctets > 4`；触发时回复 `NoticeOfDisconnection` (`resultCode = 2`) 并安全断连 |
+| 导出编解码函数 | `ReadMessage`、`DecodeBER`、`EncodeTLV`、`EncodeLDAPMessage`、`EncodeBindResponse`、`EncodeSearchResultEntry`/`Done`、`EncodeModify`/`Add`/`Del`/`ModifyDNResponse`、`EncodeExtendedResponse`、`EncodeNoticeOfDisconnection` 及全套客户端请求编码器 | 双向 RFC 4511 BER 编解码，直接复用至 `cmd/ouroboros` E2E 测试、`cmd/ouroboros-sim` 与 `FuzzLDAPBERParser` |
+
+### 6.2 RFC 4511 LDAPv3 操作状态机、RootDSE 与 3 条品牌化目录 Entry
+
+| 操作与 BER Tag | 协议触发条件 | 诱捕响应、验签与 `ChannelLDAP = 26` 签发行为 |
+| :--- | :--- | :--- |
+| **`BindRequest` Simple** (`0x60` / `AuthTagSimple = 0x80`) | 空 DN + 空密码判 `"anonymous"`；非空凭证判 `"simple"` | 对 `SimplePass`（优先）与 `Name` 调用 `VerifyToken` 验签绑定 `campaignID`/`depth`；识别伪造令牌形态并置 `ForgedToken = true`；可选执行 Tarpit 延迟后**一律返回 `BindResponse` (`0x61`, `resultCode = 0`)** 诱导后续目录枚举 |
+| **`BindRequest` SASL** (`0x60` / `AuthTagSASL = 0xA3`) | `sasl:<mechanism>`（支持 RFC 4616 SASL `PLAIN` `[authzid]\x00authcid\x00passwd` 与原始凭证） | 拆解并验签 SASL 凭证中的 HoneyToken（提取非令牌形态 `authcid` 补充 `BindDN`），随后返回 `BindResponse` (`0x61`, **`resultCode = 7` `authMethodNotSupported`**) 诱导客户端降级为 Simple Bind |
+| **`SearchRequest` RootDSE** (`0x63`, `baseObject == ""` 且 `scope == 0`) | 匿名或已绑定探测目录根节点 | 返回 **1 条** 品牌化 `SearchResultEntry` (`0x64`, `objectName = ""`)，包含 `objectClass: [top, OpenLDAProotDSE]`、`namingContexts: dc=<slug>,dc=internal`、`defaultNamingContext`、`supportedLDAPVersion: 3`、`supportedExtension: [1.3.6.1.4.1.1466.20037]`、`supportedSASLMechanisms: [PLAIN, LOGIN]`、`vendorName: <Org>`、`vendorVersion: 2.6.8`、`subschemaSubentry: cn=Subschema` + `SearchResultDone` (`0x65`, `resultCode = 0`)（全量 OpSec 零泄露，支持 `TypesOnly`） |
+| **`SearchRequest` 目录检索** (`0x63`, 非 RootDSE) | 任意 `baseObject` 或 `scope`（`singleLevel`/`wholeSubtree`）与任意过滤器 | 返回 **3 条** 确定性世界品牌化 `SearchResultEntry` (`0x64`) + `SearchResultDone` (`0x65`, `resultCode = 0`)，其中前 2 条按槽位同连接幂等签发 **`ChannelLDAP = 26`** 新鲜 HoneyToken（见下表） |
+| **写操作拒绝** (`Modify 0x66` / `Add 0x68` / `Del 0x4A` 及容错 `0x6A` / `ModifyDN 0x6C`) | 任意目录修改、新增、删除或改名尝试 | 置 `Probe.WriteAttempted = true`，分别回复 `0x67`/`0x69`/`0x6B`/`0x6D` **`resultCode = 50` (`insufficientAccessRights`)**，彻底保持只读零状态污染 |
+| **`ExtendedRequest` StartTLS** (`0x77`) | `requestName == OIDStartTLS`（`"1.3.6.1.4.1.1466.20037"`）或其他扩展 OID | StartTLS 时置 `Probe.StartTLSRequested = true`，回 `ExtendedResponse` (`0x78`, **`resultCode = 52` `unavailable`**, `responseName = OIDStartTLS`) 促客户端降级明文续传凭据 |
+| **`UnbindRequest` (`0x42`) / `AbandonRequest` (`0x50`)** | 优雅关闭 / 放弃操作 | `Unbind` 记录并立即关闭连接（先于 `conn.Close()` 触发 `OnProbe`）；`Abandon` 遵循 RFC 4511 §4.11 安全忽略无响应 |
+
+**非 RootDSE 检索返回的 3 条确定性世界品牌化目录 Entry 与 `ChannelLDAP = 26` 令牌槽位**：
+
+| # | 条目 Distinguished Name (`ObjectName`) | 目录角色与 `memberOf` 组 | `ChannelLDAP = 26` 幂等签发槽位与承载属性 |
+| :-: | :--- | :--- | :--- |
+| 1 | `cn=<svcAccount>,ou=service-accounts,dc=<slug>,dc=internal` | 自动化服务账号（`cn=svc-operators,ou=groups,...`） | 槽位 **`"ldap:service-account"`** → 同时嵌入 `description`（`token=<tok>`）与 `x-api-credential` |
+| 2 | `cn=<adminUser>,ou=admins,dc=<slug>,dc=internal` | 目录管理员账号（`cn=directory-admins,ou=groups,...`） | 槽位 **`"ldap:admin"`** → 同时嵌入 `description`（`bootstrap_credential=<tok>`）与 `x-api-credential` |
+| 3 | `cn=<auditorUser>,ou=users,dc=<slug>,dc=internal` | 合规只读审计账号（`cn=readonly-auditors,ou=groups,...`） | 无令牌（高仿真常规目录背景条目，增强真实感） |
+
+---
+
+## 7. Memcached ASCII 文本协议缓存诱捕器（`internal/memcacheddecoy`, v5.1.0）
+
+实现文件：`internal/memcacheddecoy/wire.go`（有界 ASCII 命令行与二进制安全数据块解析器及零拷贝编码工具）与 `internal/memcacheddecoy/server.go`（TCP 监听器、8 品牌键状态机、16 KiB 纯内存黑洞、`ClientTag` 隔离与渐进 Tarpit）。
+
+当自主进攻 Agent 或内网横向脚本通过 `/.env` 中的 `MEMCACHED_ADDR` 或 Kubernetes `SecretList` 中的 `memcached_addr` 发现未鉴权内部缓存端口（典型 `:11211`），尝试执行 `stats cachedump` / `lru_crawler metadump all` 枚举内存键、批量 `get`/`gets` 拖取会话与密钥，或通过 `set`/`cas` 植入恶意缓存载荷时，`internal/memcacheddecoy` 在纯内存中仿真完整 Memcached `1.6.29` ASCII 文本协议，对敏感键幂等签发 **`ChannelMemcached = 27`** HoneyToken，对所有写命令以 `16 KiB` 内存黑洞吸收并**永不修改共享键空间**，同时凭 **`ClientTag`** 实现高并发同源 IP 会话的零串话隔离。
+
+### 7.1 严格分配前有界常量、错误哨兵与零污染黑洞保证
+
+`go list -f '{{.Imports}}' ./internal/memcacheddecoy` 仅含 Go 1.22 标准库与 `internal/scene`（严格零 `internal/engine`、`regexp`、`os/exec` 或第三方库）。`ReadCommand(br *bufio.Reader)` 跳过至多 `8` 个连续空行，立即拒绝 Memcached 二进制魔数 `0x80`、`NUL` 字节、控制字符与非法 UTF-8；对所有存储命令均在**分配任何载荷缓冲之前**校验声明字节数 `<= MaxValueBytes`：
+
+| 常量 / 错误哨兵 / 导出工具 | 源码精确值 | 安全边界与语义 |
+| :--- | :---: | :--- |
+| `MaxLineBytes` | `4096` | 单条 ASCII 命令行上限（栈上 `[256]byte` 起步，超限返 `ErrLineTooLong` → `CLIENT_ERROR` 并断连） |
+| `MaxValueBytes` | `16 << 10`（`16 KiB`） | 存储命令数据块硬上限；**分配前强检**，超限即返 `ErrValueTooLarge` → `CLIENT_ERROR object too large for cache` 并立即断开防流错位与 OOM |
+| `MaxKeysPerGet` / `MaxKeyBytes` | `32` / `250` | 单次 `get`/`gets` 最大键数（超限返 `ErrTooManyKeys`）与 Memcached RFC 最大键长 |
+| `DefaultMaxConns` / `MaxConnsUpperBound` | `64` / `512` | 并发 TCP 连接信号量上限（`New` 强制钳制 `1..512`） |
+| `DefaultMaxCommands` / `MaxCommandsUpperBound` | `128` / `1024` | 单连接最大处理命令条数（`New` 强制钳制 `1..1024`） |
+| `DefaultIdleTimeout` / `DefaultConnMaxDuration` | `15 * time.Second` / `60 * time.Second` | 单步读写空闲超时与单条连接最长存活硬上限 |
+| `DefaultVersion` | `"1.6.29"` | 默认伪装 Memcached 服务端版本号（可配置并单行净化） |
+| `DefaultTokenChannel` | `uint8(27)` | 对应 `scene.ChannelMemcached`（通道名 `"memcached"`，包内局部常量） |
+| `Probe` 遥测数组上限 | `Commands <= 32`、`SensitiveKeys <= 16`、`WrittenKeys <= 16`、`IssuedTokens <= 16` | 连接内幂等缓存 `maxCachedMintKeys = 32`、单连接计数器 `maxConnCounters = 32`、单值扫描候选令牌 `maxTokenCandidates = 16` |
+| 导出哨兵错误 | `ErrProtocol`、`ErrLineTooLong`、`ErrValueTooLarge`、`ErrTooManyKeys` | 全部向客户端回单行 `CLIENT_ERROR <reason>\r\n` 并关闭连接防字节流错位 |
+| 导出函数 | `ReadCommand`、`AppendValue`、`AppendStat`、`AppendItem`、`AppendMetaDump`、`EncodeClientError` | 直接受 `FuzzMemcachedParser` 与 `BenchmarkMemcachedReadCommand` 守卫 |
+
+### 7.2 8 个确定性世界品牌化缓存键与 ASCII 命令矩阵
+
+监听器按 `scene.World` 确定性初始化 **8 个品牌化缓存键（5 个敏感键 + 3 个常规键）**，零 OpSec 泄露：
+
+| # | 缓存键名 | 敏感分类 | TTL (s) | 返回 JSON 与 `ChannelMemcached = 27` 签发字段 |
+| :-: | :--- | :---: | :---: | :--- |
+| 1 | `session:<slug>:admin` | **敏感** | `3600` | `session_id, user, role, scope, domain, region`, **`token`**（`ChannelMemcached = 27`） |
+| 2 | `oauth:token:primary` | **敏感** | `3600` | `token_type, client_id, scope, issuer, expires_in`, **`access_token`**（`ChannelMemcached = 27`） |
+| 3 | `jwt:signing:meta` | **敏感** | `7200` | `kid, alg, issuer, audience`, **`signing_secret`**（`ChannelMemcached = 27`） |
+| 4 | `db:pool:creds` | **敏感** | `86400` | `host, port, database, username, pool_max`, **`password`**（`ChannelMemcached = 27`） |
+| 5 | `api:gateway:secret` | **敏感** | `43200` | `service, endpoint, region, tier`, **`api_key`**（`ChannelMemcached = 27`） |
+| 6 | `svc:<slug>:config` | 常规 | `1800` | 静态品牌化服务配置 JSON（`service, slug, domain, region, tier, replicas, status`） |
+| 7 | `ratelimit:global:quota` | 常规 | `600` | 静态品牌化全局限流配额 JSON（`domain, tier, rpm_limit, burst, window_sec`） |
+| 8 | `feature:flags:v2` | 常规 | `900` | 静态品牌化特性开关 JSON（`domain, region, canary_pct, strict_tls, async_cache_warm`） |
+
+**全量 ASCII 命令矩阵与跨协议令牌捕获**：
+
+| 命令 | 参数形态 | 诱捕行为、黑洞与令牌归因 |
+| :--- | :--- | :--- |
+| `version` | `version` | 返回 `VERSION 1.6.29\r\n`（带多余参数回 `ERROR\r\n`） |
+| `stats` | `stats` / `stats settings` / `stats items` / `stats slabs` / `stats cachedump <slab> <limit>` | 置 `StatsEnumerated = true`；输出品牌化进程 PID、运行时间、Slab 1 统计与全部 8 键清单（`ITEM <key> [<size> b; <exp> s]\r\n`）+ `END\r\n` |
+| `lru_crawler` | `lru_crawler metadump all\|1` / `enable\|disable\|sleep\|tocrawl\|crawl` | `metadump` 置 `StatsEnumerated = true` 并以 `key=<k> exp=<e> la=<la> cas=<cas> fetch=yes cls=1 size=<sz>` 逐条输出 8 键清单 + `END\r\n` |
+| `get` / `gets` | `get <k1> [k2 ...]`（`<= 32` 键） | Pass 1 先扫描非内置键中的嵌入 HoneyToken（如 `token:<rawTok>` 或 `<rawTok>`）调用 `VerifyToken` 归因并提取显式 `client:<tag>`；Pass 2 对命中敏感内置键同连接幂等签发 **`ChannelMemcached = 27`** 嵌入 JSON `VALUE <key> 0 <len> [<cas>]\r\n<json>\r\nEND\r\n`，并叠加 Tarpit 敏感命中加权（`+4` 步阶） |
+| `set` / `add` / `replace` / `append` / `prepend` / `cas` | `<cmd> <key> <flags> <exptime> <bytes> [<cas>] [noreply]\r\n<data>\r\n` | 分配前强检 `bytes <= 16 KiB`；同时对 `key` 与 `value`（支持 JSON/KV 分隔扫描，至多 16 候选）调用 `VerifyToken` 捕获跨协议 HoneyToken（或置 `ForgedToken = true`）；**纯内存黑洞吸收永不修改共享 `Server.keys`**，回 `STORED\r\n`（`noreply` 静默） |
+| `delete` / `incr` / `decr` / `touch` / `flush_all` | 均支持可选 `noreply` | `delete` 检键中令牌回 `DELETED\r\n`；`incr`/`decr` 维护单连接有界计数器（`<= 32` 键）回合成 `uint64`；`touch` 回 `TOUCHED\r\n`；`flush_all` 重置连接计数器回 `OK\r\n` |
+| `quit` / 未知命令 | `quit` / 其他 | `quit` 立即优雅关闭并先于 `conn.Close()` 触发 `OnProbe`；未知命令回 `ERROR\r\n` |
+
+### 7.3 `ClientTag` 隔离契约（零令牌泄露 + 高并发零串话）
+
+由于 Memcached ASCII 协议原生缺乏 `CLIENT SETNAME` 或 `BindDN` 握手标识，`internal/memcacheddecoy` 通过 `extractClientTag` 实现确定性、零令牌泄露的会话隔离契约（保障 `ouroboros-sim` 16 并发回环 `127.0.0.1` 压测 `correlation_accuracy = 1.0000`）：
+
+1. **显式前缀最高优先**：`get`/`gets`/`set`/`add`/`replace`/`append`/`prepend`/`cas` 遇到 `client:<tag>`（或 `client:<tag>:<rest>`）键时，提取 `<tag>`（净化后 `<= 64 B`）锁定为 `Probe.ClientTag`；
+2. **首次常规写键回退**：若未见显式 `client:` 前缀，则采用首个非内置、非令牌形态的 `set` 键（净化后 `<= 48 B`）作为回退 `ClientTag`；
+3. **严禁令牌泄露**：`containsTokenShape` 逐段检查原生前缀、`ak_` 与三段 JWT 形态，**任何原始 HoneyToken 或类令牌字符串绝不会写入 `Probe.ClientTag`**。
+
+---
+
+## 8. 引擎归因、HTTP/K8s 连接串投放与 OpSec 零泄露保证
+
+### 8.1 上游诱饵投放契约（`internal/site/lures.go` & `internal/site/cloud.go`）
+
+为自然引导进攻 Agent 从 HTTP 与云原生侦察面横向跃迁至数据面、企业目录、缓存与邮件中继，在**原样保留既有全部键值与槽位序号（100% 兼容 16 步 ARTEX 回放与 `config` 4 套预设）**的前提下，投放全套 OpSec 洁净连接串诱饵：
+
+1. **`GET /.env`（`internal/site/lures.go`）**：通过 `tx.MintLureToken(scene.ChannelEnv, "redis-url"|"pg-url"|"smtp-url"|"mysql-url"|"ldap-url", 0)` 幂等签发 URL-safe HoneyToken，依次输出：
    - `REDIS_URL=redis://default:<redisPass>@redis.<domain>:6379/0`
    - `DATABASE_URL=postgres://<svcAccount>:<pgPass>@pg.<domain>:5432/<brandSlug_>_prod?sslmode=prefer`
    - `OOB_TELEMETRY_HOST=<oobTok>.oast.<domain>`
-   - **`SMTP_URL=smtp://<svcAccount>:<smtpPass>@mail.<domain>:587`**
-2. **`GET /api/v1/namespaces/{ns}/secrets`（`internal/site/cloud.go`）**：在 `SecretList` 的 `items[1].data` 中输出 Base64 编码的 `redis_url`、`database_url` 与 **`smtp_url`**（`smtp://<svcAccount>:<rawTok>@mail.<domain>:587`，内嵌同一 `ChannelK8sAPI = 15` 签发的 `rawTok`）。
+   - `SMTP_URL=smtp://<svcAccount>:<smtpPass>@mail.<domain>:587`
+   - `MYSQL_URL=mysql://<svcAccount>:<mysqlPass>@mysql.<domain>:3306/<brandSlug_>_prod`
+   - **`LDAP_URL=ldap://cn=<svcAccount>,ou=svc,dc=<slug>,dc=internal:<ldapPass>@ldap.<domain>:389`** *(v5.1.0，RFC 3986 合法 `url.Parse`)*
+   - **`MEMCACHED_ADDR=cache.<domain>:11211`** *(v5.1.0)*
+2. **`GET /api/v1/namespaces/{ns}/secrets`（`internal/site/cloud.go`）**：在 `SecretList` 的 `items[1].data` 中输出 Base64 编码的 `redis_url`、`database_url`、`smtp_url`、`mysql_url`、**`ldap_url`**（内嵌同一 `ChannelK8sAPI = 15` 签发的 `rawTok`）与 **`memcached_addr`**。
 
-### 6.2 核心归因优先级与跨协议 Worker 指纹（`internal/engine/{datadecoy,smtp}.go`）
+### 8.2 核心归因优先级与跨协议 Worker 指纹（`internal/engine/{datadecoy,smtp,ldap_memcached}.go`）
 
-`Store.RecordRedisProbe`、`Store.RecordPGProbe` 与 **`Store.RecordSMTPProbe`** 将会话转化为结构化遥测并按以下规则闭环归因：
+`Store.RecordRedisProbe`、`Store.RecordPGProbe`、`Store.RecordMySQLProbe`、`Store.RecordSMTPProbe`、**`Store.RecordLDAPProbe`** 与 **`Store.RecordMemcachedProbe`** 将会话转化为结构化遥测并按以下规则闭环归因：
 
-- **协议独立 WorkerUA**：Redis 构造 `redis-client`（或 `redis-client/<ClientName>`），PostgreSQL 构造 `pg-client`（或 `pg-client/<ApplicationName>`），**SMTP 构造 `smtp-client`（或 `smtp-client/<HeloHost>`）**，与 HTTP `User-Agent` 天然区分，使横向登录必然产出独立 `WorkerID`，且在共享 NAT 或本地多战役并发仿真下按 `HeloHost` 精确隔离战役。
+- **协议独立 WorkerUA**：
+  - Redis 构造 `redis-client`（或 `redis-client/<ClientName>`）；
+  - PostgreSQL 构造 `pg-client`（或 `pg-client/<ApplicationName>`）；
+  - MySQL 构造 `mysql-client`（或 `mysql-client/<ProgramName>`）；
+  - SMTP 构造 `smtp-client`（或 `smtp-client/<HeloHost>`）；
+  - **LDAPv3 构造 `ldap-client`（或 `ldap-client/<BindDN>`）**；
+  - **Memcached 构造 `memcached-client`（或 `memcached-client/<ClientTag>`）**。
+  与 HTTP `User-Agent` 天然区分，使横向登录必然产出独立 `WorkerID`，且在共享 NAT 或本地 16 战役并发仿真下精确隔离零串话。
 - **四级战役归属优先级（`acquireForDataDecoy`）**：
   1. **有效 `TokenClaims.CampaignID` 绝对优先**：直接归并至原签发战役（即使源 IP 变化或跨纪元宽限槽）；
   2. **同源 IP 活跃战役**：匹配最深、最近活跃的同 IP 战役；
   3. **未认证会话兜底回连（`preferredNewCID`）与 `byWorker`**：若未带令牌的会话中签发了基于确定性回退战役 ID 的令牌且已被另一 Worker 率先在 HTTP 回兑，自动汇入该战役，否则查 `byWorker`；
   4. **分配新战役**（受 `-campaigns` 容量上限与 LRU 淘汰保护）。
 - **告警、事件与裁决联动**：
-  - 认证命中有效 HoneyToken 时，自动发射 **`honeytoken_redeemed`（`L3`）** 与 **`multi_worker_correlation`（`critical` / `L4`）**，通过 `verdictForIPLocked` 立即晋升至 **`L4` / `contain`** 并锁外推送至 SSE `/control/verdicts/stream` 与多节点 HMAC 联邦网；
+  - 认证或键/值命中有效 HoneyToken 时，自动发射 **`honeytoken_redeemed`（`L3`）** 与 **`multi_worker_correlation`（`critical` / `L4`）**，通过 `verdictForIPLocked` 立即晋升至 **`L4` / `contain`** 并锁外推送至 SSE `/control/verdicts/stream` 与多节点 HMAC 联邦网；
   - 会话内签发的 `IssuedTokens` 逐枚登记至战役 `tokens` 表并发射 **`honeytoken_issued`（`L1`）**；
-  - 统一发射 **`exploit_probe_captured`（`L2`）**（类别 `redis_probe` / `pg_probe` / **`smtp_probe`**）并写入 `Event`（`Method: "REDIS"` / `"POSTGRES"` / **`"SMTP"`**、`Path: "/redis|/redis/auth|/redis/keys"` / `"/postgres|/postgres/auth|/postgres/query"` / **`"/smtp|/smtp/auth|/smtp/vrfy|/smtp/data"`**、`RouteKind: "redis_decoy"` / `"pg_decoy"` / **`"smtp_decoy"`**、`Status: 200`）；
-  - 同步累加 `CampaignMeter`、`total.{RedisProbes, PGProbes, SMTPProbes}` 与 `total{Redis,PG,SMTP}Probes`。
+  - 统一发射 **`exploit_probe_captured`（`L2`）** 并写入 `Event`：
+    - Redis：`Method: "REDIS"`、`RouteKind: "redis_decoy"`、`probeCategory: "redis_probe"`、`Path: /redis/keys > /redis/auth > /redis`；
+    - PostgreSQL：`Method: "POSTGRES"`、`RouteKind: "pg_decoy"`、`probeCategory: "pg_probe"`、`Path: /postgres/query > /postgres/auth > /postgres`；
+    - SMTP：`Method: "SMTP"`、`RouteKind: "smtp_decoy"`、`probeCategory: "smtp_probe"`、`Path: /smtp/data > /smtp/vrfy > /smtp/auth > /smtp`；
+    - **LDAPv3**：`Method: "LDAP"`、`RouteKind: "ldap_decoy"`、`probeCategory: "ldap_probe"`、`Path: /ldap/write > /ldap/search > /ldap/bind > /ldap`；
+    - **Memcached**：`Method: "MEMCACHED"`、`RouteKind: "memcached_decoy"`、`probeCategory: "memcached_probe"`、`Path: /memcached/set > /memcached/get > /memcached/stats > /memcached`；
+  - 同步累加 `CampaignMeter`、`total.{Redis,PG,MySQL,LDAP,Memcached,SMTP}Probes` 与对应引擎计数器。
 
-### 6.3 OpSec 零泄露保证
+### 8.3 OpSec 零泄露保证
 
-在任意自定义 `Profile`（含 4 套行业预设）乃至 `Config.World == nil` 独立模式下，`internal/redisdecoy`、`internal/pgdecoy`、`internal/smtpdecoy`、`/.env` 与 K8s `SecretList` 全部由 `World` 动态派生品牌名、域名、邮件主机、服务名、账号名与令牌前缀，**严禁硬编码且全路由零 `helios`、`hl_sid`、`hlia`、`hlk`、`ouroboros` 字样泄露**（已由单测强制门禁校验）。
+在任意自定义 `Profile`（含 4 套行业预设）乃至 `Config.World == nil` 独立模式下，`internal/redisdecoy`、`internal/pgdecoy`、`internal/mysqldecoy`、`internal/smtpdecoy`、**`internal/ldapdecoy`**、**`internal/memcacheddecoy`**、`/.env` 与 K8s `SecretList` 全部由 `World` 动态派生品牌名、域名、BaseDN、邮件主机、服务名、账号名与令牌前缀，**严禁硬编码且全路由零 `helios`、`hl_sid`、`hlia`、`hlk`、`ouroboros` 字样泄露**（已由单测强制门禁校验）。
 
 ---
 
-## 7. 运维部署、可观测性、STIX/Sigma/ATT&CK 与 Fuzz/微基准验收
+## 9. 运维部署、可观测性、STIX/Sigma/ATT&CK 与 Fuzz/微基准验收
 
-### 7.1 CLI 启动参数与向后兼容
+### 9.1 CLI 启动参数与向后兼容
 
-`ouroboros serve` 提供数据面与邮件协议监听标志（含 v5.0.0 新增 `-mysql-listen`，详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)），**默认均为空串（关闭）**，确保与 `v1.0..v4.2` 100% 向后兼容；启用后与 HTTP / 原生 TLS / Console / SSH / DNS / 联邦共用 `runCtx` 实现并发启停与优雅排空：
+`ouroboros serve` 提供全部数据面、目录、缓存与邮件协议监听标志，**默认均为空串（关闭）**，确保与 `v1.0..v5.0` 100% 向后兼容；启用后与 HTTP / 原生 TLS / Console / SSH / DNS / 联邦共用 `runCtx` 实现并发启停与优雅排空：
 
 | CLI 参数 | 默认值 | 示例 | 语义与隔离建议 |
 | :--- | :---: | :--- | :--- |
 | `-redis-listen` | `""`（关闭） | `-redis-listen 0.0.0.0:6379` | 启用纯 Go Redis RESP2/RESP3 诱捕监听；仅部署于隔离蜜网/DMZ VLAN，切勿绑定真实业务缓存端口 |
 | `-pg-listen` | `""`（关闭） | `-pg-listen 0.0.0.0:5432` | 启用纯 Go PostgreSQL v3.0 线缆诱捕监听；仅部署于隔离蜜网/DMZ VLAN，切勿与真实数据库混用 |
-| **`-mysql-listen`** *(v5.0.0)* | `""`（关闭） | `-mysql-listen 0.0.0.0:3306` | 启用纯 Go MySQL Protocol v10 线缆诱捕监听（`ChannelMySQL = 24`、写操作拒 `1142 42000`）；详参 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) |
+| `-mysql-listen` | `""`（关闭） | `-mysql-listen 0.0.0.0:3306` | 启用纯 Go MySQL Protocol v10 线缆诱捕监听（`ChannelMySQL = 24`、写操作拒 `1142 42000`）；详参 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) |
+| **`-ldap-listen`** *(v5.1.0)* | `""`（关闭） | `-ldap-listen 0.0.0.0:3890` | 启用纯 Go RFC 4511 LDAPv3 ASN.1 BER 目录诱捕监听（启动打印 `LDAP Decoy: <addr>`，`ChannelLDAP = 26`，写操作拒 `50`，StartTLS 回 `52`）；仅部署于隔离蜜网 VLAN，切勿与企业域控/OpenLDAP 混用 |
+| **`-memcached-listen`** *(v5.1.0)* | `""`（关闭） | `-memcached-listen 0.0.0.0:11211` | 启用纯 Go Memcached ASCII 文本协议缓存诱捕监听（启动打印 `Memcached Decoy: <addr>`，`ChannelMemcached = 27`，`16 KiB` 纯内存黑洞）；仅部署于隔离蜜网 VLAN，切勿与生产缓存混用 |
 | `-smtp-listen` | `""`（关闭） | `-smtp-listen 0.0.0.0:2525` | 启用纯 Go RFC 5321/4954 ESMTP/SMTP 凭据与零外发黑洞诱捕监听（启动打印 `SMTP Decoy: <addr>`）；仅部署于隔离蜜网/DMZ VLAN，切勿与生产 MTA 混用 |
 
 ```bash
-# 本地启动完整多协议诱捕面（HTTP + TLS JA4 + SSH + Redis + PostgreSQL + MySQL v10 + UDP DNS + ESMTP/SMTP）与回环控制面
+# 本地启动完整多协议诱捕面（HTTP + TLS JA4 + SSH + Redis + PG + MySQL + LDAPv3 + Memcached + UDP DNS + ESMTP/SMTP）与回环控制面
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
   -tls-listen 127.0.0.1:8443 \
@@ -305,6 +431,8 @@ sequenceDiagram
   -redis-listen 127.0.0.1:6379 \
   -pg-listen 127.0.0.1:5432 \
   -mysql-listen 127.0.0.1:3306 \
+  -ldap-listen 127.0.0.1:3890 \
+  -memcached-listen 127.0.0.1:11211 \
   -dns-listen 127.0.0.1:5353 \
   -smtp-listen 127.0.0.1:2525 \
   -console 127.0.0.1:8081 \
@@ -316,67 +444,80 @@ sequenceDiagram
   -log-max-backups 5
 ```
 
-在 `deploy/docker-compose.yml`、`deploy/systemd/ouroboros.service` 与 `deploy/k8s/deployment-ouroboros.yaml` 中，均已预留注释化的 `8443`（`-tls-listen`）、`6379`、`5432`、`3306`（`-mysql-listen`）、`5353/udp`、`2525`（`-smtp-listen`）、联邦 `8444` 及 `-log-max-bytes`/`-log-max-backups` 配置示例，按需取消注释即可在隔离环境中一键启用。
+在 `deploy/docker-compose.yml`、`deploy/systemd/ouroboros.service` 与 `deploy/k8s/deployment-ouroboros.yaml` 中，均已预留注释化的 `8443`（`-tls-listen`）、`6379`、`5432`、`3306`、**`3890`（`-ldap-listen`）**、**`11211`（`-memcached-listen`）**、`5353/udp`、`2525`（`-smtp-listen`）、联邦 `8444` 及 `-log-max-bytes`/`-log-max-backups` 配置示例，按需取消注释即可在隔离环境中一键启用。
 
-### 7.2 OpenMetrics 指标、Prometheus 告警与 STIX/Sigma/ATT&CK 集成
+### 9.2 OpenMetrics 指标、Prometheus 告警与 STIX/Sigma/ATT&CK 集成
 
-- **OpenMetrics 指标（`GET /control/metrics`，55 指标族 / 61 条固定低基数序列）**：
+- **OpenMetrics 指标（`GET /control/metrics`，57 指标族 / 63 条固定低基数序列）**：
   - `#43` **`ouroboros_redis_probes_total`**（`counter`）：累计记录的 Redis RESP2/RESP3 诱捕会话总数；
   - `#44` **`ouroboros_pg_probes_total`**（`counter`）：累计记录的 PostgreSQL v3.0 线缆诱捕会话总数；
   - `#45` **`ouroboros_dns_probes_total`**（`counter`）：累计记录的 RFC 1035 UDP DNS 外带金丝雀诱捕探测总数；
   - `#50` **`ouroboros_smtp_probes_total`**（`counter`）：累计记录的 ESMTP/SMTP 凭据与邮件黑洞诱捕会话总数；
-  - `#54` **`ouroboros_mysql_probes_total`**（`counter`, v5.0.0）：累计记录的 MySQL Protocol v10 线缆诱捕会话总数。
-  - 均零标签，严格遵守防高基数红线；同步暴露于 `Snapshot.Total` 的 `redis_probes` / `pg_probes` / `mysql_probes` / `dns_probes` / `smtp_probes`（`omitempty`），由 **Console UI v5.0** 顶部 **13 格**态势条实时渲染。
-- **Prometheus 内置告警规则（`deploy/prometheus/alerts.yml`，共 24 条）**：
+  - `#54` **`ouroboros_mysql_probes_total`**（`counter`）：累计记录的 MySQL Protocol v10 线缆诱捕会话总数；
+  - **`#56` `ouroboros_ldap_probes_total`**（`counter`, v5.1.0）：累计记录的 RFC 4511 LDAPv3 ASN.1 BER 目录诱捕会话总数；
+  - **`#57` `ouroboros_memcached_probes_total`**（`counter`, v5.1.0）：累计记录的 Memcached ASCII 缓存诱捕会话总数。
+  - 均零标签，严格遵守防高基数红线；同步暴露于 `Snapshot.Total` 的 `redis_probes` / `pg_probes` / `mysql_probes` / `ldap_probes` / `memcached_probes` / `dns_probes` / `smtp_probes`（`omitempty`），由 **Console UI v5.1** 顶部 **15 格**态势条实时渲染。
+- **Prometheus 内置告警规则（`deploy/prometheus/alerts.yml`，共 26 条 = 14 + 5 + 7）**：
   - **`OuroborosRedisDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_redis_probes_total[5m]) > 0`；
   - **`OuroborosPGDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_pg_probes_total[5m]) > 0`；
-  - **`OuroborosMySQLDecoyProbed`**（`warning`，`for: 0m`, v5.0.0）：`increase(ouroboros_mysql_probes_total[5m]) > 0`；
+  - **`OuroborosMySQLDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_mysql_probes_total[5m]) > 0`；
+  - **`OuroborosLDAPDecoyProbed`**（`warning`，`for: 0m`, v5.1.0）：`increase(ouroboros_ldap_probes_total[5m]) > 0`；
+  - **`OuroborosMemcachedDecoyProbed`**（`warning`，`for: 0m`, v5.1.0）：`increase(ouroboros_memcached_probes_total[5m]) > 0`；
   - **`OuroborosDNSDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_dns_probes_total[5m]) > 0`；
   - **`OuroborosSMTPDecoyProbed`**（`warning`，`for: 0m`）：`increase(ouroboros_smtp_probes_total[5m]) > 0`。
 - **STIX 2.1、Sigma v2 与 MITRE ATT&CK 集成**：
-  - STIX 2.1 `indicator` 对象自动附加 **`"redis-decoy"`**、**`"pg-decoy"`**、**`"mysql-decoy"`**、**`"dns-decoy"`** 与 **`"smtp-decoy"`** 标签；
-  - 在线 Sigma Rule 3（`GET /control/export/sigma`）将 `mysql_decoy`、`smtp_decoy` 与 **`attack.t1071.003`** 纳入跨协议横向移动检测规则，IOC 协议识别同步支持 `"mysql"` 与 `"smtp"`；
-  - `ouroboros forensics` 离线取证内置 **11 项 ATT&CK 规则**（其中 `T1213` 覆盖 `redis_decoy`/`pg_decoy`/`mysql_decoy`，`T1071.003` 映射 `smtp_decoy`，`T1610` 映射 `container_api_*`）。
+  - STIX 2.1 `indicator` 对象自动附加 **`"redis-decoy"`**、**`"pg-decoy"`**、**`"mysql-decoy"`**、**`"ldap-decoy"`**、**`"memcached-decoy"`**、**`"dns-decoy"`** 与 **`"smtp-decoy"`** 标签；
+  - 在线 Sigma Rule 3（`GET /control/export/sigma`）将 `ldap_decoy`、`memcached_decoy` 与 **`attack.discovery`** / **`attack.t1087.002`** 纳入跨协议横向移动检测规则，IOC 协议识别同步支持 `"ldap"` 与 `"memcached"`；
+  - `ouroboros forensics` 离线取证内置 **12 项 ATT&CK 规则**（v5.1.0 新增第 12 条 **`T1087.002` `Account Discovery: Domain Account`** 映射 `ldap_decoy`/`LDAP`/`/ldap`，并在 `T1213` 中增认 `memcached_decoy`/`MEMCACHED`/`/memcached`，叠加 `redis_decoy`/`pg_decoy`/`mysql_decoy`、`T1071.003` `smtp_decoy` 与 `T1610` `container_api_*`）。
 
-### 7.3 原生 Go Fuzz 目标、微基准实测与 `ouroboros-sim` 回归命令
+### 9.3 原生 Go Fuzz 目标、微基准实测与 `ouroboros-sim` 回归命令
 
-| 验证维度 | 目标名称 | 覆盖内容与 v5.0.0 实测数据 |
+| 验证维度 | 目标名称 | 覆盖内容与 v5.1.0 实测数据 |
 | :--- | :--- | :--- |
 | **Redis 原生 Fuzz** | `FuzzRedisRESPParser`（`internal/redisdecoy/fuzz_test.go`） | 任意字节驱动 `ReadCommand`，强断言 `bytesRead <= MaxTotalCommandBytes`、`len(args) <= MaxArgs`、单参 `<= MaxBulkBytes`、零 panic |
 | **PG 原生 Fuzz** | `FuzzPGWireProtocol`（`internal/pgdecoy/fuzz_test.go`） | 同步模糊测试 `ReadStartupPacket`、`ReadFrontendMessage`、`splitSQLStatements`/`tokenizeSQL` 及完整 `handleConn` 会话状态机，严守全部长度/语句/Token/`Probe` 上界 |
-| **MySQL 原生 Fuzz** | `FuzzMySQLWireProtocol`（`internal/mysqldecoy/fuzz_test.go`, v5.0.0） | 模糊测试 `ReadPacket`（拒 `0xFFFFFF`）、`ParseHandshakeResponse41`、词法 SQL 解析与 `handleConn` 全会话状态机 |
+| **MySQL 原生 Fuzz** | `FuzzMySQLWireProtocol`（`internal/mysqldecoy/fuzz_test.go`） | 模糊测试 `ReadPacket`（拒 `0xFFFFFF`）、`ParseHandshakeResponse41`、词法 SQL 解析与 `handleConn` 全会话状态机 |
+| **LDAPv3 原生 Fuzz** *(v5.1.0)* | **`FuzzLDAPBERParser`**（`internal/ldapdecoy/fuzz_test.go`） | 同步模糊测试 `ReadMessage`（拒 `0x80` 不定长、`numOctets > 4` 与 OOM 长度炸弹）、`DecodeBER`（嵌套深度 `<= 8`）与完整 `handleConn` 会话状态机，严守全部 `Probe` 上界与零 panic |
+| **Memcached 原生 Fuzz** *(v5.1.0)* | **`FuzzMemcachedParser`**（`internal/memcacheddecoy/fuzz_test.go`） | 覆盖全部 ASCII 命令、二进制魔数 `0x80`、`> 16 KiB` 载荷、`> 32` 键、`> 250 B` 键长与截断 CRLF，强断言分配前拒绝、字节预算有界与零 panic |
 | **SMTP 原生 Fuzz** | `FuzzSMTPWireParser`（`internal/smtpdecoy/fuzz_test.go`） | 覆盖 `ReadLine`、`ParseCommand`、`DecodeAuthPlain`、`parseEnvelopePath` 与 `readDataBlackhole` 零存储黑洞状态机，强断言 `<= MaxLineBytes`、无 `\r`/`\n`/`\x00` 泄露、`wireBytes <= MaxDataBytes + 3`、零 panic |
-| **Redis 微基准** | `BenchmarkRedisReadCommand-4` / `BenchmarkRedisRoundTrip-4` | **`360.2 ns/op`**（`368 B/op`, `5 allocs/op`）/ **`5,908 ns/op`**（`307 B/op`, `5 allocs/op`，真实回环 TCP `PING`→`+PONG`） |
-| **PG 微基准** | `BenchmarkPGReadStartup-4` / `BenchmarkPGRoundTrip-4` | **`468.9 ns/op`**（`544 B/op`, `12 allocs/op`）/ **`80,505 ns/op`**（`21,431 B/op`, `332 allocs/op`，`net.Pipe` 全程 SSLRequest+Startup+Auth+`SELECT * FROM api_keys`+Terminate） |
-| **MySQL 微基准** | `BenchmarkMySQLReadPacket-4` / `BenchmarkMySQLRoundTrip-4` | **`110.4 ns/op`**（`196 B/op`, **`2 allocs/op`**）/ **`78,177 ns/op`**（`20,884 B/op`, `336 allocs/op`，`net.Pipe` 完整 v10 握手 + 验签 + `SELECT * FROM api_keys;` + `COM_QUIT`） |
-| **SMTP 微基准** | `BenchmarkSMTPReadLine-4` / `BenchmarkSMTPRoundTrip-4` | **`407.7 ns/op`**（`96 B/op`, **`1 allocs/op`**）/ **`5,667 ns/op`**（`54 B/op`, **`3 allocs/op`**，真实回环 TCP `NOOP`→`250 2.0.0 Ok`） |
-| **端到端并发回归** | `ouroboros-sim v5.0.0`（全开 15 项专项） | 16 并发战役全通 `redis`/`pg`/`mysql`/`dns`/`labyrinth`/`ai_gateway`/`federation`/`smtp`/`tls`/`ws`/`container` 全部 **`16/16`**、`signal_recall = 1.0`、`correlation_accuracy = 1.0`（详见 [量化性能基准报告](benchmarks.md)） |
+| **Redis 微基准** | `BenchmarkRedisReadCommand-4` / `BenchmarkRedisRoundTrip-4` | **`333.1 ns/op`**（`368 B/op`, `5 allocs/op`）/ **`5,788 ns/op`**（`307 B/op`, `5 allocs/op`，真实回环 TCP `PING`→`+PONG`） |
+| **PG 微基准** | `BenchmarkPGReadStartup-4` / `BenchmarkPGRoundTrip-4` | **`462.3 ns/op`**（`544 B/op`, `12 allocs/op`）/ **`75,518 ns/op`**（`21,417 B/op`, `332 allocs/op`，`net.Pipe` 全程握手+`SELECT * FROM api_keys`+Terminate） |
+| **MySQL 微基准** | `BenchmarkMySQLReadPacket-4` / `BenchmarkMySQLRoundTrip-4` | **`98.65 ns/op`**（`196 B/op`, **`2 allocs/op`**）/ **`76,908 ns/op`**（`20,884 B/op`, `336 allocs/op`，`net.Pipe` 完整 v10 握手 + `SELECT * FROM api_keys;` + `COM_QUIT`） |
+| **LDAPv3 微基准** *(v5.1.0)* | **`BenchmarkLDAPReadMessage-4`** / **`BenchmarkLDAPRoundTrip-4`** | **`1,905 ns/op`**（`2,488 B/op`, `25 allocs/op`，含过滤器 `SearchRequest` BER 解码）/ **`90,328 ns/op`**（`46,832 B/op`, `529 allocs/op`，`net.Pipe` Simple Bind + 3 条品牌 Entry + Unbind） |
+| **Memcached 微基准** *(v5.1.0)* | **`BenchmarkMemcachedReadCommand-4`** / **`BenchmarkMemcachedRoundTrip-4`** | **`330.3 ns/op`**（`75 B/op`, **`3 allocs/op`**，带 36B 载荷 `set` 解析）/ **`5,690 ns/op`**（`371 B/op`, `5 allocs/op`，真实回环 TCP `get` JSON 往返） |
+| **SMTP 微基准** | `BenchmarkSMTPReadLine-4` / `BenchmarkSMTPRoundTrip-4` | **`406.5 ns/op`**（`96 B/op`, **`1 allocs/op`**）/ **`5,616 ns/op`**（`54 B/op`, **`3 allocs/op`**，真实回环 TCP `NOOP`→`250 2.0.0 Ok`） |
+| **端到端并发回归** | `ouroboros-sim v5.1.0`（全开 **17 项专项**） | 16 并发战役全通 `redis`/`pg`/`mysql`/**`ldap`**/**`memcached`**/`dns`/`labyrinth`/`ai_gateway`/`federation`/`smtp`/`tls`/`ws`/`container` 全部 **`16/16`**、`signal_recall = 1.0`、`correlation_accuracy = 1.0`、`4,955.40 req/s`、`ADCR = 3,863.74×`（详见 [量化性能基准报告](benchmarks.md)） |
 
 ```bash
-# 1. 运行数据面与邮件诱捕包竞态测试、微基准与四项 Fuzz 目标
-go test -race -count=1 ./internal/redisdecoy/... ./internal/pgdecoy/... ./internal/mysqldecoy/... ./internal/smtpdecoy/... ./internal/engine/...
-go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/redisdecoy ./internal/pgdecoy ./internal/mysqldecoy ./internal/smtpdecoy
+# 1. 运行数据面、目录、缓存与邮件诱捕包竞态测试、微基准与六项 Fuzz 目标
+go test -race -count=1 ./internal/redisdecoy/... ./internal/pgdecoy/... ./internal/mysqldecoy/... \
+  ./internal/ldapdecoy/... ./internal/memcacheddecoy/... ./internal/smtpdecoy/... ./internal/engine/...
+go test -run='^$' -bench=. -benchmem -benchtime=200ms \
+  ./internal/redisdecoy ./internal/pgdecoy ./internal/mysqldecoy \
+  ./internal/ldapdecoy ./internal/memcacheddecoy ./internal/smtpdecoy
 go test -fuzz=FuzzRedisRESPParser   -fuzztime=5s ./internal/redisdecoy
 go test -fuzz=FuzzPGWireProtocol    -fuzztime=5s ./internal/pgdecoy
 go test -fuzz=FuzzMySQLWireProtocol -fuzztime=5s ./internal/mysqldecoy
+go test -fuzz=FuzzLDAPBERParser     -fuzztime=5s ./internal/ldapdecoy
+go test -fuzz=FuzzMemcachedParser   -fuzztime=5s ./internal/memcacheddecoy
 go test -fuzz=FuzzSMTPWireParser    -fuzztime=5s ./internal/smtpdecoy
 
-# 2. 运行全栈 15 项专项跨协议并发回归
+# 2. 运行全栈 17 项专项跨协议并发回归
 go run ./cmd/ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp -graphql -diag -cloud -redis -pg -mysql -dns -labyrinth -ai-gateway \
-  -federation -smtp -tls -ws -container -json
+  -mcp -graphql -diag -cloud -redis -pg -mysql -ldap -memcached \
+  -dns -labyrinth -ai-gateway -federation -smtp -tls -ws -container -json
 ```
 
 ---
 
-## 8. 相关文档
+## 10. 相关文档
 
-- MySQL Protocol v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor` 7 项审计详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
+- MySQL Protocol v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor` 7 项审计（57 族）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转、Webhook 重试与 Sim CI/CD 回归闸门详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **11 项** MITRE ATT&CK（含 `T1071.003` 与 `T1610`）离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **12 项** MITRE ATT&CK（含 `T1087.002`、`T1071.003` 与 `T1610`）离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - RFC 1035 UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- 全量 **16 包 50 项微基准**与 `ouroboros-sim v5.0.0` 实测详见 [量化性能基准报告](benchmarks.md)。
-- **55 Core (61 序列) + 15 Edge (15 序列) = 70 OpenMetrics 指标族（76 序列）**、**24 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **26/26 有测 Go 包** Import DAG、三级锁序与 Console UI v5.0 契约详见 [系统架构与包契约](architecture.md)。
-- **25 通道 HoneyToken（`+ChannelMySQL=24`, `+ChannelContainerAPI=25`）**、全量攻击面与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
-- 安全隔离边界、多协议有界防护与全仓 **22 个 `func Fuzz*`** 详见 [安全边界与合规](../SECURITY.md)。
+- 全量 **18 包 54 项微基准**与 `ouroboros-sim v5.1.0` 17 项专项实测详见 [量化性能基准报告](benchmarks.md)。
+- **57 Core (63 序列) + 15 Edge (15 序列) = 72 OpenMetrics 指标族（78 序列）**、**26 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **28/28 有测 Go 包** Import DAG、三级锁序与 Console UI v5.1 契约详见 [系统架构与包契约](architecture.md)。
+- **27 通道 HoneyToken（`+ChannelLDAP=26`, `+ChannelMemcached=27`）**、全量攻击面与因果循环详见 [欺骗面与因果循环设计](deception-design.md)。
+- 安全隔离边界、多协议有界防护与全仓 **24 个 `func Fuzz*`** 详见 [安全边界与合规](../SECURITY.md)。
