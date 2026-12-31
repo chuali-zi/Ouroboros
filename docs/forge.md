@@ -1,8 +1,8 @@
-# Ouroboros v7.1.0 离线五格式场景编译器、语义 Diff 与金丝雀生成器指南（`ouroboros-forge`）
+# Ouroboros v7.2.0 离线五格式场景编译器、语义 Diff 与金丝雀生成器指南（`ouroboros-forge`）
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档为 **Ouroboros v7.1.0** 离线 API 规格与流量日志场景编译器及多格式金丝雀生成器 **`ouroboros-forge`**（`internal/forge` + `internal/canary` + `cmd/ouroboros-forge`，统一版本 **`v7.1.0`**）提供完整的技术规范与操作手册。`ouroboros-forge` 支持 **5 种离线输入格式**——**OpenAPI 3.x JSON**、**Swagger 2.0 JSON**、**HAR 1.2 浏览器/代理抓包（零密钥剥离）**、**HTTP Access Log（Common / Combined / Nginx / Envoy 纯词法零正则）**与**纯文本路由清单**——在本地确定性编译为高度贴合目标业务域、满足 OpSec 零泄露且经 `scene.Compile()`、`safejson`、`ouroboros-bridge sign-bundle`/`drift` 与 `ouroboros doctor -scenario` 强校验的 `scenario.json`，提供 **`ouroboros-forge diff`** 语义差异对比子命令（退出码 `0`/`1`/`2`）以及 **`ouroboros-forge canary` 子命令**，离线确定性生成 **7 种世界品牌化金丝雀诱饵资产**（`.env.production`、`kubeconfig.yaml`、`aws_credentials`、`docker_config.json`、`terraform.tfvars`、`ssh_config`、`architecture-canary.svg`）与 `canary-manifest.json`（完整技术规范详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)）。
+本文档为 **Ouroboros v7.2.0** 离线 API 规格与流量日志场景编译器及多格式金丝雀生成器 **`ouroboros-forge`**（`internal/forge` + `internal/canary` + `cmd/ouroboros-forge`，统一版本 **`v7.2.0`**）提供完整的技术规范与操作手册。`ouroboros-forge` 支持 **5 种离线输入格式**——**OpenAPI 3.x JSON**、**Swagger 2.0 JSON**、**HAR 1.2 浏览器/代理抓包（零密钥剥离）**、**HTTP Access Log（Common / Combined / Nginx / Envoy 纯词法零正则）**与**纯文本路由清单**——在本地确定性编译为高度贴合目标业务域、满足 OpSec 零泄露且经 `scene.Compile()`、`safejson`、`ouroboros-bridge sign-bundle`/`drift` 与 `ouroboros doctor -scenario` 强校验的 `scenario.json`，提供 **`ouroboros-forge diff`** 语义差异对比子命令（退出码 `0`/`1`/`2`）以及 **`ouroboros-forge canary` 子命令**，离线确定性生成 **7 种世界品牌化金丝雀诱饵资产**（`.env.production`、`kubeconfig.yaml`、`aws_credentials`、`docker_config.json`、`terraform.tfvars`、`ssh_config`、`architecture-canary.svg`）与 `canary-manifest.json`（完整技术规范详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)）。
 
 ---
 
@@ -10,12 +10,12 @@
 
 ### 1.1 与 `ouroboros-bridge` 的职责分工
 
-Ouroboros v7.1.0 在离线策略与诱饵生成侧提供两枚互补的零依赖工具（全部 5 枚二进制版本统一为 `v7.1.0`）：
+Ouroboros v7.2.0 在离线策略与诱饵生成侧提供两枚互补的零依赖工具（全部 5 枚二进制版本统一为 `v7.2.0`）：
 
 | 编译器组件 | 输入源 | 核心算法 | 典型产物与适用场景 |
 | :--- | :--- | :--- | :--- |
-| **`ouroboros-bridge`** (`v7.1.0`) | 内网授权预渗透报告（`zhuyin.assessment-bundle.v1` / `defense-report.v1` / 通用发现 JSON，`<= 16 MiB`）、治理文件与可选 `-nodes` 集群列表 | 6 规则 `TruthGate` + `UAFG v1.0` + Auto-Retire + 纯 Go Edmonds-Karp 最小割 + 8 项 `preflight` + `drift` 漂移审计 + `sign-bundle`/`verify-bundle` 签名分发 + **`mitigate` 零重构虚拟补丁编译器** | 输出 4+1 类防线产物（`scenario.json`、`nginx-defense.conf`、`envoy-routes.json`、`defense-plan.json`、可选 `federation-mesh.json`）、HMAC-SHA256 签名分发包 `ouroboros-bundle-v1` 与 `nginx`/`envoy`/`k8s-netpol`/`modsec` 虚拟补丁规则 |
-| **`ouroboros-forge`** (`v7.1.0`) | 业务方既有 API 契约或真实抓包/日志（**5 种格式**：OpenAPI 3.x、Swagger 2.0、HAR 1.2、HTTP Access Log、纯文本路由清单，`<= 4 MiB`），以及任意已编译 `scenario.json` | `ParseAuto` 5 格式摄入 + HAR 零密钥剥离 + 纯词法 `{id}` 归一化 + 保留路由防冲突 + `safejson` 裁剪编译 + `diff` 语义对比 + `canary` 7 格式离线金丝雀合成（`internal/canary`, Channel 33） | 输出 OpSec 洁净的 **`scenario.json`**（`<= 32 KiB`）以及可布设至工作站/CI/CD/跳板机/文档库的 **7 格式金丝雀包 + `canary-manifest.json`** |
+| **`ouroboros-bridge`** (`v7.2.0`) | 内网授权预渗透报告（`zhuyin.assessment-bundle.v1` / `defense-report.v1` / 通用发现 JSON，`<= 16 MiB`）、治理文件与可选 `-nodes` 集群列表 | 6 规则 `TruthGate` + `UAFG v1.0` + Auto-Retire + 纯 Go Edmonds-Karp 最小割 + 8 项 `preflight` + `drift` 漂移审计 + `sign-bundle`/`verify-bundle` 签名分发 + **`mitigate` 零重构虚拟补丁编译器** | 输出 4+1 类防线产物（`scenario.json`、`nginx-defense.conf`、`envoy-routes.json`、`defense-plan.json`、可选 `federation-mesh.json`）、HMAC-SHA256 签名分发包 `ouroboros-bundle-v1` 与 `nginx`/`envoy`/`k8s-netpol`/`modsec` 虚拟补丁规则 |
+| **`ouroboros-forge`** (`v7.2.0`) | 业务方既有 API 契约或真实抓包/日志（**5 种格式**：OpenAPI 3.x、Swagger 2.0、HAR 1.2、HTTP Access Log、纯文本路由清单，`<= 4 MiB`），以及任意已编译 `scenario.json` | `ParseAuto` 5 格式摄入 + HAR 零密钥剥离 + 纯词法 `{id}` 归一化 + 保留路由防冲突 + `safejson` 裁剪编译 + `diff` 语义对比 + `canary` 7 格式离线金丝雀合成（`internal/canary`, Channel 33） | 输出 OpSec 洁净的 **`scenario.json`**（`<= 32 KiB`）以及可布设至工作站/CI/CD/跳板机/文档库的 **7 格式金丝雀包 + `canary-manifest.json`** |
 
 两枚编译器均严守 Ouroboros 全局安全不变量：**Go 1.22 纯标准库**（`go.mod` 零第三方依赖、零 CGO）、**零 `os/exec`**、**`internal/forge/parse.go` 与 `internal/canary/canary.go` 零 `regexp`**、**零运行时 LLM**、**零外部网络请求**。
 
@@ -50,8 +50,8 @@ flowchart LR
         JSON["scenario.json (原子 O_EXCL 0644 或 stdout)"]
         DIFF["ouroboros-forge diff -old -new (双边 scene.Compile, 退出码 0/1/2)"]
         CAN["ouroboros-forge canary (7格式金丝雀 + manifest, Channel 33)"]
-        OB["ouroboros doctor / check / serve [-socks-listen -siem-* -evidence-key-file -mqtt-listen -grpc-listen -canary-key-file] & bridge drift / mitigate"]
-        SIM["ouroboros-sim v7.1.0 (27项快测 + -gauntlet 5原型11路有线演练场)"]
+        OB["ouroboros doctor / check / serve [-mongo-listen -socks-listen -siem-* -evidence-key-file -mqtt-listen -grpc-listen -canary-key-file] & bridge drift / mitigate"]
+        SIM["ouroboros-sim v7.2.0 (29项快测 + -gauntlet 5原型12路有线演练场)"]
     end
 
     OAS --> AUTO
@@ -70,7 +70,7 @@ flowchart LR
 ### 1.3 离线零依赖构建
 
 ```bash
-# 本地构建 ouroboros-forge v7.1.0（要求 Go 1.22+，零外部依赖）
+# 本地构建 ouroboros-forge v7.2.0（要求 Go 1.22+，零外部依赖）
 go build -trimpath -o ouroboros-forge ./cmd/ouroboros-forge
 
 # 生产静态构建（零 CGO）
@@ -78,7 +78,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 
 # 验证版本输出
 ./ouroboros-forge version
-# 输出：ouroboros-forge v7.1.0 <go-version> <os>/<arch>
+# 输出：ouroboros-forge v7.2.0 <go-version> <os>/<arch>
 ```
 
 ---
@@ -163,11 +163,11 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 
 ## 4. `ouroboros-forge` 完整 CLI 参考与退出码契约
 
-`cmd/ouroboros-forge`（`v7.1.0`）仅使用标准库 `flag.FlagSet`，提供 **5 个**子命令：
+`cmd/ouroboros-forge`（`v7.2.0`）仅使用标准库 `flag.FlagSet`，提供 **5 个**子命令：
 
 | 子命令 | 用途 | 完整语法 |
 | :--- | :--- | :--- |
-| `version` | 输出版本（`v7.1.0`）、Go 版本与目标平台 | `ouroboros-forge version` |
+| `version` | 输出版本（`v7.2.0`）、Go 版本与目标平台 | `ouroboros-forge version` |
 | `inspect` | 解析并审查输入规格/HAR/日志的摘要、认证方案与端点统计（不写出场景文件） | `ouroboros-forge inspect -input <file\|-> [-format auto\|openapi\|swagger\|har\|accesslog\|routes] [-json]` |
 | `compile` | 将 5 种输入源之一编译为通过 `scene.Compile()` 强检的 `scenario.json` | `ouroboros-forge compile -input <file\|-> [-format auto\|openapi\|swagger\|har\|accesslog\|routes] [options]` |
 | `diff` | 双边 `scene.Compile()` 校验并输出两份 `scenario.json` 的语义差异报告（退出码 `0`=无差异、`1`=有差异、`2`=错误） | `ouroboros-forge diff -old <a.json> -new <b.json> [-json]` |
@@ -245,21 +245,21 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge ./cmd/ourob
 ./ouroboros-forge canary -scenario ./ledger-har.json -format all -campaign ledger-ci-q4 -out ./out/canaries -json
 ```
 
-### 5.2 无缝接入 `ouroboros doctor`、`check`、`serve` 与 `ouroboros-sim v7.1.0`
+### 5.2 无缝接入 `ouroboros doctor`、`check`、`serve` 与 `ouroboros-sim v7.2.0`
 
 ```bash
 # 1) 上线前 OpSec 自检与主引擎静态预检
 ./ouroboros doctor -scenario ./ledger-har.json
 ./ouroboros check  -scenario ./ledger-har.json -epoch-interval 1h -epoch-grace 2 -log-format ocsf
 
-# 2) 5 原型 11 路解耦有线诱饵自主攻击演练场与 27 项快测回归验证
+# 2) 5 原型 12 路解耦有线诱饵自主攻击演练场与 29 项快测回归验证
 ./ouroboros-sim -gauntlet -scenario ./ledger-har.json
 ./ouroboros-sim -scenario ./ledger-har.json -json
 ```
 
 ### 5.3 模糊测试与微基准回归
 
-`internal/forge/fuzz_test.go` 内置 **2 个**原生 Go 模糊测试目标——`FuzzForgeParseAuto` 与 `FuzzForgeParseHARAndAccessLog`，`internal/canary/fuzz_test.go` 内置 **`FuzzCanaryGenerate`（Fuzz #33）**（全仓 **42 个** `func Fuzz*` 目标之三）；`internal/forge/bench_test.go` 与 `internal/canary/bench_test.go` 内置 **5 项**微基准（`BenchmarkForgeParseOpenAPI3`: `172.43 µs/op`、`BenchmarkForgeCompileOpenAPI3`: `1.02 ms/op`、`BenchmarkForgeCompileRoutes`: `530.98 µs/op`、`BenchmarkForgeCompileHAR`: `736.78 µs/op`、`BenchmarkCanaryGenerateAll`: **`358.11 µs/op`**，全仓 **27 包 73 项**详见 [量化性能基准报告](benchmarks.md)）：
+`internal/forge/fuzz_test.go` 内置 **2 个**原生 Go 模糊测试目标——`FuzzForgeParseAuto` 与 `FuzzForgeParseHARAndAccessLog`，`internal/canary/fuzz_test.go` 内置 **`FuzzCanaryGenerate`（Fuzz #33）**（全仓 **44 个** `func Fuzz*` 目标之三）；`internal/forge/bench_test.go` 与 `internal/canary/bench_test.go` 内置 **5 项**微基准（`BenchmarkForgeCompileOpenAPI3`: **`1.01 ms/op`**、`BenchmarkCanaryGenerateAll`: **`343.85 µs/op`**，全仓 **28 包 75 项**详见 [量化性能基准报告](benchmarks.md)）：
 
 ```bash
 go test -race -count=1 ./internal/forge/... ./internal/canary/... ./cmd/ouroboros-forge/...
@@ -273,23 +273,24 @@ go test -fuzz=FuzzCanaryGenerate           -fuzztime=5s ./internal/canary
 
 ## 6. 相关文档
 
-- **v7.1.0 纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy`, 包 #36 + Channel 37）与零重构虚拟补丁及主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations`）**详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)。
-- **v7.0.0 实时多格式 SIEM/SOAR 导出器（`internal/siem` 包 #35）与密码学签名事件取证归档包（`ouroboros-evidence-v1` + `GET|HEAD /control/incident-bundle.tar.gz` + `ouroboros verify-evidence`）**详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)。
+- **v7.2.0 纯 Go MongoDB Wire Protocol + BSON 1.1 文档库诱饵（`internal/mongodecoy`, 包 #37 + Channel 38）与自主 AI 攻击智能体行为指纹与自主度评分引擎（`internal/engine/profile.go` + `GET|HEAD /control/agent-profiles` + Console UI `OUROBOROS v7.2`）**详见 [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md)。
+- **v7.1.0 引入的纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy`, 包 #36 + Channel 37）与零重构虚拟补丁及主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations`）**详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)。
+- **v7.0.0 引入的实时多格式 SIEM/SOAR 导出器（`internal/siem` 包 #35）与密码学签名事件取证归档包（`ouroboros-evidence-v1` + `GET|HEAD /control/incident-bundle.tar.gz` + `ouroboros verify-evidence`）**详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)。
 - **v6.4.0 引入的纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy` + Channel 35）与 C8 AI Agent 认知陷阱 / A2A & LLMs 发现蜜罐面（`internal/site/agent_trap.go` + Channel 36）**详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)。
 - **v6.3.0 引入的纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy` + Channel 34）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline`）**详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)。
 - **v6.2.0 引入的离线 7 格式金丝雀诱饵资产生成器（`internal/canary` + `ouroboros-forge canary` + Channel 33）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - **v6.1.0 引入的 AMQP 0-9-1 消息队列诱饵、合成 Search 集群诱饵与全栈 14 项 ATT&CK 观测升级**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
 - **v6.0.0 引入的签名策略分发包（`internal/bundle`）、联邦集群指挥面（`/federation/bundle` + `/control/cluster`）与边缘远程防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
-- 自主攻击智能体 5 原型 **11 路**解耦有线演练场与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- 自主攻击智能体 5 原型 **12 路**解耦有线演练场与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
 - Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
-- Redis RESP、PostgreSQL Wire、ESMTP/SMTP、RFC 4511 LDAPv3 与 Memcached ASCII 诱捕详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
-- MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **70 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
+- MongoDB Wire、Redis RESP、PostgreSQL Wire、ESMTP/SMTP、RFC 4511 LDAPv3 与 Memcached ASCII 诱捕详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
+- MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **72 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转与 Sim CI/CD 回归闸门详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **14 项** ATT&CK / **26 规范协议**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **14 项** ATT&CK / **27 规范协议**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - 外带 UDP DNS 金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
 - Fail-Open 远程签名拉取、`Authorization: ApiKey` 提取、突发自动分流、原生 TLS、多诱饵高可用池与 L3/L4 自适应 Tarpit 边缘代理详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
 - 预渗透策略编译、`mitigate` 零重构虚拟补丁、`sign-bundle`/`verify-bundle`、`-nodes` 联邦拓扑、8 项 `preflight`、`drift` 审计与 `-gauntlet` 详见 [Bridge 与 Sim 指南](bridge.md)。
 - `custom_lures[]` 渲染规则与 OpSec 净化详见 [欺骗面与因果循环设计](deception-design.md)。
 - 完整构建与生产部署清单详见 [构建与生产部署指南](deployment.md)。
-- **27 包 73 项微基准**、`ouroboros-sim v7.1.0` **27 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- **28 包 75 项微基准**、`ouroboros-sim v7.2.0` **29 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
 - 4 MiB 摄入边界、HAR 零密钥剥离与安全不变量详见 [安全边界与合规](../SECURITY.md)。

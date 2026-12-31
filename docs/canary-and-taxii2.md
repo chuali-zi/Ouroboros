@@ -1,6 +1,6 @@
 # Ouroboros v6.2.0 离线多格式金丝雀诱饵与 OASIS TAXII 2.1 威胁情报服务手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
 本文档是 **Ouroboros v6.2.0** 两大核心能力支柱的权威工程参考手册。文中全部常量、数据结构、加密派生公式、MTD 兼容机制、6 级安全流水线、HTTP 状态码与响应头、CLI Flags、退出码、Console UI 契约与真机基准均 1:1 核验自仓库 Go 1.22 纯标准库源码（全仓 **32/32 有测试覆盖 Go 包**、**5 枚零依赖 CLI (`v6.2.0`)**、**33 HoneyToken 通道**、**62 Core (68 序列) + 20 Edge (20 序列) = 82 OpenMetrics 族 / 88 序列**、**34 条 Prometheus 告警**、**14 项 MITRE ATT&CK**、**34 个原生 Go `func Fuzz*`（跨 22 包）**、**23 包 / 65 项微基准**、**Console UI `OUROBOROS v6.2`**，零第三方 `require`、零 CGO、零 `os/exec`）：
 
@@ -485,16 +485,17 @@ curl -sS -H "Authorization: Bearer ${KEY}" -H "Accept: ${ACCEPT}" \
 
 ## 5. 相关文档
 
+- **v7.2.0 后续演进：纯 Go MongoDB Wire Protocol (OP_MSG / OP_QUERY / OP_REPLY) 与 BSON 1.1 文档库线缆诱饵（`internal/mongodecoy`, 第 37 包, 零出站拨号 AST 静态证明, Channel 38 `ChannelMongo` `"mongodb"`, `T1213` + `T1078` 零 `T1530`, Timeline `collection` 阶段）与确定性自主 AI 智能体行为指纹及自主度评分画像器（`internal/engine/profile.go` `ouroboros-agent-profile-v1` + `GET|HEAD /control/agent-profiles` + Console UI `OUROBOROS v7.2` 第 7 处严格 CSP 审计模块 `#agentProfilerPanel` / `.apW0`..`.apW10` 零 `.style.` + Core `#71`/`#72` + 告警 `#42`/`#43`）**：[MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md)
 - **v7.1.0 后续演进：纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy`, 第 36 包, 零出站拨号 AST 静态证明, Channel 37 `ChannelSOCKS` `"socks5"`, `/socks5/imds -> T1552.005`, Timeline `lateral_movement` idx 5 地板, Sigma `attack.t1090`）与纯 Go 零重构虚拟补丁及主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations` + Console UI `OUROBOROS v7.1` 第 6 处严格 CSP 审计模块 `#openMitigations`/`#mitigationDrawer`；编译输出 `nginx`/`envoy`/`k8s-netpol`/`modsec`）**：[SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)
 - **v7.0.0 后续演进：纯 Go 多格式实时 SIEM/SOAR 导出器（`internal/siem`, 第 35 包, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包（`ouroboros-evidence-v1`、`GET|HEAD /control/incident-bundle.tar.gz`、`ouroboros forensics -format bundle` 与 `ouroboros verify-evidence` + Console UI `OUROBOROS v7.0`）**：[SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)
 - **v6.4.0 后续演进：纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy`, 第 34 包 + Channel 35 `ChannelMQTT`）与 C8 AI Agent 认知陷阱与 A2A/LLMs 发现面（`internal/site/agent_trap.go` + Channel 36 `ChannelAgentTrap`）**：[MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)
 - **v6.3.0 后续演进：纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy`, 第 33 包 + Channel 34 `ChannelGRPC`）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline`）**：[gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)
 - 全站总览与快速上手：[README.md](../README.md)
-- 安全隔离边界、42 个原生 Go Fuzz 目标（跨 26 包）与合规声明：[SECURITY.md](../SECURITY.md)
-- **v7.1.0 27 包 73 项微基准**与仿真/演练场真机实测：[量化性能基准报告](benchmarks.md)
-- 系统架构、**36/36 有测包（含 7 个 Layer-0 纯 stdlib 叶包）** Import DAG 与 20 控制面端点契约：[系统架构与包契约](architecture.md)
+- 安全隔离边界、44 个原生 Go Fuzz 目标（跨 28 包）与合规声明：[SECURITY.md](../SECURITY.md)
+- **v7.2.0 28 包 75 项微基准**与仿真/演练场真机实测：[量化性能基准报告](benchmarks.md)
+- 系统架构、**37/37 有测包（含 7 个 Layer-0 纯 stdlib 叶包）** Import DAG 与 21 控制面端点契约：[系统架构与包契约](architecture.md)
 - 离线场景编译与 `ouroboros-forge canary` 子命令集成：[离线场景编译器指南](forge.md)
-- 欺骗面、**37 通道 HoneyToken** 与 MTD 纪元窗口设计：[欺骗面与因果循环设计](deception-design.md)
-- Console UI **`OUROBOROS v7.1`**、90 族 OpenMetrics（96 序列）、41 条 Prometheus 告警与生产编排：[可观测性与生产部署手册](observability-and-deploy.md)
-- 5 二进制全量 CLI 参数（含 `-socks-listen`、`ouroboros-bridge mitigate`、`-siem-*`、`-evidence-key-file`、`verify-evidence`、`-mqtt-listen`、`-grpc-listen` 与 `-canary-key-file`）与部署升级：[构建与生产部署指南](deployment.md)
+- 欺骗面、**38 通道 HoneyToken** 与 MTD 纪元窗口设计：[欺骗面与因果循环设计](deception-design.md)
+- Console UI **`OUROBOROS v7.2`**、92 族 OpenMetrics（98 序列）、43 条 Prometheus 告警与生产编排：[可观测性与生产部署手册](observability-and-deploy.md)
+- 5 二进制全量 CLI 参数（含 `-mongo-listen`、`-socks-listen`、`ouroboros-bridge mitigate`、`-siem-*`、`-evidence-key-file`、`verify-evidence`、`-mqtt-listen`、`-grpc-listen` 与 `-canary-key-file`）与部署升级：[构建与生产部署指南](deployment.md)
 - AMQP 0-9-1 消息队列与搜索集群诱饵手册：[AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)
