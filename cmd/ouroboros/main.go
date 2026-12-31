@@ -1,16 +1,20 @@
-// Command ouroboros runs the Ouroboros v6.4.0 active-defense decoy server,
-// its isolated loopback-only observer console (with cluster control plane),
-// optional native TLS/JA4 listener, optional HMAC verdict federation & signed
-// policy bundle distribution, pre-deployment doctor auditor, and offline
-// campaign forensics analyzer.
+// Command ouroboros runs the Ouroboros v7.0.0 active-defense decoy server,
+// its isolated loopback-only observer console (with cluster control plane and
+// signed incident evidence bundle export), optional native TLS/JA4 listener,
+// optional async SIEM/SOAR telemetry exporter, optional HMAC verdict
+// federation & signed policy bundle distribution, pre-deployment doctor
+// auditor, offline campaign forensics analyzer, and standalone evidence
+// verifier.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -21,12 +25,14 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/amqpdecoy"
@@ -47,19 +53,21 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/server"
+	"github.com/chuali-zi/Ouroboros/internal/siem"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/sshdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v6.4.0"
+const version = "v7.0.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""] [-siem-format ""] [-siem-url ""] [-siem-token-file ""] [-siem-index ""] [-evidence-key-file ""]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
-  ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json] [-out <file|->]
+  ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json|cef|syslog|splunk-hec|ecs|bundle] [-campaign <id>] [-siem-index <idx>] [-evidence-key-file <file>] [-out <file|->]
+  ouroboros verify-evidence -bundle <file.tar.gz> [-key-file <file>] [-require-signed] [-json]
   ouroboros demo [-out observation.html]
   ouroboros version
 Use a subcommand with -h for flags. The observer console is always loopback-only.
@@ -143,6 +151,8 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		return runDoctor(ctx, flags, args[1:], out)
 	case "forensics":
 		return runForensics(flags, args[1:], in, out)
+	case "verify-evidence":
+		return runVerifyEvidence(flags, args[1:], out)
 	case "serve", "check":
 	default:
 		return fmt.Errorf("unknown command %q", cmd)
@@ -169,6 +179,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 
 	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile, canaryKeyFile string
+	var siemFormat, siemURL, siemTokenFile, siemIndex, evidenceKeyFile string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
 		flags.StringVar(&tlsListen, "tls-listen", "", "optional native HTTPS/WSS + passive TLS JA4 decoy listen address (e.g. 0.0.0.0:8443, empty=off)")
@@ -194,6 +205,11 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&bundleFile, "bundle-file", "", "optional signed policy bundle JSON file for /federation/bundle distribution & /control/cluster")
 		flags.StringVar(&bundleKeyFile, "bundle-key-file", "", "optional owner-only (0600) HMAC key file for -bundle-file (defaults to -fed-key-file)")
 		flags.StringVar(&canaryKeyFile, "canary-key-file", "", "optional owner-only (0600) HMAC shared key file for offline canary tokens (32..128B; empty=scenario_derived)")
+		flags.StringVar(&siemFormat, "siem-format", "", "optional async SIEM/SOAR exporter format: cef, syslog, splunk-hec, or ecs (requires -siem-url)")
+		flags.StringVar(&siemURL, "siem-url", "", "optional async SIEM/SOAR target URL: udp://, tcp://, tls://, http://, https://, or file:// (requires -siem-format)")
+		flags.StringVar(&siemTokenFile, "siem-token-file", "", "optional owner-only (0600) auth token file for SIEM exporter (requires -siem-format and -siem-url)")
+		flags.StringVar(&siemIndex, "siem-index", "", "optional Splunk HEC index name (only valid with -siem-format splunk-hec)")
+		flags.StringVar(&evidenceKeyFile, "evidence-key-file", "", "optional owner-only (0600) HMAC-SHA256 signing key file (32..128B) for /control/incident-bundle.tar.gz")
 	}
 
 	if err := flags.Parse(args[1:]); err != nil {
@@ -273,6 +289,41 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	bundleFile = strings.TrimSpace(bundleFile)
 	bundleKeyFile = strings.TrimSpace(bundleKeyFile)
 	canaryKeyFile = strings.TrimSpace(canaryKeyFile)
+	siemTokenFile = strings.TrimSpace(siemTokenFile)
+	siemIndex = strings.TrimSpace(siemIndex)
+	evidenceKeyFile = strings.TrimSpace(evidenceKeyFile)
+
+	hasSIEMFormat := strings.TrimSpace(siemFormat) != ""
+	hasSIEMURL := strings.TrimSpace(siemURL) != ""
+	if hasSIEMFormat != hasSIEMURL {
+		return &exitError{code: 2, err: errors.New("-siem-format and -siem-url must be provided together")}
+	}
+	siemEnabled := hasSIEMFormat && hasSIEMURL
+	if !siemEnabled && siemTokenFile != "" {
+		return &exitError{code: 2, err: errors.New("-siem-token-file requires -siem-format and -siem-url")}
+	}
+	if !siemEnabled && siemIndex != "" {
+		return &exitError{code: 2, err: errors.New("-siem-index requires -siem-format splunk-hec and -siem-url")}
+	}
+	if ops == "off" && evidenceKeyFile != "" {
+		return &exitError{code: 2, err: errors.New("-evidence-key-file requires an observer")}
+	}
+	var normSIEMFormat string
+	if siemEnabled {
+		if err := siem.ValidateFormat(siemFormat); err != nil {
+			return &exitError{code: 2, err: err}
+		}
+		normSIEMFormat = siem.NormalizeFormat(siemFormat)
+		if err := siem.ValidateTargetURL(siemURL); err != nil {
+			return &exitError{code: 2, err: err}
+		}
+		if siemIndex != "" && normSIEMFormat != siem.FormatSplunkHEC {
+			return &exitError{code: 2, err: errors.New("-siem-index is only valid with -siem-format splunk-hec")}
+		}
+		if strings.ContainsAny(siemIndex, "\r\n\x00") {
+			return &exitError{code: 2, err: errors.New("-siem-index contains forbidden control characters")}
+		}
+	}
 
 	var fedPeers []string
 	if strings.TrimSpace(fedPeersRaw) != "" {
@@ -302,11 +353,14 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 
 	var (
-		storeRef     atomic.Pointer[engine.Store]
-		fedHub       *federation.Hub
-		fedKey       []byte
-		canarySecret []byte
-		bundlePub    *bundlePublisher
+		storeRef      atomic.Pointer[engine.Store]
+		fedHub        *federation.Hub
+		fedKey        []byte
+		canarySecret  []byte
+		evidenceKey   []byte
+		evidenceKeyID string
+		siemDisp      *siem.Dispatcher
+		bundlePub     *bundlePublisher
 	)
 	var opts engine.Options
 	opts.LogFormat = *logFormat
@@ -322,6 +376,15 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		}
 		defer clear(canarySecret)
 		opts.CanarySecret = canarySecret
+	}
+
+	if evidenceKeyFile != "" {
+		evidenceKey, err = forensics.LoadEvidenceKeyFile(evidenceKeyFile)
+		if err != nil {
+			return &exitError{code: 2, err: fmt.Errorf("load -evidence-key-file: %w", err)}
+		}
+		defer clear(evidenceKey)
+		evidenceKeyID = forensics.EvidenceKeyID(evidenceKey)
 	}
 
 	if fedEnabled {
@@ -378,6 +441,43 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		defer bundlePub.Close()
 		if _, err := bundlePub.LoadAndPublish(); err != nil {
 			return err
+		}
+	}
+
+	if siemEnabled {
+		var siemToken []byte
+		if siemTokenFile != "" {
+			siemToken, err = siem.LoadTokenFile(siemTokenFile)
+			if err != nil {
+				return &exitError{code: 2, err: fmt.Errorf("load -siem-token-file: %w", err)}
+			}
+			defer clear(siemToken)
+		}
+		siemDisp, err = siem.NewDispatcher(siem.Config{
+			Format:    normSIEMFormat,
+			TargetURL: siemURL,
+			Token:     siemToken,
+			Index:     siemIndex,
+			Host:      resolvedNodeID,
+		})
+		if len(siemToken) > 0 {
+			clear(siemToken)
+			siemToken = nil
+		}
+		if err != nil {
+			return &exitError{code: 2, err: fmt.Errorf("init SIEM exporter (%s -> %s): %w", normSIEMFormat, siem.RedactTargetURL(siemURL), err)}
+		}
+		disp := siemDisp
+		// Register siemDisp.Close BEFORE store.Close so LIFO defer order stops
+		// store first (ending new event inflow) and then drains/closes siemDisp.
+		defer func() {
+			flushCtx, cancelFlush := context.WithTimeout(context.Background(), siem.DefaultFlushTimeout)
+			defer cancelFlush()
+			_ = disp.Close(flushCtx)
+		}()
+		hostLabel := resolvedNodeID
+		opts.OnEvent = func(ev engine.Event, signals []engine.Signal) {
+			emitEngineEventToSIEM(disp, hostLabel, ev, signals)
 		}
 	}
 
@@ -466,6 +566,15 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		if err != nil {
 			return err
 		}
+		if len(evidenceKey) > 0 {
+			if err := front.SetEvidenceSigningKey(evidenceKey); err != nil {
+				return &exitError{code: 2, err: fmt.Errorf("configure evidence signing key: %w", err)}
+			}
+			clear(evidenceKey)
+			evidenceKey = nil
+			c := front
+			defer c.ClearEvidenceSigningKey()
+		}
 		endpoints = append(endpoints, server.Endpoint{
 			Listener:        local,
 			Handler:         front,
@@ -514,6 +623,22 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		front.SetClusterProvider(func() console.ClusterState {
 			return buildClusterState(version, nodeName, fedListenAddr, hub, pub)
 		})
+		if siemDisp != nil {
+			disp := siemDisp
+			front.SetSIEMStatsProvider(func() console.SIEMStats {
+				st := disp.Stats()
+				return console.SIEMStats{
+					Enabled:        st.Enabled,
+					Format:         st.Format,
+					TargetRedacted: st.TargetRedacted,
+					QueueDepth:     st.QueueDepth,
+					QueueCapacity:  st.QueueCapacity,
+					Delivered:      st.Delivered,
+					Dropped:        st.Dropped,
+					Errors:         st.Errors,
+				}
+			})
+		}
 	}
 
 	var sshLn net.Listener
@@ -929,6 +1054,24 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		} else {
 			fmt.Fprintln(out, "Alert Webhook:", *webhookURL)
 		}
+	}
+	if siemDisp != nil {
+		st := siemDisp.Stats()
+		var extras []string
+		if siemTokenFile != "" {
+			extras = append(extras, "auth=token-file")
+		}
+		if siemIndex != "" {
+			extras = append(extras, "index="+siemIndex)
+		}
+		if len(extras) > 0 {
+			fmt.Fprintf(out, "SIEM Exporter: %s -> %s (%s)\n", st.Format, st.TargetRedacted, strings.Join(extras, " "))
+		} else {
+			fmt.Fprintf(out, "SIEM Exporter: %s -> %s\n", st.Format, st.TargetRedacted)
+		}
+	}
+	if evidenceKeyID != "" {
+		fmt.Fprintf(out, "Evidence Signing: enabled (key_id=%s)\n", evidenceKeyID)
 	}
 
 	var hupCh chan os.Signal
@@ -1517,8 +1660,11 @@ func runDoctor(ctx context.Context, flags *flag.FlagSet, args []string, out io.W
 
 func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Writer) error {
 	inPath := flags.String("in", "", "input telemetry JSONL/OCSF file path or - for stdin (required)")
-	format := flags.String("format", "markdown", "output format: markdown, json, sigma, iocs-csv, timeline, or timeline-json")
+	format := flags.String("format", "markdown", "output format: markdown, json, sigma, iocs-csv, timeline, timeline-json, cef, syslog, splunk-hec, ecs, or bundle")
 	outPath := flags.String("out", "-", "output file path or - for stdout")
+	campaign := flags.String("campaign", "", "optional campaign ID filter")
+	siemIndex := flags.String("siem-index", "", "optional Splunk HEC index name (only valid with -format splunk-hec)")
+	evidenceKeyFile := flags.String("evidence-key-file", "", "optional owner-only (0600) HMAC-SHA256 signing key file (32..128B; only valid with -format bundle)")
 
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -1529,35 +1675,108 @@ func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Write
 	if flags.NArg() != 0 {
 		return &exitError{code: 2, err: errors.New("unexpected positional arguments")}
 	}
-	if strings.TrimSpace(*inPath) == "" {
+	trimmedIn := strings.TrimSpace(*inPath)
+	if trimmedIn == "" {
 		return &exitError{code: 2, err: errors.New("-in is required (path to JSONL/OCSF file or - for stdin)")}
+	}
+	trimmedOut := strings.TrimSpace(*outPath)
+	if trimmedOut == "" {
+		return &exitError{code: 2, err: errors.New("-out must not be empty")}
 	}
 
 	fmtName := strings.ToLower(strings.TrimSpace(*format))
+	isSIEMFormat := false
 	switch fmtName {
-	case "markdown", "json", "sigma", "iocs-csv", "timeline", "timeline-json":
+	case "markdown", "json", "sigma", "iocs-csv", "timeline", "timeline-json", "bundle":
+	case siem.FormatCEF, siem.FormatSyslog, siem.FormatSplunkHEC, siem.FormatECS:
+		isSIEMFormat = true
 	default:
-		return &exitError{code: 2, err: fmt.Errorf("invalid -format %q: must be markdown, json, sigma, iocs-csv, timeline, or timeline-json", *format)}
+		return &exitError{code: 2, err: fmt.Errorf("invalid -format %q: must be markdown, json, sigma, iocs-csv, timeline, timeline-json, cef, syslog, splunk-hec, ecs, or bundle", *format)}
 	}
 
-	if strings.TrimSpace(*outPath) == "" {
-		return &exitError{code: 2, err: errors.New("-out must not be empty")}
+	campFilter := strings.TrimSpace(*campaign)
+	if campFilter != "" {
+		if len(campFilter) > 256 || !utf8.ValidString(campFilter) || hasControlChar(campFilter) {
+			return &exitError{code: 2, err: errors.New("-campaign must be valid UTF-8 <= 256 bytes with no control characters")}
+		}
+	}
+	siemIdx := strings.TrimSpace(*siemIndex)
+	if siemIdx != "" {
+		if fmtName != siem.FormatSplunkHEC {
+			return &exitError{code: 2, err: errors.New("-siem-index is only valid with -format splunk-hec")}
+		}
+		if hasControlChar(siemIdx) {
+			return &exitError{code: 2, err: errors.New("-siem-index contains forbidden control characters")}
+		}
+	}
+	evKeyPath := strings.TrimSpace(*evidenceKeyFile)
+	if evKeyPath != "" && fmtName != "bundle" {
+		return &exitError{code: 2, err: errors.New("-evidence-key-file is only valid with -format bundle")}
+	}
+
+	if isSIEMFormat {
+		return runForensicsSIEM(trimmedIn, trimmedOut, fmtName, campFilter, siemIdx, in, out)
+	}
+
+	var evKey []byte
+	if fmtName == "bundle" && evKeyPath != "" {
+		var err error
+		evKey, err = forensics.LoadEvidenceKeyFile(evKeyPath)
+		if err != nil {
+			return &exitError{code: 2, err: fmt.Errorf("load -evidence-key-file: %w", err)}
+		}
+		defer clear(evKey)
 	}
 
 	var (
 		rep *forensics.Report
 		err error
 	)
-	if *inPath == "-" {
+	if fmtName != "bundle" && campFilter != "" {
+		rep, err = analyzeForensicsFiltered(trimmedIn, campFilter, in)
+	} else if trimmedIn == "-" {
 		if in == nil {
 			in = strings.NewReader("")
 		}
 		rep, err = forensics.Analyze(in)
 	} else {
-		rep, err = forensics.AnalyzeFile(*inPath)
+		rep, err = forensics.AnalyzeFile(trimmedIn)
 	}
 	if err != nil {
 		return &exitError{code: 1, err: fmt.Errorf("forensics analyze: %w", err)}
+	}
+
+	if fmtName == "bundle" {
+		archive, manifest, err := forensics.BuildOfflineEvidenceBundle(*rep, forensics.TimelineReport{}, forensics.EvidenceBuildOptions{
+			Key:            evKey,
+			CampaignFilter: campFilter,
+		})
+		if len(evKey) > 0 {
+			clear(evKey)
+			evKey = nil
+		}
+		if err != nil {
+			if errors.Is(err, forensics.ErrEvidenceKeyInvalid) {
+				return &exitError{code: 2, err: fmt.Errorf("build evidence bundle: %w", err)}
+			}
+			return &exitError{code: 1, err: fmt.Errorf("build evidence bundle: %w", err)}
+		}
+		if trimmedOut == "-" {
+			if _, err := out.Write(archive); err != nil {
+				return &exitError{code: 1, err: fmt.Errorf("write stdout: %w", err)}
+			}
+			return nil
+		}
+		if err := atomicWriteFile(trimmedOut, archive, 0644); err != nil {
+			return &exitError{code: 1, err: fmt.Errorf("write -out: %w", err)}
+		}
+		sigSummary := "unsigned"
+		if manifest.Signed {
+			sigSummary = "signed key_id=" + manifest.KeyID
+		}
+		fmt.Fprintf(out, "Forensics (bundle): %s (%d bytes, bundle_id=%s, files=%d, %s)\n",
+			trimmedOut, len(archive), manifest.BundleID, manifest.FileCount, sigSummary)
+		return nil
 	}
 
 	var rendered []byte
@@ -1579,18 +1798,945 @@ func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Write
 		}
 	}
 
-	if *outPath == "-" {
+	if trimmedOut == "-" {
 		if _, err := out.Write(rendered); err != nil {
 			return &exitError{code: 1, err: fmt.Errorf("write stdout: %w", err)}
 		}
 		return nil
 	}
-	if err := atomicWriteFile(*outPath, rendered, 0644); err != nil {
+	if err := atomicWriteFile(trimmedOut, rendered, 0644); err != nil {
 		return &exitError{code: 1, err: fmt.Errorf("write -out: %w", err)}
 	}
 	fmt.Fprintf(out, "Forensics (%s): %s (%d bytes, %d campaigns, %d MITRE techniques)\n",
-		fmtName, *outPath, len(rendered), rep.Summary.CampaignsTotal, rep.Summary.MITRECount)
+		fmtName, trimmedOut, len(rendered), rep.Summary.CampaignsTotal, rep.Summary.MITRECount)
 	return nil
+}
+
+func runForensicsSIEM(inPath, outPath, fmtName, campFilter, siemIdx string, in io.Reader, out io.Writer) error {
+	var (
+		bw      *bufio.Writer
+		tmpFile *os.File
+		tmpPath string
+		cleanup bool
+	)
+	if outPath == "-" {
+		bw = bufio.NewWriterSize(out, 64<<10)
+	} else {
+		if info, err := os.Lstat(outPath); err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return &exitError{code: 1, err: errors.New("write -out: refusing to overwrite symlink output path")}
+			}
+			if info.IsDir() {
+				return &exitError{code: 1, err: errors.New("write -out: output path is a directory")}
+			}
+		}
+		var err error
+		tmpFile, err = os.CreateTemp(filepath.Dir(outPath), ".ouroboros-forensics-*.tmp")
+		if err != nil {
+			return &exitError{code: 1, err: fmt.Errorf("write -out: %w", err)}
+		}
+		tmpPath = tmpFile.Name()
+		cleanup = true
+		defer func() {
+			if cleanup {
+				_ = tmpFile.Close()
+				_ = os.Remove(tmpPath)
+			}
+		}()
+		bw = bufio.NewWriterSize(tmpFile, 64<<10)
+	}
+
+	siemOpts := siem.FormatOptions{
+		Host:       "ouroboros",
+		Index:      siemIdx,
+		ProductVer: version,
+	}
+
+	var emitted int
+	var writtenBytes int64
+	emitFn := func(rec forensics.TelemetryRecord) error {
+		if campFilter != "" && rec.CampaignID != campFilter {
+			return nil
+		}
+		line, err := siem.FormatEvent(fmtName, telemetryRecordToSIEMEvent(rec, "ouroboros"), siemOpts)
+		if err != nil {
+			return err
+		}
+		n, err := bw.Write(line)
+		writtenBytes += int64(n)
+		if err != nil {
+			return err
+		}
+		if err := bw.WriteByte('\n'); err != nil {
+			return err
+		}
+		writtenBytes++
+		emitted++
+		return nil
+	}
+
+	var err error
+	if inPath == "-" {
+		if in == nil {
+			in = strings.NewReader("")
+		}
+		_, _, err = forensics.ParseRecords(in, emitFn)
+	} else {
+		_, _, err = forensics.ParseRecordsFile(inPath, emitFn)
+	}
+	if err != nil {
+		return &exitError{code: 1, err: fmt.Errorf("forensics %s: %w", fmtName, err)}
+	}
+	if err := bw.Flush(); err != nil {
+		return &exitError{code: 1, err: fmt.Errorf("flush %s output: %w", fmtName, err)}
+	}
+	if outPath == "-" {
+		return nil
+	}
+	if runtime.GOOS != "windows" {
+		if err := tmpFile.Chmod(0644); err != nil {
+			return &exitError{code: 1, err: fmt.Errorf("write -out: %w", err)}
+		}
+	}
+	if err := tmpFile.Close(); err != nil {
+		return &exitError{code: 1, err: fmt.Errorf("write -out: %w", err)}
+	}
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		return &exitError{code: 1, err: fmt.Errorf("write -out: %w", err)}
+	}
+	cleanup = false
+	fmt.Fprintf(out, "Forensics (%s): %s (%d bytes, %d records)\n", fmtName, outPath, writtenBytes, emitted)
+	return nil
+}
+
+func analyzeForensicsFiltered(inPath, campFilter string, in io.Reader) (*forensics.Report, error) {
+	var r io.Reader
+	if inPath == "-" {
+		if in == nil {
+			in = strings.NewReader("")
+		}
+		r = in
+	} else {
+		info, err := os.Lstat(inPath)
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("%w: symbolic links are rejected", forensics.ErrInvalidFile)
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: expected a regular file", forensics.ErrInvalidFile)
+		}
+		if info.Size() > forensics.MaxInputBytes {
+			return nil, fmt.Errorf("%w: file size %d exceeds %d bytes", forensics.ErrInputTooLarge, info.Size(), forensics.MaxInputBytes)
+		}
+		f, err := os.Open(inPath)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		opened, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if !os.SameFile(info, opened) || !opened.Mode().IsRegular() {
+			return nil, fmt.Errorf("%w: input changed while opening", forensics.ErrInvalidFile)
+		}
+		if opened.Size() > forensics.MaxInputBytes {
+			return nil, fmt.Errorf("%w: file size %d exceeds %d bytes", forensics.ErrInputTooLarge, opened.Size(), forensics.MaxInputBytes)
+		}
+		r = f
+	}
+
+	var filtered bytes.Buffer
+	br := bufio.NewReaderSize(r, 64<<10)
+	var totalBytes int64
+	for {
+		line, rerr := br.ReadBytes('\n')
+		totalBytes += int64(len(line))
+		if totalBytes > forensics.MaxInputBytes {
+			return nil, fmt.Errorf("%w: stream exceeded %d bytes", forensics.ErrInputTooLarge, forensics.MaxInputBytes)
+		}
+		if len(line) > 0 && len(line) <= forensics.MaxLineBytes+2 {
+			trimmed := bytes.TrimSpace(line)
+			if len(trimmed) > 0 && len(trimmed) <= forensics.MaxLineBytes && matchesCampaignJSONLine(trimmed, campFilter) {
+				filtered.Write(trimmed)
+				filtered.WriteByte('\n')
+			}
+		}
+		if errors.Is(rerr, io.EOF) {
+			break
+		}
+		if rerr != nil {
+			return nil, rerr
+		}
+	}
+	return forensics.Analyze(&filtered)
+}
+
+func matchesCampaignJSONLine(line []byte, wantCampaign string) bool {
+	if len(line) == 0 || line[0] != '{' {
+		return false
+	}
+	var probe struct {
+		Event *struct {
+			CampaignID string `json:"campaign_id"`
+		} `json:"event"`
+		Signal *struct {
+			CampaignID string `json:"campaign_id"`
+		} `json:"signal"`
+		Unmapped map[string]any `json:"unmapped"`
+	}
+	if err := json.Unmarshal(line, &probe); err != nil {
+		return false
+	}
+	if probe.Event != nil && probe.Event.CampaignID == wantCampaign {
+		return true
+	}
+	if probe.Signal != nil && probe.Signal.CampaignID == wantCampaign {
+		return true
+	}
+	if probe.Unmapped != nil {
+		if cid, ok := probe.Unmapped["campaign_id"].(string); ok && cid == wantCampaign {
+			return true
+		}
+	}
+	return false
+}
+
+func runVerifyEvidence(flags *flag.FlagSet, args []string, out io.Writer) error {
+	bundlePath := flags.String("bundle", "", "path to ouroboros-evidence-v1 .tar.gz archive (required)")
+	keyFile := flags.String("key-file", "", "optional owner-only (0600) HMAC-SHA256 verification key file (32..128B)")
+	requireSigned := flags.Bool("require-signed", false, "require a cryptographically verified HMAC-SHA256 signature")
+	asJSON := flags.Bool("json", false, "emit structured JSON EvidenceVerifyResult to stdout")
+
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return err
+		}
+		return &exitError{code: 2, err: err}
+	}
+	if flags.NArg() != 0 {
+		return &exitError{code: 2, err: errors.New("unexpected positional arguments")}
+	}
+	trimmedBundle := strings.TrimSpace(*bundlePath)
+	if trimmedBundle == "" {
+		return &exitError{code: 2, err: errors.New("-bundle is required (path to ouroboros-evidence-v1 .tar.gz archive)")}
+	}
+
+	var key []byte
+	trimmedKey := strings.TrimSpace(*keyFile)
+	if trimmedKey != "" {
+		var err error
+		key, err = forensics.LoadEvidenceKeyFile(trimmedKey)
+		if err != nil {
+			return &exitError{code: 2, err: fmt.Errorf("load -key-file: %w", err)}
+		}
+		defer clear(key)
+	}
+
+	res, err := forensics.VerifyEvidenceBundleFile(trimmedBundle, forensics.EvidenceVerifyOptions{
+		Key:           key,
+		RequireSigned: *requireSigned,
+	})
+	if len(key) > 0 {
+		clear(key)
+		key = nil
+	}
+
+	if err != nil {
+		if errors.Is(err, forensics.ErrEvidenceKeyInvalid) {
+			return &exitError{code: 2, err: err}
+		}
+		isVerifyFailure := errors.Is(err, forensics.ErrEvidenceInvalid) ||
+			errors.Is(err, forensics.ErrEvidenceDigestMismatch) ||
+			errors.Is(err, forensics.ErrEvidenceSignatureInvalid)
+		if !isVerifyFailure {
+			return &exitError{code: 2, err: err}
+		}
+		if werr := writeEvidenceVerifyOutput(out, res, err, *asJSON); werr != nil {
+			return &exitError{code: 2, err: fmt.Errorf("write verify-evidence output: %w", werr)}
+		}
+		return &exitError{code: 1, err: err}
+	}
+
+	if werr := writeEvidenceVerifyOutput(out, res, nil, *asJSON); werr != nil {
+		return &exitError{code: 2, err: fmt.Errorf("write verify-evidence output: %w", werr)}
+	}
+	return nil
+}
+
+func writeEvidenceVerifyOutput(out io.Writer, res forensics.EvidenceVerifyResult, verifyErr error, asJSON bool) error {
+	if asJSON {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(res); err != nil {
+			return err
+		}
+		_, err := out.Write(buf.Bytes())
+		return err
+	}
+
+	var b strings.Builder
+	if verifyErr == nil && res.Valid {
+		b.WriteString("Ouroboros Evidence Verification: PASS\n")
+	} else {
+		b.WriteString("Ouroboros Evidence Verification: FAIL\n")
+	}
+	if res.SchemaVersion != "" {
+		fmt.Fprintf(&b, "Schema:    %s (%s)\n", res.SchemaVersion, res.Version)
+	}
+	if res.BundleID != "" {
+		fmt.Fprintf(&b, "Bundle ID: %s\n", res.BundleID)
+	}
+	if res.Source != "" {
+		fmt.Fprintf(&b, "Source:    %s\n", res.Source)
+	}
+	if res.GeneratedAt != "" {
+		fmt.Fprintf(&b, "Generated: %s\n", res.GeneratedAt)
+	}
+	if res.CampaignFilter != "" {
+		fmt.Fprintf(&b, "Campaign:  %s\n", res.CampaignFilter)
+	}
+	if res.Signed {
+		fmt.Fprintf(&b, "Signed:    true (verified=%t, key_id=%s)\n", res.SignatureVerified, res.KeyID)
+	} else if res.SchemaVersion != "" {
+		b.WriteString("Signed:    false\n")
+	}
+	if res.FileCount > 0 || res.Valid {
+		fmt.Fprintf(&b, "Files:     %d (%d bytes)\n", res.FileCount, res.TotalBytes)
+	}
+	if res.ArchiveSHA256 != "" {
+		fmt.Fprintf(&b, "Archive:   sha256:%s\n", res.ArchiveSHA256)
+	}
+	if res.ManifestSHA256 != "" {
+		fmt.Fprintf(&b, "Manifest:  sha256:%s\n", res.ManifestSHA256)
+	}
+	for _, f := range res.Files {
+		fmt.Fprintf(&b, "  - %s (%d B, sha256=%s)\n", f.Path, f.Size, f.SHA256)
+	}
+	if verifyErr != nil {
+		fmt.Fprintf(&b, "Reason:    %s\n", verifyErr.Error())
+	}
+	_, err := io.WriteString(out, b.String())
+	return err
+}
+
+func hasControlChar(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func telemetryRecordToSIEMEvent(rec forensics.TelemetryRecord, host string) siem.Event {
+	return siem.Event{
+		RecordType:     rec.RecordType,
+		EventID:        rec.EventID,
+		Timestamp:      rec.Timestamp,
+		Host:           host,
+		CampaignID:     rec.CampaignID,
+		WorkerID:       rec.WorkerID,
+		SourceIP:       rec.SourceIP,
+		UserAgent:      rec.UserAgent,
+		Method:         rec.Method,
+		Path:           rec.Path,
+		Query:          rec.Query,
+		VHost:          rec.VHost,
+		JA4:            rec.JA4,
+		Protocol:       rec.Protocol,
+		RouteKind:      rec.RouteKind,
+		Rule:           rec.Rule,
+		Severity:       rec.Severity,
+		ConfidenceTier: rec.ConfidenceTier,
+		Depth:          rec.Depth,
+		Status:         rec.Status,
+		LatencyMS:      rec.LatencyMS,
+		Bytes:          rec.Bytes,
+		HoneyTokenID:   rec.HoneyTokenID,
+		TokenAction:    rec.TokenAction,
+		ResourceID:     rec.ResourceID,
+		Summary:        rec.Summary,
+		MITREIDs:       slices.Clone(rec.MITREIDs),
+		Signals:        slices.Clone(rec.Signals),
+	}
+}
+
+func emitEngineEventToSIEM(disp *siem.Dispatcher, host string, ev engine.Event, signals []engine.Signal) {
+	if disp == nil {
+		return
+	}
+	proto := inferLiveProtocol(ev.RouteKind, ev.Method, ev.Path, ev.UserAgent)
+
+	sigNames := make([]string, 0, len(ev.Signals)+len(signals))
+	for _, s := range ev.Signals {
+		if s != "" && !slices.Contains(sigNames, s) {
+			sigNames = append(sigNames, s)
+		}
+	}
+	for _, sig := range signals {
+		if sig.Rule != "" && !slices.Contains(sigNames, sig.Rule) {
+			sigNames = append(sigNames, sig.Rule)
+		}
+	}
+
+	evMITRE := inferLiveMITRE(ev.RouteKind, ev.Method, ev.Path, ev.UserAgent, proto, ev.TokenAction, sigNames, "", "")
+	evTier := inferLiveConfidenceTier(ev, sigNames)
+
+	var eventID string
+	if ev.Seq > 0 {
+		cid := ev.CampaignID
+		if cid == "" {
+			cid = "unattributed"
+		}
+		eventID = fmt.Sprintf("evt-%s-%d", cid, ev.Seq)
+	}
+
+	summary := ""
+	if ev.Method != "" || ev.Path != "" {
+		summary = fmt.Sprintf("%s %s -> %d (%s)", ev.Method, ev.Path, ev.Status, ev.RouteKind)
+	} else {
+		summary = ev.RouteKind
+	}
+
+	disp.Enqueue(siem.Event{
+		RecordType:     "event",
+		EventID:        eventID,
+		Timestamp:      ev.At.UTC(),
+		Host:           host,
+		CampaignID:     ev.CampaignID,
+		WorkerID:       ev.WorkerID,
+		SourceIP:       ev.IP,
+		UserAgent:      ev.UserAgent,
+		Method:         ev.Method,
+		Path:           ev.Path,
+		Query:          redactLiveQuerySecrets(ev.Query),
+		VHost:          ev.VHost,
+		JA4:            ev.JA4,
+		Protocol:       proto,
+		RouteKind:      ev.RouteKind,
+		Severity:       "info",
+		ConfidenceTier: evTier,
+		Depth:          ev.Depth,
+		Status:         ev.Status,
+		LatencyMS:      ev.LatencyMS,
+		Bytes:          ev.Bytes,
+		HoneyTokenID:   ev.HoneyTokenID,
+		TokenAction:    ev.TokenAction,
+		ResourceID:     ev.ResourceID,
+		Summary:        redactLiveSensitiveText(summary),
+		MITREIDs:       evMITRE,
+		Signals:        sigNames,
+	})
+
+	for _, sig := range signals {
+		sigPath := ev.Path
+		for _, pt := range sig.Evidence {
+			if strings.HasPrefix(pt.Object, "/") {
+				sigPath = pt.Object
+				break
+			}
+		}
+		sigID := ""
+		if sig.Seq > 0 {
+			cid := sig.CampaignID
+			if cid == "" {
+				cid = "unattributed"
+			}
+			sigID = fmt.Sprintf("sig-%s-%d", cid, sig.Seq)
+		}
+		tokID := sig.HoneyTokenID
+		if tokID == "" {
+			tokID = ev.HoneyTokenID
+		}
+		cleanSummary := redactLiveSensitiveText(sig.Summary)
+		sigMITRE := inferLiveMITRE(ev.RouteKind, ev.Method, sigPath, ev.UserAgent, proto, ev.TokenAction, sigNames, sig.Rule, cleanSummary)
+		disp.Enqueue(siem.Event{
+			RecordType:     "signal",
+			EventID:        sigID,
+			Timestamp:      sig.At.UTC(),
+			Host:           host,
+			CampaignID:     sig.CampaignID,
+			WorkerID:       sig.WorkerID,
+			SourceIP:       sig.IP,
+			UserAgent:      ev.UserAgent,
+			Method:         ev.Method,
+			Path:           sigPath,
+			VHost:          ev.VHost,
+			JA4:            ev.JA4,
+			Protocol:       proto,
+			RouteKind:      ev.RouteKind,
+			Rule:           sig.Rule,
+			Severity:       sig.Severity,
+			ConfidenceTier: engine.RuleConfidenceTier(sig.Rule),
+			Depth:          sig.Depth,
+			Status:         ev.Status,
+			HoneyTokenID:   tokID,
+			TokenAction:    ev.TokenAction,
+			ResourceID:     ev.ResourceID,
+			Summary:        cleanSummary,
+			MITREIDs:       sigMITRE,
+			Signals:        []string{sig.Rule},
+		})
+	}
+}
+
+func inferLiveConfidenceTier(ev engine.Event, sigNames []string) string {
+	rank := func(t string) int {
+		switch t {
+		case "L1":
+			return 1
+		case "L2":
+			return 2
+		case "L3":
+			return 3
+		case "L4":
+			return 4
+		default:
+			return 0
+		}
+	}
+	tier := "L1"
+	promote := func(cand string) {
+		if rank(cand) > rank(tier) {
+			tier = cand
+		}
+	}
+	for _, s := range sigNames {
+		promote(engine.RuleConfidenceTier(s))
+	}
+	switch {
+	case ev.Depth >= 4:
+		promote("L4")
+	case ev.Depth > 0 || ev.TokenAction == "redeemed":
+		promote("L3")
+	case isLiveProbeRoute(ev.RouteKind):
+		promote("L2")
+	}
+	return tier
+}
+
+func isLiveProbeRoute(rk string) bool {
+	switch strings.ToLower(rk) {
+	case "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy", "ldap_decoy",
+		"memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy",
+		"dns_decoy", "smtp_decoy", "ws_decoy", "recon_env", "recon_git", "labyrinth_git":
+		return true
+	}
+	lrk := strings.ToLower(rk)
+	return strings.HasPrefix(lrk, "vault_") ||
+		strings.HasPrefix(lrk, "consul_") ||
+		strings.HasPrefix(lrk, "etcd_") ||
+		strings.HasPrefix(lrk, "search_") ||
+		strings.HasPrefix(lrk, "agent_trap_") ||
+		strings.HasPrefix(lrk, "container_api_") ||
+		strings.HasPrefix(lrk, "cloud_meta_") ||
+		strings.HasPrefix(lrk, "labyrinth_s3_") ||
+		strings.HasPrefix(lrk, "ai_gateway_")
+}
+
+func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
+	rk := strings.ToLower(routeKind)
+	m := strings.ToUpper(method)
+	lp := strings.ToLower(reqPath)
+	if idx := strings.IndexByte(lp, '?'); idx >= 0 {
+		lp = lp[:idx]
+	}
+	ua := strings.ToLower(userAgent)
+	switch {
+	case rk == "ssh_decoy" || m == "SSH" || lp == "/ssh" || strings.HasPrefix(lp, "/ssh/"):
+		return "ssh"
+	case rk == "redis_decoy" || m == "REDIS":
+		return "redis"
+	case rk == "pg_decoy" || m == "POSTGRES":
+		return "postgres"
+	case rk == "mysql_decoy" || m == "MYSQL" || lp == "/mysql" || strings.HasPrefix(lp, "/mysql/"):
+		return "mysql"
+	case rk == "ldap_decoy" || m == "LDAP" || lp == "/ldap" || strings.HasPrefix(lp, "/ldap/"):
+		return "ldap"
+	case rk == "memcached_decoy" || m == "MEMCACHED" || lp == "/memcached" || strings.HasPrefix(lp, "/memcached/"):
+		return "memcached"
+	case rk == "amqp_decoy" || m == "AMQP" || lp == "/amqp" || strings.HasPrefix(lp, "/amqp/"):
+		return "amqp"
+	case rk == "grpc_decoy" || m == "GRPC" || lp == "/grpc" || strings.HasPrefix(lp, "/grpc/"):
+		return "grpc"
+	case rk == "mqtt_decoy" || m == "MQTT" || lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/"):
+		return "mqtt"
+	case rk == "dns_decoy" || m == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
+		return "dns"
+	case rk == "smtp_decoy" || m == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
+		return "smtp"
+	case rk == "ws_decoy" || rk == "ws_upgrade_required" || m == "WEBSOCKET" || lp == "/ws" || strings.HasSuffix(lp, "/ws"):
+		return "websocket"
+	case strings.HasPrefix(rk, "vault_") || isLiveVaultPath(lp):
+		return "vault"
+	case strings.HasPrefix(rk, "consul_") || isLiveConsulPath(lp):
+		return "consul"
+	case strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(lp, "/v3/"):
+		return "etcd"
+	case strings.HasPrefix(rk, "search_") || isLiveSearchPath(lp):
+		return "search"
+	case strings.HasPrefix(rk, "agent_trap_") || isLiveAgentTrapPath(lp):
+		return "agent_trap"
+	case strings.HasPrefix(rk, "container_api_") ||
+		lp == "/_ping" || lp == "/version" || lp == "/containers/json" || lp == "/containers/create" ||
+		strings.HasPrefix(lp, "/containers/") || lp == "/images/json" || strings.HasPrefix(lp, "/images/") ||
+		lp == "/v2" || strings.HasPrefix(lp, "/v2/"):
+		return "container_api"
+	case strings.HasPrefix(rk, "ai_gateway_") ||
+		lp == "/v1/models" || lp == "/v1/chat/completions" || lp == "/v1/files" ||
+		lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/"):
+		return "ai_gateway"
+	case rk == "labyrinth_git" || rk == "recon_git" || lp == "/.git" || strings.HasPrefix(lp, "/.git/"):
+		return "git"
+	case strings.HasPrefix(rk, "labyrinth_s3_") || lp == "/s3" || strings.HasPrefix(lp, "/s3/"):
+		return "s3"
+	case strings.HasPrefix(rk, "mcp_") || lp == "/mcp" || strings.HasPrefix(lp, "/mcp/"):
+		return "mcp"
+	case strings.HasPrefix(rk, "graphql_") || lp == "/graphql":
+		return "graphql"
+	case rk == "" && strings.HasPrefix(ua, "amqp-client/"):
+		return "amqp"
+	case rk == "" && (m == "" || m == "POST") && strings.HasPrefix(ua, "grpc-client/"):
+		return "grpc"
+	case rk == "" && m == "" && strings.HasPrefix(ua, "mqtt-client/"):
+		return "mqtt"
+	case m != "" || lp != "" || rk != "":
+		return "http"
+	default:
+		return ""
+	}
+}
+
+func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction string, signals []string, rule, summary string) []string {
+	rk := strings.ToLower(routeKind)
+	m := strings.ToUpper(method)
+	lp := strings.ToLower(reqPath)
+	if idx := strings.IndexByte(lp, '?'); idx >= 0 {
+		lp = lp[:idx]
+	}
+	ua := strings.ToLower(userAgent)
+	ta := strings.ToLower(tokenAction)
+
+	hasRule := func(targets ...string) bool {
+		lr := strings.ToLower(rule)
+		for _, t := range targets {
+			if lr == t {
+				return true
+			}
+			for _, s := range signals {
+				if strings.ToLower(s) == t {
+					return true
+				}
+			}
+		}
+		return false
+	}
+
+	var ids []string
+	// 1. T1595 Active Scanning
+	if hasRule(engine.SignalReconLureHit) ||
+		strings.HasPrefix(rk, "recon_") || strings.HasPrefix(rk, "labyrinth_") ||
+		strings.HasPrefix(rk, "catch_all") || strings.HasPrefix(rk, "decoy_") ||
+		strings.HasPrefix(rk, "agent_trap_") ||
+		lp == "/.env" || lp == "/robots.txt" || lp == "/sitemap.xml" ||
+		lp == "/openapi.json" || lp == "/swagger.json" || lp == "/actuator" ||
+		strings.HasPrefix(lp, "/actuator/") || isLiveAgentTrapPath(lp) {
+		ids = append(ids, "T1595")
+	}
+	// 2. T1552.001 Credentials in Files
+	if rk == "recon_env" || rk == "recon_git" || rk == "labyrinth_git" ||
+		rk == "labyrinth_s3_object" || rk == "k8s_secrets" || strings.HasPrefix(rk, "secret_") ||
+		lp == "/.env" || lp == "/.git" || strings.HasPrefix(lp, "/.git/") ||
+		lp == "/api/v1/secrets" || strings.HasPrefix(lp, "/api/v1/secrets/") ||
+		strings.Contains(lp, "kubeconfig") || strings.Contains(lp, "iam-keys") || strings.Contains(lp, "terraform.tfstate") {
+		ids = append(ids, "T1552.001")
+	}
+	// 3. T1552.005 Cloud Instance Metadata API
+	if strings.HasPrefix(rk, "cloud_meta_") || strings.HasPrefix(lp, "/latest/meta-data") {
+		ids = append(ids, "T1552.005")
+	}
+	// 4. T1078 Valid Accounts
+	if hasRule(engine.SignalHoneyTokenRedeemed, engine.SignalMultiWorkerCorrelate, engine.SignalStatefulChainPivot) ||
+		ta == "redeemed" || rk == "auth_login" || rk == "auth_exchange" {
+		ids = append(ids, "T1078")
+	}
+	// 5. T1021.004 Remote Services: SSH
+	if rk == "ssh_decoy" || m == "SSH" || lp == "/ssh" || strings.HasPrefix(lp, "/ssh/") {
+		ids = append(ids, "T1021.004")
+	}
+	// 6. T1048.003 Exfiltration Over Unencrypted Non-C2 Protocol (DNS)
+	if rk == "dns_decoy" || m == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/") {
+		ids = append(ids, "T1048.003")
+	}
+	// 7. T1213 Data from Information Repositories
+	if rk == "labyrinth_git" || strings.HasPrefix(rk, "labyrinth_s3_") ||
+		rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" ||
+		rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" ||
+		rk == "mqtt_decoy" || strings.HasPrefix(rk, "ai_gateway_") ||
+		m == "REDIS" || m == "POSTGRES" || m == "MYSQL" || m == "MEMCACHED" ||
+		m == "AMQP" || m == "GRPC" || m == "MQTT" ||
+		lp == "/s3" || strings.HasPrefix(lp, "/s3/") ||
+		lp == "/mysql" || strings.HasPrefix(lp, "/mysql/") ||
+		lp == "/memcached" || strings.HasPrefix(lp, "/memcached/") ||
+		lp == "/amqp" || strings.HasPrefix(lp, "/amqp/") ||
+		lp == "/grpc" || strings.HasPrefix(lp, "/grpc/") ||
+		lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/") ||
+		lp == "/v1/models" || lp == "/v1/chat/completions" || lp == "/v1/files" ||
+		lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/") ||
+		(proto == "amqp" && strings.HasPrefix(ua, "amqp-client/")) ||
+		(proto == "grpc" && strings.HasPrefix(ua, "grpc-client/")) ||
+		(proto == "mqtt" && strings.HasPrefix(ua, "mqtt-client/")) {
+		ids = append(ids, "T1213")
+	}
+	// 8. T1190 Exploit Public-Facing Application
+	if hasRule(engine.SignalExploitProbeCaptured) ||
+		rk == "mcp_probe" || rk == "graphql_probe" || strings.HasPrefix(rk, "catch_all") ||
+		rk == "decoy_actuator" || ta == "invalid" {
+		ids = append(ids, "T1190")
+	}
+	// 9. T1592 Gather Victim Host Information
+	if rk == "recon_openapi" || rk == "mcp_initialize" || rk == "mcp_tools_list" ||
+		rk == "graphql_introspection" || rk == "ai_gateway_models" ||
+		strings.HasPrefix(rk, "service_") || strings.HasPrefix(rk, "node_") || strings.HasPrefix(rk, "agent_trap_") ||
+		lp == "/openapi.json" || lp == "/swagger.json" || lp == "/mcp" || lp == "/graphql" || lp == "/v1/models" ||
+		strings.HasPrefix(lp, "/mcp/") || strings.HasPrefix(lp, "/api/v1/services") ||
+		strings.HasPrefix(lp, "/api/v1/nodes/") || isLiveAgentTrapPath(lp) {
+		ids = append(ids, "T1592")
+	}
+	// 10. T1071.003 Mail Protocols (SMTP)
+	if rk == "smtp_decoy" || m == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/") {
+		ids = append(ids, "T1071.003")
+	}
+	// 11. T1610 Deploy Container
+	if strings.HasPrefix(rk, "container_api_") ||
+		strings.Contains(strings.ToLower(summary), "container_escape_attempt") ||
+		lp == "/containers/create" || lp == "/containers/json" || lp == "/images/json" ||
+		lp == "/v2" || strings.HasPrefix(lp, "/v2/") {
+		ids = append(ids, "T1610")
+	}
+	// 12. T1087.002 Domain Account Discovery (LDAP)
+	if rk == "ldap_decoy" || m == "LDAP" || lp == "/ldap" || strings.HasPrefix(lp, "/ldap/") {
+		ids = append(ids, "T1087.002")
+	}
+	// 13. T1555.006 Cloud Secrets Management Stores
+	if strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") ||
+		isLiveVaultPath(lp) || isLiveConsulPath(lp) || strings.HasPrefix(lp, "/v3/") {
+		ids = append(ids, "T1555.006")
+	}
+	// 14. T1530 Data from Cloud Storage (Search)
+	if strings.HasPrefix(rk, "search_") || isLiveSearchPath(lp) {
+		ids = append(ids, "T1530")
+	}
+	return ids
+}
+
+func isLiveAgentTrapPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	switch p {
+	case "/.well-known/agent.json", "/.well-known/agent-card.json",
+		"/llms.txt", "/llms-full.txt",
+		"/.well-known/ai-plugin.json", "/ai-plugin.json", "/openapi-internal.json":
+		return true
+	}
+	return false
+}
+
+func isLiveVaultPath(p string) bool {
+	switch p {
+	case "/v1/sys/health", "/v1/sys/seal-status", "/v1/sys/mounts",
+		"/v1/auth/token/lookup-self", "/v1/secret/data", "/v1/secret/metadata":
+		return true
+	}
+	return strings.HasPrefix(p, "/v1/secret/data/") || strings.HasPrefix(p, "/v1/secret/metadata/")
+}
+
+func isLiveConsulPath(p string) bool {
+	switch p {
+	case "/v1/agent/self", "/v1/catalog/services", "/v1/kv":
+		return true
+	}
+	return strings.HasPrefix(p, "/v1/kv/")
+}
+
+func isLiveSearchPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	switch p {
+	case "/_cluster/health", "/_cat/indices", "/_cat/nodes", "/_mapping", "/_search":
+		return true
+	}
+	return strings.HasSuffix(p, "/_search") && len(p) > len("/_search")+1
+}
+
+func isLiveSensitiveParamKey(key string) bool {
+	switch strings.ToLower(strings.TrimSpace(key)) {
+	case "password", "passwd", "pwd", "pass", "passphrase",
+		"secret", "client_secret", "token", "access_token", "refresh_token",
+		"id_token", "api_key", "apikey", "auth", "authorization",
+		"private_key", "credential", "credentials", "session_secret":
+		return true
+	default:
+		return false
+	}
+}
+
+func redactLiveQuerySecrets(query string) string {
+	if query == "" {
+		return ""
+	}
+	var out strings.Builder
+	out.Grow(len(query))
+	start := 0
+	for start <= len(query) {
+		end := start
+		for end < len(query) && query[end] != '&' && query[end] != ';' {
+			end++
+		}
+		part := query[start:end]
+		if eq := strings.IndexByte(part, '='); eq >= 0 {
+			k := part[:eq]
+			if isLiveSensitiveParamKey(k) {
+				out.WriteString(k)
+				out.WriteString("=[REDACTED]")
+			} else {
+				out.WriteString(part)
+			}
+		} else {
+			out.WriteString(part)
+		}
+		if end >= len(query) {
+			break
+		}
+		out.WriteByte(query[end])
+		start = end + 1
+	}
+	return out.String()
+}
+
+var liveSensitiveTextMarkers = []struct {
+	prefix string
+	sep    byte
+}{
+	{"authorization: bearer ", ' '},
+	{"authorization: basic ", ' '},
+	{"client_secret=", '='},
+	{"refresh_token=", '='},
+	{"access_token=", '='},
+	{"private_key=", '='},
+	{"passphrase=", '='},
+	{"password=", '='},
+	{"password:", ':'},
+	{"passwd=", '='},
+	{"passwd:", ':'},
+	{"secret=", '='},
+	{"secret:", ':'},
+	{"api_key=", '='},
+	{"apikey=", '='},
+	{"bearer ", ' '},
+	{"pwd=", '='},
+	{"pwd:", ':'},
+	{"pass=", '='},
+}
+
+func redactLiveSensitiveText(s string) string {
+	if s == "" {
+		return ""
+	}
+	var out strings.Builder
+	i := 0
+	changed := false
+	for i < len(s) {
+		matched := false
+		if i == 0 || !isLiveIdentChar(s[i-1]) {
+			for _, m := range liveSensitiveTextMarkers {
+				if hasLiveASCIIPrefixFold(s[i:], m.prefix) {
+					if !changed {
+						out.Grow(len(s) + 16)
+						out.WriteString(s[:i])
+						changed = true
+					}
+					valStart := i + len(m.prefix)
+					if m.sep == ':' {
+						for valStart < len(s) && (s[valStart] == ' ' || s[valStart] == '\t') {
+							valStart++
+						}
+					}
+					out.WriteString(s[i:valStart])
+					valEnd := scanLiveSecretEnd(s, valStart)
+					out.WriteString("[REDACTED]")
+					i = valEnd
+					matched = true
+					break
+				}
+			}
+		}
+		if !matched {
+			if changed {
+				out.WriteByte(s[i])
+			}
+			i++
+		}
+	}
+	if !changed {
+		return s
+	}
+	return out.String()
+}
+
+func hasLiveASCIIPrefixFold(s, lowerPrefix string) bool {
+	if len(s) < len(lowerPrefix) {
+		return false
+	}
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerPrefix[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func isLiveIdentChar(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+func scanLiveSecretEnd(s string, start int) int {
+	if start >= len(s) {
+		return start
+	}
+	if s[start] == '"' || s[start] == '\'' {
+		quote := s[start]
+		for j := start + 1; j < len(s); j++ {
+			if s[j] == '\\' && j+1 < len(s) {
+				j++
+				continue
+			}
+			if s[j] == quote {
+				return j + 1
+			}
+		}
+		return len(s)
+	}
+	j := start
+	for j < len(s) {
+		c := s[j]
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '&' || c == ';' || c == ',' || c == ')' || c == ']' || c == '}' {
+			break
+		}
+		j++
+	}
+	return j
 }
 
 func atomicWriteFile(path string, data []byte, perm os.FileMode) error {

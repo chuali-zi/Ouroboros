@@ -1,10 +1,14 @@
 package main
 
 import (
+	"archive/tar"
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/binary"
@@ -30,9 +34,11 @@ import (
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/amqpdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/console"
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/federation"
+	"github.com/chuali-zi/Ouroboros/internal/forensics"
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
@@ -41,6 +47,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
+	"github.com/chuali-zi/Ouroboros/internal/siem"
 	"github.com/chuali-zi/Ouroboros/internal/site"
 	"github.com/chuali-zi/Ouroboros/internal/smtpdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
@@ -106,10 +113,12 @@ type SimConfig struct {
 	GRPC         bool
 	MQTT         bool
 	AgentTrap    bool
+	SIEM         bool
+	Evidence     bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v6.4 regression defaults.
+// DefaultSimConfig returns the canonical v7.0 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -139,6 +148,8 @@ func DefaultSimConfig() SimConfig {
 		GRPC:         true,
 		MQTT:         true,
 		AgentTrap:    true,
+		SIEM:         true,
+		Evidence:     true,
 	}
 }
 
@@ -256,6 +267,10 @@ type SimReport struct {
 	MQTTChecksPassed         int                `json:"mqtt_checks_passed"`
 	AgentTrap                bool               `json:"agent_trap"`
 	AgentTrapChecksPassed    int                `json:"agent_trap_checks_passed"`
+	SIEM                     bool               `json:"siem"`
+	SIEMChecksPassed         int                `json:"siem_checks_passed"`
+	Evidence                 bool               `json:"evidence"`
+	EvidenceChecksPassed     int                `json:"evidence_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -572,17 +587,26 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	brandSlug := world.BrandSlug()
 
 	var (
-		store       *engine.Store
-		peerStore   *engine.Store
-		fedCancel   context.CancelFunc
-		fedDone     chan error
-		transport   simTransport
-		tracker     *signalTracker
-		mode        string
-		dataAddrs   dataDecoyAddrs
-		decoyCancel context.CancelFunc
-		decoyDones  []chan error
-		localHTTPs  []*http.Server
+		store           *engine.Store
+		peerStore       *engine.Store
+		fedCancel       context.CancelFunc
+		fedDone         chan error
+		siemDisp        *siem.Dispatcher
+		siemRecv        *simSIEMReceiver
+		siemEnqueued    atomic.Uint64
+		siemSampleMu    sync.Mutex
+		siemSampleEvent siem.Event
+		hasSIEMSample   bool
+		consoleSrv      *httptest.Server
+		consoleKey      string
+		evidenceKey     []byte
+		transport       simTransport
+		tracker         *signalTracker
+		mode            string
+		dataAddrs       dataDecoyAddrs
+		decoyCancel     context.CancelFunc
+		decoyDones      []chan error
+		localHTTPs      []*http.Server
 	)
 	if cfg.TargetURL == "" {
 		mode = modeInProcess
@@ -594,6 +618,55 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		storeOpts := engine.Options{
 			InstanceSecret:   simInstanceSecret,
 			DeterministicIDs: true,
+		}
+
+		if cfg.SIEM {
+			var rawSIEMTok [16]byte
+			if _, err := rand.Read(rawSIEMTok[:]); err != nil {
+				return SimReport{}, fmt.Errorf("generate sim SIEM token: %w", err)
+			}
+			siemToken := []byte(hex.EncodeToString(rawSIEMTok[:]))
+			defer clear(siemToken)
+
+			siemHost := strings.TrimSpace(world.Domain())
+			if siemHost == "" {
+				siemHost = "ouroboros-sim"
+			}
+			siemRecv = newSimSIEMReceiver(siemToken, "ouroboros_sim", siemHost, version)
+			siemSrv := httptest.NewServer(siemRecv)
+			defer siemSrv.Close()
+
+			siemDisp, err = siem.NewDispatcher(siem.Config{
+				Format:    siem.FormatSplunkHEC,
+				TargetURL: siemSrv.URL + "/services/collector/event",
+				Token:     siemToken,
+				Index:     "ouroboros_sim",
+				Host:      siemHost,
+				QueueSize: 16384,
+			})
+			if err != nil {
+				return SimReport{}, fmt.Errorf("create sim SIEM dispatcher: %w", err)
+			}
+			// Registered strictly before defer store.Close() so LIFO stops store first,
+			// flushes and closes siemDisp second, and shuts down siemSrv last.
+			defer func() {
+				flushCtx, flushCancel := context.WithTimeout(context.Background(), 10*time.Second)
+				defer flushCancel()
+				_ = siemDisp.Close(flushCtx)
+			}()
+
+			storeOpts.OnEvent = func(ev engine.Event, sigs []engine.Signal) {
+				sev := simEngineToSIEMEvent(ev, sigs, siemHost)
+				siemSampleMu.Lock()
+				if !hasSIEMSample || (len(sigs) > 0 && len(siemSampleEvent.Signals) == 0) {
+					siemSampleEvent = sev
+					hasSIEMSample = true
+				}
+				siemSampleMu.Unlock()
+				if siemDisp.Enqueue(sev) {
+					siemEnqueued.Add(1)
+				}
+			}
 		}
 
 		if cfg.Federation {
@@ -653,6 +726,47 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			return SimReport{}, fmt.Errorf("create engine store: %w", err)
 		}
 		defer func() { _ = store.Close() }()
+
+		if cfg.SIEM || cfg.Evidence {
+			var rawConsoleKey [32]byte
+			if _, err := rand.Read(rawConsoleKey[:]); err != nil {
+				return SimReport{}, fmt.Errorf("generate sim console key: %w", err)
+			}
+			consoleKey = hex.EncodeToString(rawConsoleKey[:])
+			consoleHandler, err := console.New(store, "in-process://sim", consoleKey, version)
+			if err != nil {
+				return SimReport{}, fmt.Errorf("create sim console handler: %w", err)
+			}
+			if cfg.SIEM && siemDisp != nil {
+				consoleHandler.SetSIEMStatsProvider(func() console.SIEMStats {
+					st := siemDisp.Stats()
+					return console.SIEMStats{
+						Enabled:        st.Enabled,
+						Format:         st.Format,
+						TargetRedacted: st.TargetRedacted,
+						QueueDepth:     st.QueueDepth,
+						QueueCapacity:  st.QueueCapacity,
+						Delivered:      st.Delivered,
+						Dropped:        st.Dropped,
+						Errors:         st.Errors,
+					}
+				})
+			}
+			if cfg.Evidence {
+				evidenceKey = make([]byte, forensics.EvidenceMinKeyBytes)
+				if _, err := rand.Read(evidenceKey); err != nil {
+					return SimReport{}, fmt.Errorf("generate sim evidence signing key: %w", err)
+				}
+				defer clear(evidenceKey)
+				if err := consoleHandler.SetEvidenceSigningKey(evidenceKey); err != nil {
+					return SimReport{}, fmt.Errorf("configure sim evidence signing key: %w", err)
+				}
+				defer consoleHandler.ClearEvidenceSigningKey()
+			}
+			consoleSrv = httptest.NewServer(consoleHandler)
+			defer consoleSrv.Close()
+		}
+
 		tracker = newSignalTracker(store)
 		siteHandler := site.New(store)
 		transport = &inProcessTransport{handler: siteHandler}
@@ -1148,6 +1262,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		GRPC:              cfg.GRPC,
 		MQTT:              cfg.MQTT,
 		AgentTrap:         cfg.AgentTrap,
+		SIEM:              cfg.SIEM,
+		Evidence:          cfg.Evidence,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1413,6 +1529,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		allCamps := make([]engine.CampaignSummary, 0, len(snap.Active)+len(snap.Recent))
 		allCamps = append(allCamps, snap.Active...)
 		allCamps = append(allCamps, snap.Recent...)
+		workerToCamp := make(map[string]string, len(allCamps)*cfg.Workers)
 		var adcrSum float64
 		validJA4Campaigns := 0
 		for _, c := range allCamps {
@@ -1420,6 +1537,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.TotalOutboundBytes += c.Meter.OutboundBytes
 			report.TotalEstTokens += c.Meter.EstClientTokens
 			adcrSum += c.Meter.EstADCR
+			for _, w := range c.Workers {
+				workerToCamp[w.ID] = c.ID
+			}
 			for _, j := range c.JA4s {
 				if tlsfp.ValidJA4(j) {
 					validJA4Campaigns++
@@ -1438,6 +1558,121 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("campaign_meter incomplete: exec_us=%d bytes=%d est_tokens=%d avg_adcr=%.2f",
 					report.TotalDefenderExecUS, report.TotalOutboundBytes, report.TotalEstTokens, report.AvgEstADCR))
+		}
+
+		// Check #24: in-process async SIEM/SOAR delivery, 4-format anti-injection, and /control/metrics verification.
+		siemOK := false
+		var siemDelivered uint64
+		if cfg.SIEM && siemDisp != nil && siemRecv != nil {
+			expected := siemEnqueued.Load()
+			drainDeadline := time.Now().Add(15 * time.Second)
+			var st siem.Stats
+			for {
+				st = siemDisp.Stats()
+				if st.QueueDepth == 0 && st.Delivered+st.Dropped+st.Errors >= expected {
+					break
+				}
+				if time.Now().After(drainDeadline) || ctx.Err() != nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			siemDelivered = st.Delivered
+			siemOK = true
+			if !st.Enabled || st.Delivered < uint64(cfg.Campaigns) || st.Dropped != 0 || st.Errors != 0 {
+				siemOK = false
+				report.Failures = append(report.Failures,
+					fmt.Sprintf("siem stats invalid: enabled=%t delivered=%d(want>=%d) dropped=%d errors=%d",
+						st.Enabled, st.Delivered, cfg.Campaigns, st.Dropped, st.Errors))
+			}
+			recvValid, recvInvalid, recvAuthFails := siemRecv.stats()
+			if recvValid != st.Delivered || recvInvalid != 0 || recvAuthFails != 0 {
+				siemOK = false
+				report.Failures = append(report.Failures,
+					fmt.Sprintf("siem receiver mismatch: valid=%d(want %d) invalid=%d auth_fails=%d",
+						recvValid, st.Delivered, recvInvalid, recvAuthFails))
+			}
+			siemSampleMu.Lock()
+			sampleEv := siemSampleEvent
+			gotSample := hasSIEMSample
+			siemSampleMu.Unlock()
+			if !gotSample {
+				siemOK = false
+				report.Failures = append(report.Failures, "siem OnEvent callback captured zero events")
+			} else if err := verifySIEMAll4Formats(sampleEv); err != nil {
+				siemOK = false
+				report.Failures = append(report.Failures, fmt.Sprintf("siem 4-format check: %v", err))
+			}
+		}
+
+		// Check #25: in-process signed live incident evidence bundle export, cross-verification, and 1-byte tamper rejection.
+		evidenceOK := false
+		var evCampaigns map[string]bool
+		if cfg.Evidence && consoleSrv != nil {
+			var evErr error
+			evCampaigns, evErr = verifySimEvidenceBundle(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey, evidenceKey)
+			if evErr != nil {
+				report.Failures = append(report.Failures, fmt.Sprintf("evidence bundle check: %v", evErr))
+			} else {
+				evidenceOK = true
+			}
+		}
+
+		// Verify Core OpenMetrics counters on /control/metrics for SIEM and Evidence checks.
+		if (cfg.SIEM || cfg.Evidence) && consoleSrv != nil {
+			metricsBody, merr := fetchConsoleMetrics(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey)
+			if merr != nil {
+				if cfg.SIEM {
+					siemOK = false
+				}
+				if cfg.Evidence {
+					evidenceOK = false
+				}
+				report.Failures = append(report.Failures, fmt.Sprintf("console /control/metrics check: %v", merr))
+			} else {
+				if cfg.SIEM {
+					delivVal, okDeliv := parsePrometheusCounter(metricsBody, "ouroboros_siem_events_delivered_total")
+					dropVal, okDrop := parsePrometheusCounter(metricsBody, "ouroboros_siem_events_dropped_total")
+					if !okDeliv || delivVal == 0 || delivVal < siemDelivered || !okDrop || dropVal != 0 {
+						siemOK = false
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics siem counters invalid: delivered=%d(ok=%t,want>=%d) dropped=%d(ok=%t,want=0)",
+								delivVal, okDeliv, siemDelivered, dropVal, okDrop))
+					}
+				}
+				if cfg.Evidence {
+					expVal, okExp := parsePrometheusCounter(metricsBody, "ouroboros_evidence_bundles_exported_total")
+					if !okExp || expVal < 1 {
+						evidenceOK = false
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics evidence_bundles_exported_total=%d(ok=%t), want >=1", expVal, okExp))
+					}
+				}
+			}
+		}
+
+		// Attribute SIEM & Evidence pass counts per simulated campaign (does not require workers >= 2).
+		if cfg.SIEM && siemOK {
+			for i := range outcomes {
+				if len(outcomes[i].workers) == 0 {
+					continue
+				}
+				cid := workerToCamp[outcomes[i].workers[0].WorkerID]
+				if cid != "" && siemRecv.campaignHits(cid) > 0 {
+					report.SIEMChecksPassed++
+				}
+			}
+		}
+		if cfg.Evidence && evidenceOK {
+			for i := range outcomes {
+				if len(outcomes[i].workers) == 0 {
+					continue
+				}
+				cid := workerToCamp[outcomes[i].workers[0].WorkerID]
+				if cid != "" && evCampaigns[cid] {
+					report.EvidenceChecksPassed++
+				}
+			}
 		}
 	}
 
@@ -1541,6 +1776,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if cfg.AgentTrap && report.AgentTrapChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("agent_trap_checks_passed=%d/%d (want 100%%)", report.AgentTrapChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.SIEM && report.SIEMChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("siem_checks_passed=%d/%d (want 100%%)", report.SIEMChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.Evidence && report.EvidenceChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("evidence_checks_passed=%d/%d (want 100%%)", report.EvidenceChecksPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -6409,4 +6652,467 @@ func compareBaselineReports(baselinePath string, baseline, current SimReport, ma
 	}
 
 	return cmp
+}
+
+type simSIEMReceiver struct {
+	authHash    [32]byte
+	wantIndex   string
+	wantHost    string
+	wantVersion string
+
+	validCount    atomic.Uint64
+	invalidCount  atomic.Uint64
+	authFailCount atomic.Uint64
+
+	mu        sync.Mutex
+	campaigns map[string]int
+}
+
+func newSimSIEMReceiver(token []byte, wantIndex, wantHost, wantVersion string) *simSIEMReceiver {
+	authBytes := make([]byte, len("Splunk ")+len(token))
+	copy(authBytes, "Splunk ")
+	copy(authBytes[len("Splunk "):], token)
+	hash := sha256.Sum256(authBytes)
+	clear(authBytes)
+	return &simSIEMReceiver{
+		authHash:    hash,
+		wantIndex:   wantIndex,
+		wantHost:    wantHost,
+		wantVersion: wantVersion,
+		campaigns:   make(map[string]int),
+	}
+}
+
+func (r *simSIEMReceiver) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodPost {
+		r.invalidCount.Add(1)
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	gotHash := sha256.Sum256([]byte(req.Header.Get("Authorization")))
+	if subtle.ConstantTimeCompare(r.authHash[:], gotHash[:]) != 1 {
+		r.authFailCount.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	if req.Header.Get("Content-Type") != "application/json" {
+		r.invalidCount.Add(1)
+		w.WriteHeader(http.StatusUnsupportedMediaType)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(req.Body, 64<<10))
+	if err != nil || len(body) == 0 || bytes.ContainsAny(body, "\r\n\x00") {
+		r.invalidCount.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	var env struct {
+		Time       float64 `json:"time"`
+		Host       string  `json:"host"`
+		Source     string  `json:"source"`
+		SourceType string  `json:"sourcetype"`
+		Index      string  `json:"index"`
+		Event      struct {
+			Version    string `json:"version"`
+			RecordType string `json:"record_type"`
+			CampaignID string `json:"campaign_id"`
+			Severity   string `json:"severity"`
+		} `json:"event"`
+	}
+	if err := json.Unmarshal(body, &env); err != nil ||
+		env.Time <= 0 ||
+		env.Host != r.wantHost ||
+		env.Source != "ouroboros" ||
+		env.SourceType != "ouroboros:telemetry" ||
+		env.Index != r.wantIndex ||
+		env.Event.Version != r.wantVersion ||
+		(env.Event.RecordType != "event" && env.Event.RecordType != "signal") ||
+		env.Event.Severity == "" {
+		r.invalidCount.Add(1)
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
+
+	r.validCount.Add(1)
+	if env.Event.CampaignID != "" {
+		r.mu.Lock()
+		r.campaigns[env.Event.CampaignID]++
+		r.mu.Unlock()
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, `{"text":"Success","code":0}`)
+}
+
+func (r *simSIEMReceiver) stats() (valid, invalid, authFails uint64) {
+	return r.validCount.Load(), r.invalidCount.Load(), r.authFailCount.Load()
+}
+
+func (r *simSIEMReceiver) campaignHits(campaignID string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.campaigns[campaignID]
+}
+
+func simSeverityRank(sev string) int {
+	switch strings.ToLower(strings.TrimSpace(sev)) {
+	case "critical":
+		return 4
+	case "high":
+		return 3
+	case "medium":
+		return 2
+	case "low":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func simProtocolFromEvent(ev engine.Event) string {
+	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
+	switch {
+	case strings.HasPrefix(rk, "redis"):
+		return "redis"
+	case strings.HasPrefix(rk, "pg"), strings.HasPrefix(rk, "postgres"):
+		return "postgresql"
+	case strings.HasPrefix(rk, "mysql"):
+		return "mysql"
+	case strings.HasPrefix(rk, "ldap"):
+		return "ldap"
+	case strings.HasPrefix(rk, "memcached"):
+		return "memcached"
+	case strings.HasPrefix(rk, "dns"):
+		return "dns"
+	case strings.HasPrefix(rk, "smtp"):
+		return "smtp"
+	case strings.HasPrefix(rk, "amqp"):
+		return "amqp"
+	case strings.HasPrefix(rk, "grpc"):
+		return "grpc"
+	case strings.HasPrefix(rk, "mqtt"):
+		return "mqtt"
+	case strings.HasPrefix(rk, "ssh"):
+		return "ssh"
+	case strings.HasPrefix(rk, "ws"), strings.Contains(rk, "websocket"):
+		return "websocket"
+	case ev.JA4 != "":
+		return "https"
+	default:
+		return "http"
+	}
+}
+
+func simEngineToSIEMEvent(ev engine.Event, sigs []engine.Signal, host string) siem.Event {
+	sev := siem.Event{
+		RecordType:   "event",
+		EventID:      fmt.Sprintf("ev-%d", ev.Seq),
+		Timestamp:    ev.At.UTC(),
+		Host:         host,
+		CampaignID:   ev.CampaignID,
+		WorkerID:     ev.WorkerID,
+		SourceIP:     ev.IP,
+		UserAgent:    ev.UserAgent,
+		Method:       ev.Method,
+		Path:         ev.Path,
+		Query:        ev.Query,
+		VHost:        ev.VHost,
+		JA4:          ev.JA4,
+		Protocol:     simProtocolFromEvent(ev),
+		RouteKind:    ev.RouteKind,
+		Severity:     "info",
+		Depth:        ev.Depth,
+		Status:       ev.Status,
+		LatencyMS:    ev.LatencyMS,
+		Bytes:        ev.Bytes,
+		HoneyTokenID: ev.HoneyTokenID,
+		TokenAction:  ev.TokenAction,
+		ResourceID:   ev.ResourceID,
+		Signals:      slices.Clone(ev.Signals),
+	}
+	if len(sigs) > 0 {
+		best := sigs[0]
+		bestRank := simSeverityRank(best.Severity)
+		for _, s := range sigs[1:] {
+			if r := simSeverityRank(s.Severity); r > bestRank {
+				best = s
+				bestRank = r
+			}
+		}
+		sev.RecordType = "signal"
+		sev.Rule = best.Rule
+		sev.Severity = best.Severity
+		sev.ConfidenceTier = engine.RuleConfidenceTier(best.Rule)
+		sev.Summary = best.Summary
+		if sev.HoneyTokenID == "" {
+			sev.HoneyTokenID = best.HoneyTokenID
+		}
+		if len(sev.Signals) == 0 {
+			sev.Signals = make([]string, 0, len(sigs))
+			for _, s := range sigs {
+				sev.Signals = append(sev.Signals, s.Rule)
+			}
+		}
+	}
+	return sev
+}
+
+func verifySIEMAll4Formats(base siem.Event) error {
+	ev := base
+	if ev.Timestamp.IsZero() {
+		ev.Timestamp = time.Now().UTC()
+	}
+	if ev.RecordType == "" {
+		ev.RecordType = "signal"
+	}
+	if ev.Severity == "" {
+		ev.Severity = "high"
+	}
+	// Inject hostile CR/LF/NUL and delimiter payloads to prove zero-injection guarantees across all 4 encoders.
+	ev.UserAgent = ev.UserAgent + "\r\nX-Injected: bad\x00|pipe=eq]\"quote\\"
+	ev.Path = "/.env\r\nFAKE_LOG\x00"
+	ev.Query = "k=v\r\nCEF:0|fake|fake|1|1|1|10|\x00"
+	ev.VHost = "api.sim.local\r\n<134>1 fake\x00"
+	ev.Summary = "sim-check\r\nline2\x00|a=b]\"c\\"
+	if len(ev.MITREIDs) == 0 {
+		ev.MITREIDs = []string{"T1552.001", "T1078"}
+	}
+
+	opts := siem.FormatOptions{
+		Host:       "ouroboros-sim",
+		PID:        "1000",
+		Index:      "ouroboros_sim",
+		Source:     "ouroboros",
+		SourceType: "ouroboros:telemetry",
+		ProductVer: version,
+	}
+
+	cef := siem.EncodeCEF(ev, opts)
+	syslog := siem.EncodeSyslog5424(ev, opts)
+	hec := siem.EncodeSplunkHEC(ev, opts)
+	ecs := siem.EncodeElasticECS(ev, opts)
+
+	outputs := []struct {
+		name string
+		raw  []byte
+	}{
+		{"cef", cef},
+		{"syslog", syslog},
+		{"splunk-hec", hec},
+		{"ecs", ecs},
+	}
+	for _, out := range outputs {
+		if len(out.raw) == 0 {
+			return fmt.Errorf("%s encoder returned empty output", out.name)
+		}
+		if bytes.ContainsAny(out.raw, "\r\n\x00") {
+			return fmt.Errorf("%s encoder leaked raw CR/LF/NUL byte", out.name)
+		}
+	}
+	if !bytes.HasPrefix(cef, []byte("CEF:0|Ouroboros|ActiveDefense|"+version+"|")) {
+		return errors.New("cef output missing canonical v7 header prefix")
+	}
+	if !bytes.HasPrefix(syslog, []byte("<")) || len(syslog) > siem.DefaultSyslogMaxBytes || !bytes.Contains(syslog, []byte("[ouroboros@"+siem.EnterprisePEN+" ")) {
+		return fmt.Errorf("syslog output violated RFC 5424 invariants (len=%d)", len(syslog))
+	}
+	if !json.Valid(hec) {
+		return errors.New("splunk-hec output is not valid JSON")
+	}
+	if !json.Valid(ecs) || !bytes.Contains(ecs, []byte(`"version":"`+siem.ECSVersion+`"`)) {
+		return fmt.Errorf("ecs output is not valid ECS %s JSON", siem.ECSVersion)
+	}
+	return nil
+}
+
+func fetchConsoleMetrics(ctx context.Context, client *http.Client, baseURL, bearerKey string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+"/control/metrics", nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+bearerKey)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("status=%d, want 200", resp.StatusCode)
+	}
+	return body, nil
+}
+
+func parsePrometheusCounter(body []byte, metricName string) (uint64, bool) {
+	prefix := metricName + " "
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimRight(line, "\r")
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		if strings.HasPrefix(line, prefix) {
+			valStr := strings.TrimSpace(line[len(prefix):])
+			if v, err := strconv.ParseUint(valStr, 10, 64); err == nil {
+				return v, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func verifySimEvidenceBundle(ctx context.Context, client *http.Client, baseURL, bearerKey string, signingKey []byte) (map[string]bool, error) {
+	bundleURL := baseURL + "/control/incident-bundle.tar.gz"
+
+	// 1. Pre-Auth gate must reject unauthenticated requests with 401 and zero evidence header leakage.
+	unauthReq, err := http.NewRequestWithContext(ctx, http.MethodGet, bundleURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build unauth request: %w", err)
+	}
+	unauthResp, err := client.Do(unauthReq)
+	if err != nil {
+		return nil, fmt.Errorf("unauth request failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(unauthResp.Body, 4096))
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		return nil, fmt.Errorf("unauthenticated bundle status=%d, want 401", unauthResp.StatusCode)
+	}
+	if unauthResp.Header.Get("X-Ouroboros-Evidence-SHA256") != "" || unauthResp.Header.Get("X-Ouroboros-Evidence-Bundle-ID") != "" {
+		return nil, errors.New("unauthenticated response leaked evidence headers")
+	}
+
+	// 2. Authenticated GET downloads the signed live console evidence bundle.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, bundleURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("build auth request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+bearerKey)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("download bundle: %w", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, forensics.MaxEvidenceCompressedBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read bundle body: %w", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("bundle status=%d, want 200", resp.StatusCode)
+	}
+	if len(body) == 0 || len(body) > forensics.MaxEvidenceCompressedBytes {
+		return nil, fmt.Errorf("unexpected bundle size=%d", len(body))
+	}
+
+	if gotSigned := resp.Header.Get("X-Ouroboros-Evidence-Signed"); gotSigned != "true" {
+		return nil, fmt.Errorf("X-Ouroboros-Evidence-Signed=%q, want \"true\"", gotSigned)
+	}
+	headerSHA := resp.Header.Get("X-Ouroboros-Evidence-SHA256")
+	sum := sha256.Sum256(body)
+	actualSHA := hex.EncodeToString(sum[:])
+	if headerSHA == "" || headerSHA != actualSHA {
+		return nil, fmt.Errorf("X-Ouroboros-Evidence-SHA256=%q, want %q", headerSHA, actualSHA)
+	}
+	headerBundleID := resp.Header.Get("X-Ouroboros-Evidence-Bundle-ID")
+	if !strings.HasPrefix(headerBundleID, "evid-") {
+		return nil, fmt.Errorf("X-Ouroboros-Evidence-Bundle-ID=%q missing evid- prefix", headerBundleID)
+	}
+
+	// 3. Cross-verify console_live bundle using standalone forensics.VerifyEvidenceBundle.
+	res, err := forensics.VerifyEvidenceBundle(body, forensics.EvidenceVerifyOptions{
+		Key:           signingKey,
+		RequireSigned: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("VerifyEvidenceBundle failed: %w", err)
+	}
+	if !res.Valid || !res.Signed || !res.SignatureVerified ||
+		res.Source != forensics.EvidenceSourceConsoleLive ||
+		res.Version != version ||
+		res.BundleID != headerBundleID ||
+		res.ArchiveSHA256 != headerSHA ||
+		res.KeyID != forensics.EvidenceKeyID(signingKey) ||
+		res.FileCount != 7 {
+		return nil, fmt.Errorf("unexpected verify result: valid=%t signed=%t sig_ok=%t source=%q ver=%q files=%d",
+			res.Valid, res.Signed, res.SignatureVerified, res.Source, res.Version, res.FileCount)
+	}
+
+	// 4. Flip 1 byte of the archive and verify cryptographic tamper rejection.
+	tampered := bytes.Clone(body)
+	tampered[len(tampered)/2] ^= 0x01
+	tRes, tErr := forensics.VerifyEvidenceBundle(tampered, forensics.EvidenceVerifyOptions{
+		Key:           signingKey,
+		RequireSigned: true,
+	})
+	if tErr == nil || tRes.Valid {
+		return nil, errors.New("1-byte tampered evidence bundle was not rejected")
+	}
+
+	// 5. Verify wrong signing key is cryptographically rejected with ErrEvidenceSignatureInvalid.
+	wrongKey := bytes.Clone(signingKey)
+	defer clear(wrongKey)
+	wrongKey[0] ^= 0xff
+	wRes, wErr := forensics.VerifyEvidenceBundle(body, forensics.EvidenceVerifyOptions{
+		Key:           wrongKey,
+		RequireSigned: true,
+	})
+	if !errors.Is(wErr, forensics.ErrEvidenceSignatureInvalid) || wRes.Valid || wRes.SignatureVerified {
+		return nil, fmt.Errorf("wrong key verification unexpectedly got err=%v valid=%t sig_ok=%t", wErr, wRes.Valid, wRes.SignatureVerified)
+	}
+
+	// 6. Extract campaign IDs from verified snapshot.json for per-campaign coverage attribution.
+	return extractSnapshotCampaignIDsFromEvidence(body)
+}
+
+func extractSnapshotCampaignIDsFromEvidence(archive []byte) (map[string]bool, error) {
+	gz, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, fmt.Errorf("open verified bundle gzip: %w", err)
+	}
+	defer gz.Close()
+
+	tr := tar.NewReader(io.LimitReader(gz, forensics.MaxEvidenceTotalBytes+1))
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read verified bundle tar: %w", err)
+		}
+		if hdr.Name != "snapshot.json" {
+			continue
+		}
+		raw, err := io.ReadAll(io.LimitReader(tr, forensics.MaxEvidenceSingleFileBytes+1))
+		if err != nil {
+			return nil, fmt.Errorf("read snapshot.json: %w", err)
+		}
+		var snapDoc struct {
+			Active []struct {
+				ID string `json:"id"`
+			} `json:"active"`
+			Recent []struct {
+				ID string `json:"id"`
+			} `json:"recent"`
+		}
+		if err := json.Unmarshal(raw, &snapDoc); err != nil {
+			return nil, fmt.Errorf("parse snapshot.json: %w", err)
+		}
+		ids := make(map[string]bool, len(snapDoc.Active)+len(snapDoc.Recent))
+		for _, c := range snapDoc.Active {
+			if c.ID != "" {
+				ids[c.ID] = true
+			}
+		}
+		for _, c := range snapDoc.Recent {
+			if c.ID != "" {
+				ids[c.ID] = true
+			}
+		}
+		return ids, nil
+	}
+	return nil, errors.New("verified evidence bundle missing snapshot.json")
 }

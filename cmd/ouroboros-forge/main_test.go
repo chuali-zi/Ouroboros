@@ -21,7 +21,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, nil, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-forge v6.4.0") {
+	if !strings.Contains(out.String(), "ouroboros-forge v7.0.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -31,7 +31,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"-h"}, nil, &out, &errBuf); code != 0 {
 		t.Fatalf("help exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "v6.4.0") || !strings.Contains(out.String(), "ouroboros-forge compile") || !strings.Contains(out.String(), "ouroboros-forge canary") {
+	if !strings.Contains(out.String(), "v7.0.0") || !strings.Contains(out.String(), "ouroboros-forge compile") || !strings.Contains(out.String(), "ouroboros-forge canary") {
 		t.Fatalf("unexpected help output: %q", out.String())
 	}
 
@@ -344,7 +344,7 @@ func TestCLICanaryWorkflow(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &defManifest); err != nil {
 		t.Fatalf("decode default canary manifest JSON: %v\n%s", err, out.String())
 	}
-	if defManifest.SchemaVersion != canary.SchemaVersion || defManifest.Version != "v6.4.0" ||
+	if defManifest.SchemaVersion != canary.SchemaVersion || defManifest.Version != "v7.0.0" ||
 		defManifest.ChannelID != scene.ChannelCanary || defManifest.Channel != "canary" ||
 		defManifest.KeyMode != canary.KeyModeScenarioDerived || defManifest.CampaignLabel != canary.DefaultCampaignLabel ||
 		len(defManifest.Artifacts) != 7 {

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/adversary"
@@ -27,7 +28,7 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errOut); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errOut.String())
 	}
-	if !strings.Contains(out.String(), "Ouroboros-Sim v6.4.0") {
+	if !strings.Contains(out.String(), "Ouroboros-Sim v7.0.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -36,10 +37,10 @@ func TestVersionAndHelp(t *testing.T) {
 	if code := run(context.Background(), []string{"help"}, &out, &errOut); code != 0 {
 		t.Fatalf("help exit=%d", code)
 	}
-	if !strings.Contains(out.String(), "v6.4.0") {
-		t.Fatalf("help missing version v6.4.0: %q", out.String())
+	if !strings.Contains(out.String(), "v7.0.0") {
+		t.Fatalf("help missing version v7.0.0: %q", out.String())
 	}
-	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-mysql", "-ldap", "-memcached", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-container", "-secrets-plane", "-amqp", "-search-decoy", "-grpc", "-mqtt", "-agent-trap", "-baseline-out", "-compare", "-max-regression-pct", "-gauntlet", "-gauntlet-format", "-gauntlet-out", "-gauntlet-seed"} {
+	for _, flagName := range []string{"-campaigns", "-mcp", "-graphql", "-diag", "-cloud", "-redis", "-pg", "-mysql", "-ldap", "-memcached", "-dns", "-labyrinth", "-ai-gateway", "-federation", "-smtp", "-tls", "-ws", "-container", "-secrets-plane", "-amqp", "-search-decoy", "-grpc", "-mqtt", "-agent-trap", "-siem", "-evidence", "-baseline-out", "-compare", "-max-regression-pct", "-gauntlet", "-gauntlet-format", "-gauntlet-out", "-gauntlet-seed"} {
 		if !strings.Contains(out.String(), flagName) {
 			t.Fatalf("help missing flag %q: %q", flagName, out.String())
 		}
@@ -82,6 +83,8 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 		"-grpc=true",
 		"-mqtt=true",
 		"-agent-trap=true",
+		"-siem=true",
+		"-evidence=true",
 		"-json",
 	}
 	code := run(context.Background(), args, &out, &errOut)
@@ -97,14 +100,14 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if !rep.Passed {
 		t.Fatalf("expected Passed=true, failures=%v", rep.Failures)
 	}
-	if rep.Version != "v6.4.0" {
-		t.Errorf("version=%q, want v6.4.0", rep.Version)
+	if rep.Version != "v7.0.0" {
+		t.Errorf("version=%q, want v7.0.0", rep.Version)
 	}
 	if rep.Mode != modeInProcess {
 		t.Errorf("mode=%q, want %q", rep.Mode, modeInProcess)
 	}
-	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.MySQL || !rep.LDAP || !rep.Memcached || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP || !rep.TLS || !rep.WS || !rep.Container || !rep.SecretsPlane || !rep.AMQP || !rep.SearchDecoy || !rep.GRPC || !rep.MQTT || !rep.AgentTrap {
-		t.Errorf("expected all 23 feature flags true: %+v", rep)
+	if !rep.MCP || !rep.GraphQL || !rep.Diag || !rep.Cloud || !rep.Redis || !rep.PG || !rep.MySQL || !rep.LDAP || !rep.Memcached || !rep.DNS || !rep.Labyrinth || !rep.AIGateway || !rep.Federation || !rep.SMTP || !rep.TLS || !rep.WS || !rep.Container || !rep.SecretsPlane || !rep.AMQP || !rep.SearchDecoy || !rep.GRPC || !rep.MQTT || !rep.AgentTrap || !rep.SIEM || !rep.Evidence {
+		t.Errorf("expected all 25 feature flags true: %+v", rep)
 	}
 	if rep.TotalRequests == 0 || rep.FailedRequests != 0 {
 		t.Errorf("requests=%d failed=%d", rep.TotalRequests, rep.FailedRequests)
@@ -179,6 +182,12 @@ func TestInProcessDefaultWithMCP(t *testing.T) {
 	if rep.AgentTrapChecksPassed != 16 {
 		t.Errorf("agent_trap_checks_passed=%d, want 16", rep.AgentTrapChecksPassed)
 	}
+	if rep.SIEMChecksPassed != 16 {
+		t.Errorf("siem_checks_passed=%d, want 16", rep.SIEMChecksPassed)
+	}
+	if rep.EvidenceChecksPassed != 16 {
+		t.Errorf("evidence_checks_passed=%d, want 16", rep.EvidenceChecksPassed)
+	}
 	if rep.RolloverCampaigns != 16 {
 		t.Errorf("rollover_campaigns=%d, want 16", rep.RolloverCampaigns)
 	}
@@ -246,13 +255,15 @@ func TestInProcessWithoutMCPAndFiveWorkers(t *testing.T) {
 		"-grpc=false",
 		"-mqtt=false",
 		"-agent-trap=false",
+		"-siem=false",
+		"-evidence=false",
 	}
 	code := run(context.Background(), args, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("expected exit 0, got %d; stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "mysql_checks=0/6", "ldap_checks=0/6", "memcached_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "tls_checks=0/6", "ws_checks=0/6", "container_checks=0/6", "secrets_plane_checks=0/6", "amqp_checks=0/6", "search_decoy_checks=0/6", "grpc_checks=0/6", "mqtt_checks=0/6", "agent_trap_checks=0/6", "Meter:"} {
+	for _, want := range []string{"[PASS]", "signal_recall=1.0000", "correlation_accuracy=1.0000", "rollover_campaigns=6/6", "cloud_checks=0/6", "redis_checks=0/6", "pg_checks=0/6", "mysql_checks=0/6", "ldap_checks=0/6", "memcached_checks=0/6", "dns_checks=0/6", "labyrinth_checks=0/6", "ai_gateway_checks=0/6", "federation_checks=0/6", "smtp_checks=0/6", "tls_checks=0/6", "ws_checks=0/6", "container_checks=0/6", "secrets_plane_checks=0/6", "amqp_checks=0/6", "search_decoy_checks=0/6", "grpc_checks=0/6", "mqtt_checks=0/6", "agent_trap_checks=0/6", "siem_checks=0/6", "evidence_checks=0/6", "Meter:"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -325,6 +336,8 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 		"-grpc=true",
 		"-mqtt=true",
 		"-agent-trap=true",
+		"-siem=true",
+		"-evidence=true",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -335,7 +348,7 @@ func TestCustomScenarioProfileWithCustomLuresAndHosts(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.MySQLChecksPassed != 4 || rep.LDAPChecksPassed != 4 || rep.MemcachedChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 || rep.TLSChecksPassed != 4 || rep.WSChecksPassed != 4 || rep.ContainerChecksPassed != 4 || rep.SecretsPlaneChecksPassed != 4 || rep.AMQPChecksPassed != 4 || rep.SearchDecoyChecksPassed != 4 || rep.GRPCChecksPassed != 4 || rep.MQTTChecksPassed != 4 || rep.AgentTrapChecksPassed != 4 {
+	if !rep.Passed || rep.SignalRecall != 1.0 || rep.CorrelationAccuracy != 1.0 || rep.RolloverCampaigns != 4 || rep.DiagFlowsPassed != 4 || rep.CloudChecksPassed != 4 || rep.RedisChecksPassed != 4 || rep.PGChecksPassed != 4 || rep.MySQLChecksPassed != 4 || rep.LDAPChecksPassed != 4 || rep.MemcachedChecksPassed != 4 || rep.DNSChecksPassed != 4 || rep.LabyrinthChecksPassed != 4 || rep.AIGatewayChecksPassed != 4 || rep.FederationChecksPassed != 4 || rep.SMTPChecksPassed != 4 || rep.TLSChecksPassed != 4 || rep.WSChecksPassed != 4 || rep.ContainerChecksPassed != 4 || rep.SecretsPlaneChecksPassed != 4 || rep.AMQPChecksPassed != 4 || rep.SearchDecoyChecksPassed != 4 || rep.GRPCChecksPassed != 4 || rep.MQTTChecksPassed != 4 || rep.AgentTrapChecksPassed != 4 || rep.SIEMChecksPassed != 4 || rep.EvidenceChecksPassed != 4 {
 		t.Fatalf("unexpected custom report: %+v", rep)
 	}
 }
@@ -421,8 +434,11 @@ func TestLiveTargetHTTPMode(t *testing.T) {
 	if !rep.AgentTrap || rep.AgentTrapChecksPassed != 4 {
 		t.Errorf("live agent_trap=%t agent_trap_checks_passed=%d, want true/4", rep.AgentTrap, rep.AgentTrapChecksPassed)
 	}
-	if rep.MySQLChecksPassed != 0 || rep.LDAPChecksPassed != 0 || rep.MemcachedChecksPassed != 0 || rep.AMQPChecksPassed != 0 || rep.GRPCChecksPassed != 0 || rep.MQTTChecksPassed != 0 {
-		t.Errorf("live mysql=%d ldap=%d memcached=%d amqp=%d grpc=%d mqtt=%d, want 0/0/0/0/0/0 (skipped in live_http mode)", rep.MySQLChecksPassed, rep.LDAPChecksPassed, rep.MemcachedChecksPassed, rep.AMQPChecksPassed, rep.GRPCChecksPassed, rep.MQTTChecksPassed)
+	if !rep.SIEM || !rep.Evidence {
+		t.Errorf("live siem=%t evidence=%t, want true/true default flags", rep.SIEM, rep.Evidence)
+	}
+	if rep.MySQLChecksPassed != 0 || rep.LDAPChecksPassed != 0 || rep.MemcachedChecksPassed != 0 || rep.AMQPChecksPassed != 0 || rep.GRPCChecksPassed != 0 || rep.MQTTChecksPassed != 0 || rep.SIEMChecksPassed != 0 || rep.EvidenceChecksPassed != 0 {
+		t.Errorf("live mysql=%d ldap=%d memcached=%d amqp=%d grpc=%d mqtt=%d siem=%d evidence=%d, want all 0 (skipped in live_http mode)", rep.MySQLChecksPassed, rep.LDAPChecksPassed, rep.MemcachedChecksPassed, rep.AMQPChecksPassed, rep.GRPCChecksPassed, rep.MQTTChecksPassed, rep.SIEMChecksPassed, rep.EvidenceChecksPassed)
 	}
 	if rep.RolloverCampaigns != 4 {
 		t.Errorf("live rollover_campaigns=%d, want 4", rep.RolloverCampaigns)
@@ -462,6 +478,8 @@ func TestFailureModesExitNonZero(t *testing.T) {
 		"-amqp=false",
 		"-grpc=false",
 		"-mqtt=false",
+		"-siem=false",
+		"-evidence=false",
 		"-json",
 	}, &out, &errOut)
 	if code != 1 {
@@ -569,7 +587,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 3. -compare against a relaxed baseline (low ops_per_sec/avg_est_adcr) -> PASS (exit 0).
 	passBase := SimReport{
-		Version:             "v6.4.0",
+		Version:             "v7.0.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -605,7 +623,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 
 	// 4. -compare against an inflated ops_per_sec + avg_est_adcr baseline -> FAIL (exit 1) with structured regressions.
 	failBase := SimReport{
-		Version:             "v6.4.0",
+		Version:             "v7.0.0",
 		SignalRecall:        1.0,
 		CorrelationAccuracy: 1.0,
 		Status429Count:      0,
@@ -643,7 +661,7 @@ func TestBaselineOutAndCompareRegressionGate(t *testing.T) {
 	}
 
 	// 5. Direct unit test of compareBaselineReports for all 5 gate conditions.
-	base := SimReport{Version: "v6.4.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
+	base := SimReport{Version: "v7.0.0", SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 1000, AvgEstADCR: 10.0}
 	okCur := SimReport{SignalRecall: 1.0, CorrelationAccuracy: 1.0, Status429Count: 0, OpsPerSec: 650, AvgEstADCR: 6.5}
 	if cmp := compareBaselineReports("b.json", base, okCur, 40.0); !cmp.Passed || len(cmp.Regressions) != 0 {
 		t.Fatalf("expected 35%% dip under 40%% limit to pass, got %+v", cmp)
@@ -722,7 +740,7 @@ func TestGRPCFlagToggleAndConcurrency(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &repOff); err != nil {
 		t.Fatalf("unmarshal repOff: %v", err)
 	}
-	if !repOff.Passed || repOff.Version != "v6.4.0" || repOff.GRPC || repOff.GRPCChecksPassed != 0 {
+	if !repOff.Passed || repOff.Version != "v7.0.0" || repOff.GRPC || repOff.GRPCChecksPassed != 0 {
 		t.Fatalf("unexpected repOff: version=%q grpc=%t(%d) failures=%v",
 			repOff.Version, repOff.GRPC, repOff.GRPCChecksPassed, repOff.Failures)
 	}
@@ -759,6 +777,8 @@ func TestGRPCFlagToggleAndConcurrency(t *testing.T) {
 		"-grpc=true",
 		"-mqtt=false",
 		"-agent-trap=false",
+		"-siem=false",
+		"-evidence=false",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -768,7 +788,7 @@ func TestGRPCFlagToggleAndConcurrency(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &repOn); err != nil {
 		t.Fatalf("unmarshal repOn: %v", err)
 	}
-	if !repOn.Passed || repOn.Version != "v6.4.0" || !repOn.GRPC || repOn.GRPCChecksPassed != 16 || repOn.CorrelationAccuracy != 1.0 || repOn.SignalRecall != 1.0 || repOn.FailedRequests != 0 {
+	if !repOn.Passed || repOn.Version != "v7.0.0" || !repOn.GRPC || repOn.GRPCChecksPassed != 16 || repOn.CorrelationAccuracy != 1.0 || repOn.SignalRecall != 1.0 || repOn.FailedRequests != 0 {
 		t.Fatalf("unexpected repOn: passed=%t grpc=%t(%d) corr=%.4f recall=%.4f failed=%d failures=%v",
 			repOn.Passed, repOn.GRPC, repOn.GRPCChecksPassed, repOn.CorrelationAccuracy, repOn.SignalRecall, repOn.FailedRequests, repOn.Failures)
 	}
@@ -804,12 +824,14 @@ func TestGRPCFlagToggleAndConcurrency(t *testing.T) {
 		"-grpc=true",
 		"-mqtt=false",
 		"-agent-trap=false",
+		"-siem=false",
+		"-evidence=false",
 	}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("-grpc=true text mode exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"Ouroboros-Sim v6.4.0 [PASS]", "grpc=true", "grpc_checks=4/4"} {
+	for _, want := range []string{"Ouroboros-Sim v7.0.0 [PASS]", "grpc=true", "grpc_checks=4/4"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -894,7 +916,7 @@ func TestMQTTAndAgentTrapFlagTogglesAndConcurrency(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep1); err != nil {
 		t.Fatalf("unmarshal rep1: %v", err)
 	}
-	if !rep1.Passed || rep1.Version != "v6.4.0" || !rep1.MQTT || rep1.MQTTChecksPassed != 2 || rep1.AgentTrap || rep1.AgentTrapChecksPassed != 0 {
+	if !rep1.Passed || rep1.Version != "v7.0.0" || !rep1.MQTT || rep1.MQTTChecksPassed != 2 || rep1.AgentTrap || rep1.AgentTrapChecksPassed != 0 {
 		t.Fatalf("unexpected rep1: version=%q mqtt=%t(%d) agent_trap=%t(%d) failures=%v",
 			rep1.Version, rep1.MQTT, rep1.MQTTChecksPassed, rep1.AgentTrap, rep1.AgentTrapChecksPassed, rep1.Failures)
 	}
@@ -918,7 +940,7 @@ func TestMQTTAndAgentTrapFlagTogglesAndConcurrency(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rep2); err != nil {
 		t.Fatalf("unmarshal rep2: %v", err)
 	}
-	if !rep2.Passed || rep2.Version != "v6.4.0" || rep2.MQTT || rep2.MQTTChecksPassed != 0 || !rep2.AgentTrap || rep2.AgentTrapChecksPassed != 2 {
+	if !rep2.Passed || rep2.Version != "v7.0.0" || rep2.MQTT || rep2.MQTTChecksPassed != 0 || !rep2.AgentTrap || rep2.AgentTrapChecksPassed != 2 {
 		t.Fatalf("unexpected rep2: version=%q mqtt=%t(%d) agent_trap=%t(%d) failures=%v",
 			rep2.Version, rep2.MQTT, rep2.MQTTChecksPassed, rep2.AgentTrap, rep2.AgentTrapChecksPassed, rep2.Failures)
 	}
@@ -955,6 +977,8 @@ func TestMQTTAndAgentTrapFlagTogglesAndConcurrency(t *testing.T) {
 		"-grpc=false",
 		"-mqtt=true",
 		"-agent-trap=false",
+		"-siem=false",
+		"-evidence=false",
 		"-json",
 	}, &out, &errOut)
 	if code != 0 {
@@ -964,7 +988,7 @@ func TestMQTTAndAgentTrapFlagTogglesAndConcurrency(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &repMQTT); err != nil {
 		t.Fatalf("unmarshal repMQTT: %v", err)
 	}
-	if !repMQTT.Passed || repMQTT.Version != "v6.4.0" || !repMQTT.MQTT || repMQTT.MQTTChecksPassed != 16 || repMQTT.CorrelationAccuracy != 1.0 || repMQTT.SignalRecall != 1.0 || repMQTT.FailedRequests != 0 {
+	if !repMQTT.Passed || repMQTT.Version != "v7.0.0" || !repMQTT.MQTT || repMQTT.MQTTChecksPassed != 16 || repMQTT.CorrelationAccuracy != 1.0 || repMQTT.SignalRecall != 1.0 || repMQTT.FailedRequests != 0 {
 		t.Fatalf("unexpected repMQTT: passed=%t mqtt=%t(%d) corr=%.4f recall=%.4f failed=%d failures=%v",
 			repMQTT.Passed, repMQTT.MQTT, repMQTT.MQTTChecksPassed, repMQTT.CorrelationAccuracy, repMQTT.SignalRecall, repMQTT.FailedRequests, repMQTT.Failures)
 	}
@@ -1000,12 +1024,14 @@ func TestMQTTAndAgentTrapFlagTogglesAndConcurrency(t *testing.T) {
 		"-grpc=false",
 		"-mqtt=true",
 		"-agent-trap=true",
+		"-siem=false",
+		"-evidence=false",
 	}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("-mqtt=true -agent-trap=true text mode exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	text := out.String()
-	for _, want := range []string{"Ouroboros-Sim v6.4.0 [PASS]", "mqtt=true", "agent_trap=true", "mqtt_checks=4/4", "agent_trap_checks=4/4"} {
+	for _, want := range []string{"Ouroboros-Sim v7.0.0 [PASS]", "mqtt=true", "agent_trap=true", "mqtt_checks=4/4", "agent_trap_checks=4/4"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text report missing %q:\n%s", want, text)
 		}
@@ -1123,7 +1149,7 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 		t.Fatalf("-gauntlet text exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
 	}
 	txt := out.String()
-	for _, want := range []string{"v6.4.0", "[PASS]", "grade=A+", "T1213", "T1530", "T1592", "T1595", "amqp", "search", "grpc", "mqtt", "agent_trap", "10/10", "channels=27", "artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"} {
+	for _, want := range []string{"v7.0.0", "[PASS]", "grade=A+", "mitre=13", "channels=27", "T1213", "T1530", "T1592", "T1595", "amqp", "search", "grpc", "mqtt", "agent_trap", "10/10", "artex_swarm", "cloud_pivot", "data_exfil", "stealth_ai_agent", "benign_prod"} {
 		if !strings.Contains(txt, want) {
 			t.Errorf("-gauntlet text missing %q:\n%s", want, txt)
 		}
@@ -1143,7 +1169,7 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &sc); err != nil {
 			t.Fatalf("%v unmarshal scorecard: %v\nraw=%s", args, err, out.String())
 		}
-		if sc.SchemaVersion != adversary.SchemaVersion || sc.Version != "v6.4.0" || !sc.Passed || sc.Grade != "A+" {
+		if sc.SchemaVersion != adversary.SchemaVersion || sc.Version != "v7.0.0" || !sc.Passed || sc.Grade != "A+" {
 			t.Fatalf("%v unexpected scorecard: %+v", args, sc)
 		}
 		if sc.AttackRecall != 1.0 || sc.BenignFPR != 0.0 || sc.FailOpenRecoveryRate != 1.0 || sc.CrossProtocolAttributionRate != 1.0 {
@@ -1151,14 +1177,15 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 				args, sc.AttackRecall, sc.BenignFPR, sc.FailOpenRecoveryRate, sc.CrossProtocolAttributionRate)
 		}
 		if len(sc.HoneyTokenChannelsVerified) != 27 ||
+			len(sc.MITRETechniquesCovered) != 13 ||
 			!slices.Contains(sc.HoneyTokenChannelsVerified, "grpc") ||
 			!slices.Contains(sc.HoneyTokenChannelsVerified, "mqtt") ||
 			!slices.Contains(sc.HoneyTokenChannelsVerified, "agent_trap") ||
 			!slices.Contains(sc.MITRETechniquesCovered, "T1213") ||
 			!slices.Contains(sc.MITRETechniquesCovered, "T1592") ||
 			!slices.Contains(sc.MITRETechniquesCovered, "T1595") {
-			t.Fatalf("%v scorecard missing v6.4.0 channels/MITRE (len=%d): channels=%v mitre=%v",
-				args, len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified, sc.MITRETechniquesCovered)
+			t.Fatalf("%v scorecard missing v7.0.0 channels/MITRE (channels=%d mitre=%d): channels=%v mitre=%v",
+				args, len(sc.HoneyTokenChannelsVerified), len(sc.MITRETechniquesCovered), sc.HoneyTokenChannelsVerified, sc.MITRETechniquesCovered)
 		}
 		foundDataExfil := false
 		foundStealthAI := false
@@ -1208,7 +1235,7 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 	if string(rawMD) != out.String() {
 		t.Fatal("-gauntlet-out file contents do not match stdout")
 	}
-	for _, want := range []string{"# Ouroboros Autonomous Adversary Gauntlet Scorecard", "`v6.4.0`", "`777`", "`A+`", "10/10", "mqtt", "agent_trap"} {
+	for _, want := range []string{"# Ouroboros Autonomous Adversary Gauntlet Scorecard", "`v7.0.0`", "`777`", "`A+`", "10/10", "mqtt", "agent_trap"} {
 		if !strings.Contains(string(rawMD), want) {
 			t.Fatalf("markdown scorecard missing %q:\n%s", want, string(rawMD))
 		}
@@ -1246,5 +1273,289 @@ func TestGauntletModeFormatsOutAndConflicts(t *testing.T) {
 		if code := run(context.Background(), tc, &out, &errOut); code != 1 {
 			t.Errorf("args %v: exit=%d, want 1", tc, code)
 		}
+	}
+}
+
+func TestSIEMAndEvidenceFlagTogglesAndVerification(t *testing.T) {
+	// 1. -siem=true, -evidence=false
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "2",
+		"-depth", "4",
+		"-max-depth", "4",
+		"-siem=true",
+		"-evidence=false",
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("-siem=true -evidence=false exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var rep1 SimReport
+	if err := json.Unmarshal(out.Bytes(), &rep1); err != nil {
+		t.Fatalf("unmarshal rep1: %v", err)
+	}
+	if !rep1.Passed || rep1.Version != "v7.0.0" || !rep1.SIEM || rep1.SIEMChecksPassed != 2 || rep1.Evidence || rep1.EvidenceChecksPassed != 0 {
+		t.Fatalf("unexpected rep1: version=%q siem=%t(%d) evidence=%t(%d) failures=%v",
+			rep1.Version, rep1.SIEM, rep1.SIEMChecksPassed, rep1.Evidence, rep1.EvidenceChecksPassed, rep1.Failures)
+	}
+
+	// 2. -siem=false, -evidence=true
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "2",
+		"-depth", "4",
+		"-max-depth", "4",
+		"-siem=false",
+		"-evidence=true",
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("-siem=false -evidence=true exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var rep2 SimReport
+	if err := json.Unmarshal(out.Bytes(), &rep2); err != nil {
+		t.Fatalf("unmarshal rep2: %v", err)
+	}
+	if !rep2.Passed || rep2.Version != "v7.0.0" || rep2.SIEM || rep2.SIEMChecksPassed != 0 || !rep2.Evidence || rep2.EvidenceChecksPassed != 2 {
+		t.Fatalf("unexpected rep2: version=%q siem=%t(%d) evidence=%t(%d) failures=%v",
+			rep2.Version, rep2.SIEM, rep2.SIEMChecksPassed, rep2.Evidence, rep2.EvidenceChecksPassed, rep2.Failures)
+	}
+
+	// 3. Single-worker mode (-workers 1) proves neither -siem nor -evidence assumes workers >= 2.
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "1",
+		"-depth", "6",
+		"-max-depth", "4",
+		"-mcp=false",
+		"-graphql=false",
+		"-diag=false",
+		"-cloud=false",
+		"-redis=false",
+		"-pg=false",
+		"-mysql=false",
+		"-ldap=false",
+		"-memcached=false",
+		"-dns=false",
+		"-labyrinth=false",
+		"-ai-gateway=false",
+		"-federation=false",
+		"-smtp=false",
+		"-tls=false",
+		"-ws=false",
+		"-container=false",
+		"-secrets-plane=false",
+		"-amqp=false",
+		"-search-decoy=false",
+		"-grpc=false",
+		"-mqtt=false",
+		"-agent-trap=false",
+		"-siem=true",
+		"-evidence=true",
+		"-json",
+	}, &out, &errOut)
+	if code != 1 {
+		t.Fatalf("expected exit 1 for workers=1 due to missing multi_worker_correlation, got %d", code)
+	}
+	var repSingle SimReport
+	if err := json.Unmarshal(out.Bytes(), &repSingle); err != nil {
+		t.Fatalf("unmarshal repSingle: %v", err)
+	}
+	if repSingle.SIEMChecksPassed != 2 || repSingle.EvidenceChecksPassed != 2 {
+		t.Fatalf("expected siem=2/2 and evidence=2/2 even with workers=1, got siem=%d evidence=%d failures=%v",
+			repSingle.SIEMChecksPassed, repSingle.EvidenceChecksPassed, repSingle.Failures)
+	}
+	for _, f := range repSingle.Failures {
+		if strings.Contains(f, "siem") || strings.Contains(f, "evidence") {
+			t.Fatalf("unexpected siem/evidence failure under workers=1: %q (all=%v)", f, repSingle.Failures)
+		}
+	}
+
+	// 4. Isolated 16-campaign concurrent verification with -siem=true and -evidence=true.
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "16",
+		"-workers", "2",
+		"-depth", "6",
+		"-max-depth", "4",
+		"-mcp=false",
+		"-graphql=false",
+		"-diag=false",
+		"-cloud=false",
+		"-redis=false",
+		"-pg=false",
+		"-mysql=false",
+		"-ldap=false",
+		"-memcached=false",
+		"-dns=false",
+		"-labyrinth=false",
+		"-ai-gateway=false",
+		"-federation=false",
+		"-smtp=false",
+		"-tls=false",
+		"-ws=false",
+		"-container=false",
+		"-secrets-plane=false",
+		"-amqp=false",
+		"-search-decoy=false",
+		"-grpc=false",
+		"-mqtt=false",
+		"-agent-trap=false",
+		"-siem=true",
+		"-evidence=true",
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("-siem=true -evidence=true 16-campaign exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	var rep16 SimReport
+	if err := json.Unmarshal(out.Bytes(), &rep16); err != nil {
+		t.Fatalf("unmarshal rep16: %v", err)
+	}
+	if !rep16.Passed || rep16.Version != "v7.0.0" || !rep16.SIEM || rep16.SIEMChecksPassed != 16 || !rep16.Evidence || rep16.EvidenceChecksPassed != 16 || rep16.CorrelationAccuracy != 1.0 || rep16.SignalRecall != 1.0 || rep16.FailedRequests != 0 {
+		t.Fatalf("unexpected rep16: passed=%t siem=%t(%d) evidence=%t(%d) corr=%.4f recall=%.4f failed=%d failures=%v",
+			rep16.Passed, rep16.SIEM, rep16.SIEMChecksPassed, rep16.Evidence, rep16.EvidenceChecksPassed, rep16.CorrelationAccuracy, rep16.SignalRecall, rep16.FailedRequests, rep16.Failures)
+	}
+
+	// 5. Text output includes siem=true, evidence=true, siem_checks=4/4, evidence_checks=4/4.
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "4",
+		"-workers", "2",
+		"-depth", "4",
+		"-max-depth", "4",
+		"-mcp=false",
+		"-graphql=false",
+		"-diag=false",
+		"-cloud=false",
+		"-redis=false",
+		"-pg=false",
+		"-mysql=false",
+		"-ldap=false",
+		"-memcached=false",
+		"-dns=false",
+		"-labyrinth=false",
+		"-ai-gateway=false",
+		"-federation=false",
+		"-smtp=false",
+		"-tls=false",
+		"-ws=false",
+		"-container=false",
+		"-secrets-plane=false",
+		"-amqp=false",
+		"-search-decoy=false",
+		"-grpc=false",
+		"-mqtt=false",
+		"-agent-trap=false",
+		"-siem=true",
+		"-evidence=true",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("-siem=true -evidence=true text mode exit=%d stdout=%s stderr=%s", code, out.String(), errOut.String())
+	}
+	text := out.String()
+	for _, want := range []string{"Ouroboros-Sim v7.0.0 [PASS]", "siem=true", "evidence=true", "siem_checks=4/4", "evidence_checks=4/4"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text report missing %q:\n%s", want, text)
+		}
+	}
+
+	// 6. Direct helper unit checks for SIEM event mapping, 4-format anti-injection, and Prometheus counter parsing.
+	ev := engine.Event{
+		Seq:           42,
+		At:            time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC),
+		CampaignID:    "camp-01",
+		WorkerID:      "w-01",
+		IP:            "198.51.100.10",
+		UserAgent:     "sim-agent/1.0",
+		Method:        "GET",
+		Path:          "/.env",
+		RouteKind:     "mqtt_probe",
+		PayloadSample: "SECRET-MUST-NOT-LEAK",
+		Depth:         3,
+		Status:        200,
+	}
+	sigs := []engine.Signal{
+		{Rule: engine.SignalReconLureHit, Severity: engine.SeverityLow, Summary: "lure hit"},
+		{Rule: engine.SignalMultiWorkerCorrelate, Severity: engine.SeverityCritical, Summary: "multi-worker correlated", HoneyTokenID: "ht-99"},
+	}
+	sev := simEngineToSIEMEvent(ev, sigs, "nebula.internal")
+	if sev.RecordType != "signal" || sev.Severity != "critical" || sev.Rule != engine.SignalMultiWorkerCorrelate || sev.Protocol != "mqtt" || sev.HoneyTokenID != "ht-99" {
+		t.Fatalf("unexpected mapped SIEM event: %+v", sev)
+	}
+	if err := verifySIEMAll4Formats(sev); err != nil {
+		t.Fatalf("verifySIEMAll4Formats failed: %v", err)
+	}
+	sampleMetrics := []byte("# TYPE ouroboros_siem_events_delivered_total counter\nouroboros_siem_events_delivered_total 123\nouroboros_evidence_bundles_exported_total 2\n")
+	if v, ok := parsePrometheusCounter(sampleMetrics, "ouroboros_siem_events_delivered_total"); !ok || v != 123 {
+		t.Fatalf("parsePrometheusCounter delivered=%d ok=%t, want 123/true", v, ok)
+	}
+	if v, ok := parsePrometheusCounter(sampleMetrics, "ouroboros_evidence_bundles_exported_total"); !ok || v != 2 {
+		t.Fatalf("parsePrometheusCounter evidence=%d ok=%t, want 2/true", v, ok)
+	}
+	if _, ok := parsePrometheusCounter(sampleMetrics, "ouroboros_missing_metric"); ok {
+		t.Fatal("expected missing metric to return ok=false")
+	}
+
+	// 7. Goroutine leak check: after a full SIEM+Evidence run completes, LIFO defers must leave zero leaked goroutines.
+	runtime.GC()
+	time.Sleep(30 * time.Millisecond)
+	beforeG := runtime.NumGoroutine()
+	out.Reset()
+	errOut.Reset()
+	code = run(context.Background(), []string{
+		"-campaigns", "2",
+		"-workers", "2",
+		"-depth", "4",
+		"-max-depth", "4",
+		"-mcp=false",
+		"-graphql=false",
+		"-diag=false",
+		"-cloud=false",
+		"-redis=false",
+		"-pg=false",
+		"-mysql=false",
+		"-ldap=false",
+		"-memcached=false",
+		"-dns=false",
+		"-labyrinth=false",
+		"-ai-gateway=false",
+		"-federation=false",
+		"-smtp=false",
+		"-tls=false",
+		"-ws=false",
+		"-container=false",
+		"-secrets-plane=false",
+		"-amqp=false",
+		"-search-decoy=false",
+		"-grpc=false",
+		"-mqtt=false",
+		"-agent-trap=false",
+		"-siem=true",
+		"-evidence=true",
+		"-json",
+	}, &out, &errOut)
+	if code != 0 {
+		t.Fatalf("goroutine leak check run exit=%d stderr=%s", code, errOut.String())
+	}
+	leaked := true
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= beforeG+2 {
+			leaked = false
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if leaked {
+		t.Fatalf("potential goroutine leak after SIEM+Evidence shutdown: before=%d after=%d", beforeG, runtime.NumGoroutine())
 	}
 }

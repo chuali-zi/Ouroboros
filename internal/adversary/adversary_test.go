@@ -32,8 +32,8 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.SchemaVersion != SchemaVersion {
 		t.Errorf("schema_version=%q, want %q", sc.SchemaVersion, SchemaVersion)
 	}
-	if Version != "v6.4.0" {
-		t.Errorf("Version constant=%q, want v6.4.0", Version)
+	if Version != "v7.0.0" {
+		t.Errorf("Version constant=%q, want v7.0.0", Version)
 	}
 	if sc.Version != Version {
 		t.Errorf("version=%q, want %q", sc.Version, Version)
@@ -156,13 +156,13 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	}
 
 	txt := sc.FormatText()
-	if !strings.Contains(txt, "v6.4.0") || !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") ||
+	if !strings.Contains(txt, "v7.0.0") || !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") ||
 		!strings.Contains(txt, "artex_swarm") || !strings.Contains(txt, "grpc") ||
 		!strings.Contains(txt, "mqtt") || !strings.Contains(txt, "agent_trap") {
 		t.Errorf("unexpected FormatText output:\n%s", txt)
 	}
 	md := sc.FormatMarkdown()
-	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "`v6.4.0`") ||
+	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "`v7.0.0`") ||
 		!strings.Contains(md, "| artex_swarm |") || !strings.Contains(md, "grpc") ||
 		!strings.Contains(md, "mqtt") || !strings.Contains(md, "agent_trap") {
 		t.Errorf("unexpected FormatMarkdown output:\n%s", md)
@@ -199,7 +199,7 @@ func TestRunCustomScenarioAndSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(custom) error: %v", err)
 	}
-	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 || sc.Version != "v6.4.0" || sc.ForensicsParseErrors != 0 {
+	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 || sc.Version != "v7.0.0" || sc.ForensicsParseErrors != 0 {
 		t.Fatalf("custom gauntlet unexpected result: passed=%t grade=%s seed=%d version=%s parse_errors=%d failures=%v",
 			sc.Passed, sc.Grade, sc.Seed, sc.Version, sc.ForensicsParseErrors, sc.Failures)
 	}

@@ -1,4 +1,4 @@
-// Package adversary implements the Ouroboros v6.4.0 Autonomous Adversary
+// Package adversary implements the Ouroboros v7.0.0 Autonomous Adversary
 // Gauntlet: a pure-Go, zero-dependency, loopback-only 5-archetype adversarial
 // simulation and offline forensics verification harness.
 package adversary
@@ -17,7 +17,7 @@ const (
 	SchemaVersion = "ouroboros-gauntlet-v1"
 
 	// Version is the semantic version of the Ouroboros adversary gauntlet engine.
-	Version = "v6.4.0"
+	Version = "v7.0.0"
 )
 
 // ArchetypeResult captures execution, defense attribution, and verification
