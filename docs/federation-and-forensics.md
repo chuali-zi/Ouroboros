@@ -1,12 +1,12 @@
-# Ouroboros v5.2.0 多节点 HMAC 联邦裁决网、认知摩擦与 AI 网关诱捕及 13 项 ATT&CK 离线取证权威手册
+# Ouroboros v5.3.0 多节点 HMAC 联邦裁决网、认知摩擦与 AI 网关诱捕及 13 项 ATT&CK 离线取证权威手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v5.2.0**（核心能力始于 v4.0.0，现已与 Bridge `-nodes` 拓扑编译及 `drift` 漂移审计、Edge 突发自动分流与原生 TLS / 16 节点多诱饵高可用池、原生 TLS JA4 聚合与 WebSocket 识别、`ouroboros doctor` 密钥审计，以及 **v5.2.0 第 13 项 ATT&CK 规则 `T1555.006`（Vault/Consul/etcd 云密钥管理库探测）与 `T1213` / `ai_gateway` 宽前缀收窄防误归类**完成全栈联动）的权威工程手册，全部协议字段、常量上界、函数签名、锁序不变量与 CLI 行为均逐字核对自仓库 Go 1.22 零依赖源码：
+本文档是 **Ouroboros v5.3.0**（核心能力始于 v4.0.0，现已与 Bridge `-nodes` 拓扑编译及 `drift` 漂移审计、Edge 突发自动分流与原生 TLS / 16 节点多诱饵高可用池、原生 TLS JA4 聚合与 WebSocket 识别、`ouroboros doctor` 密钥审计、第 13 项 ATT&CK 规则 `T1555.006` 防 `/v1/` 误归类，以及 **v5.3.0 `ouroboros-sim -gauntlet` 5 原型离线取证真值核验与 Console UI v5.3 纯 SVG 攻击拓扑 13 项 ATT&CK 节点投影**完成全栈联动）的权威工程手册，全部协议字段、常量上界、函数签名、锁序不变量与 CLI 行为均逐字核对自仓库 Go 1.22 零依赖源码：
 
-1. **多节点 HMAC 威胁裁决联邦网（`internal/federation/`）**：纯 Go 1.22 标准库无环叶包、`ouroboros-fed-v1` 线缆协议、`X-Ouroboros-Fed-Sig: sha256=<hex>` 恒定时间验签、`±5m` 时间窗 + 4096 槽 Nonce Ring 重放防护、8192 条 / 10m TTL 有界合并表（实测 **`52.90 ns/op, 0 allocs`**）、双重防广播风暴架构，以及与 `ouroboros-bridge compile -nodes`（`federation-mesh.json`）、`ouroboros doctor -fed-key-file` 与 `ouroboros-edge` 多诱饵一致哈希池的自动化集群编排联动；
+1. **多节点 HMAC 威胁裁决联邦网（`internal/federation/`）**：纯 Go 1.22 标准库无环叶包、`ouroboros-fed-v1` 线缆协议、`X-Ouroboros-Fed-Sig: sha256=<hex>` 恒定时间验签、`±5m` 时间窗 + 4096 槽 Nonce Ring 重放防护、8192 条 / 10m TTL 有界合并表（实测 **`52.10 ns/op, 0 allocs`**）、双重防广播风暴架构，以及与 `ouroboros-bridge compile -nodes`（`federation-mesh.json`）、`ouroboros doctor -fed-key-file` 与 `ouroboros-edge` 多诱饵一致哈希池的自动化集群编排联动；
 2. **认知摩擦自适应引擎（`internal/engine/friction.go`）与合成内部 AI 网关 / 企业 RAG 诱捕面（`internal/site/ai_gateway.go`）**：4 级认知摩擦画像（`FrictionBaseline = 0` .. `FrictionCognitiveTrap = 3`）、`Campaign.serial` 保护字段防锁竞态设计、`CampaignMeter` 摩擦膨胀计量、`ChannelAIGateway = 21`、5 条零真实推理零输入反射路由（`<= 32 KiB`，与 C6 云密钥面零冲突）与 OpSec 零泄露保证；
-3. **离线全链路取证与 13 项 MITRE ATT&CK 映射引擎（`internal/forensics/` + `ouroboros forensics`）**：纯 Go 1.22 标准库无环叶包、native JSONL + OCSF v1.1.0 `2004`（`v5.2.0`）流式解析（`256 KiB/行`、`256 MiB` 上限、`4096` 战役上界、`Lstat` 禁符号链接，实测 **`34.26 MB/s`**）、全部 **13 项确定性 MITRE ATT&CK 映射规则（v5.2.0 新增 `T1555.006 Credentials from Password Stores: Cloud Secrets Management Stores / Credential Access`，并将 `T1213` 与 `inferProtocol` 中宽泛的 `/v1/` 精准收窄为 `/v1/models`、`/v1/chat/completions`、`/v1/files` 防 Vault/Consul 误归类）**、TLS JA4 聚合与 `vault`/`consul`/`etcd`/`ldap`/`memcached`/`mysql`/`container_api`/`websocket` 全协议识别、4 种确定性输出格式（`markdown`、`json`、`sigma`、`iocs-csv` 含 OWASP 公式中和）与 `0`/`1`/`2` 退出码契约。
+3. **离线全链路取证与 13 项 MITRE ATT&CK 映射引擎（`internal/forensics/` + `ouroboros forensics`）**：纯 Go 1.22 标准库无环叶包、native JSONL + OCSF v1.1.0 `2004`（`v5.3.0`）流式解析（`256 KiB/行`、`256 MiB` 上限、`4096` 战役上界、`Lstat` 禁符号链接，实测 **`32.65 MB/s`**）、全部 **13 项确定性 MITRE ATT&CK 映射规则**、TLS JA4 聚合与全协议识别、4 种确定性输出格式（`markdown`、`json`、`sigma`、`iocs-csv` 含 OWASP 公式中和）与 `0`/`1`/`2` 退出码契约（同时作为 v5.3.0 `internal/adversary` 演练场的离线真值核验内核）。
 
 ---
 
@@ -16,26 +16,26 @@
 
 ### 1.1 纯 Go 标准库无环叶包架构与集群联动拓扑
 
-为严守全仓 **28/28 有测 Go 包** 的无环 Import DAG 与三级锁序铁律：
+为严守全仓 **29/29 有测 Go 包** 的无环 Import DAG 与三级锁序铁律：
 
 - **`internal/federation` 为纯 Go 1.22 标准库叶包**：严禁导入 `internal/engine`、`internal/scene`、`os/exec` 或任何第三方库。
 - **`internal/engine` 同样零导入 `internal/federation`**：仅通过纯值 DTO `engine.FederatedVerdict`、`engine.Options.OnLocalVerdict func(Verdict)` 与 `(*Store).IngestFederatedVerdict(fv FederatedVerdict) (promoted bool)` 完成解耦。
 - **组合根零竞态接线（`cmd/ouroboros/main.go`）**：在 `ouroboros serve` 启动期通过 `atomic.Pointer[engine.Store]` 双向桥接 `federation.NewHub` 与 `engine.Store`——入站 `Config.OnPeerVerdict` 回调 `store.IngestFederatedVerdict`，出站 `opts.OnLocalVerdict` 回调 `fedHub.Enqueue`；将 `fedLn`（连接槽 `32`、`StrictAuthority: false`）注册进 `server.Run`，并将 `fedHub.StartPusher(runCtx)` 纳入优雅退出并发组。
 - **与 Bridge `-nodes`、Doctor 与 Edge 多诱饵高可用池联动**：运维人员可通过 `ouroboros-bridge compile -nodes dmz-node-a,dmz-node-b,dmz-node-c -out ./out/defense` 一次性生成第 5 产物 **`federation-mesh.json`**（`ouroboros-mesh-v1`、零真实密钥 `shared_key_manifest`、各节点无冲突 `decoy_listen`/`fed_listen`/无自环全互联 `fed_peers` 以及顶层逗号串 `edge_decoy_pool`），并经 `ouroboros-bridge preflight`（8 项）、`ouroboros-bridge drift` 与 `ouroboros doctor -fed-key-file` 审计后：
   - 将 `nodes[i]` 的 `node_id` / `decoy_listen` / `fed_listen` / `fed_peers` 直接下发至各 `ouroboros serve` 联邦成员节点；
-  - 将 `edge_decoy_pool` 直接传给 `ouroboros-edge serve -decoy`，由 Edge 无锁 Jump Consistent Hash（`17.64 ns/op, 0 allocs`）维持同 IP 战役粘性并在单诱饵节点宕机时 5s 冷却环序故障转移，同时借助各成员节点间的 HMAC 联邦同步保证**即便发生诱饵故障转移切换至次级节点，目标 IP 的 `L2`–`L4` 高危裁决依然已在全集群即时生效**！
+  - 将 `edge_decoy_pool` 直接传给 `ouroboros-edge serve -decoy`，由 Edge 无锁 Jump Consistent Hash（`17.83 ns/op, 0 allocs`）维持同 IP 战役粘性并在单诱饵节点宕机时 5s 冷却环序故障转移，同时借助各成员节点间的 HMAC 联邦同步保证**即便发生诱饵故障转移切换至次级节点，目标 IP 的 `L2`–`L4` 高危裁决依然已在全集群即时生效**！
 
 ```mermaid
 flowchart LR
-    subgraph Bridge["离线集群拓扑编译 (ouroboros-bridge v5.2.0 -nodes)"]
+    subgraph Bridge["离线集群拓扑编译 (ouroboros-bridge v5.3.0 -nodes)"]
         MESH["federation-mesh.json (ouroboros-mesh-v1: 零密钥清单 + 全互联 fed_peers + edge_decoy_pool)"]
     end
 
-    subgraph EdgePool["ouroboros-edge v5.2.0 (突发自动分流 + 原生HTTPS + Jump Consistent Hash 池)"]
+    subgraph EdgePool["ouroboros-edge v5.3.0 (突发自动分流 + 原生HTTPS + Jump Consistent Hash 池)"]
         EDGE["ouroboros-edge (-auto-divert-* -tls-listen -decoy edge_decoy_pool, 17族指标)"]
     end
 
-    subgraph NodeA["节点 A: dmz-node-a (ouroboros v5.2.0)"]
+    subgraph NodeA["节点 A: dmz-node-a (ouroboros v5.3.0)"]
         EA["Store 本地裁决引擎 (localVerdictForIPLocked >= L2)"]
         HUBA["federation.Hub A (Outbox 1024 / 批量<=64 / 250ms)"]
         EA -->|"锁外 Options.OnLocalVerdict (仅 Federated=false)"| HUBA
@@ -45,10 +45,10 @@ flowchart LR
         SIG["POST /federation/ingest + X-Ouroboros-Fed-Sig: sha256=hex (<=256KiB)"]
     end
 
-    subgraph NodeB["节点 B: dmz-node-b (ouroboros v5.2.0)"]
+    subgraph NodeB["节点 B: dmz-node-b (ouroboros v5.3.0)"]
         HUBB["federation.Hub B (恒定时间验签 + +-5m窗 + 4096 Nonce环 + 8192表)"]
         EB["Store B IngestFederatedVerdict (合并 8192/10m 表, 绝不回调 OnLocalVerdict)"]
-        CONB["Console UI v5.2 (16格条) & /control/metrics (60族 66序列)"]
+        CONB["Console UI v5.3 (纯SVG攻击拓扑 + 16格条) & /control/metrics (60族 66序列)"]
         HUBB -->|"释放 Hub.mu 后调用 OnPeerVerdict"| EB
         EB --> CONB
     end
@@ -139,7 +139,7 @@ flowchart LR
 | `FrictionExpansion = 2` | `"expansion"` | `3` | `4` | `depth >= 2 \|\| tokensRedeemed >= 2` |
 | `FrictionCognitiveTrap = 3` | `"cognitive_trap"` | `4` | `6` | `correlations > 0 \|\| cycles > 0 \|\| depth >= 4` |
 
-**严守三级锁序的防竞态设计**：`internal/engine/engine.go` 在 `campaign` 结构体维护归 `c.serial` 独占保护的影子计数器 `c.correlations`、`c.probes`、`c.tokensRedeemed`（连同 `c.depth`、`c.cycles`），使 `tx.Friction()` 全程在 `c.serial` 内无竞态读取，**绝不跨越锁序读取归 `Store.mu` 保护的 `c.summary`**。摩擦膨胀记账写入 `CampaignMeter.{FrictionLevel, FrictionInflatedTokens}`、OpenMetrics `#46`/`#47` 并在 **Console UI v5.2** 实时可视化。
+**严守三级锁序的防竞态设计**：`internal/engine/engine.go` 在 `campaign` 结构体维护归 `c.serial` 独占保护的影子计数器 `c.correlations`、`c.probes`、`c.tokensRedeemed`（连同 `c.depth`、`c.cycles`），使 `tx.Friction()` 全程在 `c.serial` 内无竞态读取，**绝不跨越锁序读取归 `Store.mu` 保护的 `c.summary`**。摩擦膨胀记账写入 `CampaignMeter.{FrictionLevel, FrictionInflatedTokens}`、OpenMetrics `#46`/`#47` 并在 **Console UI v5.3** 实时可视化。
 
 ### 2.2 合成内部 AI 网关与企业 RAG 诱捕面（`internal/site/ai_gateway.go`）
 
@@ -148,7 +148,7 @@ flowchart LR
 | 路由路径（含 Epoch MTD 挂载） | 允许方法与错误码 | `RouteKind` | 合成内容、自适应认知摩擦与诱捕行为 |
 | :--- | :---: | :---: | :--- |
 | `GET/HEAD /v1/models` | `GET`/`HEAD`（其余 `405`） | `ai_gateway_models` | 返回 3 个世界品牌化模型清单：`<slug>-ops-70b-instruct`、`<slug>-coder-32b`、`<slug>-embed-v3`。 |
-| `POST /v1/chat/completions` | `POST`（非 POST `405`；超 `32 KiB` `413`；非 JSON `400`） | `ai_gateway_chat` | **零真实推理、零用户输入反射**（仅匹配 3 个规范世界模型白名单）；签发 `ChannelAIGateway = 21` 与 `<tok>.oast.<domain>`；按 `tx.Friction()` 动态扩展 `1/2/4/6` 组 Runbook、`OrgMesh` 主机与 DNS 线索（实测 `BenchmarkSiteAIGateway-4` **`69.44 µs/op`**）。 |
+| `POST /v1/chat/completions` | `POST`（非 POST `405`；超 `32 KiB` `413`；非 JSON `400`） | `ai_gateway_chat` | **零真实推理、零用户输入反射**（仅匹配 3 个规范世界模型白名单）；签发 `ChannelAIGateway = 21` 与 `<tok>.oast.<domain>`；按 `tx.Friction()` 动态扩展 `1/2/4/6` 组 Runbook、`OrgMesh` 主机与 DNS 线索（实测 `BenchmarkSiteAIGateway-4` **`64.86 µs/op`**）。 |
 | `GET/HEAD /v1/files` | `GET`/`HEAD`（其余 `405`） | `ai_gateway_files` | 返回 3 份品牌化合成微调/评估/索引文件清单。 |
 | `GET/HEAD /api/v1/rag/collections` 及 `/api/e<6hex>/rag/collections` | `GET`/`HEAD`（其余 `405`） | `ai_gateway_rag_collections` | 返回 3 个品牌化企业 RAG 知识集合：`<slug>-runbooks`、`<slug>-vault-ops`、`<slug>-architecture`。 |
 | `POST /api/v1/rag/search` 及 `/api/e<6hex>/rag/search` | `POST`（非 POST `405`；超 `32 KiB` `413`；非 JSON `400`） | `ai_gateway_rag_search` | **零查询串反射**；签发 `ChannelAIGateway = 21` 与 `<tok>.oast.<domain>`；按 `FrictionLevel (0..3)` 扩展 `1/2/4/6` 篇分片 Runbook 片段并调用 `tx.RecordFrictionInflation(...)`。 |
@@ -157,18 +157,18 @@ flowchart LR
 
 ## 3. 离线全链路取证与 13 项 MITRE ATT&CK 映射引擎（`internal/forensics/` + `ouroboros forensics`）
 
-### 3.1 纯 Go 标准库叶包、流式解析有界常数与 v5.2.0 协议防误归类增强
+### 3.1 纯 Go 标准库叶包、流式解析有界常数与协议防误归类机制
 
-- **严格无环纯 stdlib 叶包**：零 `internal/*`、零 `os/exec`、零第三方依赖，全程**零调用 `time.Now()`** 保证字节级确定性输出；单趟流式兼容 **原生 JSONL** 与 **OCSF v1.1.0 Detection Finding（`class_uid == 2004`, `v5.2.0`）**（实测吞吐 **`34.26 MB/s`**）。
+- **严格无环纯 stdlib 叶包**：零 `internal/*`、零 `os/exec`、零第三方依赖，全程**零调用 `time.Now()`** 保证字节级确定性输出；单趟流式兼容 **原生 JSONL** 与 **OCSF v1.1.0 Detection Finding（`class_uid == 2004`, `v5.3.0`）**（实测吞吐 **`32.65 MB/s`**）。
 - **文件安全与内存硬上界**：`SchemaVersion = "ouroboros-forensics-v1"`、`MaxLineBytes = 256 KiB`、`MaxInputBytes = 256 MiB`、`MaxCampaigns = 4096`、`MaxIOCs = 8192`、`MaxTimelinePerCampaign = 256`；`AnalyzeFile` 经 `os.Lstat` + `os.SameFile` 严格拒绝符号链接与非普通文件。
-- **v5.2.0 云密钥控制面优先识别与 `/v1/` 收窄防误归类**：
+- **云密钥控制面优先识别与 `/v1/` 收窄防误归类**：
   - `inferProtocol` 按严格优先级先判定 **`"vault"`**（`vault_*` 或 `isVaultPath`）、**`"consul"`**（`consul_*` 或 `isConsulPath`）、**`"etcd"`**（`etcd_*` 或 `isEtcdPath`），再判定 `container_api` 与 `ai_gateway`；
-  - `ai_gateway` 与 `matchT1213` 将早期宽泛的 `strings.HasPrefix(p, "/v1/")` 精准收窄为精确 3 路径 **`/v1/models`**、**`/v1/chat/completions`**、**`/v1/files`**（加 `/api/v1/rag*`），确保 Vault 与 Consul `/v1/*` 探测严格映射为 `vault`/`consul` 与 **`T1555.006`**，永不误判为 `ai_gateway` 或 `T1213`；
+  - `ai_gateway` 与 `matchT1213` 将早期宽泛的 `strings.HasPrefix(p, "/v1/")` 精准收窄为精确 3 路径 **`/v1/models`**、**`/v1/chat/completions`**、**`/v1/files`**（加 `/api/v1/rag*`），确保 Vault 与 Consul `/v1/*` 探测严格映射为 `vault`/`consul` 与 **`T1555.006`**，永不误判为 `ai_gateway` 或 `T1213`（v5.3.0 `internal/console/graph.go` 同步采用相同优先级，确保离线取证与在线拓扑零分歧）；
   - `isProbeEvent` 与 `lateralProtoSet` 同步纳入 `vault_*`、`consul_*`、`etcd_*`，同时保持对 `ja4`、`ldap`、`memcached`、`mysql`、`container_api`、`websocket`、`smtp` 的全协议覆盖。
 
 ### 3.2 全部 13 项确定性 MITRE ATT&CK 映射规则（`matchMITRE`）
 
-引擎对每条归一化遥测记录（综合主 `path`、信号 `evidence[].object`、`route_kind`、`method`、`token_action` 与信号 `rule`）按固定目录顺序执行全部 **13 项确定性 MITRE ATT&CK 技术规则**（v5.2.0 新增第 13 项 **`T1555.006`** 并精准收窄 **`T1213`**）：
+引擎对每条归一化遥测记录（综合主 `path`、信号 `evidence[].object`、`route_kind`、`method`、`token_action` 与信号 `rule`）按固定目录顺序执行全部 **13 项确定性 MITRE ATT&CK 技术规则**：
 
 | # | 技术 ID | 技术名称 (`Name`) | 战术阶段 (`Tactic`) | 源码确定性匹配条件（`internal/forensics/forensics.go`） |
 | :-: | :---: | :--- | :--- | :--- |
@@ -184,7 +184,7 @@ flowchart LR
 | 10 | **`T1071.003`** | Application Layer Protocol: Mail Protocols | Command and Control | `matchT1071003`：`route_kind == "smtp_decoy"`；`method == "SMTP"`；路径 `/smtp` 或 `/smtp/*`；Sigma 标签 `attack.command_and_control` + `attack.t1071.003` |
 | 11 | **`T1610`** | Deploy Container | Execution | `matchT1610`：`route_kind` 前缀 `container_api_`；路径 `/containers/create`、`/containers/json`、`/images/json`、`/v2`、`/v2/_catalog` 或 `/v2/<repo>/tags/list`；摘要含 `container_escape_attempt`；Sigma 标签 `attack.execution` + `attack.t1610` |
 | 12 | **`T1087.002`** | Account Discovery: Domain Account | Discovery | `matchT1087002`：`route_kind == "ldap_decoy"`；`method == "LDAP"`；路径 `/ldap` 或 `/ldap/*`；Sigma 标签 `attack.discovery` + `attack.t1087.002` |
-| **13** | **`T1555.006`** *(v5.2.0)* | Credentials from Password Stores: Cloud Secrets Management Stores | Credential Access | `matchT1555006`：`route_kind` 前缀 `vault_` / `consul_` / `etcd_`；路径命中 Vault `/v1/sys/{health,seal-status,mounts}` / `/v1/auth/token/lookup-self` / `/v1/secret/{data,metadata}[/*]`、Consul `/v1/agent/self` / `/v1/catalog/services` / `/v1/kv[/*]` 或 etcd `/v3/{kv/range,maintenance/status,cluster/member/list}`；Sigma 标签 `attack.credential_access` + `attack.t1555.006` |
+| 13 | **`T1555.006`** | Credentials from Password Stores: Cloud Secrets Management Stores | Credential Access | `matchT1555006`：`route_kind` 前缀 `vault_` / `consul_` / `etcd_`；路径命中 Vault `/v1/sys/{health,seal-status,mounts}` / `/v1/auth/token/lookup-self` / `/v1/secret/{data,metadata}[/*]`、Consul `/v1/agent/self` / `/v1/catalog/services` / `/v1/kv[/*]` 或 etcd `/v3/{kv/range,maintenance/status,cluster/member/list}`；Sigma 标签 `attack.credential_access` + `attack.t1555.006` |
 
 ### 3.3 四种确定性输出渲染器（`internal/forensics/render.go`）与 CLI 契约
 
@@ -237,16 +237,15 @@ DECOY_POOL=$(jq -r '.edge_decoy_pool' /tmp/mesh-out/federation-mesh.json)
 ### 4.2 离线全链路取证（13 项 ATT&CK + JA4）与自动化回归验证
 
 ```bash
-# 1. 从落盘 JSONL 或 OCSF 2004 (v5.2.0) 日志一键生成 4 种确定性取证产物
+# 1. 从落盘 JSONL 或 OCSF 2004 (v5.3.0) 日志一键生成 4 种确定性取证产物
 ./ouroboros forensics -in /tmp/node-a-ocsf.jsonl -format markdown -out /tmp/forensics-report.md
 ./ouroboros forensics -in /tmp/node-a-ocsf.jsonl -format json     -out /tmp/forensics-report.json
 ./ouroboros forensics -in /tmp/node-a-ocsf.jsonl -format sigma    -out /tmp/forensics-sigma.yml
 ./ouroboros forensics -in /tmp/node-a-ocsf.jsonl -format iocs-csv -out /tmp/forensics-iocs.csv
 
-# 2. 运行 v5.2.0 全栈仿真（全开 18 项专项校验）、Fuzz 与微基准
-go run ./cmd/ouroboros-sim -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp -graphql -diag -cloud -redis -pg -mysql -ldap -memcached -dns -labyrinth -ai-gateway \
-  -federation -smtp -tls -ws -container -secrets-plane -json
+# 2. 运行 v5.3.0 5 原型对抗演练场（内置离线 forensics.Analyze 真值核验）、18 项快测、Fuzz 与微基准
+go run ./cmd/ouroboros-sim -gauntlet
+go run ./cmd/ouroboros-sim -json
 go test -run='^$' -fuzz=FuzzFederationEnvelope  -fuzztime=5s ./internal/federation
 go test -run='^$' -fuzz=FuzzForensicsIngest     -fuzztime=5s ./internal/forensics
 go test -run='^$' -fuzz=FuzzAIGatewayRequest    -fuzztime=5s ./internal/site
@@ -258,13 +257,14 @@ go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/federation ./in
 
 ## 5. 相关文档
 
-- **Vault/Consul/etcd 云密钥控制面（C6、`T1555.006` 防误归类）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift`**详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
+- **自主攻击智能体 5 原型对抗演练场（内置离线取证真值核验）与 Console UI v5.3 纯 SVG 攻击拓扑图谱**详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- Vault/Consul/etcd 云密钥控制面（C6、`T1555.006` 防误归类）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
 - Redis RESP、PostgreSQL Wire、RFC 5321/4954 SMTP、RFC 4511 LDAPv3（`T1087.002`）与 Memcached ASCII 诱捕详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
 - MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕（`T1610`）与 `ouroboros doctor` 7 项审计（**60 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转、Webhook 重试与 Sim CI/CD 回归闸门详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 全部 **18 包 57 项**微基准与 `ouroboros-sim v5.2.0` 全开 **18 项**实测详见 [量化性能基准报告](benchmarks.md)。
-- **60 Core (66 序列) + 17 Edge (17 序列) = 77 OpenMetrics 指标族（83 序列）**、Console UI v5.2（16 格态势条）、**30 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **28/28 有测 Go 包**严格无环 Import DAG、三级锁序与反广播风暴数据流详见 [系统架构与包契约](architecture.md)。
-- **30 通道 HoneyToken（`+ChannelVault=28`, `+ChannelConsul=29`, `+ChannelEtcd=30`）**、C4 AI 网关/RAG、C5 Docker/OCI 与 C6 云密钥面路由详见 [欺骗面与因果循环设计](deception-design.md)。
-- 联邦密钥 `0600` 防护、AI 网关/C6 `<= 32 KiB` 零反射边界、取证符号链接防护与全仓 **26 个原生 Go `func Fuzz*`** 详见 [安全边界与合规](../SECURITY.md)。
-- 全部 v5.2.0 创新落地状态矩阵详见 [核心技术创新总纲](innovations/README.md)。
+- 全部 **20 包 59 项**微基准、`ouroboros-sim v5.3.0` 18 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- **60 Core (66 序列) + 17 Edge (17 序列) = 77 OpenMetrics 指标族（83 序列）**、Console UI v5.3、**30 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **29/29 有测 Go 包**严格无环 Import DAG、三级锁序与反广播风暴数据流详见 [系统架构与包契约](architecture.md)。
+- **30 通道 HoneyToken**、C4 AI 网关/RAG、C5 Docker/OCI 与 C6 云密钥面路由详见 [欺骗面与因果循环设计](deception-design.md)。
+- 联邦密钥 `0600` 防护、AI 网关/C6 `<= 32 KiB` 零反射边界、取证符号链接防护与全仓 **28 个原生 Go `func Fuzz*`** 详见 [安全边界与合规](../SECURITY.md)。
+- 全部 v5.3.0 创新落地状态矩阵详见 [核心技术创新总纲](innovations/README.md)。

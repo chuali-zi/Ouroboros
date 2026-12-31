@@ -1,8 +1,8 @@
-# Ouroboros v5.2.0 欺骗攻击面、云密钥控制面、目录/缓存/数据库/容器诱捕、WebSocket & TLS JA4 及衔尾蛇因果循环设计
+# Ouroboros v5.3.0 欺骗攻击面、云密钥控制面、目录/缓存/数据库/容器诱捕、WebSocket & TLS JA4 及衔尾蛇因果循环设计
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [离线场景编译器](forge.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [离线场景编译器](forge.md) · [Fail-Open 边缘代理](edge-proxy.md) · [多协议 MTD 与 STIX 2.1](polyglot-mtd.md) · [产品需求文档](prd.md) · [ARTEX 威胁模型](threat-model-artex.md) · [系统架构与包契约](architecture.md) · [Bridge 与 Sim 指南](bridge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md) · [全景技术调研](landscape/README.md)
 
-本文档完整阐述 **Ouroboros v5.2.0** 的业务欺骗画像、OpSec 零泄露净化、**`OrgMesh` 多主机拓扑**与 **`EpochWindow` 动态前缀轮转**、**认知摩擦自适应引擎（`friction.go`, L0–L3）**、全量 HTTP / **v5.2.0 新增云密钥与控制面合成诱饵套件（`C6`: Vault / Consul / etcd v3，12 端点）** / Docker Engine & OCI Registry v2 容器逃逸诱捕面（C5） / 纯 Go 原生 TLS JA4 与 RFC 6455 WebSocket 双向诱捕 / MCP JSON-RPC 2.0（含 `GET /mcp` Streamable HTTP SSE） / 深度 Git 与循环 S3 XML 迷宫 / 合成内部 AI 网关与企业 RAG / 自定义诱饵 / 有界 GraphQL / 4 态 `DiagWorkflow` + SSE / 云元数据（IMDS）与 Kubernetes API / RFC 4253 SSH HASSH / Redis RESP2/RESP3 / PostgreSQL v3.0 / MySQL Protocol v10 / RFC 4511 LDAPv3 企业目录诱饵 / Memcached ASCII 缓存诱饵 / RFC 5321/4954 ESMTP/SMTP 凭据诱捕与零外发黑洞 / RFC 1035 UDP DNS 外带金丝雀路由契约、24 字节 HMAC-SHA256 **30 通道**多形态 HoneyToken（v5.2.0 新增 **`ChannelVault = 28`**、**`ChannelConsul = 29`**、**`ChannelEtcd = 30`** 及 `X-Vault-Token`/`X-Consul-Token` 跨面提取）与跨 Worker / 跨协议关联算法，以及结合 `ProgressiveMeta` 的衔尾蛇（Ouroboros）因果循环状态机。云密钥控制面 C6、Edge 突发自动分流与 Bridge 漂移详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，LDAPv3、Memcached、Redis、PG 与 SMTP 详见 **[数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)**，MySQL v10、Docker/OCI 容器 API 与 `ouroboros doctor` 详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4 与 WebSocket 详见 **[TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，联邦、认知摩擦、AI 网关/RAG 与 13 项 ATT&CK 取证详见 **[联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，外带 DNS 与迷宫详见 **[外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。
+本文档完整阐述 **Ouroboros v5.3.0** 的业务欺骗画像、OpSec 零泄露净化、**`OrgMesh` 多主机拓扑**与 **`EpochWindow` 动态前缀轮转**、**认知摩擦自适应引擎（`friction.go`, L0–L3）**、全量 HTTP / 云密钥与控制面合成诱饵套件（`C6`: Vault / Consul / etcd v3，12 端点） / Docker Engine & OCI Registry v2 容器逃逸诱捕面（C5） / 纯 Go 原生 TLS JA4 与 RFC 6455 WebSocket 双向诱捕 / MCP JSON-RPC 2.0（含 `GET /mcp` Streamable HTTP SSE） / 深度 Git 与循环 S3 XML 迷宫 / 合成内部 AI 网关与企业 RAG / 自定义诱饵 / 有界 GraphQL / 4 态 `DiagWorkflow` + SSE / 云元数据（IMDS）与 Kubernetes API / RFC 4253 SSH HASSH / Redis RESP2/RESP3 / PostgreSQL v3.0 / MySQL Protocol v10 / RFC 4511 LDAPv3 企业目录诱饵 / Memcached ASCII 缓存诱饵 / RFC 5321/4954 ESMTP/SMTP 凭据诱捕与零外发黑洞 / RFC 1035 UDP DNS 外带金丝雀路由契约、24 字节 HMAC-SHA256 **30 通道**多形态 HoneyToken（含 `ChannelVault = 28`、`ChannelConsul = 29`、`ChannelEtcd = 30` 及 `X-Vault-Token`/`X-Consul-Token` 跨面提取）与跨 Worker / 跨协议关联算法，以及结合 `ProgressiveMeta` 的衔尾蛇（Ouroboros）因果循环状态机。自主攻击 5 原型演练场与 Console UI v5.3 纯 SVG 攻击拓扑图谱详见 **[自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)**，云密钥控制面 C6、Edge 突发自动分流与 Bridge 漂移详见 **[云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)**，LDAPv3、Memcached、Redis、PG 与 SMTP 详见 **[数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)**，MySQL v10、Docker/OCI 容器 API 与 `ouroboros doctor` 详见 **[MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)**，原生 TLS JA4 与 WebSocket 详见 **[TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)**，联邦、认知摩擦、AI 网关/RAG 与 13 项 ATT&CK 取证详见 **[联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)**，外带 DNS 与迷宫详见 **[外带 DNS 与迷宫手册](dns-and-labyrinth.md)**。
 
 ---
 
@@ -172,19 +172,20 @@ flowchart TD
 
 ## 5. 相关文档
 
-- **Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift`**详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
+- **自主攻击智能体 5 原型对抗演练场与 Console UI v5.3 纯 SVG 攻击拓扑图谱**详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
 - Redis RESP、PostgreSQL Wire、RFC 5321/4954 SMTP、RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
 - MySQL v10、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor` 7 项审计（**60 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志轮转与 Webhook 重试详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 **13 项** ATT&CK（含 `T1555.006`、`T1087.002`）离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 **13 项** ATT&CK 离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- OpenMetrics **60 + 17 = 77 指标族（83 序列）**、Console UI v5.2（16 格条）、**30 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **18 包 57 项微基准**与 `ouroboros-sim v5.2.0` 实测详见 [量化性能基准报告](benchmarks.md)。
+- OpenMetrics **60 + 17 = 77 指标族（83 序列）**、Console UI v5.3、**30 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **20 包 59 项微基准**、`ouroboros-sim v5.3.0` 18 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
 - 离线五格式场景编译与 `diff` 详见 [离线场景编译器指南（ouroboros-forge）](forge.md)。
 - Per-IP 突发自动分流、原生 TLS、多诱饵高可用池与 L3/L4 自适应 Tarpit 详见 [Fail-Open 边缘代理指南（ouroboros-edge）](edge-proxy.md)。
 - `OrgMesh`、`EpochWindow`、有界 GraphQL、`DiagWorkflow`、SSH HASSH、STIX 2.1 与 `CampaignMeter` 详见 [多协议 MTD 与 STIX 2.1 指南](polyglot-mtd.md)。
-- **28/28 有测 Go 包**架构与 OCSF `2004` (`v5.2.0`) 详见 [系统架构与包契约](architecture.md)。
-- `-nodes` 联邦拓扑、8 项 `preflight`、`drift` 审计与 `ouroboros-sim v5.2.0` 详见 [Bridge 与 Sim 指南](bridge.md)。
+- **29/29 有测 Go 包**架构与 OCSF `2004` (`v5.3.0`) 详见 [系统架构与包契约](architecture.md)。
+- `-nodes` 联邦拓扑、8 项 `preflight`、`drift` 审计与 `ouroboros-sim v5.3.0`（含 `-gauntlet`）详见 [Bridge 与 Sim 指南](bridge.md)。
 - 五二进制部署与全量 CLI 参数详见 [构建与生产部署指南](deployment.md)。
-- 16 步回放剧本、`ouroboros-sim v5.2.0` 全开 **18 项专项**与 **26 个原生 Go `func Fuzz*`** 门禁详见 [主动防御评估体系](evaluation.md)。
+- 16 步回放剧本、`ouroboros-sim v5.3.0` **18 项快测 + `-gauntlet`** 与 **28 个原生 Go `func Fuzz*`** 门禁详见 [主动防御评估体系](evaluation.md)。
 - 核心创新落地矩阵详见 [核心技术创新总纲](innovations/README.md)。

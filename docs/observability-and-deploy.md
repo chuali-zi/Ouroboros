@@ -1,17 +1,17 @@
-# Ouroboros v5.2.0 可观测性、Console UI v5.2、行业预设与生产编排手册
+# Ouroboros v5.3.0 可观测性、Console UI v5.3、行业预设与生产编排手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [量化性能基准报告](benchmarks.md) · [构建与生产部署](deployment.md) · [Fail-Open 边缘代理](edge-proxy.md) · [离线场景编译器](forge.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [量化性能基准报告](benchmarks.md) · [构建与生产部署](deployment.md) · [Fail-Open 边缘代理](edge-proxy.md) · [离线场景编译器](forge.md) · [Bridge 与 Sim 指南](bridge.md) · [系统架构与包契约](architecture.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v5.2.0** 生产可观测性、实时态势控制台与云原生编排的权威参考手册，覆盖四大生产化交付成果：
+本文档是 **Ouroboros v5.3.0** 生产可观测性、实时态势控制台与云原生编排的权威参考手册，覆盖四大生产化交付成果：
 
-1. **原生 OpenMetrics / Prometheus 指标总线（总计 77 个指标族 / 83 条固定时间序列）**：`ouroboros` `GET /control/metrics`（**60 个指标族、66 条固定低基数时间序列**，v5.2.0 末尾追加 `#58 ouroboros_vault_probes_total`、`#59 ouroboros_consul_probes_total`、`#60 ouroboros_etcd_probes_total`）与 `ouroboros-edge` `GET /edge/metrics`（**17 个指标族、17 条固定时间序列**，v5.2.0 末尾追加 `#16 ouroboros_edge_auto_diverts_total`、`#17 ouroboros_edge_burst_tracked_ips`，与 `/edge/stats` 严格 1:1 字段同源），零第三方依赖；
-2. **Console UI v5.2 实时态势与 SOC 导出面板（`internal/console/{page.html,app.js,style.css}`）**：零外链 CDN、零内联事件、严格 CSP，支持 `fetch` 流式订阅 `/control/verdicts/stream` 实时裁决流（带联邦来源节点徽标）、**16 格 4×4 跨协议态势条**（v5.2.0 新增 **`云密钥面 (Vault/Consul/etcd)`** 卡片及事件过滤）、战役解剖认知摩擦等级与 TLS JA4 指纹列表、事件行 `[ja4=...]` 标注、日志轮转统计、一键导出 **STIX 2.1 / Sigma v2 YAML / IOC JSON / IOC CSV** 与 OpenMetrics `.textContent` 实时预览抽屉（**60 族 / 66 序列**）；
-3. **`deploy/` 生产编排与可复现发版套件**：多阶段 Distroless `Dockerfile`（`v5.2.0`）、共享回环 `docker-compose.yml`、Prometheus 采集与 **30 条告警规则（17+5+8）**（v5.2.0 新增 `OuroborosVaultDecoyProbed`、`OuroborosConsulDecoyProbed`、`OuroborosEtcdDecoyProbed` 与 `OuroborosEdgeAutoDivertBurst`）、硬化 `systemd` 单元、7 份 Kubernetes Kustomize 清单（Pod Security `restricted` + `NetworkPolicy`）、上线前与运行期 `ouroboros-bridge drift` + `ouroboros doctor` 7 项自检审计（默认校验 **60 族**）以及多架构可复现发版脚本 `build-release.sh`（默认 `VERSION=v5.2.0`）；
-4. **`config/presets/` 4 套行业预设场景**：金融清算、SaaS 身份网格、AI 模型中心与 K8s 平台运维开箱即用预设，经 `config/presets_test.go`、`ouroboros doctor` 与全仓 **28/28 有测试覆盖 Go 包**验证与 C6 云密钥面及 C5 容器 API 100% 路由零冲突、零 OpSec 泄露。
+1. **原生 OpenMetrics / Prometheus 指标总线（保持冻结 77 个指标族 / 83 条固定时间序列）**：`ouroboros` `GET /control/metrics`（**60 个指标族、66 条固定低基数时间序列**）与 `ouroboros-edge` `GET /edge/metrics`（**17 个指标族、17 条固定时间序列**，与 `/edge/stats` 严格 1:1 字段同源），零第三方依赖；v5.3.0 新增只读投影接口 `GET /control/attack-graph` 遵循与其他控制面端点一致的原则不增高基数指标，确保外部 Prometheus 采集、30 条告警规则与 `ouroboros doctor` 实现零破坏平滑升级；
+2. **Console UI v5.3 实时态势、纯 SVG 攻击拓扑图谱与 SOC 导出面板（`internal/console/{page.html,app.js,style.css,graph.go}`）**：零外链 CDN、零内联事件、零内联 `style`、严格 CSP；**v5.3.0 新增主导航「攻击拓扑图谱」标签与 `GET /control/attack-graph`（`ouroboros-graph-v1`，鉴权前置 + `120 req/10s` 零 goroutine 限流 + 查询域弱 ETag `304`）**，将实时态势与离线 ARTEX 16 步回放投影为 5 层纯 SVG 因果泳道并猩红虚线高亮跨 Worker 回兑；同时保留 Live SSE 裁决流、16 格 4×4 跨协议态势条、一键导出 **STIX 2.1 / Sigma v2 YAML / IOC JSON / IOC CSV** 与 OpenMetrics `.textContent` 实时预览抽屉（**60 族 / 66 序列**）；
+3. **`deploy/` 生产编排与可复现发版套件**：多阶段 Distroless `Dockerfile`（`v5.3.0`）、共享回环 `docker-compose.yml`、Prometheus 采集与 **30 条告警规则（17+5+8）**、硬化 `systemd` 单元、7 份 Kubernetes Kustomize 清单（Pod Security `restricted` + `NetworkPolicy`）、上线前与运行期 `ouroboros-bridge drift` + `ouroboros doctor` 7 项自检审计（默认校验 **60 族**）+ `ouroboros-sim -gauntlet` 5 原型对抗验收以及多架构可复现发版脚本 `build-release.sh`（默认 `VERSION=v5.3.0`）；
+4. **`config/presets/` 4 套行业预设场景**：金融清算、SaaS 身份网格、AI 模型中心与 K8s 平台运维开箱即用预设，经 `config/presets_test.go`、`ouroboros doctor` 与全仓 **29/29 有测试覆盖 Go 包**验证与 C6 云密钥面及 C5 容器 API 100% 路由零冲突、零 OpSec 泄露。
 
 ---
 
-## 1. 原生 OpenMetrics / Prometheus 指标总线与 Console UI v5.2
+## 1. 原生 OpenMetrics / Prometheus 指标总线与 Console UI v5.3
 
 ### 1.1 `ouroboros` 控制面 `GET /control/metrics`
 
@@ -20,14 +20,14 @@
 #### 鉴权、低基数与三级锁序保证
 
 - **网络与 HTTP 边界**：经 `server.Local` 仅监听数字回环地址（默认 `127.0.0.1:8081`）并开启 `StrictAuthority: true`（`Host` 不匹配返 `421`）；仅允许 `GET`、严禁 query/body（`400`）；恒定时间 SHA-256 Bearer 鉴权 + 同源校验；输出 `text/plain; version=0.0.4; charset=utf-8`、`Cache-Control: private, no-store`，**不设 `ETag`**；可由 `ouroboros doctor -live-console http://127.0.0.1:8081 -key-file <file>` 自动核验 **60 族**与 `421`。
-- **锁分离性能**：`Store.MetricsSnapshot()` 锁外读取无锁 `EpochWindow` 与原子计数器（含 `s.logRotations.Load()`），仅短暂获取一次 `Store.mu`，实测 **`890.2 ns/op, 256 B/op, 2 allocs/op`**。
+- **锁分离性能**：`Store.MetricsSnapshot()` 锁外读取无锁 `EpochWindow` 与原子计数器（含 `s.logRotations.Load()`），仅短暂获取一次 `Store.mu`，实测 **`860.2 ns/op, 256 B/op, 2 allocs/op`**。
 - **低基数红线**：全端点时间序列数严格锁定为 **66 条**（59 条无标签 + 7 条规范 `rule` 序列），严禁 Vault/Consul/etcd 键路径、BindDN、LDAP Filter、Memcached 键名/`ClientTag`、JA4、SNI、容器名、OCI 仓库名、MySQL 表名/SQL、IP、`worker_id`、`campaign_id`、`token_id`、SMTP 邮箱/正文、AI Prompt、DNS `qname`、密钥等高基数或敏感标签。
 
-#### 全部 60 个指标族清单（66 条固定时间序列，按冻结输出顺序，#1..#57 顺序与 v5.1.0 完全兼容）
+#### 全部 60 个指标族清单（66 条固定时间序列，按冻结输出顺序，#1..#60 顺序与 v5.2.0 完全兼容）
 
 | # | 指标名 | 类型 | 标签（严格低基数） | Engine 内部数据源 | 监控与运维说明 |
 | :-: | :--- | :---: | :--- | :--- | :--- |
-| 1 | `ouroboros_info` | `gauge` | `version`, `profile`, `scenario_version` | 常量 `1`（`build`, `w.ID()`, `w.Version()`） | 静态构建版本（`v5.2.0`）与已加载场景画像元数据 |
+| 1 | `ouroboros_info` | `gauge` | `version`, `profile`, `scenario_version` | 常量 `1`（`build`, `w.ID()`, `w.Version()`） | 静态构建版本（`v5.3.0`）与已加载场景画像元数据 |
 | 2 | `ouroboros_start_time_seconds` | `gauge` | — | `s.started.Unix()` | 引擎启动 Unix 秒级时间戳（检测进程重启） |
 | 3 | `ouroboros_requests_total` | `counter` | — | `Total.Requests` | HTTP、WebSocket、Container API、Vault/Consul/etcd、AI 网关/RAG、SSH、Redis、PostgreSQL、MySQL、LDAPv3、Memcached、ESMTP/SMTP 与 UDP DNS 累计请求总数 |
 | 4 | `ouroboros_outbound_bytes_total` | `counter` | — | `Total.Bytes` | 发往攻击方的合成响应总字节数 |
@@ -84,9 +84,9 @@
 | 55 | `ouroboros_container_api_probes_total` | `counter` | — | `s.totalContainerAPIProbes` | 累计记录的合成 Docker Engine 与 OCI Registry v2 容器 API 诱捕探测总数 |
 | 56 | `ouroboros_ldap_probes_total` | `counter` | — | `s.totalLDAPProbes` | 累计记录的纯 Go RFC 4511 LDAPv3 ASN.1 BER 企业目录诱捕探测会话总数 |
 | 57 | `ouroboros_memcached_probes_total` | `counter` | — | `s.totalMemcachedProbes` | 累计记录的纯 Go Memcached ASCII 文本协议缓存诱捕探测会话总数 |
-| **58** | **`ouroboros_vault_probes_total`** *(v5.2.0)* | `counter` | — | `s.totalVaultProbes` | 累计记录的合成 HashiCorp Vault 云密钥面（C6）诱捕探测总数 |
-| **59** | **`ouroboros_consul_probes_total`** *(v5.2.0)* | `counter` | — | `s.totalConsulProbes` | 累计记录的合成 HashiCorp Consul 控制面与 KV（C6）诱捕探测总数 |
-| **60** | **`ouroboros_etcd_probes_total`** *(v5.2.0)* | `counter` | — | `s.totalEtcdProbes` | 累计记录的合成 etcd v3 HTTP/JSON Gateway（C6）诱捕探测总数 |
+| 58 | `ouroboros_vault_probes_total` | `counter` | — | `s.totalVaultProbes` | 累计记录的合成 HashiCorp Vault 云密钥面（C6）诱捕探测总数 |
+| 59 | `ouroboros_consul_probes_total` | `counter` | — | `s.totalConsulProbes` | 累计记录的合成 HashiCorp Consul 控制面与 KV（C6）诱捕探测总数 |
+| 60 | `ouroboros_etcd_probes_total` | `counter` | — | `s.totalEtcdProbes` | 累计记录的合成 etcd v3 HTTP/JSON Gateway（C6）诱捕探测总数 |
 
 > `ouroboros_signals_total` 严格按 `engine.CanonicalSignalRules()` 冻结顺序输出全部 7 条时间序列（即使当前计数为 `0` 亦保持输出）。总计 `59 + 7 = 66` 条固定时间序列。
 
@@ -94,15 +94,15 @@
 
 ### 1.2 `ouroboros-edge` 管理面 `GET /edge/metrics`
 
-实现位置：`internal/edge/metrics.go`（`RenderMetrics(st Stats)`）、`internal/edge/policy.go`（`const Version = "v5.2.0"`）与 `internal/edge/proxy.go`（`NewAdminHandler`）。
+实现位置：`internal/edge/metrics.go`（`RenderMetrics(st Stats)`）、`internal/edge/policy.go`（`const Version = "v5.3.0"`）与 `internal/edge/proxy.go`（`NewAdminHandler`）。
 
-- **同源快照与 1-alloc 序列化**：`/edge/stats` 与 `/edge/metrics` 基于同一次 `st := p.Stats()` 快照，保证全部 **17 项指标**与 JSON 字段严格 1:1 一致（预分配 `4096 B`，实测 **`2.24 µs/op, 4,096 B/op, 1 alloc/op`**）。与 Core 60 族 / 66 序列合计 **77 个指标族 / 83 条固定时间序列**。
+- **同源快照与 1-alloc 序列化**：`/edge/stats` 与 `/edge/metrics` 基于同一次 `st := p.Stats()` 快照，保证全部 **17 项指标**与 JSON 字段严格 1:1 一致（预分配 `4096 B`，实测 **`2.18 µs/op, 4,096 B/op, 1 alloc/op`**）。与 Core 60 族 / 66 序列合计 **77 个指标族 / 83 条固定时间序列**。
 
 #### 全部 17 个 Edge 指标族清单（17 条固定时间序列，冻结顺序）
 
 | # | 指标名 | 类型 | 标签 | 同源 `edge.Stats` 字段 | 运维含义 |
 | :-: | :--- | :---: | :--- | :--- | :--- |
-| 1 | `ouroboros_edge_info` | `gauge` | `version`, `mode` | `Version` (`"v5.2.0"`), `st.Mode` (`enforce`\|`alert-only`) | 边缘代理静态版本与当前执行模式（恒为 `1`） |
+| 1 | `ouroboros_edge_info` | `gauge` | `version`, `mode` | `Version` (`"v5.3.0"`), `st.Mode` (`enforce`\|`alert-only`) | 边缘代理静态版本与当前执行模式（恒为 `1`） |
 | 2 | `ouroboros_edge_requests_total` | `counter` | — | `st.TotalRequests` | 边缘反代累计处理的入站 HTTP/HTTPS 请求总数 |
 | 3 | `ouroboros_edge_origin_forwarded_total` | `counter` | — | `st.OriginForwarded` | 转发至真实生产源站 `origin` 的请求总数 |
 | 4 | `ouroboros_edge_shadow_diverted_total` | `counter` | — | `st.ShadowDiverted` | 静默影子分流至 Ouroboros 诱捕面的请求总数 |
@@ -117,25 +117,27 @@
 | 13 | `ouroboros_edge_policy_reload_errors_total` | `counter` | — | `st.PolicyReloadErrors` | 失败的策略热重载尝试总次数（旧策略仍在线） |
 | 14 | `ouroboros_edge_decoy_failovers_total` | `counter` | — | `st.DecoyFailovers` | 多诱饵池主节点出错后向次级诱饵节点故障转移重试总次数 |
 | 15 | `ouroboros_edge_tarpit_ms_total` | `counter` | — | `st.TarpitTotalMS` | 施加在 Stage 3 影子分流恶意流量上的自适应 Tarpit 累计毫秒数 |
-| **16** | **`ouroboros_edge_auto_diverts_total`** *(v5.2.0)* | `counter` | — | `st.AutoDiverts` | 经 Per-IP 侦察突发检测自动分流至诱饵池的累计请求数 |
-| **17** | **`ouroboros_edge_burst_tracked_ips`** *(v5.2.0)* | `gauge` | — | `st.BurstTrackedIPs` | 当前 Per-IP 突发跟踪器中的活跃跟踪 IP 数（上限 `4096`） |
+| 16 | `ouroboros_edge_auto_diverts_total` | `counter` | — | `st.AutoDiverts` | 经 Per-IP 侦察突发检测自动分流至诱饵池的累计请求数 |
+| 17 | `ouroboros_edge_burst_tracked_ips` | `gauge` | — | `st.BurstTrackedIPs` | 当前 Per-IP 突发跟踪器中的活跃跟踪 IP 数（上限 `4096`） |
 
 ---
 
-### 1.3 Console UI v5.2 实时态势与 SOC 导出面板（`internal/console/{page.html,app.js,style.css}`）
+### 1.3 Console UI v5.3 实时态势、纯 SVG 攻击拓扑图谱与 SOC 导出面板（`internal/console/`）
 
-Ouroboros v5.2.0 在严守**零外链 CDN、零内联事件处理器、严格 SHA-256 CSP**的前提下升级了内置观测台（页脚标示 `OUROBOROS v5.2`）：
+Ouroboros v5.3.0 在严守**零外链 CDN、零内联事件、零内联 `style`、`page.html` 零 `http://`、零 `innerHTML` 与严格 SHA-256 CSP**的前提下升级内置观测台（标题与页脚标示 `OUROBOROS v5.3`，完整规范详见 [自主攻击演练场与攻击拓扑图谱手册 §3](adversarial-gauntlet-and-graph.md#3-支柱二console-ui-v53-纯-svg-交互式攻击拓扑图谱)）：
 
+- **纯 SVG 交互式 5 层攻击拓扑图谱（主导航「攻击拓扑图谱」标签 + `GET /control/attack-graph`）**：
+  - 后端导出 `ouroboros-graph-v1` 确定性 5 层投影（`Campaign → Worker → Protocol (19 类, Vault/Consul/etcd 优先防误判) → HoneyToken Channel → MITRE (13 项) / Verdict (L1..L4)`），默认 `128` 节点（`8..512`）/ `1024` 边硬上限，鉴权前置 + `120 req/10s` 限流 + 查询域弱 ETag `304`；
+  - 前端纯 SVG 5 列泳道画布采用贝塞尔曲线与**猩红虚线高亮跨 Worker 回兑与接力路径**，支持 Campaign 筛选、锚点缩放（`0.45×–2.4×`）、拖拽平移、点击/键盘选中查看右侧节点详情抽屉及上下游邻接跳转；离线模式同步支持 ARTEX 16 步回放实时前端投影。
 - **Live SSE 实时裁决态势流与联邦来源徽标（`#verdictStreamPanel`）**：经 `fetch` `Authorization: Bearer` 实时订阅 `/control/verdicts/stream`，按 `L4 > L3 > L2 > L1` 排序，对等节点裁决渲染 `联邦 · <origin_node_id>` 徽标。
-- **16 格 4×4 跨协议态势条（`#protoStrip`）**：同屏实时展示 `HTTP / Labyrinth`、**`云密钥面 (Vault/Consul/etcd)`**（聚合展示 `Vault <N> · Consul <N> · etcd <N>`）、`Docker / OCI 容器 API`、`WebSocket 双向诱饵`、`TLS JA4 指纹`、`AI Gateway / RAG`（含认知摩擦膨胀 Token）、`SSH / HASSH 诱饵`、`Redis RESP2/RESP3`、`PostgreSQL v3.0`、`MySQL v10 诱饵`、`LDAPv3 目录诱饵`、`Memcached 缓存诱饵`、`DNS OOB Canary`、`SMTP / ESMTP 中继`、`联邦裁决同步` 及 `活跃战役平均 ADCR` 共 **16 枚**态势卡片；事件筛选器将 `vault_*`、`consul_*`、`etcd_*`、`ldap_decoy`、`memcached_decoy`、`container_api_*` 与 `mysql_decoy` 全部纳入诱饵/探测视图。
-- **运行状态面板与 24/7 日志轮转状态**：展示全协议计数（含 `云密钥面 (Vault / Consul / etcd)`）、战役 `TLS JA4 指纹 (<N>)`、事件 `[ja4=<ja4>]` 标注及 `日志已写入 / 丢弃 / 轮转`。
-- **一键导出与 OpenMetrics 预览抽屉**：Live 模式工具栏提供导出快照、STIX 2.1（含 `"vault-decoy"`、`"consul-decoy"`、`"etcd-decoy"`、`"ldap-decoy"`、`"memcached-decoy"`、`"mysql-decoy"`、`"container-api-decoy"`、`x_ouroboros_ja4` 与 `"websocket-decoy"`）、Sigma YAML（含 `selection_secrets_plane`、`attack.t1555.006`、`attack.t1087.002`、`attack.t1610`、`tls.ja4` 与 `ws_decoy`）、IOC JSON、IOC CSV 与 OpenMetrics 预览抽屉（**60 族 / 66 序列**，`.textContent` 安全渲染）。
+- **16 格 4×4 跨协议态势条（`#protoStrip`）**：同屏实时展示 `HTTP / Labyrinth`、`云密钥面 (Vault/Consul/etcd)`、`Docker / OCI 容器 API`、`WebSocket 双向诱饵`、`TLS JA4 指纹`、`AI Gateway / RAG`、`SSH / HASSH 诱饵`、`Redis RESP2/RESP3`、`PostgreSQL v3.0`、`MySQL v10 诱饵`、`LDAPv3 目录诱饵`、`Memcached 缓存诱饵`、`DNS OOB Canary`、`SMTP / ESMTP 中继`、`联邦裁决同步` 及 `活跃战役平均 ADCR` 共 **16 枚**态势卡片。
+- **一键导出与 OpenMetrics 预览抽屉**：Live 模式工具栏提供导出快照、STIX 2.1、Sigma YAML、IOC JSON、IOC CSV 与 OpenMetrics 预览抽屉（**60 族 / 66 序列**，`.textContent` 安全渲染）。
 
 ---
 
 ## 2. `deploy/` 生产编排套件与共享回环拓扑
 
-`deploy/` 目录全量升级至 **`v5.2.0`**，严格遵循回环隔离与 `0600` 非符号链接密钥硬约束，并建议在上线前及变更后通过 `ouroboros-bridge drift` 与 `ouroboros doctor` 完成自动化核验：
+`deploy/` 目录全量升级至 **`v5.3.0`**，严格遵循回环隔离与 `0600` 非符号链接密钥硬约束，并建议在上线前及变更后通过 `ouroboros-bridge drift` + `ouroboros doctor` + `ouroboros-sim -gauntlet` 完成自动化核验：
 
 ### 2.1 共享回环网络命名空间生产拓扑
 
@@ -151,7 +153,7 @@ flowchart LR
         EDGE["ouroboros-edge :8000 / -tls-listen :8443 (突发自动分流 + 多诱饵池 + Tarpit + 热重载)"]
         EDGEADM["Edge Admin 127.0.0.1:8001 (/stats, /metrics 17族, POST /reload)"]
         CORE["ouroboros :8080 HTTP/C6云密钥面/C5容器/WS + -tls :8443 + TCP/UDP 协议簇"]
-        CONSOLE["Console UI v5.2 127.0.0.1:8081 (16格条, /metrics 60族, /export/sigma & iocs)"]
+        CONSOLE["Console UI v5.3 127.0.0.1:8081 (纯SVG 5层拓扑 /attack-graph, 16格条, /metrics 60族)"]
         PROM["Prometheus 127.0.0.1:9090 (Bearer Scrape 77族/83序列 + 30条告警规则)"]
 
         EDGE -->|"静默影子分流 / 突发自动分流 / 故障转移"| CORE
@@ -175,11 +177,11 @@ flowchart LR
 
 ### 2.2 多阶段 Distroless 镜像（`deploy/Dockerfile`）与共享回环 Docker Compose（`deploy/docker-compose.yml`）
 
-- **`deploy/Dockerfile`**：`golang:1.22` 多阶段静态编译全部 5 枚二进制至 `gcr.io/distroless/static-debian12:nonroot`（`org.opencontainers.image.version="v5.2.0"`，`USER 65532:65532`），打包全部 4 套行业预设，绝不声明 `8081`/`8001`。
-- **`deploy/docker-compose.yml`**：镜像锁定 `ouroboros:v5.2.0`，`ouroboros-edge` 与 `prometheus` 经 `network_mode: "service:ouroboros"` 共享回环；预留注释化的 `-tls-listen`、`-log-max-bytes`/`-log-max-backups`、多协议监听、联邦 `-fed-*` 以及 Edge 多诱饵 `-decoy`、`-tarpit-*` 与 `-auto-divert-*` 配置示例。
+- **`deploy/Dockerfile`**：`golang:1.22` 多阶段静态编译全部 5 枚二进制至 `gcr.io/distroless/static-debian12:nonroot`（`org.opencontainers.image.version="v5.3.0"`，`USER 65532:65532`），打包全部 4 套行业预设，绝不声明 `8081`/`8001`。
+- **`deploy/docker-compose.yml`**：镜像锁定 `ouroboros:v5.3.0`，`ouroboros-edge` 与 `prometheus` 经 `network_mode: "service:ouroboros"` 共享回环；预留注释化的 `-tls-listen`、`-log-max-bytes`/`-log-max-backups`、多协议监听、联邦 `-fed-*` 以及 Edge 多诱饵 `-decoy`、`-tarpit-*` 与 `-auto-divert-*` 配置示例。
 
 ```bash
-docker build -f deploy/Dockerfile -t ouroboros:v5.2.0 .
+docker build -f deploy/Dockerfile -t ouroboros:v5.3.0 .
 OUROBOROS_PRESET=finops-gateway OUROBOROS_EDGE_MODE=enforce \
   docker compose -f deploy/docker-compose.yml up --build -d
 ```
@@ -188,7 +190,7 @@ OUROBOROS_PRESET=finops-gateway OUROBOROS_EDGE_MODE=enforce \
 
 `deploy/prometheus/prometheus.yml` 默认以 `15s` 间隔抓取 `ouroboros_core`（`127.0.0.1:8081/control/metrics`，Bearer `console.key`）与 `ouroboros_edge`（`127.0.0.1:8001/edge/metrics`）。
 
-`deploy/prometheus/alerts.yml` 内置 **3 组共 30 条告警规则（`17 + 5 + 8`）**（100% 仅引用 v5.2.0 冻结指标，新增 **`OuroborosVaultDecoyProbed`**、**`OuroborosConsulDecoyProbed`**、**`OuroborosEtcdDecoyProbed`** 与 **`OuroborosEdgeAutoDivertBurst`**）：
+`deploy/prometheus/alerts.yml` 内置 **3 组共 30 条告警规则（`17 + 5 + 8`）**（100% 仅引用冻结 77 族指标）：
 
 | 分组 | 告警名 | PromQL 表达式 | `for` | 级别 | 响应建议 |
 | :--- | :--- | :--- | :---: | :---: | :--- |
@@ -200,9 +202,9 @@ OUROBOROS_PRESET=finops-gateway OUROBOROS_EDGE_MODE=enforce \
 | `ouroboros_active_defense` | `OuroborosMySQLDecoyProbed` | `increase(ouroboros_mysql_probes_total[5m]) > 0` | `0m` | `warning` | MySQL v10 线缆诱捕器捕获连接或敏感表读取；核查 STIX `"mysql-decoy"` 与 Sigma `T1213` |
 | `ouroboros_active_defense` | `OuroborosLDAPDecoyProbed` | `increase(ouroboros_ldap_probes_total[5m]) > 0` | `0m` | `warning` | RFC 4511 LDAPv3 目录诱捕器捕获枚举或写尝试；核查 STIX `"ldap-decoy"` 与 Sigma `T1087.002` |
 | `ouroboros_active_defense` | `OuroborosMemcachedDecoyProbed` | `increase(ouroboros_memcached_probes_total[5m]) > 0` | `0m` | `warning` | Memcached ASCII 缓存诱捕器捕获凭据转储；核查 STIX `"memcached-decoy"` 与 Sigma `T1213` |
-| `ouroboros_active_defense` | **`OuroborosVaultDecoyProbed`** *(v5.2.0)* | `increase(ouroboros_vault_probes_total[5m]) > 0` | `0m` | `warning` | 合成 HashiCorp Vault 云密钥面捕获探测；核查 STIX `"vault-decoy"` 与 Sigma `T1555.006` |
-| `ouroboros_active_defense` | **`OuroborosConsulDecoyProbed`** *(v5.2.0)* | `increase(ouroboros_consul_probes_total[5m]) > 0` | `0m` | `warning` | 合成 HashiCorp Consul 控制面/KV 捕获探测；核查 STIX `"consul-decoy"` 与 Sigma `T1555.006` |
-| `ouroboros_active_defense` | **`OuroborosEtcdDecoyProbed`** *(v5.2.0)* | `increase(ouroboros_etcd_probes_total[5m]) > 0` | `0m` | `warning` | 合成 etcd v3 HTTP/JSON Gateway 捕获探测；核查 STIX `"etcd-decoy"` 与 Sigma `T1555.006` |
+| `ouroboros_active_defense` | `OuroborosVaultDecoyProbed` | `increase(ouroboros_vault_probes_total[5m]) > 0` | `0m` | `warning` | 合成 HashiCorp Vault 云密钥面捕获探测；核查 STIX `"vault-decoy"` 与 Sigma `T1555.006` |
+| `ouroboros_active_defense` | `OuroborosConsulDecoyProbed` | `increase(ouroboros_consul_probes_total[5m]) > 0` | `0m` | `warning` | 合成 HashiCorp Consul 控制面/KV 捕获探测；核查 STIX `"consul-decoy"` 与 Sigma `T1555.006` |
+| `ouroboros_active_defense` | `OuroborosEtcdDecoyProbed` | `increase(ouroboros_etcd_probes_total[5m]) > 0` | `0m` | `warning` | 合成 etcd v3 HTTP/JSON Gateway 捕获探测；核查 STIX `"etcd-decoy"` 与 Sigma `T1555.006` |
 | `ouroboros_active_defense` | `OuroborosDNSDecoyProbed` | `increase(ouroboros_dns_probes_total[5m]) > 0` | `0m` | `warning` | UDP DNS 外带金丝雀捕获查询或外泄；导出 Sigma/IOC 排查带外通路 |
 | `ouroboros_active_defense` | `OuroborosSMTPDecoyProbed` | `increase(ouroboros_smtp_probes_total[5m]) > 0` | `0m` | `warning` | ESMTP/SMTP 诱捕器捕获凭据重放、账号枚举或黑洞发信；核查 STIX `"smtp-decoy"` 与 Sigma `T1071.003` |
 | `ouroboros_active_defense` | `OuroborosWebSocketDecoyProbed` | `increase(ouroboros_websocket_sessions_total[5m]) > 0` | `0m` | `warning` | RFC 6455 WebSocket 诱捕面捕获握手升级；核查 STIX `"websocket-decoy"` / `x_ouroboros_ja4` 或 Sigma `ws_decoy` |
@@ -220,26 +222,26 @@ OUROBOROS_PRESET=finops-gateway OUROBOROS_EDGE_MODE=enforce \
 | `ouroboros_edge_health` | `OuroborosEdgeDecoyErrors` | `increase(ouroboros_edge_decoy_errors_total[5m]) > 0` | `1m` | `warning` | 诱捕面上游转发错误；检查 `ouroboros` 进程状态与超时配置 |
 | `ouroboros_edge_health` | `OuroborosEdgeDecoyFailoverSpike` | `increase(ouroboros_edge_decoy_failovers_total[5m]) > 5` | `1m` | `warning` | 多诱饵一致性哈希池出现持续故障转移尖峰；在全池耗尽触发 Fail-Open 前及时修复故障诱饵节点 |
 | `ouroboros_edge_health` | `OuroborosEdgePolicyReloadFailed` | `increase(ouroboros_edge_policy_reload_errors_total[5m]) > 0` | `0m` | `critical` | Edge 零停机策略热重载失败（旧策略仍在线）；立即用 `ouroboros-edge check` 核验策略 |
-| `ouroboros_edge_health` | **`OuroborosEdgeAutoDivertBurst`** *(v5.2.0)* | `increase(ouroboros_edge_auto_diverts_total[5m]) > 0` | `0m` | `warning` | Edge 触发 Per-IP 侦察突发自动分流至诱饵池；核查攻击源 IP 与白名单配置 |
+| `ouroboros_edge_health` | `OuroborosEdgeAutoDivertBurst` | `increase(ouroboros_edge_auto_diverts_total[5m]) > 0` | `0m` | `warning` | Edge 触发 Per-IP 侦察突发自动分流至诱饵池；核查攻击源 IP 与白名单配置 |
 | `ouroboros_edge_health` | `OuroborosScrapeTargetDown` | `up{job=~"ouroboros_core\|ouroboros_edge"} == 0` | `1m` | `critical` | Prometheus 抓取目标失联；核查回环监听、`StrictAuthority` Host 与 `0600` 密钥权限 |
 
 ### 2.4 硬化 `systemd`、Kubernetes Kustomize（7 份）、`ouroboros doctor` 与多架构发版脚本
 
-- **Linux `systemd`（`deploy/systemd/{ouroboros,ouroboros-edge}.service`）**：均升 `v5.2.0`，共享 `ouroboros:ouroboros` 与 `UMask=0077`；`ouroboros.service` 默认启用 `-log-max-bytes 52428800 -log-max-backups 5`（50 MiB × 5 份 24/7 自动轮转），并附全协议监听与联邦 `-fed-*` 注释示例；`ouroboros-edge.service` 保留 `ExecReload=/bin/kill -HUP $MAINPID` 与全套内核硬化指令。
-- **Kubernetes Kustomize（`deploy/k8s/`，7 份）**：`kustomization.yaml` 与双 Deployment 锁定镜像 `ouroboros:v5.2.0`，Pod Security `restricted`、`subPath` 避开 `..data` 符号链接、`prepare-console-key` initContainer 准备 RAM `emptyDir` `0600` 密钥，3 条 `NetworkPolicy` 默认全拒。
-- **上线前与运行期一键审计（`ouroboros-bridge drift` + `ouroboros doctor`）**：将 `ouroboros-bridge drift` 与 `ouroboros doctor -scenario ... -key-file ... -tls-cert ... -tls-key ... -plan ... -dir ... -live-console http://127.0.0.1:8081 -json` 接入 CI/CD 或发布后巡检，以 `0`/`1`/`2` 退出码把关策略漂移、OpSec、`0600` 权限、证书有效期、Bridge 8 项预检、**60 族** OpenMetrics 与 `421 StrictAuthority`。
-- **可复现多架构发版（`deploy/scripts/build-release.sh`）**：默认 `VERSION="${VERSION:-v5.2.0}"`、`TARGETS="linux/amd64 linux/arm64 darwin/arm64"`，静态编译全部 5 枚二进制并产出确定性 `SHA256SUMS.txt`。
+- **Linux `systemd`（`deploy/systemd/{ouroboros,ouroboros-edge}.service`）**：均升 `v5.3.0`，共享 `ouroboros:ouroboros` 与 `UMask=0077`；`ouroboros.service` 默认启用 `-log-max-bytes 52428800 -log-max-backups 5`（50 MiB × 5 份 24/7 自动轮转），并附全协议监听与联邦 `-fed-*` 注释示例；`ouroboros-edge.service` 保留 `ExecReload=/bin/kill -HUP $MAINPID` 与全套内核硬化指令。
+- **Kubernetes Kustomize（`deploy/k8s/`，7 份）**：`kustomization.yaml` 与双 Deployment 锁定镜像 `ouroboros:v5.3.0`，Pod Security `restricted`、`subPath` 避开 `..data` 符号链接、`prepare-console-key` initContainer 准备 RAM `emptyDir` `0600` 密钥，3 条 `NetworkPolicy` 默认全拒。
+- **上线前与运行期一键审计（`ouroboros-bridge drift` + `ouroboros doctor` + `ouroboros-sim -gauntlet`）**：将 `ouroboros-bridge drift`、`ouroboros doctor` 与 `ouroboros-sim -gauntlet` 接入 CI/CD 或发布后巡检，全面把关策略漂移、OpSec、`0600` 权限、证书有效期、Bridge 8 项预检、**60 族** OpenMetrics、`421 StrictAuthority` 与 5 原型全链路对抗。
+- **可复现多架构发版（`deploy/scripts/build-release.sh`）**：默认 `VERSION="${VERSION:-v5.3.0}"`、`TARGETS="linux/amd64 linux/arm64 darwin/arm64"`，静态编译全部 5 枚二进制并产出确定性 `SHA256SUMS.txt`。
 
 ```bash
-TARGETS="linux/amd64" OUT_DIR="dist/v5.2.0-linux" ./deploy/scripts/build-release.sh
-(cd dist/v5.2.0-linux && sha256sum -c SHA256SUMS.txt)
+TARGETS="linux/amd64" OUT_DIR="dist/v5.3.0-linux" ./deploy/scripts/build-release.sh
+(cd dist/v5.3.0-linux && sha256sum -c SHA256SUMS.txt)
 ```
 
 ---
 
 ## 3. `config/presets/` 四套行业预设场景
 
-`config/presets/` 内置 4 套贴近真实企业生产栈的行业诱捕场景预设（严格遵守 `safejson`、`< 4 KiB`、默认 `enable_org_mesh: true`、3 条 `issue_token: true` 靶向 `custom_lures`，经 `config/presets_test.go`、`ouroboros doctor` 与全仓 **28/28 有测 Go 包**验证全路由含 C6 云密钥面/LDAPv3/Memcached/MySQL v10/Docker & OCI C5/TLS 证书/WebSocket/`SMTP_URL`/AI 网关/Git & S3 100% 零 `helios`/`hl_sid`/`hlia`/`ouroboros`/`hlk` 泄露，且与 C6 云密钥面及 C5 容器 API 路由 100% 零冲突）：
+`config/presets/` 内置 4 套贴近真实企业生产栈的行业诱捕场景预设（严格遵守 `safejson`、`< 4 KiB`、默认 `enable_org_mesh: true`、3 条 `issue_token: true` 靶向 `custom_lures`，经 `config/presets_test.go`、`ouroboros doctor` 与全仓 **29/29 有测 Go 包**验证全路由 100% 零 `helios`/`hl_sid`/`hlia`/`ouroboros`/`hlk` 泄露，且与 C6 云密钥面及 C5 容器 API 路由 100% 零冲突）：
 
 | 预设文件（体积） | 伪装产品 (`product`) & 内部域名 (`domain`) | `token_prefix` / `cookie_name` / `server_header` | `OrgMesh` 4 节点拓扑 (`hosts`) | 3 条靶向 `custom_lures` 路径（均 `issue_token: true`） |
 | :--- | :--- | :--- | :--- | :--- |
@@ -250,8 +252,7 @@ TARGETS="linux/amd64" OUT_DIR="dist/v5.2.0-linux" ./deploy/scripts/build-release
 
 ```bash
 ./ouroboros doctor -scenario config/presets/k8s-platform-ops.json
-./ouroboros-sim -scenario config/presets/k8s-platform-ops.json -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -redis -pg -mysql -ldap -memcached -dns -labyrinth -ai-gateway -federation -smtp -tls -ws -container -secrets-plane -json
+./ouroboros-sim -gauntlet -scenario config/presets/k8s-platform-ops.json
 go test -race -v ./config/...
 ```
 
@@ -259,14 +260,15 @@ go test -race -v ./config/...
 
 ## 4. 相关文档
 
-- **Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 策略漂移审计**详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
+- **自主攻击智能体 5 原型对抗演练场与 Console UI v5.3 纯 SVG 攻击拓扑图谱**详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 策略漂移审计详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
 - Redis RESP2/RESP3、PostgreSQL v3.0、RFC 5321/4954 SMTP、RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
 - MySQL v10、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor` 7 项审计（**60 族**）完整规范详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4 指纹、RFC 6455 WebSocket 诱捕、`GET /mcp` SSE、24/7 日志自动轮转、Webhook 重试与 Sim CI/CD 回归闸门详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 **13 项** ATT&CK（含 `T1555.006`、`T1087.002`）离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦自适应、合成 AI 网关/RAG 与 **13 项** ATT&CK 离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC Sigma/IOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- 全部 **18 包 57 项微基准**与 `ouroboros-sim v5.2.0` 量化实测详见 [量化性能基准报告](benchmarks.md)。
+- 全部 **20 包 59 项微基准**、`ouroboros-sim v5.3.0` 18 项快测与 `-gauntlet` 量化实测详见 [量化性能基准报告](benchmarks.md)。
 - 离线五二进制构建、全量 CLI 参数与生产集成详见 [构建与生产部署指南](deployment.md)。
 - `ouroboros-edge` 突发自动分流、原生 TLS、多诱饵池、L3/L4 自适应 Tarpit、热重载与 **17 族**指标详见 [Fail-Open 边缘代理指南](edge-proxy.md)。
-- `ouroboros-bridge` `-nodes` 联邦拓扑、8 项 `preflight` 与 `drift` 审计详见 [Bridge 与 Sim 指南](bridge.md)。
-- 回环隔离、密钥 `0600` 校验、Pod Security `restricted` 与 **26 个原生 Go `func Fuzz*`** 目标详见 [安全边界与合规](../SECURITY.md)。
+- `ouroboros-bridge` `-nodes` 联邦拓扑、8 项 `preflight`、`drift` 审计与 `-gauntlet` 详见 [Bridge 与 Sim 指南](bridge.md)。
+- 回环隔离、密钥 `0600` 校验、Pod Security `restricted` 与 **28 个原生 Go `func Fuzz*`** 目标详见 [安全边界与合规](../SECURITY.md)。
