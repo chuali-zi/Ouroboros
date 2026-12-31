@@ -1,8 +1,8 @@
 <!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台</title>
+<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="light"><title>衔尾蛇 · 主动防御观测台 · OUROBOROS v5.3</title>
 <style>@@STYLE@@</style></head>
 <body>
-<svg style="position:absolute;width:0;height:0" aria-hidden="true"><defs>
+<svg class="svgDefs" aria-hidden="true"><defs>
 <symbol id="mark" viewBox="0 0 48 48"><path d="M32 6a19 19 0 1 0 10 13l-4 9-5-6" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/><path d="m23 1 15 3 4 10-9 3-6-7z" fill="currentColor"/><circle cx="35.5" cy="9" r="1.9" fill="#092e31"/><path d="M17 22a8 8 0 0 0 13 8" stroke="#e7ab58" stroke-linecap="round" stroke-width="3" fill="none"/></symbol>
 <symbol id="open" viewBox="0 0 24 24"><path d="M13 5H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-7M14 3h7v7M21 3 10 14"/></symbol>
 <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
@@ -13,7 +13,7 @@
 <symbol id="pulse" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
 </defs></svg>
 <header class="topbar"><div class="wrap top"><div class="brand"><svg aria-hidden="true"><use href="#mark"/></svg><div>衔尾蛇 <b>OUROBOROS</b></div></div>
-<nav aria-label="主导航"><button class="nav current" data-to="overview">战役态势</button><button class="nav" data-to="signals">主动防御信号</button><button class="nav" data-to="records">遥测事件流</button><button class="nav" data-to="rules">边界与 Sink</button></nav>
+<nav aria-label="主导航"><button class="nav current" data-to="overview">战役态势</button><button class="nav" data-to="graph">攻击拓扑图谱</button><button class="nav" data-to="signals">主动防御信号</button><button class="nav" data-to="records">遥测事件流</button><button class="nav" data-to="rules">边界与 Sink</button></nav>
 <div class="connection"><i></i><span id="connection">本地回放</span></div></div></header>
 <main class="wrap">
 <div class="heading">
@@ -103,8 +103,58 @@
  <div class="tablewrap"><table><thead><tr><th>序号</th><th>时间</th><th>战役</th><th>Worker / IP</th><th>请求</th><th>诱饵凭据</th><th>深度</th><th>状态</th><th>耗时</th><th>信号</th></tr></thead><tbody id="rows"></tbody></table></div>
  <div class="pager"><span id="count" class="muted"></span><button id="prev">上一页</button><button id="next">下一页</button></div>
 </section>
+<section id="graph" class="graphView" hidden aria-label="交互式攻击拓扑图谱">
+ <div class="panel graphBar">
+  <div class="graphBarTitle">
+   <h2>交互式攻击拓扑图谱</h2>
+   <p id="agMeta" class="muted">5 层因果拓扑 · Campaign → Workers → Protocols → HoneyToken Channels → MITRE / Verdict</p>
+  </div>
+  <div class="graphControls">
+   <label class="graphFilterLabel">战役<select id="agCampaign" aria-label="按战役筛选攻击图谱"><option value="">全部战役</option></select></label>
+   <div class="graphZoomGroup" role="group" aria-label="画布缩放控制">
+    <button id="agZoomOut" type="button" class="secondary" aria-label="缩小">−</button>
+    <button id="agZoomReset" type="button" class="secondary" aria-label="重置视图">100%</button>
+    <button id="agZoomIn" type="button" class="secondary" aria-label="放大">+</button>
+    <button id="agRefresh" type="button" class="secondary">刷新</button>
+   </div>
+  </div>
+ </div>
+ <p id="agStatus" class="notice" hidden role="status"></p>
+ <div class="graphWorkspace">
+  <div class="panel graphCanvasCard">
+   <div class="graphLegend" aria-label="拓扑图例">
+    <span class="agLegendItem"><i class="agDot agSevCritical"></i>严重 (Critical / L4)</span>
+    <span class="agLegendItem"><i class="agDot agSevHigh"></i>高危 (High / L3)</span>
+    <span class="agLegendItem"><i class="agDot agSevMedium"></i>中危 (Medium / L2)</span>
+    <span class="agLegendItem"><i class="agDot agSevLow"></i>低危 (Low / L1)</span>
+    <span class="agLegendItem"><i class="agLineCross"></i>跨 Worker 令牌回兑 / 接力</span>
+   </div>
+   <div id="agCanvasWrap" class="graphCanvasWrap">
+    <svg id="attackGraphSvg" class="agSvg" viewBox="0 0 1120 560" role="img" aria-label="5 层交互式攻击拓扑图谱">
+     <defs id="agDefs">
+      <marker id="agArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" class="agArrowHead"/></marker>
+      <marker id="agArrowCross" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" class="agArrowHeadCross"/></marker>
+     </defs>
+     <g id="agViewport" transform="translate(0,0) scale(1)">
+      <g id="agLanes"></g>
+      <g id="agEdges"></g>
+      <g id="agNodes"></g>
+     </g>
+    </svg>
+    <div id="agEmpty" class="blank" hidden></div>
+   </div>
+  </div>
+  <aside id="agDrawer" class="panel graphDrawer" aria-label="节点详情抽屉">
+   <div class="row sectionTitle">
+    <div><h3 id="agDetailTitle">节点详情</h3><p id="agDetailSub" class="muted">点击或使用键盘选中画布中的任意节点</p></div>
+    <span id="agDetailBadge" class="pill low">未选中</span>
+   </div>
+   <div id="agDetailBody" class="agDetailBody"></div>
+  </aside>
+ </div>
+</section>
 <section class="panel rules" id="rules" hidden></section>
-<footer><span>OUROBOROS v5.2 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
+<footer><span>OUROBOROS v5.3 · 主动防御循环蜜罐只读观测台</span><span id="foot"></span></footer>
 </main>
 <div id="metricsDrawer" class="drawerBackdrop" hidden role="dialog" aria-modal="true" aria-labelledby="metricsTitle">
  <div class="drawerPanel">

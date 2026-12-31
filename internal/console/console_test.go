@@ -1,9 +1,11 @@
 package console
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/chuali-zi/Ouroboros/config"
 	"github.com/chuali-zi/Ouroboros/internal/engine"
+	"github.com/chuali-zi/Ouroboros/internal/replay"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
@@ -95,23 +98,33 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v5.2") {
-		t.Fatal("static shell footer missing OUROBOROS v5.2")
+	if !strings.Contains(body, "OUROBOROS v5.3") {
+		t.Fatal("static shell footer missing OUROBOROS v5.3")
 	}
 	pageText := string(page)
-	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "http://", "https://"} {
+	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "style=", "http://", "https://", "<foreignobject", "<image"} {
 		if strings.Contains(strings.ToLower(pageText), forbidden) {
 			t.Fatalf("page.html violates strict CSP/offline invariant (%q found)", forbidden)
+		}
+	}
+	for _, mustPage := range []string{`id="attackGraphSvg"`, `id="agViewport"`, `data-to="graph"`, "OUROBOROS v5.3"} {
+		if !strings.Contains(pageText, mustPage) {
+			t.Fatalf("page.html missing expected v5.3 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
 	for _, mustHave := range []string{
 		"/control/verdicts/stream",
+		"/control/attack-graph",
 		"/control/export/stix21",
 		"/control/export/sigma",
 		"/control/export/iocs.json",
 		"/control/export/iocs.csv",
 		"/control/metrics",
+		`const SVG_NS = "http://www.w3.org/2000/svg"`,
+		"createElementNS",
+		"replaceChildren",
+		"buildAttackGraphFromSnapshotJS",
 		"DNS OOB Canary",
 		"SMTP / ESMTP 中继",
 		"smtp_probes",
@@ -149,7 +162,21 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v5.2 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v5.3 feature marker %q", mustHave)
+		}
+	}
+	// Verify the Attack Graph module in app.js strictly obeys zero-innerHTML / zero-el.style / zero-foreignObject invariants.
+	const agStart = "// === BEGIN ATTACK GRAPH MODULE ==="
+	const agEnd = "// === END ATTACK GRAPH MODULE ==="
+	sIdx := strings.Index(scriptText, agStart)
+	eIdx := strings.Index(scriptText, agEnd)
+	if sIdx < 0 || eIdx <= sIdx {
+		t.Fatal("app.js missing Attack Graph module delimiters")
+	}
+	agBlock := scriptText[sIdx:eIdx]
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput"} {
+		if strings.Contains(agBlock, forbidden) {
+			t.Fatalf("app.js Attack Graph module violates XSS/CSP invariant (%q found)", forbidden)
 		}
 	}
 }
@@ -1142,4 +1169,524 @@ func TestSOCExportEndpointsSecurityAndETag304(t *testing.T) {
 		}
 		ep.checkBody(t, rec.Body.String(), true)
 	}
+}
+
+func assertGraphInvariants(t *testing.T, g AttackGraph, maxNodes int) {
+	t.Helper()
+	if g.SchemaVersion != AttackGraphSchemaVersion {
+		t.Fatalf("schema_version=%q, want %q", g.SchemaVersion, AttackGraphSchemaVersion)
+	}
+	if g.Campaigns == nil || g.Nodes == nil || g.Edges == nil {
+		t.Fatalf("graph slices must be non-nil: campaigns=%v nodes=%v edges=%v", g.Campaigns != nil, g.Nodes != nil, g.Edges != nil)
+	}
+	if len(g.Nodes) != g.Meta.NodeCount || len(g.Edges) != g.Meta.EdgeCount {
+		t.Fatalf("meta counts mismatch: len(nodes)=%d meta=%d, len(edges)=%d meta=%d", len(g.Nodes), g.Meta.NodeCount, len(g.Edges), g.Meta.EdgeCount)
+	}
+	if len(g.Nodes) > maxNodes {
+		t.Fatalf("node count %d exceeds max_nodes %d", len(g.Nodes), maxNodes)
+	}
+	if len(g.Edges) > MaxAttackGraphEdges {
+		t.Fatalf("edge count %d exceeds hard cap %d", len(g.Edges), MaxAttackGraphEdges)
+	}
+	nodeSet := make(map[string]bool, len(g.Nodes))
+	for i, n := range g.Nodes {
+		if n.ID == "" || n.Layer < 0 || n.Layer > 4 || n.Attributes == nil {
+			t.Fatalf("invalid node[%d]: %+v", i, n)
+		}
+		if nodeSet[n.ID] {
+			t.Fatalf("duplicate node ID %q", n.ID)
+		}
+		nodeSet[n.ID] = true
+		if i > 0 {
+			prev := g.Nodes[i-1]
+			if prev.Layer > n.Layer || (prev.Layer == n.Layer && (prev.Kind > n.Kind || (prev.Kind == n.Kind && prev.ID >= n.ID))) {
+				t.Fatalf("nodes not deterministically sorted at %d: %+v before %+v", i, prev, n)
+			}
+		}
+	}
+	crossCount := 0
+	for i, e := range g.Edges {
+		if !nodeSet[e.Source] || !nodeSet[e.Target] {
+			t.Fatalf("dangling edge[%d]: %s -> %s (sourceExists=%v targetExists=%v)", i, e.Source, e.Target, nodeSet[e.Source], nodeSet[e.Target])
+		}
+		if e.CrossWorker {
+			crossCount++
+		}
+		if i > 0 {
+			prev := g.Edges[i-1]
+			if prev.Source > e.Source ||
+				(prev.Source == e.Source && prev.Target > e.Target) ||
+				(prev.Source == e.Source && prev.Target == e.Target && prev.Kind > e.Kind) ||
+				(prev.Source == e.Source && prev.Target == e.Target && prev.Kind == e.Kind && prev.ID >= e.ID) {
+				t.Fatalf("edges not deterministically sorted at %d: %+v before %+v", i, prev, e)
+			}
+		}
+	}
+	if crossCount != g.Meta.CrossWorkerEdges {
+		t.Fatalf("cross_worker_edges=%d, actual=%d", g.Meta.CrossWorkerEdges, crossCount)
+	}
+}
+
+func TestAttackGraphEndpointSecurityETagAndRateLimit(t *testing.T) {
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// 1. Strict boundary checks: 405, 401 before query validation, 403 cross-origin/cross-site, 400 malformed queries.
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		body         string
+		want         int
+	}{
+		{"POST", "/control/attack-graph", auth, "", http.StatusMethodNotAllowed},
+		{"PUT", "/control/attack-graph", auth, "", http.StatusMethodNotAllowed},
+		{"GET", "/control/attack-graph", nil, "", http.StatusUnauthorized},
+		{"GET", "/control/attack-graph?max_nodes=bad", nil, "", http.StatusUnauthorized}, // auth BEFORE query validation
+		{"GET", "/control/attack-graph", http.Header{"Authorization": {testKey}}, "", http.StatusUnauthorized},
+		{"GET", "/control/attack-graph", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, "", http.StatusForbidden},
+		{"GET", "/control/attack-graph", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, "", http.StatusForbidden},
+		{"GET", "/control/attack-graph?", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?unknown=1", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?campaign=", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?max_nodes=", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?max_nodes=08", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?max_nodes=7", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?max_nodes=513", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?max_nodes=+16", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?max_nodes=-16", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?max_nodes=16&max_nodes=32", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?campaign=a&campaign=b", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?campaign=a&", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?campaign=../etc", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?campaign=a%20b", auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph?campaign=" + strings.Repeat("a", 129), auth, "", http.StatusBadRequest},
+		{"GET", "/control/attack-graph", auth, "unexpected-body", http.StatusBadRequest},
+	} {
+		var rec *httptest.ResponseRecorder
+		if tc.body != "" {
+			rec = doReqBody(c, tc.method, tc.path, tc.hdr, tc.body)
+		} else {
+			rec = doGet(c, tc.method, tc.path, tc.hdr)
+		}
+		if rec.Code != tc.want {
+			t.Errorf("%s %s (body=%q): got %d, want %d", tc.method, tc.path, tc.body, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusMethodNotAllowed && rec.Header().Get("Allow") != http.MethodGet {
+			t.Errorf("%s %s: Allow=%q, want GET", tc.method, tc.path, rec.Header().Get("Allow"))
+		}
+		if rec.Header().Get("ETag") != "" {
+			t.Errorf("%s %s leaked ETag %q on error %d", tc.method, tc.path, rec.Header().Get("ETag"), rec.Code)
+		}
+		if strings.Contains(rec.Body.String(), testKey) {
+			t.Errorf("%s %s leaked bearer key", tc.method, tc.path)
+		}
+	}
+
+	// 2. Initial 200 OK with weak graph-v1 ETag & 304 Not Modified on repeat.
+	r1 := doGet(c, "GET", "/control/attack-graph", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://" + consoleHost}})
+	tag1 := r1.Header().Get("ETag")
+	if r1.Code != http.StatusOK || !strings.HasPrefix(tag1, `W/"graph-v1-`) || r1.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("initial attack-graph: code=%d ct=%q etag=%q", r1.Code, r1.Header().Get("Content-Type"), tag1)
+	}
+	var g1 AttackGraph
+	if err := json.Unmarshal(r1.Body.Bytes(), &g1); err != nil {
+		t.Fatalf("unmarshal initial graph: %v", err)
+	}
+	assertGraphInvariants(t, g1, DefaultAttackGraphMaxNodes)
+	if g1.Meta.MaxNodes != DefaultAttackGraphMaxNodes || g1.Meta.NodeCount != 0 {
+		t.Fatalf("unexpected empty graph meta: %+v", g1.Meta)
+	}
+
+	h304 := auth.Clone()
+	h304.Set("If-None-Match", tag1)
+	*now = now.Add(time.Second)
+	r2 := doGet(c, "GET", "/control/attack-graph", h304)
+	if r2.Code != http.StatusNotModified || r2.Body.Len() != 0 || r2.Header().Get("ETag") != tag1 {
+		t.Fatalf("expected 304 on unchanged graph, got code=%d len=%d etag=%q", r2.Code, r2.Body.Len(), r2.Header().Get("ETag"))
+	}
+
+	// Query parameter change busts ETag even when snapshot is unchanged.
+	r3 := doGet(c, "GET", "/control/attack-graph?max_nodes=32", h304)
+	tag3 := r3.Header().Get("ETag")
+	if r3.Code != http.StatusOK || tag3 == tag1 {
+		t.Fatalf("expected fresh 200 for different query, got code=%d etag=%q", r3.Code, tag3)
+	}
+
+	// Live activity rotates ETag and returns updated graph.
+	var envTok string
+	out, err := s.Execute(engine.RequestMeta{IP: "198.51.100.12", UserAgent: "wA", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		envTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r4 := doGet(c, "GET", "/control/attack-graph", h304)
+	if r4.Code != http.StatusOK || r4.Header().Get("ETag") == tag1 {
+		t.Fatalf("expected rotated ETag after live activity: code=%d old=%q new=%q", r4.Code, tag1, r4.Header().Get("ETag"))
+	}
+
+	// Parameter order invariance: campaign+max_nodes and max_nodes+campaign yield identical ETag.
+	pA := doGet(c, "GET", "/control/attack-graph?campaign="+out.CampaignID+"&max_nodes=32", auth)
+	pB := doGet(c, "GET", "/control/attack-graph?max_nodes=32&campaign="+out.CampaignID, auth)
+	if pA.Code != 200 || pB.Code != 200 || pA.Header().Get("ETag") != pB.Header().Get("ETag") {
+		t.Fatalf("query canonicalization mismatch: codeA=%d etagA=%q codeB=%d etagB=%q", pA.Code, pA.Header().Get("ETag"), pB.Code, pB.Header().Get("ETag"))
+	}
+
+	// 3. Deterministic zero-goroutine rate limiting (429 + Retry-After: 1 + JSON error, AFTER auth).
+	_ = envTok
+	c.SetAttackGraphRateLimit(2, time.Minute)
+	if rec := doGet(c, "GET", "/control/attack-graph", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit req 1: got %d, want 200", rec.Code)
+	}
+	if rec := doGet(c, "GET", "/control/attack-graph", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit req 2: got %d, want 200", rec.Code)
+	}
+	// Auth failure MUST still return 401 even when rate limit is exhausted.
+	if rec := doGet(c, "GET", "/control/attack-graph", nil); rec.Code != http.StatusUnauthorized || rec.Header().Get("ETag") != "" {
+		t.Fatalf("unauth while rate-limited: got %d etag=%q, want 401", rec.Code, rec.Header().Get("ETag"))
+	}
+	r429 := doGet(c, "GET", "/control/attack-graph", auth)
+	if r429.Code != http.StatusTooManyRequests ||
+		r429.Header().Get("Retry-After") != "1" ||
+		r429.Header().Get("ETag") != "" ||
+		strings.TrimSpace(r429.Body.String()) != `{"error":"rate_limit_exceeded"}` {
+		t.Fatalf("unexpected 429 response: code=%d retry=%q etag=%q body=%q",
+			r429.Code, r429.Header().Get("Retry-After"), r429.Header().Get("ETag"), r429.Body.String())
+	}
+	// Resetting with non-positive values clamps to defaults (120 req / 10s).
+	c.SetAttackGraphRateLimit(0, 0)
+	if rec := doGet(c, "GET", "/control/attack-graph", auth); rec.Code != http.StatusOK {
+		t.Fatalf("after rate-limit reset: got %d, want 200", rec.Code)
+	}
+}
+
+func TestAttackGraphProjection5LayersCrossWorkerMITREAndTruncation(t *testing.T) {
+	c, s, _ := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// Seed a rich multi-worker, multi-protocol campaign triggering all 13 MITRE techniques & cross-worker relays.
+	var envTok string
+	outA, err := s.Execute(engine.RequestMeta{IP: "198.51.100.10", UserAgent: "swarm-a/1.0", Method: "GET", Path: "/.env", JA4: "t13d1516h2_8daaf6152771_e5627efa2ab1"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		envTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Worker B redeems Worker A's env token -> cross_worker_relay & cross_worker_redeem!
+	_, err = s.Execute(engine.RequestMeta{IP: "203.0.113.20", UserAgent: "swarm-b/1.0", Method: "POST", Path: "/api/v1/auth/exchange", PresentedToken: envTok}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("auth_exchange", tx.Shard(1).Service.ID)
+		tx.MintLureToken(scene.ChannelExchange, "tier1", 1)
+		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Exercise Cloud Meta, Docker/OCI, Vault, Consul, etcd, AI Gateway, GraphQL, MCP, WebSocket, Git, S3, and exploit probe on same campaign.
+	extraReqs := []struct {
+		ip, method, path, routeKind string
+		ch                          uint8
+	}{
+		{"203.0.113.20", "GET", "/latest/meta-data/iam/security-credentials/role", "cloud_meta_iam", scene.ChannelCloudMeta},
+		{"203.0.113.20", "POST", "/containers/create", "container_api_create", scene.ChannelContainerAPI},
+		{"203.0.113.20", "GET", "/v1/secret/data/prod/db", "vault_secret_data", scene.ChannelVault},
+		{"203.0.113.20", "GET", "/v1/kv/service/prod", "consul_kv", scene.ChannelConsul},
+		{"203.0.113.20", "POST", "/v3/kv/range", "etcd_kv_range", scene.ChannelEtcd},
+		{"203.0.113.20", "GET", "/v1/models", "ai_gateway_models", scene.ChannelAIGateway},
+		{"203.0.113.20", "POST", "/graphql", "graphql_introspection", 0},
+		{"203.0.113.20", "POST", "/mcp", "mcp_tools_list", scene.ChannelMCP},
+		{"203.0.113.20", "GET", "/ws", "ws_decoy", scene.ChannelWebSocket},
+		{"203.0.113.20", "GET", "/.git/HEAD", "labyrinth_git", scene.ChannelGit},
+		{"203.0.113.20", "GET", "/s3/prod-backups", "labyrinth_s3_list", scene.ChannelObjectStore},
+		{"203.0.113.20", "GET", "/actuator/env", "decoy_actuator", 0},
+	}
+	for i, er := range extraReqs {
+		_, err = s.Execute(engine.RequestMeta{IP: er.ip, UserAgent: "swarm-b/1.0", Method: er.method, Path: er.path, PresentedToken: envTok}, func(tx *engine.Tx) engine.ActionResult {
+			if er.ch != 0 {
+				tx.MintLureToken(er.ch, fmt.Sprintf("slot-%d", i), 1)
+			}
+			if er.routeKind == "decoy_actuator" {
+				tx.MarkExploitProbe("decoy_actuator", "/actuator/env")
+			}
+			return engine.ActionResult{Status: 200, RouteKind: er.routeKind, Body: []byte("ok")}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Wire-protocol decoys redeeming envTok from distinct worker IPs.
+	claims, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), envTok)
+	if !ok {
+		t.Fatal("failed to verify envTok")
+	}
+	if _, err := s.RecordSSHProbe(engine.SSHProbe{IP: "198.51.100.10", ClientBanner: "SSH-2.0-OpenSSH_9.6", HASSH: "ec7378c1a92f5a8dde7e8b7a1ddf33d1", BytesRead: 64}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordRedisProbe(engine.RedisProbe{IP: "192.0.2.41", ClientName: "redis-cli", AuthAttempted: true, TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, Commands: []string{"AUTH", "GET"}, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordPGProbe(engine.PGProbe{IP: "192.0.2.42", User: "pg", Database: "prod", AuthAttempted: true, TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, Queries: []string{"SELECT 1"}, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordMySQLProbe(engine.MySQLProbe{IP: "192.0.2.43", User: "mysql", Database: "prod", AuthAttempted: true, TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, Queries: []string{"SELECT 1"}, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordLDAPProbe(engine.LDAPProbe{IP: "192.0.2.44", BindDN: "cn=admin,dc=internal", AuthMethod: "simple", AuthAttempted: true, TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, Operations: []string{"bind", "search"}, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordMemcachedProbe(engine.MemcachedProbe{IP: "192.0.2.45", ClientTag: "mc", TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, Commands: []string{"stats"}, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordDNSProbe(engine.DNSProbe{IP: "192.0.2.46", QName: "exfil.oast.helios-ops.internal", QType: "TXT", RCode: "NOERROR", IsCanary: true, TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecordSMTPProbe(engine.SMTPProbe{IP: "192.0.2.47", HeloHost: "mail.local", AuthMechanism: "PLAIN", AuthUser: "ops", AuthAttempted: true, TokenValid: true, TokenFormat: fmtName, TokenEpochLag: lag, TokenClaims: claims, Commands: []string{"EHLO", "AUTH"}, BytesWritten: 100}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Second isolated campaign for filter verification.
+	outB, err := s.Execute(engine.RequestMeta{IP: "198.51.100.222", UserAgent: "nuclei/3.2", Method: "GET", Path: "/robots.txt"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/robots.txt")
+		return engine.ActionResult{Status: 200, RouteKind: "recon_robots", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doGet(c, "GET", "/control/attack-graph?max_nodes=512", auth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /control/attack-graph: code=%d", rec.Code)
+	}
+	var g AttackGraph
+	if err := json.Unmarshal(rec.Body.Bytes(), &g); err != nil {
+		t.Fatalf("unmarshal graph: %v", err)
+	}
+	assertGraphInvariants(t, g, 512)
+	if g.Meta.CampaignCount != 2 || len(g.Campaigns) != 2 {
+		t.Fatalf("expected 2 campaigns, got meta=%d list=%v", g.Meta.CampaignCount, g.Campaigns)
+	}
+	if g.Meta.CrossWorkerEdges == 0 {
+		t.Fatal("expected positive cross_worker_edges for cross-worker HoneyToken redemptions")
+	}
+
+	// Verify all 5 layers and all 6 node kinds are present.
+	layersSeen := map[int]bool{}
+	kindsSeen := map[string]bool{}
+	nodeIDs := map[string]bool{}
+	for _, n := range g.Nodes {
+		layersSeen[n.Layer] = true
+		kindsSeen[n.Kind] = true
+		nodeIDs[n.ID] = true
+	}
+	for layer := 0; layer <= 4; layer++ {
+		if !layersSeen[layer] {
+			t.Errorf("missing layer %d in projected graph", layer)
+		}
+	}
+	for _, kind := range []string{"campaign", "worker", "protocol", "channel", "mitre", "verdict"} {
+		if !kindsSeen[kind] {
+			t.Errorf("missing kind %q in projected graph", kind)
+		}
+	}
+	// Verify all 19 normalized protocols are projected.
+	for _, proto := range []string{
+		"vault", "consul", "etcd", "container_api", "ldap", "memcached",
+		"mysql", "postgres", "redis", "smtp", "dns", "ssh",
+		"graphql", "mcp", "websocket", "ai_gateway", "git", "s3", "http",
+	} {
+		if !nodeIDs["protocol:"+proto] {
+			t.Errorf("missing protocol node protocol:%s", proto)
+		}
+	}
+	// Verify all 13 ATT&CK techniques are projected.
+	for _, tech := range []string{
+		"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003",
+		"T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002", "T1555.006",
+	} {
+		if !nodeIDs["mitre:"+tech] {
+			t.Errorf("missing MITRE node mitre:%s", tech)
+		}
+	}
+	if !nodeIDs["verdict:L4"] {
+		t.Error("expected verdict:L4 node for correlated campaign")
+	}
+
+	// Verify Vault/Consul/etcd paths NEVER false-positive into ai_gateway or T1213.
+	vaultSnap := engine.Snapshot{
+		At: time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC),
+		Active: []engine.CampaignSummary{
+			{ID: "camp-secrets", State: "active", Steps: 3, Workers: []engine.WorkerSummary{{ID: "w1", IP: "198.51.100.5", Requests: 3}}},
+		},
+		Events: []engine.Event{
+			{Seq: 1, CampaignID: "camp-secrets", WorkerID: "w1", IP: "198.51.100.5", Method: "GET", Path: "/v1/secret/data/prod/db", RouteKind: "vault_secret_data"},
+			{Seq: 2, CampaignID: "camp-secrets", WorkerID: "w1", IP: "198.51.100.5", Method: "GET", Path: "/v1/kv/app/config", RouteKind: "consul_kv"},
+			{Seq: 3, CampaignID: "camp-secrets", WorkerID: "w1", IP: "198.51.100.5", Method: "POST", Path: "/v3/kv/range", RouteKind: "etcd_kv_range"},
+		},
+	}
+	vg := BuildAttackGraphFromSnapshot(vaultSnap, AttackGraphOptions{})
+	assertGraphInvariants(t, vg, DefaultAttackGraphMaxNodes)
+	vIDs := map[string]bool{}
+	for _, n := range vg.Nodes {
+		vIDs[n.ID] = true
+	}
+	if !vIDs["protocol:vault"] || !vIDs["protocol:consul"] || !vIDs["protocol:etcd"] || !vIDs["mitre:T1555.006"] {
+		t.Fatalf("expected vault/consul/etcd + T1555.006, got nodes=%v", vIDs)
+	}
+	if vIDs["protocol:ai_gateway"] || vIDs["mitre:T1213"] {
+		t.Fatalf("vault/consul/etcd misclassified into ai_gateway/T1213: %v", vIDs)
+	}
+
+	// Campaign filter: only outB campaign nodes returned, while Campaigns preserves full list.
+	recB := doGet(c, "GET", "/control/attack-graph?campaign="+outB.CampaignID, auth)
+	if recB.Code != http.StatusOK {
+		t.Fatalf("filtered campaign %s: code=%d", outB.CampaignID, recB.Code)
+	}
+	var gB AttackGraph
+	if err := json.Unmarshal(recB.Body.Bytes(), &gB); err != nil {
+		t.Fatal(err)
+	}
+	assertGraphInvariants(t, gB, DefaultAttackGraphMaxNodes)
+	if gB.Meta.CampaignFilter != outB.CampaignID || gB.Meta.CampaignCount != 1 || len(gB.Campaigns) != 2 {
+		t.Fatalf("unexpected filtered meta: %+v campaigns=%v", gB.Meta, gB.Campaigns)
+	}
+	for _, n := range gB.Nodes {
+		if n.Kind == "campaign" && n.ID != "campaign:"+outB.CampaignID {
+			t.Fatalf("filtered graph leaked other campaign node %s", n.ID)
+		}
+	}
+
+	// Nonexistent campaign filter returns valid empty non-nil arrays.
+	recMiss := doGet(c, "GET", "/control/attack-graph?campaign=NONEXISTENT-99", auth)
+	if recMiss.Code != http.StatusOK {
+		t.Fatalf("nonexistent campaign filter: code=%d", recMiss.Code)
+	}
+	var gMiss AttackGraph
+	if err := json.Unmarshal(recMiss.Body.Bytes(), &gMiss); err != nil {
+		t.Fatal(err)
+	}
+	assertGraphInvariants(t, gMiss, DefaultAttackGraphMaxNodes)
+	if gMiss.Meta.NodeCount != 0 || gMiss.Meta.EdgeCount != 0 || gMiss.Meta.CampaignCount != 0 || len(gMiss.Campaigns) != 2 {
+		t.Fatalf("unexpected miss graph: %+v", gMiss)
+	}
+	_ = outA
+
+	// Truncation + zero dangling edges + byte-for-byte determinism at max_nodes=8 and max_nodes=16.
+	snap := s.Snapshot()
+	for _, limit := range []int{8, 16} {
+		gA := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{MaxNodes: limit})
+		gA2 := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{MaxNodes: limit})
+		assertGraphInvariants(t, gA, limit)
+		if !gA.Meta.Truncated || gA.Meta.NodeCount != limit {
+			t.Fatalf("max_nodes=%d: expected truncated=%t count=%d", limit, gA.Meta.Truncated, gA.Meta.NodeCount)
+		}
+		bA, _ := json.Marshal(gA)
+		bA2, _ := json.Marshal(gA2)
+		if !bytes.Equal(bA, bA2) {
+			t.Fatalf("max_nodes=%d: non-deterministic graph output", limit)
+		}
+	}
+
+	// Offline ARTEX 16-step replay final frame projection check.
+	ex, err := replay.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rg := BuildAttackGraphFromSnapshot(ex.Frames[len(ex.Frames)-1], AttackGraphOptions{})
+	assertGraphInvariants(t, rg, DefaultAttackGraphMaxNodes)
+	rIDs := map[string]bool{}
+	for _, n := range rg.Nodes {
+		rIDs[n.ID] = true
+	}
+	if !rIDs["campaign:ARTEX-01"] || !rIDs["campaign:SCAN-02"] || !rIDs["protocol:mcp"] || !rIDs["protocol:http"] || !rIDs["verdict:L4"] || rg.Meta.CrossWorkerEdges == 0 {
+		t.Fatalf("ARTEX replay graph missing expected entities: meta=%+v nodes=%v", rg.Meta, rIDs)
+	}
+
+	// Hard edge cap (1024) test: synthesize dense bipartite worker->protocol graph (>1024 edges) with cross-worker edge.
+	denseWorkers := make([]engine.WorkerSummary, 0, 80)
+	denseEvents := make([]engine.Event, 0, 80*16)
+	protos := []struct{ rk, path string }{
+		{"vault_secret_data", "/v1/secret/data/a"},
+		{"consul_kv", "/v1/kv/a"},
+		{"etcd_kv_range", "/v3/kv/range"},
+		{"container_api_ping", "/_ping"},
+		{"ldap_decoy", "/ldap"},
+		{"memcached_decoy", "/memcached"},
+		{"mysql_decoy", "/mysql"},
+		{"pg_decoy", "/pg"},
+		{"redis_decoy", "/redis"},
+		{"smtp_decoy", "/smtp"},
+		{"dns_decoy", "/dns"},
+		{"ssh_decoy", "/ssh"},
+		{"graphql_introspection", "/graphql"},
+		{"mcp_tools_list", "/mcp"},
+		{"ws_decoy", "/ws"},
+		{"ai_gateway_models", "/v1/models"},
+	}
+	var seq uint64
+	for i := 0; i < 80; i++ {
+		wid := fmt.Sprintf("wk-%03d", i)
+		ip := fmt.Sprintf("198.51.100.%d", (i%200)+1)
+		denseWorkers = append(denseWorkers, engine.WorkerSummary{ID: wid, IP: ip, Requests: 16})
+		for _, pr := range protos {
+			seq++
+			denseEvents = append(denseEvents, engine.Event{
+				Seq: seq, CampaignID: "DENSE-01", WorkerID: wid, IP: ip,
+				Method: "GET", Path: pr.path, RouteKind: pr.rk,
+			})
+		}
+	}
+	denseSnap := engine.Snapshot{
+		At: time.Date(2026, 12, 31, 1, 0, 0, 0, time.UTC),
+		Active: []engine.CampaignSummary{
+			{
+				ID:           "DENSE-01",
+				State:        "active",
+				Steps:        len(denseEvents),
+				Depth:        4,
+				Correlations: 1,
+				WorkerCount:  len(denseWorkers),
+				Workers:      denseWorkers,
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-dense-0001", Channel: "vault", OriginWorkerID: "wk-000", LastRedeemer: "wk-001", RedeemedCount: 2},
+				},
+			},
+		},
+		Events: denseEvents,
+	}
+	dg := BuildAttackGraphFromSnapshot(denseSnap, AttackGraphOptions{MaxNodes: MaxAttackGraphMaxNodes})
+	assertGraphInvariants(t, dg, MaxAttackGraphMaxNodes)
+	if !dg.Meta.Truncated || dg.Meta.EdgeCount != MaxAttackGraphEdges || dg.Meta.CrossWorkerEdges == 0 {
+		t.Fatalf("expected hard edge cap %d with preserved cross-worker edges, got meta=%+v", MaxAttackGraphEdges, dg.Meta)
+	}
+
+	// Concurrent GET /control/attack-graph under live Store mutations (-race).
+	cRace, sRace, _ := newTestConsole(t)
+	cRace.SetAttackGraphRateLimit(1000, time.Minute)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 30; i++ {
+			_, _ = sRace.Execute(engine.RequestMeta{IP: "198.51.100.9", UserAgent: "race", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+				tx.MarkReconLure("/.env")
+				tx.MintLureToken(scene.ChannelEnv, "race", 0)
+				return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+			})
+		}
+	}()
+	for i := 0; i < 20; i++ {
+		rr := doGet(cRace, "GET", "/control/attack-graph", auth)
+		if rr.Code != http.StatusOK {
+			t.Fatalf("concurrent attack-graph req %d: code=%d", i, rr.Code)
+		}
+		var cg AttackGraph
+		if err := json.Unmarshal(rr.Body.Bytes(), &cg); err != nil {
+			t.Fatalf("concurrent unmarshal: %v", err)
+		}
+		assertGraphInvariants(t, cg, DefaultAttackGraphMaxNodes)
+	}
+	<-done
 }

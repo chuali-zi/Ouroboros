@@ -63,12 +63,13 @@ func Document(target, build string) ([]byte, error) {
 }
 
 type Console struct {
-	store     *engine.Store
-	hash      [32]byte
-	build     string
-	html      []byte
-	policy    string
-	keepalive atomic.Int64
+	store        *engine.Store
+	hash         [32]byte
+	build        string
+	html         []byte
+	policy       string
+	keepalive    atomic.Int64
+	graphLimiter fixedWindowLimiter
 }
 
 func New(s *engine.Store, target, key, build string) (*Console, error) {
@@ -89,6 +90,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 		policy: csp,
 	}
 	c.keepalive.Store(int64(defaultStreamKeepalive))
+	c.graphLimiter.configure(defaultAttackGraphRateLimit, defaultAttackGraphRateWindow)
 	return c, nil
 }
 
@@ -99,6 +101,12 @@ func (c *Console) SetStreamKeepalive(d time.Duration) {
 		d = defaultStreamKeepalive
 	}
 	c.keepalive.Store(int64(d))
+}
+
+// SetAttackGraphRateLimit configures the fixed-window rate limit for
+// GET /control/attack-graph. Non-positive values clamp to defaults (120 req / 10s).
+func (c *Console) SetAttackGraphRateLimit(limit int, window time.Duration) {
+	c.graphLimiter.configure(limit, window)
 }
 
 func (c *Console) streamKeepalive() time.Duration {
@@ -271,7 +279,7 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	queryAllowed := r.URL.Path == "/control/signals" || r.URL.Path == "/control/verdict"
+	queryAllowed := r.URL.Path == "/control/signals" || r.URL.Path == "/control/verdict" || r.URL.Path == "/control/attack-graph"
 	if r.URL.ForceQuery || (r.URL.RawQuery != "" && !queryAllowed) || r.URL.IsAbs() || r.URL.RawPath != "" || r.ContentLength != 0 || len(r.TransferEncoding) > 0 {
 		w.WriteHeader(http.StatusBadRequest)
 		return
@@ -285,6 +293,8 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.handleVerdictStream(w, r)
 	case "/control/metrics":
 		c.handleMetrics(w, r)
+	case "/control/attack-graph":
+		c.handleAttackGraph(w, r)
 	case "/control/snapshot", "/control/signals", "/control/verdict",
 		"/control/export/stix21", "/control/export/sigma", "/control/export/iocs.json", "/control/export/iocs.csv":
 		if !c.authorize(w, r) {

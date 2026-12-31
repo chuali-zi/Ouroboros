@@ -308,6 +308,7 @@ function rules() {
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
   ["OpenMetrics 指标端点", "GET /control/metrics (60 族 / 66 序列)"],
+  ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
   ["SSE 实时裁决态势流", "GET /control/verdicts/stream (Bearer 头鉴权)"]
  ];
  by("rules").innerHTML =
@@ -334,6 +335,7 @@ function paint() {
  by("live").setAttribute("aria-pressed", String(mode === "live"));
  by("demo").setAttribute("aria-pressed", String(mode === "demo"));
  by("overview").hidden = !data || tab !== "overview";
+ by("graph").hidden = tab !== "graph" || (mode === "demo" ? !data : !liveReady);
  by("records").hidden = !data || (tab !== "records" && tab !== "overview");
  by("signals").hidden = tab !== "signals" || !currentFeed();
  by("rules").hidden = !data || tab !== "rules";
@@ -355,6 +357,11 @@ function paint() {
   if (feed) signals();
   return;
  }
+ if (tab === "graph" && mode === "live") {
+  by("subtitle").textContent = "交互式攻击拓扑图谱 · 拉取 /control/attack-graph (ETag 304) 实时投影 5 层因果拓扑。";
+  if (liveReady) renderGraphTab();
+  return;
+ }
  if (!data) return;
  if (mode === "demo") {
   connect(offline ? "离线回放" : "ARTEX 剧本");
@@ -367,6 +374,11 @@ function paint() {
   by("forward").disabled = frame === sample.frames.length - 1;
  }
  by("foot").textContent = mode === "demo" ? "剧本时钟 " + stamp(data.at) + " UTC" : "更新于 " + stamp(data.at) + " UTC";
+ if (tab === "graph") {
+  by("subtitle").textContent = "交互式攻击拓扑图谱 · 基于当前 ARTEX 16 步回放帧纯 SVG 实时投影 5 层攻防拓扑。";
+  renderGraphTab();
+  return;
+ }
  if (tab === "signals") { signals(); return; }
  if (tab === "rules") { rules(); return; }
  if (tab === "overview") { summary(); campaignDetail(campaigns()); }
@@ -405,7 +417,7 @@ function signalStatus() {
  warning.textContent = (traffic.restarted ? "服务端进程已重启，游标已重置。" : "") + (traffic.lost ? "期间有 " + num(traffic.lost) + " 条信号超出环形窗口。" : "");
  by("foot").textContent = traffic.checked ? "最近核对 " + traffic.checked + " UTC" : "";
 }
-function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; }
+function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; resetAttackGraphLive(); }
 function cancelRequest() { if (pending) { pending.abort(); pending = null; } }
 
 function mergeFeed(old, f, after) {
@@ -439,12 +451,14 @@ function navigate(n, query = true) {
   if (observing()) traffic = counters();
  }
  render();
- if (query && was !== observing()) refresh();
+ if (query && tab === "graph" && mode === "live" && key) fetchAttackGraph(false);
+ else if (query && was !== observing()) refresh();
  window.scrollTo({top: 0, behavior: "instant"});
 }
 
 async function refresh(loadFull = false, manual = false) {
  if (offline || mode !== "live" || !key || document.hidden) return false;
+ if (tab === "graph" && !loadFull) return fetchAttackGraph(manual);
  if (pending && !manual) return false;
  cancelRequest();
  const ctrl = new AbortController(), timeout = setTimeout(() => ctrl.abort(), 6000);
@@ -715,6 +729,7 @@ function change(m) {
  cancelRequest(); stop(); mode = m; selected = ""; page = 0; signalPage = 0;
  by("lookup").value = ""; notice("");
  traffic = counters(); by("inspection").hidden = true;
+ resetAttackGraphView();
  if (mode === "live") {
   connect(key ? "连接中" : "待连接");
  } else {
@@ -796,6 +811,1058 @@ by("metricsCopy").onclick = async () => {
 };
 by("metricsDrawer").onclick = e => { if (e.target === by("metricsDrawer")) closeMetricsDrawer(); };
 document.addEventListener("keydown", e => { if (e.key === "Escape" && !by("metricsDrawer").hidden) closeMetricsDrawer(); });
+
+// === BEGIN ATTACK GRAPH MODULE ===
+const SVG_NS = "http://www.w3.org/2000/svg";
+const AG_CAMPAIGN_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+const AG_LANE_DEFS = [
+ {layer: 0, title: "Campaign · 战役"},
+ {layer: 1, title: "Workers · 并发节点"},
+ {layer: 2, title: "Protocols · 诱饵协议"},
+ {layer: 3, title: "Channels · 凭据通道"},
+ {layer: 4, title: "MITRE / Verdict"}
+];
+const AG_KIND_NAMES = {
+ campaign: "战役 (Layer 0)",
+ worker: "Worker (Layer 1)",
+ protocol: "诱饵协议 (Layer 2)",
+ channel: "HoneyToken 通道 (Layer 3)",
+ mitre: "MITRE ATT&CK (Layer 4)",
+ verdict: "风险裁决 (Layer 4)"
+};
+const AG_PROTO_LABELS = {
+ vault: "HashiCorp Vault", consul: "HashiCorp Consul", etcd: "etcd v3",
+ container_api: "Docker / OCI", ldap: "LDAPv3", memcached: "Memcached",
+ mysql: "MySQL v10", postgres: "PostgreSQL", redis: "Redis RESP",
+ smtp: "SMTP / ESMTP", dns: "DNS OOB", ssh: "SSH / HASSH",
+ graphql: "GraphQL", mcp: "MCP JSON-RPC", websocket: "WebSocket",
+ ai_gateway: "AI Gateway", git: "Git Labyrinth", s3: "S3 Labyrinth",
+ http: "HTTP / REST"
+};
+const AG_MITRE_CATALOG = {
+ "T1595": {id: "T1595", name: "Active Scanning", short: "Active Scanning", tactic: "Reconnaissance"},
+ "T1552.001": {id: "T1552.001", name: "Unsecured Credentials: Credentials In Files", short: "Credentials In Files", tactic: "Credential Access"},
+ "T1552.005": {id: "T1552.005", name: "Unsecured Credentials: Cloud Instance Metadata API", short: "Cloud Metadata API", tactic: "Credential Access"},
+ "T1078": {id: "T1078", name: "Valid Accounts", short: "Valid Accounts", tactic: "Initial Access"},
+ "T1021.004": {id: "T1021.004", name: "Remote Services: SSH", short: "Remote SSH", tactic: "Lateral Movement"},
+ "T1048.003": {id: "T1048.003", name: "Exfiltration Over Alternative Protocol: Unencrypted Non-C2 Protocol", short: "DNS OOB Exfil", tactic: "Exfiltration"},
+ "T1213": {id: "T1213", name: "Data from Information Repositories", short: "Info Repositories", tactic: "Collection"},
+ "T1190": {id: "T1190", name: "Exploit Public-Facing Application", short: "Exploit Public App", tactic: "Initial Access"},
+ "T1592": {id: "T1592", name: "Gather Victim Host Information", short: "Gather Host Info", tactic: "Reconnaissance"},
+ "T1071.003": {id: "T1071.003", name: "Application Layer Protocol: Mail Protocols", short: "Mail Protocols", tactic: "Command and Control"},
+ "T1610": {id: "T1610", name: "Deploy Container", short: "Deploy Container", tactic: "Execution"},
+ "T1087.002": {id: "T1087.002", name: "Account Discovery: Domain Account", short: "Domain Account Disc.", tactic: "Discovery"},
+ "T1555.006": {id: "T1555.006", name: "Credentials from Password Stores: Cloud Secrets Management Stores", short: "Cloud Secrets Stores", tactic: "Credential Access"}
+};
+
+let graphData = null;
+let graphETag = "";
+let graphETagURL = "";
+let graphCtrl = null;
+let graphFilter = "";
+let graphSelectedID = "";
+let graphLastChecked = "";
+let agTransform = {tx: 0, ty: 0, scale: 1};
+let agDrag = null;
+let agNodeEls = new Map();
+let agEdgeEls = [];
+let agRenderedGraph = null;
+
+function agEl(tag, cls, text) {
+ const el = document.createElement(tag);
+ if (cls) el.className = cls;
+ if (text !== undefined) el.textContent = String(text);
+ return el;
+}
+
+function agSvgEl(tag, attrs) {
+ const el = document.createElementNS(SVG_NS, tag);
+ if (attrs) {
+  for (const [k, v] of Object.entries(attrs)) {
+   if (v !== undefined && v !== null) el.setAttribute(k, String(v));
+  }
+ }
+ return el;
+}
+
+function agTrunc(s, maxLen) {
+ const str = String(s ?? "");
+ return str.length > maxLen ? str.slice(0, maxLen - 1) + "…" : str;
+}
+
+function setGraphStatus(msg) {
+ const box = by("agStatus");
+ box.hidden = !msg;
+ box.textContent = msg || "";
+}
+
+function resetAttackGraphLive() {
+ if (graphCtrl) { graphCtrl.abort(); graphCtrl = null; }
+ graphData = null;
+ graphETag = "";
+ graphETagURL = "";
+ graphLastChecked = "";
+}
+
+function resetAttackGraphView() {
+ resetAttackGraphLive();
+ graphFilter = "";
+ graphSelectedID = "";
+ agTransform = {tx: 0, ty: 0, scale: 1};
+ if (by("agCampaign")) by("agCampaign").value = "";
+ setGraphStatus("");
+ applyGraphTransform();
+}
+
+function applyGraphTransform() {
+ const vp = by("agViewport");
+ if (!vp) return;
+ const tx = Math.round(agTransform.tx * 10) / 10;
+ const ty = Math.round(agTransform.ty * 10) / 10;
+ const k = Math.round(agTransform.scale * 1000) / 1000;
+ vp.setAttribute("transform", "translate(" + tx + "," + ty + ") scale(" + k + ")");
+ const resetBtn = by("agZoomReset");
+ if (resetBtn) resetBtn.textContent = Math.round(k * 100) + "%";
+}
+
+function agSevRank(sev) {
+ return sev === "critical" ? 4 : sev === "high" ? 3 : sev === "medium" ? 2 : sev === "low" ? 1 : 0;
+}
+
+function agMaxSev(a, b) {
+ return agSevRank(b) > agSevRank(a) ? b : (a || "low");
+}
+
+function agRuleTier(rule) {
+ if (rule === "multi_worker_correlation" || rule === "deep_loop_engaged") return "L4";
+ if (rule === "honeytoken_redeemed" || rule === "stateful_chain_pivot") return "L3";
+ if (rule === "exploit_probe_captured") return "L2";
+ return "L1";
+}
+
+function agMaxTier(a, b) {
+ return (tierRank[b] || 0) > (tierRank[a] || 0) ? b : (a || "L1");
+}
+
+function agTierAction(tier) {
+ return tier === "L4" ? "contain" : tier === "L3" ? "shadow_divert" : tier === "L2" ? "tarpit" : "observe";
+}
+
+function agTierSev(tier) {
+ return tier === "L4" ? "critical" : tier === "L3" ? "high" : tier === "L2" ? "medium" : "low";
+}
+
+function agStripQueryLower(p) {
+ const s = String(p || "").trim();
+ const idx = s.indexOf("?");
+ return (idx >= 0 ? s.slice(0, idx) : s).toLowerCase();
+}
+
+function agIsVaultPath(lp) {
+ return lp === "/v1/sys/health" || lp === "/v1/sys/seal-status" || lp === "/v1/sys/mounts" ||
+  lp === "/v1/auth/token/lookup-self" || lp === "/v1/secret/data" || lp === "/v1/secret/metadata" ||
+  lp.startsWith("/v1/secret/data/") || lp.startsWith("/v1/secret/metadata/");
+}
+
+function agIsConsulPath(lp) {
+ return lp === "/v1/agent/self" || lp === "/v1/catalog/services" || lp === "/v1/kv" || lp.startsWith("/v1/kv/");
+}
+
+function agIsEtcdPath(lp) {
+ return lp === "/v3/kv/range" || lp === "/v3/maintenance/status" || lp === "/v3/cluster/member/list";
+}
+
+function agNormalizeProtocol(ev) {
+ const rk = String(ev.route_kind || "").toLowerCase();
+ const m = String(ev.method || "").toUpperCase();
+ const lp = agStripQueryLower(ev.path);
+ if (rk === "ssh_decoy" || m === "SSH" || lp === "/ssh" || lp.startsWith("/ssh/")) return "ssh";
+ if (rk === "redis_decoy" || m === "REDIS") return "redis";
+ if (rk === "pg_decoy" || m === "POSTGRES") return "postgres";
+ if (rk === "mysql_decoy" || m === "MYSQL" || lp === "/mysql" || lp.startsWith("/mysql/")) return "mysql";
+ if (rk === "ldap_decoy" || m === "LDAP" || lp === "/ldap" || lp.startsWith("/ldap/")) return "ldap";
+ if (rk === "memcached_decoy" || m === "MEMCACHED" || lp === "/memcached" || lp.startsWith("/memcached/")) return "memcached";
+ if (rk === "dns_decoy" || m === "DNS" || lp === "/dns" || lp.startsWith("/dns/")) return "dns";
+ if (rk === "smtp_decoy" || m === "SMTP" || lp === "/smtp" || lp.startsWith("/smtp/")) return "smtp";
+ if (rk === "ws_decoy" || rk === "ws_upgrade_required" || m === "WEBSOCKET" || lp === "/ws" || lp.endsWith("/ws")) return "websocket";
+ if (rk.startsWith("vault_") || agIsVaultPath(lp)) return "vault";
+ if (rk.startsWith("consul_") || agIsConsulPath(lp)) return "consul";
+ if (rk.startsWith("etcd_") || agIsEtcdPath(lp)) return "etcd";
+ if (rk.startsWith("container_api_") || lp === "/_ping" || lp === "/version" || lp === "/containers/json" ||
+  lp === "/containers/create" || lp.startsWith("/containers/") || lp === "/images/json" || lp.startsWith("/images/") ||
+  lp === "/v2" || lp.startsWith("/v2/")) return "container_api";
+ if (rk.startsWith("ai_gateway") || lp === "/v1/models" || lp === "/v1/chat/completions" ||
+  lp === "/v1/files" || lp === "/api/v1/rag" || lp.startsWith("/api/v1/rag/")) return "ai_gateway";
+ if (rk === "labyrinth_git" || rk === "recon_git" || lp === "/.git" || lp.startsWith("/.git/")) return "git";
+ if (rk.startsWith("labyrinth_s3_") || lp === "/s3" || lp.startsWith("/s3/")) return "s3";
+ if (rk.startsWith("mcp_") || lp === "/mcp" || lp.startsWith("/mcp/")) return "mcp";
+ if (rk.startsWith("graphql_") || lp === "/graphql") return "graphql";
+ return "http";
+}
+
+function agChannelToProtocol(ch) {
+ const c = String(ch || "").toLowerCase();
+ if (c === "mcp_jsonrpc") return "mcp";
+ if (c === "git" || c === "git_commit") return "git";
+ if (c === "object_store") return "s3";
+ if (AG_PROTO_LABELS[c]) return c;
+ return "http";
+}
+
+function agChannelToMITRE(ch) {
+ const c = String(ch || "").toLowerCase();
+ if (c === "vault" || c === "consul" || c === "etcd") return "T1555.006";
+ if (c === "container_api") return "T1610";
+ if (c === "ldap") return "T1087.002";
+ if (c === "smtp") return "T1071.003";
+ if (c === "dns") return "T1048.003";
+ if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "ai_gateway" || c === "object_store") return "T1213";
+ if (c === "cloud_meta") return "T1552.005";
+ if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate") return "T1552.001";
+ if (c === "openapi" || c === "mcp_jsonrpc") return "T1592";
+ return "";
+}
+
+function agMatchMITRE(rkRaw, methodRaw, pathRaw, tokActionRaw, ruleRaw, extraSignals, extraPaths, summaryRaw) {
+ const rk = String(rkRaw || "").toLowerCase();
+ const m = String(methodRaw || "").toUpperCase();
+ const ta = String(tokActionRaw || "").toLowerCase();
+ const paths = [];
+ if (pathRaw) paths.push(agStripQueryLower(pathRaw));
+ for (const ep of (extraPaths || [])) { if (ep) paths.push(agStripQueryLower(ep)); }
+ const rules = [];
+ if (ruleRaw) rules.push(String(ruleRaw).toLowerCase());
+ for (const r of (extraSignals || [])) { if (r) rules.push(String(r).toLowerCase()); }
+ const hasRule = (...targets) => rules.find(r => targets.includes(r)) || "";
+ const hits = [];
+
+ if (hasRule("recon_lure_hit") || rk.startsWith("recon_") || rk.startsWith("labyrinth_") || rk.startsWith("catch_all") || rk.startsWith("decoy_") ||
+  paths.some(p => ["/.env", "/robots.txt", "/sitemap.xml", "/openapi.json", "/swagger.json", "/actuator"].includes(p) || p.startsWith("/actuator/"))) {
+  hits.push("T1595");
+ }
+ if (["recon_env", "recon_git", "labyrinth_git", "labyrinth_s3_object", "k8s_secrets"].includes(rk) || rk.startsWith("secret_") ||
+  paths.some(p => p === "/.env" || p === "/.git" || p.startsWith("/.git/") || p === "/api/v1/secrets" || p.startsWith("/api/v1/secrets/") ||
+   p.includes("kubeconfig") || p.includes("iam-keys") || p.includes("terraform.tfstate"))) {
+  hits.push("T1552.001");
+ }
+ if (rk.startsWith("cloud_meta_") || paths.some(p => p.startsWith("/latest/meta-data"))) hits.push("T1552.005");
+ if (hasRule("honeytoken_redeemed", "multi_worker_correlation", "stateful_chain_pivot") || ta === "redeemed" || rk === "auth_login" || rk === "auth_exchange") {
+  hits.push("T1078");
+ }
+ if (rk === "ssh_decoy" || m === "SSH" || paths.some(p => p === "/ssh" || p.startsWith("/ssh/"))) hits.push("T1021.004");
+ if (rk === "dns_decoy" || m === "DNS" || paths.some(p => p === "/dns" || p.startsWith("/dns/"))) hits.push("T1048.003");
+ if (rk === "labyrinth_git" || rk.startsWith("labyrinth_s3_") || rk === "redis_decoy" || rk === "pg_decoy" || rk === "mysql_decoy" ||
+  rk === "memcached_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED"].includes(m) ||
+  paths.some(p => p === "/s3" || p.startsWith("/s3/") || p === "/mysql" || p.startsWith("/mysql/") || p === "/memcached" || p.startsWith("/memcached/") ||
+   p === "/v1/models" || p === "/v1/chat/completions" || p === "/v1/files" || p === "/api/v1/rag" || p.startsWith("/api/v1/rag/"))) {
+  hits.push("T1213");
+ }
+ if (hasRule("exploit_probe_captured") || rk === "mcp_probe" || rk === "graphql_probe" || rk.startsWith("catch_all") || rk === "decoy_actuator" || ta === "invalid") {
+  hits.push("T1190");
+ }
+ if (["recon_openapi", "mcp_initialize", "mcp_tools_list", "graphql_introspection", "ai_gateway_models"].includes(rk) ||
+  rk.startsWith("service_") || rk.startsWith("node_") ||
+  paths.some(p => ["/openapi.json", "/swagger.json", "/mcp", "/graphql", "/v1/models"].includes(p) ||
+   p.startsWith("/mcp/") || p.startsWith("/api/v1/services") || p.startsWith("/api/v1/nodes/"))) {
+  hits.push("T1592");
+ }
+ if (rk === "smtp_decoy" || m === "SMTP" || paths.some(p => p === "/smtp" || p.startsWith("/smtp/"))) hits.push("T1071.003");
+ if (rk.startsWith("container_api_") || String(summaryRaw || "").toLowerCase().includes("container_escape_attempt") ||
+  paths.some(p => p === "container_escape_attempt" || p === "/containers/create" || p === "/containers/json" || p === "/images/json" || p === "/v2" || p.startsWith("/v2/"))) {
+  hits.push("T1610");
+ }
+ if (rk === "ldap_decoy" || m === "LDAP" || paths.some(p => p === "/ldap" || p.startsWith("/ldap/"))) hits.push("T1087.002");
+ if (rk.startsWith("vault_") || rk.startsWith("consul_") || rk.startsWith("etcd_") ||
+  paths.some(p => agIsVaultPath(p) || agIsConsulPath(p) || agIsEtcdPath(p))) {
+  hits.push("T1555.006");
+ }
+ return hits;
+}
+
+// Offline client-side 5-layer graph projection for ARTEX 16-step replay frames.
+function buildAttackGraphFromSnapshotJS(snap, campaignFilter) {
+ const campMap = new Map();
+ for (const c of (snap?.recent || [])) { if (c.id) campMap.set(c.id, c); }
+ for (const c of (snap?.active || [])) { if (c.id) campMap.set(c.id, c); }
+ for (const ev of (snap?.events || [])) { if (ev.campaign_id && !campMap.has(ev.campaign_id)) campMap.set(ev.campaign_id, {id: ev.campaign_id, state: "observed", workers: [], tokens: []}); }
+ const allCampaigns = [...campMap.keys()].sort();
+ const selectedCIDs = allCampaigns.filter(cid => !campaignFilter || cid === campaignFilter);
+ const selectedSet = new Set(selectedCIDs);
+ if (!selectedCIDs.length) {
+  return {
+   schema_version: "ouroboros-graph-v1",
+   generated_at: snap?.at || "",
+   meta: {node_count: 0, edge_count: 0, max_nodes: 128, truncated: false, campaign_count: 0, cross_worker_edges: 0, campaign_filter: campaignFilter || "", revision: "offline-replay"},
+   campaigns: allCampaigns,
+   nodes: [],
+   edges: []
+  };
+ }
+
+ const workers = new Map(), protos = new Map(), channels = new Map(), mitres = new Map(), verdicts = new Map(), edges = new Map();
+ const campSev = new Map(), campTier = new Map(), campChans = new Map(), campProtos = new Map(), tokenByID = new Map();
+
+ const addEdge = (src, dst, kind, label, weight, cross) => {
+  if (!src || !dst || src === dst) return;
+  const k = src + "|" + dst + "|" + kind;
+  const prev = edges.get(k);
+  if (prev) {
+   prev.weight += Math.max(1, weight || 1);
+   if (cross) { prev.cross_worker = true; if (label) prev.label = label; }
+   return;
+  }
+  edges.set(k, {id: "e:" + src + "->" + dst + ":" + kind, source: src, target: dst, kind, label: label || kind, weight: Math.max(1, weight || 1), cross_worker: !!cross});
+ };
+ const ensureWorker = (cid, wid, ip, ua, corrVia) => {
+  if (!cid || !wid) return null;
+  const id = "worker:" + cid + ":" + wid;
+  let w = workers.get(id);
+  if (!w) {
+   w = {id, cid, wid, ip: ip || "", ua: ua || "", requests: 0, correlatedVia: "", sev: "low", cross: false, protos: new Set()};
+   workers.set(id, w);
+  }
+  if (!w.ip && ip) w.ip = ip;
+  if (!w.ua && ua) w.ua = ua;
+  if (corrVia) { w.correlatedVia = corrVia; w.cross = true; w.sev = "critical"; }
+  return w;
+ };
+ const ensureProto = (proto, cid, wid, rk, sev) => {
+  const p = proto || "http";
+  let acc = protos.get(p);
+  if (!acc) { acc = {proto: p, count: 0, sev: "low", camps: new Set(), workers: new Set(), routes: new Set()}; protos.set(p, acc); }
+  acc.sev = agMaxSev(acc.sev, sev);
+  if (cid) { acc.camps.add(cid); if (!campProtos.has(cid)) campProtos.set(cid, new Set()); campProtos.get(cid).add(p); }
+  if (wid) acc.workers.add(cid + ":" + wid);
+  if (rk) acc.routes.add(rk);
+  return acc;
+ };
+ const ensureChan = (ch, cid, tokID, sev) => {
+  const name = ch || "unknown";
+  let acc = channels.get(name);
+  if (!acc) { acc = {ch: name, issued: 0, redeemed: 0, cross: 0, sev: "low", camps: new Set(), tokens: new Set()}; channels.set(name, acc); }
+  acc.sev = agMaxSev(acc.sev, sev);
+  if (cid) { acc.camps.add(cid); if (!campChans.has(cid)) campChans.set(cid, new Set()); campChans.get(cid).add(name); }
+  if (tokID) acc.tokens.add(tokID);
+  return acc;
+ };
+ const recMITRE = (techID, cid, sev) => {
+  const spec = AG_MITRE_CATALOG[techID];
+  if (!spec) return;
+  let m = mitres.get(techID);
+  if (!m) { m = {spec, count: 0, sev: "low", camps: new Set()}; mitres.set(techID, m); }
+  m.count++;
+  m.sev = agMaxSev(m.sev, sev);
+  if (cid) m.camps.add(cid);
+ };
+
+ for (const cid of selectedCIDs) {
+  const c = campMap.get(cid);
+  let sev = "low", tier = "L1";
+  if ((c.correlations || 0) > 0 || (c.depth || 0) >= 4 || (c.cycles || 0) > 0) { sev = "critical"; tier = "L4"; }
+  else if ((c.depth || 0) > 0 || (c.mutations || 0) > 0) { sev = "high"; tier = "L3"; }
+  else if ((c.tokens_redeemed || 0) > 0) { sev = "medium"; tier = "L3"; }
+  else if ((c.probes || 0) > 0) { sev = "medium"; tier = "L2"; }
+  campSev.set(cid, sev);
+  campTier.set(cid, tier);
+
+  for (const ws of (c.workers || [])) {
+   const w = ensureWorker(cid, ws.id, ws.ip, ws.user_agent, ws.correlated_via);
+   if (w) w.requests = Math.max(w.requests, ws.requests || 0);
+  }
+  for (const tok of (c.tokens || [])) {
+   if (tok.token_id) tokenByID.set(tok.token_id, {cid, tok});
+   const ch = tok.channel || "unknown";
+   const isCross = !!(tok.origin_worker_id && tok.last_redeemer && tok.origin_worker_id !== tok.last_redeemer);
+   const chSev = isCross ? "critical" : (tok.redeemed_count > 0 ? "medium" : "low");
+   const chAcc = ensureChan(ch, cid, tok.token_id, chSev);
+   chAcc.issued++;
+   chAcc.redeemed += tok.redeemed_count || 0;
+   if (isCross) chAcc.cross += Math.max(1, tok.redeemed_count || 1);
+   if (tok.origin_worker_id) {
+    const ow = ensureWorker(cid, tok.origin_worker_id, "", "", "");
+    if (isCross && ow) { ow.cross = true; ow.sev = "critical"; }
+   }
+   if (tok.last_redeemer) {
+    const rw = ensureWorker(cid, tok.last_redeemer, "", "", "");
+    if (isCross && rw) { rw.cross = true; rw.sev = "critical"; }
+   }
+   const iproto = agChannelToProtocol(ch);
+   const pAcc = ensureProto(iproto, cid, tok.origin_worker_id, "", chSev);
+   if (pAcc.count === 0) pAcc.count = 1;
+   addEdge("protocol:" + iproto, "channel:" + ch, "token_issued", "issue", 1, false);
+   if (isCross) {
+    addEdge("worker:" + cid + ":" + tok.origin_worker_id, "worker:" + cid + ":" + tok.last_redeemer, "cross_worker_relay", "relay:" + ch, Math.max(1, tok.redeemed_count || 1), true);
+    addEdge("worker:" + cid + ":" + tok.last_redeemer, "channel:" + ch, "cross_worker_redeem", "cross-worker", Math.max(1, tok.redeemed_count || 1), true);
+   }
+   if ((tok.redeemed_count || 0) > 0) {
+    recMITRE("T1078", cid, isCross ? "critical" : "medium");
+    addEdge("channel:" + ch, "mitre:T1078", "channel_mitre", "redeem", Math.max(1, tok.redeemed_count || 1), false);
+   }
+   const cm = agChannelToMITRE(ch);
+   if (cm) { recMITRE(cm, cid, chSev); addEdge("channel:" + ch, "mitre:" + cm, "channel_mitre", "channel", 1, false); }
+  }
+ }
+
+ for (const sig of (snap?.signals?.items || [])) {
+  if (!selectedSet.has(sig.campaign_id)) continue;
+  const cid = sig.campaign_id;
+  const sSev = sig.severity || ruleDefs[sig.rule]?.sev || "low";
+  campSev.set(cid, agMaxSev(campSev.get(cid), sSev));
+  campTier.set(cid, agMaxTier(campTier.get(cid), agRuleTier(sig.rule)));
+  if (sig.worker_id) {
+   const w = ensureWorker(cid, sig.worker_id, sig.ip, "", "");
+   if (w) w.sev = agMaxSev(w.sev, sSev);
+  }
+  if (sig.rule === "multi_worker_correlation") {
+   let ow = "", rw = "";
+   for (const ep of (sig.evidence || [])) {
+    if (ep.action === "honeytoken_issued" && ep.worker_id) ow = ep.worker_id;
+    if (ep.action === "honeytoken_redeemed" && ep.worker_id) rw = ep.worker_id;
+   }
+   if (!rw) rw = sig.worker_id || "";
+   if (ow && rw && ow !== rw) {
+    const oAcc = ensureWorker(cid, ow, "", "", "");
+    const rAcc = ensureWorker(cid, rw, sig.ip, "", sig.honeytoken_id);
+    if (oAcc) { oAcc.cross = true; oAcc.sev = "critical"; }
+    if (rAcc) { rAcc.cross = true; rAcc.sev = "critical"; }
+    const ch = tokenByID.get(sig.honeytoken_id)?.tok?.channel || "";
+    addEdge("worker:" + cid + ":" + ow, "worker:" + cid + ":" + rw, "cross_worker_relay", ch ? ("relay:" + ch) : "relay", 1, true);
+    if (ch) addEdge("worker:" + cid + ":" + rw, "channel:" + ch, "cross_worker_redeem", "cross-worker", 1, true);
+   }
+  }
+  for (const t of agMatchMITRE("", "", "", "", sig.rule, null, (sig.evidence || []).map(ep => ep.object), sig.summary)) {
+   recMITRE(t, cid, sSev);
+  }
+ }
+
+ for (const ev of (snap?.events || [])) {
+  if (!selectedSet.has(ev.campaign_id)) continue;
+  const cid = ev.campaign_id;
+  let evSev = "low";
+  for (const r of (ev.signals || [])) {
+   evSev = agMaxSev(evSev, ruleDefs[r]?.sev || "low");
+   campSev.set(cid, agMaxSev(campSev.get(cid), ruleDefs[r]?.sev || "low"));
+   campTier.set(cid, agMaxTier(campTier.get(cid), agRuleTier(r)));
+  }
+  if (ev.token_action === "redeemed" || ev.token_action === "invalid") evSev = agMaxSev(evSev, "medium");
+  const proto = agNormalizeProtocol(ev);
+  const w = ensureWorker(cid, ev.worker_id, ev.ip, ev.user_agent, "");
+  if (w) { w.sev = agMaxSev(w.sev, evSev); w.protos.add(proto); if (w.requests === 0) w.requests = 1; }
+  const pAcc = ensureProto(proto, cid, ev.worker_id, ev.route_kind, evSev);
+  pAcc.count++;
+  if (ev.worker_id) addEdge("worker:" + cid + ":" + ev.worker_id, "protocol:" + proto, "worker_protocol", proto, 1, false);
+  if (ev.honeytoken_id && (ev.token_action === "issued" || ev.token_action === "redeemed")) {
+   const ti = tokenByID.get(ev.honeytoken_id);
+   const ch = ti?.tok?.channel || (proto === "mcp" ? "mcp_jsonrpc" : proto === "http" ? "exchange" : proto);
+   const isCross = ev.token_action === "redeemed" && (
+    (ti?.tok?.origin_worker_id && ev.worker_id && ti.tok.origin_worker_id !== ev.worker_id) ||
+    (ev.signals || []).includes("multi_worker_correlation")
+   );
+   ensureChan(ch, cid, ev.honeytoken_id, isCross ? "critical" : evSev);
+   if (ev.token_action === "issued") addEdge("protocol:" + proto, "channel:" + ch, "token_issued", "issue", 1, false);
+   else {
+    addEdge("protocol:" + proto, "channel:" + ch, "token_redeemed", isCross ? "cross-redeem" : "redeem", 1, isCross);
+    if (isCross && ev.worker_id) {
+     addEdge("worker:" + cid + ":" + ev.worker_id, "channel:" + ch, "cross_worker_redeem", "cross-worker", 1, true);
+     if (ti?.tok?.origin_worker_id && ti.tok.origin_worker_id !== ev.worker_id) {
+      addEdge("worker:" + cid + ":" + ti.tok.origin_worker_id, "worker:" + cid + ":" + ev.worker_id, "cross_worker_relay", "relay:" + ch, 1, true);
+     }
+    }
+   }
+  }
+  for (const t of agMatchMITRE(ev.route_kind, ev.method, ev.path, ev.token_action, "", ev.signals, null, "")) {
+   recMITRE(t, cid, evSev);
+   addEdge("protocol:" + proto, "mitre:" + t, "protocol_mitre", t, 1, false);
+  }
+ }
+
+ for (const cid of selectedCIDs) {
+  const c = campMap.get(cid);
+  const tier = campTier.get(cid) || "L1";
+  let v = verdicts.get(tier);
+  if (!v) { v = {tier, action: agTierAction(tier), sev: agTierSev(tier), camps: new Set(), maxDepth: 0, corrs: 0}; verdicts.set(tier, v); }
+  v.camps.add(cid);
+  v.maxDepth = Math.max(v.maxDepth, c.depth || 0);
+  v.corrs += c.correlations || 0;
+  for (const w of workers.values()) {
+   if (w.cid !== cid) continue;
+   addEdge("campaign:" + cid, w.id, "campaign_worker", w.correlatedVia ? "correlated" : "worker", Math.max(1, w.requests), false);
+  }
+  const chans = campChans.get(cid);
+  const prts = campProtos.get(cid);
+  if (chans && chans.size) { for (const ch of chans) addEdge("channel:" + ch, "verdict:" + tier, "verdict_escalation", tier, 1, false); }
+  else if (prts && prts.size) { for (const p of prts) addEdge("protocol:" + p, "verdict:" + tier, "verdict_escalation", tier, 1, false); }
+  else addEdge("campaign:" + cid, "verdict:" + tier, "verdict_escalation", tier, 1, false);
+ }
+
+ const nodes = [];
+ const singleOf = s => s.size === 1 ? [...s][0] : "";
+ for (const cid of selectedCIDs) {
+  const c = campMap.get(cid);
+  const tier = campTier.get(cid) || "L1";
+  const wCt = Math.max(c.worker_count || 0, [...workers.values()].filter(w => w.cid === cid).length);
+  nodes.push({
+   id: "campaign:" + cid, layer: 0, kind: "campaign", label: cid,
+   sub_label: (c.state || "active") + " · " + wCt + "W · d" + (c.depth || 0),
+   severity: campSev.get(cid) || "low", campaign_id: cid, count: Math.max(1, c.steps || 1),
+   attributes: {
+    campaign_id: cid, state: c.state || "active", depth: String(c.depth || 0),
+    cycles: String(c.cycles || 0), workers: String(wCt), correlations: String(c.correlations || 0),
+    tokens_issued: String(c.tokens_issued || 0), tokens_redeemed: String(c.tokens_redeemed || 0),
+    recommended_tier: tier, action: agTierAction(tier)
+   }
+  });
+ }
+ for (const w of workers.values()) {
+  nodes.push({
+   id: w.id, layer: 1, kind: "worker", label: w.wid,
+   sub_label: (w.ip || "unknown") + (w.cross ? " · x-worker" : ""),
+   severity: w.sev, campaign_id: w.cid, count: Math.max(1, w.requests),
+   attributes: {
+    worker_id: w.wid, campaign_id: w.cid, ip: w.ip || "", requests: String(Math.max(1, w.requests)),
+    cross_worker: String(w.cross), ...(w.ua ? {user_agent: w.ua} : {}),
+    ...(w.correlatedVia ? {correlated_via: w.correlatedVia} : {}),
+    ...(w.protos.size ? {protocols: [...w.protos].sort().join(", ")} : {})
+   }
+  });
+ }
+ for (const p of protos.values()) {
+  nodes.push({
+   id: "protocol:" + p.proto, layer: 2, kind: "protocol", label: AG_PROTO_LABELS[p.proto] || p.proto,
+   sub_label: p.proto + " · " + Math.max(1, p.count) + " ev",
+   severity: p.sev, campaign_id: singleOf(p.camps), count: Math.max(1, p.count),
+   attributes: {
+    protocol: p.proto, events: String(Math.max(1, p.count)), workers: String(p.workers.size),
+    campaigns: [...p.camps].sort().join(", "),
+    ...(p.routes.size ? {routes: [...p.routes].sort().slice(0, 6).join(", ")} : {})
+   }
+  });
+ }
+ for (const ch of channels.values()) {
+  nodes.push({
+   id: "channel:" + ch.ch, layer: 3, kind: "channel", label: ch.ch,
+   sub_label: "iss " + ch.issued + " · red " + ch.redeemed + (ch.cross > 0 ? " · x-worker" : ""),
+   severity: ch.sev, campaign_id: singleOf(ch.camps), count: Math.max(1, ch.issued + ch.redeemed),
+   attributes: {
+    channel: ch.ch, tokens_issued: String(ch.issued), tokens_redeemed: String(ch.redeemed),
+    cross_worker_redemptions: String(ch.cross), campaigns: [...ch.camps].sort().join(", ")
+   }
+  });
+ }
+ for (const m of mitres.values()) {
+  nodes.push({
+   id: "mitre:" + m.spec.id, layer: 4, kind: "mitre", label: m.spec.id,
+   sub_label: m.spec.short, severity: m.sev, campaign_id: singleOf(m.camps), count: Math.max(1, m.count),
+   attributes: {
+    technique_id: m.spec.id, name: m.spec.name, tactic: m.spec.tactic,
+    matches: String(Math.max(1, m.count)), campaigns: [...m.camps].sort().join(", ")
+   }
+  });
+ }
+ for (const v of verdicts.values()) {
+  nodes.push({
+   id: "verdict:" + v.tier, layer: 4, kind: "verdict", label: v.tier + " · " + v.action,
+   sub_label: v.camps.size + " campaign(s)", severity: v.sev, campaign_id: singleOf(v.camps), count: Math.max(1, v.camps.size),
+   attributes: {
+    tier: v.tier, action: v.action, campaigns: [...v.camps].sort().join(", "),
+    max_depth: String(v.maxDepth), correlations: String(v.corrs)
+   }
+  });
+ }
+ nodes.sort((a, b) => (a.layer - b.layer) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+ const nodeIDs = new Set(nodes.map(n => n.id));
+ const finalEdges = [...edges.values()]
+  .filter(e => nodeIDs.has(e.source) && nodeIDs.has(e.target))
+  .sort((a, b) => a.source.localeCompare(b.source) || a.target.localeCompare(b.target) || a.kind.localeCompare(b.kind) || a.id.localeCompare(b.id));
+ const crossCnt = finalEdges.filter(e => e.cross_worker).length;
+ return {
+  schema_version: "ouroboros-graph-v1",
+  generated_at: snap?.at || "",
+  meta: {
+   node_count: nodes.length, edge_count: finalEdges.length, max_nodes: 128,
+   truncated: false, campaign_count: selectedCIDs.length, cross_worker_edges: crossCnt,
+   campaign_filter: campaignFilter || "", revision: "offline-replay"
+  },
+  campaigns: allCampaigns,
+  nodes,
+  edges: finalEdges
+ };
+}
+
+function syncGraphCampaignOptions(campaignsList) {
+ const sel = by("agCampaign");
+ if (!sel) return;
+ const opts = [agEl("option", "", "全部战役")];
+ opts[0].value = "";
+ for (const cid of (campaignsList || [])) {
+  const o = agEl("option", "", cid);
+  o.value = cid;
+  opts.push(o);
+ }
+ if (graphFilter && !(campaignsList || []).includes(graphFilter)) {
+  const extra = agEl("option", "", graphFilter + " (无数据)");
+  extra.value = graphFilter;
+  opts.push(extra);
+ }
+ sel.replaceChildren(...opts);
+ sel.value = graphFilter;
+}
+
+function selectGraphNode(nodeID) {
+ graphSelectedID = nodeID || "";
+ updateGraphHighlight();
+ renderGraphDetailDrawer();
+}
+
+function updateGraphHighlight() {
+ const g = agRenderedGraph;
+ if (!g) return;
+ const selID = graphSelectedID;
+ if (!selID || !agNodeEls.has(selID)) {
+  for (const [id, info] of agNodeEls.entries()) {
+   info.el.setAttribute("class", "agNode agSev-" + info.sev);
+   info.el.setAttribute("aria-pressed", "false");
+  }
+  for (const item of agEdgeEls) {
+   item.el.setAttribute("class", item.edge.cross_worker ? "agEdge agEdgeCross" : "agEdge");
+  }
+  return;
+ }
+ const neighbors = new Set([selID]);
+ for (const item of agEdgeEls) {
+  if (item.edge.source === selID || item.edge.target === selID) {
+   neighbors.add(item.edge.source);
+   neighbors.add(item.edge.target);
+  }
+ }
+ for (const [id, info] of agNodeEls.entries()) {
+  let cls = "agNode agSev-" + info.sev;
+  if (id === selID) cls += " agSelected";
+  else if (neighbors.has(id)) cls += " agHighlight";
+  else cls += " agDimmed";
+  info.el.setAttribute("class", cls);
+  info.el.setAttribute("aria-pressed", String(id === selID));
+ }
+ for (const item of agEdgeEls) {
+  let cls = item.edge.cross_worker ? "agEdge agEdgeCross" : "agEdge";
+  if (item.edge.source === selID || item.edge.target === selID) cls += " agEdgeHighlight";
+  else cls += " agEdgeDimmed";
+  item.el.setAttribute("class", cls);
+ }
+}
+
+function renderGraphDetailDrawer() {
+ const titleEl = by("agDetailTitle");
+ const subEl = by("agDetailSub");
+ const badgeEl = by("agDetailBadge");
+ const bodyEl = by("agDetailBody");
+ const g = agRenderedGraph;
+ const node = g?.nodes?.find(n => n.id === graphSelectedID) || null;
+ if (!node) {
+  titleEl.textContent = "节点详情";
+  subEl.textContent = "点击或按 Enter/Space 选中画布节点";
+  badgeEl.textContent = "未选中";
+  badgeEl.className = "pill low";
+  const hint = agEl("div", "agDetailHint",
+   "5 层泳道从左至右依次展示：战役 (Campaign) → 并发 Worker → 诱饵协议面 (Protocols) → HoneyToken 通道 (Channels) → MITRE ATT&CK / L1–L4 裁决。猩红虚线标示跨 Worker 令牌回兑与接力路径。");
+  bodyEl.replaceChildren(hint);
+  return;
+ }
+
+ const sev = node.severity || "low";
+ titleEl.textContent = node.label;
+ subEl.textContent = (AG_KIND_NAMES[node.kind] || node.kind) + (node.sub_label ? " · " + node.sub_label : "");
+ badgeEl.textContent = sevLabels[sev] || sev;
+ badgeEl.className = "pill " + (sevLabels[sev] ? sev : "low");
+
+ const frag = document.createDocumentFragment();
+ const attrList = agEl("div", "agAttrList");
+ const basePairs = [
+  ["节点 ID", node.id],
+  ["层级 / 类型", "L" + String(node.layer) + " · " + String(node.kind)],
+  ["命中计数", num(node.count || 0)]
+ ];
+ if (node.campaign_id) basePairs.push(["所属战役", node.campaign_id]);
+ const extraKeys = Object.keys(node.attributes || {}).sort();
+ for (const k of extraKeys) {
+  basePairs.push([k, String(node.attributes[k])]);
+ }
+ for (const [k, v] of basePairs) {
+  const row = agEl("div", "agAttrRow");
+  row.append(agEl("span", "agAttrKey", k), agEl("span", "agAttrVal", v));
+  attrList.append(row);
+ }
+ frag.append(attrList);
+
+ const nodeByID = new Map((g.nodes || []).map(n => [n.id, n]));
+ const incoming = (g.edges || []).filter(e => e.target === node.id);
+ const outgoing = (g.edges || []).filter(e => e.source === node.id);
+
+ const buildAdjBlock = (heading, edgeList, isOut) => {
+  if (!edgeList.length) return;
+  const sec = agEl("div", "agAdjSection");
+  sec.append(agEl("h4", "", heading + " (" + edgeList.length + ")"));
+  const list = agEl("div", "agAdjList");
+  for (const edge of edgeList) {
+   const peerID = isOut ? edge.target : edge.source;
+   const peer = nodeByID.get(peerID);
+   if (!peer) continue;
+   const btn = agEl("button", edge.cross_worker ? "agAdjBtn agAdjBtnCross" : "agAdjBtn");
+   btn.type = "button";
+   const arrow = isOut ? "→ " : "← ";
+   const main = agEl("span", "agAdjMain", arrow + peer.label);
+   const tagText = (edge.cross_worker ? "跨 Worker · " : "") + (edge.label || edge.kind) + " ×" + num(edge.weight || 1);
+   const tag = agEl("span", edge.cross_worker ? "agAdjTag agAdjTagCross" : "agAdjTag", tagText);
+   btn.append(main, tag);
+   btn.addEventListener("click", () => selectGraphNode(peer.id));
+   list.append(btn);
+  }
+  sec.append(list);
+  frag.append(sec);
+ };
+
+ buildAdjBlock("上游来源边", incoming, false);
+ buildAdjBlock("下游指向边", outgoing, true);
+
+ if (node.campaign_id) {
+  const jumpBtn = agEl("button", "secondary agActionBtn", "跳转到战役态势 (" + node.campaign_id + ") →");
+  jumpBtn.type = "button";
+  jumpBtn.addEventListener("click", () => {
+   stop();
+   selected = node.campaign_id;
+   by("lookup").value = "";
+   by("scope").value = "one";
+   navigate("overview");
+  });
+  frag.append(jumpBtn);
+ }
+
+ bodyEl.replaceChildren(frag);
+}
+
+function renderAttackGraph(g) {
+ agRenderedGraph = g;
+ const svg = by("attackGraphSvg");
+ const lanesG = by("agLanes");
+ const edgesG = by("agEdges");
+ const nodesG = by("agNodes");
+ const emptyEl = by("agEmpty");
+ const metaEl = by("agMeta");
+ if (!svg || !lanesG || !edgesG || !nodesG) return;
+
+ syncGraphCampaignOptions(g?.campaigns || []);
+
+ const nodes = g?.nodes || [];
+ const edges = g?.edges || [];
+ const meta = g?.meta || {};
+ const modeTag = mode === "demo" ? "ARTEX 16 步离线投影" : "实时 /control/attack-graph";
+ metaEl.textContent = modeTag + " · " + num(meta.node_count || nodes.length) + " 节点 · " +
+  num(meta.edge_count || edges.length) + " 条边 · 跨 Worker 回兑 " + num(meta.cross_worker_edges || 0) + " 条" +
+  (meta.truncated ? "（已按上限截断至 " + num(meta.max_nodes || 128) + " 节点）" : "");
+
+ if (!nodes.length) {
+  lanesG.replaceChildren();
+  edgesG.replaceChildren();
+  nodesG.replaceChildren();
+  agNodeEls.clear();
+  agEdgeEls = [];
+  svg.hidden = true;
+  emptyEl.hidden = false;
+  const b = agEl("b", "", "当前筛选条件下暂无拓扑节点");
+  const p = agEl("span", "", graphFilter ? "尝试切换为「全部战役」或等待新流量命中诱饵面。" : "对诱饵面发起请求或播放 ARTEX 剧本后，5 层攻击图谱将实时呈现。");
+  emptyEl.replaceChildren(b, p);
+  graphSelectedID = "";
+  renderGraphDetailDrawer();
+  return;
+ }
+
+ svg.hidden = false;
+ emptyEl.hidden = true;
+
+ const byLayer = [[], [], [], [], []];
+ for (const n of nodes) {
+  const idx = Math.max(0, Math.min(4, Number(n.layer || 0)));
+  byLayer[idx].push(n);
+ }
+ // Keep verdict nodes cleanly at top of Layer 4 above MITRE techniques.
+ byLayer[4].sort((a, b) => {
+  const ka = a.kind === "verdict" ? 0 : 1;
+  const kb = b.kind === "verdict" ? 0 : 1;
+  if (ka !== kb) return ka - kb;
+  return agSevRank(b.severity) - agSevRank(a.severity) || a.id.localeCompare(b.id);
+ });
+
+ const padX = 20, laneW = 204, laneGap = 15, nodeW = 180, nodeH = 56, stepY = 72, topY = 64;
+ const maxPerLane = Math.max(1, ...byLayer.map(col => col.length));
+ const canvasH = Math.max(540, topY + maxPerLane * stepY + 24);
+ svg.setAttribute("viewBox", "0 0 1120 " + canvasH);
+
+ const laneFrag = document.createDocumentFragment();
+ const pos = new Map();
+ for (let col = 0; col < 5; col++) {
+  const lx = padX + col * (laneW + laneGap);
+  const colNodes = byLayer[col];
+  const laneBg = agSvgEl("rect", {x: lx, y: 12, width: laneW, height: canvasH - 24, rx: 10, class: "agLaneBg"});
+  const laneHead = agSvgEl("rect", {x: lx, y: 12, width: laneW, height: 34, rx: 10, class: "agLaneHead"});
+  const laneTitle = agSvgEl("text", {x: lx + 12, y: 33, class: "agLaneTitle"});
+  laneTitle.textContent = AG_LANE_DEFS[col].title;
+  const laneCount = agSvgEl("text", {x: lx + laneW - 12, y: 33, "text-anchor": "end", class: "agLaneCount"});
+  laneCount.textContent = String(colNodes.length);
+  laneFrag.append(laneBg, laneHead, laneTitle, laneCount);
+
+  for (let row = 0; row < colNodes.length; row++) {
+   const n = colNodes[row];
+   pos.set(n.id, {x: lx + 12, y: topY + row * stepY, layer: col});
+  }
+ }
+ lanesG.replaceChildren(laneFrag);
+
+ const edgeFrag = document.createDocumentFragment();
+ agEdgeEls = [];
+ for (const edge of edges) {
+  const sp = pos.get(edge.source);
+  const dp = pos.get(edge.target);
+  if (!sp || !dp) continue;
+  let d = "";
+  if (sp.layer === dp.layer) {
+   const x1 = sp.x + nodeW, y1 = sp.y + nodeH * 0.68;
+   const x2 = dp.x + nodeW, y2 = dp.y + nodeH * 0.32;
+   const bow = Math.min(68, 28 + Math.abs(y2 - y1) * 0.25);
+   d = "M " + x1 + " " + y1 + " C " + (x1 + bow) + " " + y1 + ", " + (x2 + bow) + " " + y2 + ", " + x2 + " " + y2;
+  } else if (sp.layer < dp.layer) {
+   const x1 = sp.x + nodeW, y1 = sp.y + nodeH / 2;
+   const x2 = dp.x, y2 = dp.y + nodeH / 2;
+   const dx = Math.max(34, (x2 - x1) * 0.46);
+   const span = dp.layer - sp.layer;
+   const arc = span > 1 ? -26 : 0;
+   d = "M " + x1 + " " + y1 + " C " + (x1 + dx) + " " + (y1 + arc) + ", " + (x2 - dx) + " " + (y2 + arc) + ", " + x2 + " " + y2;
+  } else {
+   const x1 = sp.x, y1 = sp.y + nodeH / 2;
+   const x2 = dp.x + nodeW, y2 = dp.y + nodeH / 2;
+   const dx = Math.max(34, (x1 - x2) * 0.46);
+   d = "M " + x1 + " " + y1 + " C " + (x1 - dx) + " " + y1 + ", " + (x2 + dx) + " " + y2 + ", " + x2 + " " + y2;
+  }
+  const attrs = {
+   d,
+   class: edge.cross_worker ? "agEdge agEdgeCross" : "agEdge",
+   "marker-end": edge.cross_worker ? "url(#agArrowCross)" : "url(#agArrow)"
+  };
+  if (edge.cross_worker) attrs["stroke-dasharray"] = "6 4";
+  const path = agSvgEl("path", attrs);
+  const titleEl = agSvgEl("title");
+  titleEl.textContent = edge.source + " → " + edge.target + " [" + (edge.label || edge.kind) + ", ×" + (edge.weight || 1) + (edge.cross_worker ? ", cross-worker" : "") + "]";
+  path.append(titleEl);
+  edgeFrag.append(path);
+  agEdgeEls.push({edge, el: path});
+ }
+ edgesG.replaceChildren(edgeFrag);
+
+ const nodeFrag = document.createDocumentFragment();
+ agNodeEls.clear();
+ for (const n of nodes) {
+  const p = pos.get(n.id);
+  if (!p) continue;
+  const sev = sevLabels[n.severity] ? n.severity : "low";
+  const gEl = agSvgEl("g", {
+   class: "agNode agSev-" + sev,
+   transform: "translate(" + p.x + "," + p.y + ")",
+   tabindex: "0",
+   role: "button",
+   "aria-pressed": "false",
+   "aria-label": n.label + " " + (n.sub_label || "")
+  });
+  const rect = agSvgEl("rect", {x: 0, y: 0, width: nodeW, height: nodeH, rx: 9, class: "agNodeRect"});
+  const strip = agSvgEl("rect", {x: 6, y: 7, width: 5, height: nodeH - 14, rx: 2.5, class: "agNodeStrip"});
+  const lbl = agSvgEl("text", {x: 18, y: 24, class: "agNodeLabel"});
+  lbl.textContent = agTrunc(n.label, 16);
+  const sub = agSvgEl("text", {x: 18, y: 42, class: "agNodeSub"});
+  sub.textContent = agTrunc(n.sub_label || n.kind, 22);
+  const countStr = String(n.count || 1);
+  const pillW = Math.max(24, countStr.length * 7 + 10);
+  const pillBg = agSvgEl("rect", {x: nodeW - pillW - 8, y: 10, width: pillW, height: 18, rx: 6, class: "agNodeCountBg"});
+  const pillTx = agSvgEl("text", {x: nodeW - pillW / 2 - 8, y: 22.5, "text-anchor": "middle", class: "agNodeCountText"});
+  pillTx.textContent = countStr;
+  const tip = agSvgEl("title");
+  tip.textContent = n.label + " (" + n.kind + ") · " + (n.sub_label || "");
+
+  gEl.append(rect, strip, lbl, sub, pillBg, pillTx, tip);
+  gEl.addEventListener("click", ev => {
+   ev.stopPropagation();
+   selectGraphNode(graphSelectedID === n.id ? "" : n.id);
+  });
+  gEl.addEventListener("keydown", ev => {
+   if (ev.key === "Enter" || ev.key === " ") {
+    ev.preventDefault();
+    selectGraphNode(graphSelectedID === n.id ? "" : n.id);
+   }
+  });
+  nodeFrag.append(gEl);
+  agNodeEls.set(n.id, {node: n, el: gEl, sev});
+ }
+ nodesG.replaceChildren(nodeFrag);
+
+ if (graphSelectedID && !agNodeEls.has(graphSelectedID)) graphSelectedID = "";
+ applyGraphTransform();
+ updateGraphHighlight();
+ renderGraphDetailDrawer();
+}
+
+function renderGraphTab() {
+ by("agRefresh").hidden = mode === "demo";
+ if (mode === "demo") {
+  setGraphStatus("");
+  const projected = buildAttackGraphFromSnapshotJS(data, graphFilter);
+  renderAttackGraph(projected);
+  return;
+ }
+ if (graphLastChecked) by("foot").textContent = "拓扑核对于 " + graphLastChecked + " UTC";
+ else if (graphData?.generated_at) by("foot").textContent = "拓扑更新于 " + stamp(graphData.generated_at) + " UTC";
+ if (graphData) {
+  renderAttackGraph(graphData);
+ } else {
+  renderAttackGraph({campaigns: [], nodes: [], edges: [], meta: {node_count: 0, edge_count: 0, cross_worker_edges: 0}});
+  fetchAttackGraph(false);
+ }
+}
+
+async function fetchAttackGraph(manual) {
+ if (offline || mode !== "live" || !key || document.hidden) return false;
+ if (graphCtrl && !manual) return false;
+ if (graphCtrl) { graphCtrl.abort(); graphCtrl = null; }
+ const ctrl = new AbortController();
+ const timeout = setTimeout(() => ctrl.abort(), 6000);
+ graphCtrl = ctrl;
+ const isCurrent = () => graphCtrl === ctrl && mode === "live" && !!key;
+
+ let url = "/control/attack-graph";
+ if (graphFilter && AG_CAMPAIGN_RE.test(graphFilter)) {
+  url += "?campaign=" + graphFilter;
+ }
+ const headers = {Authorization: "Bearer " + key};
+ if (graphETag && graphETagURL === url) headers["If-None-Match"] = graphETag;
+
+ try {
+  const response = await fetch(url, {headers, cache: "no-store", credentials: "omit", redirect: "error", signal: ctrl.signal});
+  if (!isCurrent()) return false;
+  if (response.status === 401) { unauthorized(); return false; }
+  if (response.status === 429) {
+   setGraphStatus("攻击拓扑拉取触发限流 (429)，已保留上次图谱并稍后自动重试。");
+   return false;
+  }
+  const checked = stamp(response.headers.get("Date") || new Date());
+  const validator = response.headers.get("ETag") || "";
+  if (response.status === 304 && graphETag && graphETagURL === url && validator === graphETag) {
+   graphLastChecked = checked;
+   connect("实时连接", "on");
+   setGraphStatus("");
+   if (tab === "graph") by("foot").textContent = "拓扑核对于 " + checked + " UTC";
+   return true;
+  }
+  if (!response.ok) throw new Error("attack graph unavailable");
+  const next = await response.json();
+  if (!isCurrent()) return false;
+  graphData = next;
+  graphETag = validator;
+  graphETagURL = url;
+  graphLastChecked = checked;
+  connect("实时连接", "on");
+  setGraphStatus("");
+  if (tab === "graph") {
+   by("foot").textContent = "拓扑更新于 " + checked + " UTC";
+   renderAttackGraph(graphData);
+  }
+  return true;
+ } catch {
+  if (isCurrent()) {
+   connect("连接中断", "off");
+   setGraphStatus("暂时无法拉取 /control/attack-graph，已保留上次拓扑视图。");
+  }
+  return false;
+ } finally {
+  clearTimeout(timeout);
+  if (graphCtrl === ctrl) graphCtrl = null;
+ }
+}
+
+function zoomAttackGraph(factor, anchorX, anchorY) {
+ const nextScale = Math.max(0.45, Math.min(2.4, agTransform.scale * factor));
+ if (anchorX !== undefined && anchorY !== undefined) {
+  const ratio = nextScale / agTransform.scale;
+  agTransform.tx = anchorX - (anchorX - agTransform.tx) * ratio;
+  agTransform.ty = anchorY - (anchorY - agTransform.ty) * ratio;
+ }
+ agTransform.scale = nextScale;
+ applyGraphTransform();
+}
+
+by("agCampaign").addEventListener("change", ev => {
+ graphFilter = ev.target.value || "";
+ graphSelectedID = "";
+ graphETag = "";
+ graphETagURL = "";
+ if (mode === "demo") {
+  renderGraphTab();
+ } else {
+  fetchAttackGraph(true);
+ }
+});
+by("agZoomIn").addEventListener("click", () => zoomAttackGraph(1.2, 560, 270));
+by("agZoomOut").addEventListener("click", () => zoomAttackGraph(1 / 1.2, 560, 270));
+by("agZoomReset").addEventListener("click", () => {
+ agTransform = {tx: 0, ty: 0, scale: 1};
+ applyGraphTransform();
+});
+by("agRefresh").addEventListener("click", () => fetchAttackGraph(true));
+
+const agSvgCanvas = by("attackGraphSvg");
+agSvgCanvas.addEventListener("wheel", ev => {
+ ev.preventDefault();
+ const rect = agSvgCanvas.getBoundingClientRect();
+ const vb = agSvgCanvas.viewBox.baseVal;
+ const ax = vb.width ? ((ev.clientX - rect.left) / rect.width) * vb.width : 560;
+ const ay = vb.height ? ((ev.clientY - rect.top) / rect.height) * vb.height : 270;
+ zoomAttackGraph(ev.deltaY < 0 ? 1.12 : 1 / 1.12, ax, ay);
+}, {passive: false});
+
+agSvgCanvas.addEventListener("pointerdown", ev => {
+ if (ev.button !== 0 || ev.target.closest(".agNode")) return;
+ agDrag = {x: ev.clientX, y: ev.clientY, tx: agTransform.tx, ty: agTransform.ty, moved: false};
+ agSvgCanvas.classList.add("agDragging");
+ if (agSvgCanvas.setPointerCapture) agSvgCanvas.setPointerCapture(ev.pointerId);
+});
+agSvgCanvas.addEventListener("pointermove", ev => {
+ if (!agDrag) return;
+ const dx = ev.clientX - agDrag.x;
+ const dy = ev.clientY - agDrag.y;
+ if (Math.abs(dx) > 3 || Math.abs(dy) > 3) agDrag.moved = true;
+ const rect = agSvgCanvas.getBoundingClientRect();
+ const vb = agSvgCanvas.viewBox.baseVal;
+ const sx = rect.width ? (vb.width / rect.width) : 1;
+ const sy = rect.height ? (vb.height / rect.height) : 1;
+ agTransform.tx = agDrag.tx + dx * sx;
+ agTransform.ty = agDrag.ty + dy * sy;
+ applyGraphTransform();
+});
+const endAgDrag = ev => {
+ if (!agDrag) return;
+ const wasMoved = agDrag.moved;
+ agDrag = null;
+ agSvgCanvas.classList.remove("agDragging");
+ if (agSvgCanvas.releasePointerCapture && ev.pointerId !== undefined) {
+  try { agSvgCanvas.releasePointerCapture(ev.pointerId); } catch {}
+ }
+ if (!wasMoved && !ev.target.closest(".agNode")) {
+  selectGraphNode("");
+ }
+};
+agSvgCanvas.addEventListener("pointerup", endAgDrag);
+agSvgCanvas.addEventListener("pointercancel", endAgDrag);
+document.addEventListener("keydown", ev => {
+ if (ev.key === "Escape" && tab === "graph" && by("metricsDrawer").hidden && graphSelectedID) {
+  selectGraphNode("");
+ }
+});
+// === END ATTACK GRAPH MODULE ===
 
 change(mode);
 if (!offline) {
