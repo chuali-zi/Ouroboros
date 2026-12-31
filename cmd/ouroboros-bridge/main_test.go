@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-bridge v7.0.0") {
+	if !strings.Contains(out.String(), "ouroboros-bridge v7.1.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 	out.Reset()
@@ -29,7 +30,8 @@ func TestCLIWorkflowEndToEnd(t *testing.T) {
 	if code := run([]string{"-h"}, &out, &errBuf); code != 0 {
 		t.Fatalf("help exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "v7.0.0") ||
+	if !strings.Contains(out.String(), "v7.1.0") ||
+		!strings.Contains(out.String(), "ouroboros-bridge mitigate") ||
 		!strings.Contains(out.String(), "ouroboros-bridge drift") ||
 		!strings.Contains(out.String(), "ouroboros-bridge sign-bundle") ||
 		!strings.Contains(out.String(), "ouroboros-bridge verify-bundle") {
@@ -804,11 +806,261 @@ func TestCLISignAndVerifyBundle(t *testing.T) {
 	}
 
 	// 6. Help flags return exit 0.
-	for _, sub := range []string{"sign-bundle", "verify-bundle"} {
+	for _, sub := range []string{"sign-bundle", "verify-bundle", "mitigate"} {
 		out.Reset()
 		errBuf.Reset()
 		if code := run([]string{sub, "-h"}, &out, &errBuf); code != 0 {
 			t.Fatalf("%s -h exit=%d want 0", sub, code)
 		}
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errors.New("simulated write failure")
+}
+
+func TestCLIMitigateEndToEnd(t *testing.T) {
+	testdata := filepath.Join("..", "..", "internal", "bridge", "testdata")
+	tmp := t.TempDir()
+
+	// Compile fixtures into a defense-plan.json directory first.
+	compiledDir := filepath.Join(tmp, "compiled")
+	var out, errBuf bytes.Buffer
+	code := run([]string{
+		"compile",
+		"-bundle", filepath.Join(testdata, "sample.bundle.json"),
+		"-report", filepath.Join(testdata, "sample.defense-report.json"),
+		"-out", compiledDir,
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("compile exit=%d stderr=%s", code, errBuf.String())
+	}
+	planFile := filepath.Join(compiledDir, "defense-plan.json")
+
+	// Create an ouroboros-ioc-v1 verdicts file with IPv4, IPv6, L1 (skipped), and honeytoken_id.
+	iocsFile := filepath.Join(tmp, "iocs.json")
+	iocsPayload := `{
+		"schema_version": "ouroboros-ioc-v1",
+		"items": [
+			{"type": "ipv4", "value": "198.51.100.10", "recommended_tier": "L4", "action": "contain"},
+			{"type": "ipv6", "value": "2001:db8::42", "recommended_tier": "L3", "action": "shadow_divert"},
+			{"type": "ipv4", "value": "198.51.100.250", "recommended_tier": "L1", "action": "observe"},
+			{"type": "honeytoken_id", "value": "hlk_cli_redeemed_01", "recommended_tier": "L3", "action": "shadow_divert"}
+		]
+	}`
+	if err := os.WriteFile(iocsFile, []byte(iocsPayload), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. All 4 formats to stdout (-out -) with verdicts IOCs + custom upstream & namespace.
+	formatChecks := []struct {
+		format string
+		wants  []string
+		forbid []string
+	}{
+		{
+			format: "nginx",
+			wants: []string{
+				"geo $remote_addr $ouroboros_blocked_ip {",
+				"198.51.100.10/32 1;",
+				"2001:db8::42/128 1;",
+				`"~*hlk_cli_redeemed_01" 1;`,
+				"server decoy.internal:8443 max_fails=3 fail_timeout=5s;",
+				"location = /catalog/search/4 {",
+				"proxy_pass http://ouroboros_decoy_upstream;",
+			},
+			forbid: []string{"198.51.100.250", "/wp-admin/admin-ajax.php"},
+		},
+		{
+			format: "envoy",
+			wants: []string{
+				"envoy.filters.http.rbac",
+				"action: DENY",
+				`address_prefix: "198.51.100.10"`,
+				"prefix_len: 32",
+				`address_prefix: "2001:db8::42"`,
+				"prefix_len: 128",
+				`contains: "hlk_cli_redeemed_01"`,
+				`path: "/catalog/search/4"`,
+				`cluster: "ouroboros_decoy_upstream"`,
+				`cluster: "prod_origin_cluster"`,
+				`address: "decoy.internal"`,
+				"port_value: 8443",
+			},
+			forbid: []string{"198.51.100.250", "/wp-admin/admin-ajax.php"},
+		},
+		{
+			format: "k8s-netpol",
+			wants: []string{
+				"apiVersion: networking.k8s.io/v1",
+				"kind: NetworkPolicy",
+				`namespace: "edge-ops"`,
+				`cidr: "0.0.0.0/0"`,
+				`"198.51.100.10/32"`,
+				`cidr: "::/0"`,
+				`"2001:db8::42/128"`,
+				`"169.254.169.254/32"`,
+				"port: 53",
+				"podSelector: {}",
+			},
+			forbid: []string{"198.51.100.250"},
+		},
+		{
+			format: "modsec",
+			wants: []string{
+				`SecRule REMOTE_ADDR "@ipMatch 198.51.100.10/32" "id:9900001,`,
+				`SecRule REMOTE_ADDR "@ipMatch 2001:db8::42/128" "id:9900002,`,
+				`SecRule REQUEST_URI "@beginsWith /catalog/search/4"`,
+				`@contains hlk_cli_redeemed_01`,
+			},
+			forbid: []string{"198.51.100.250", "/wp-admin/admin-ajax.php"},
+		},
+	}
+
+	for _, fc := range formatChecks {
+		t.Run("stdout-"+fc.format, func(t *testing.T) {
+			var o, e bytes.Buffer
+			code := run([]string{
+				"mitigate",
+				"-in", planFile,
+				"-format", fc.format,
+				"-verdicts", iocsFile,
+				"-decoy-upstream", "decoy.internal:8443",
+				"-namespace", "edge-ops",
+				"-out", "-",
+			}, &o, &e)
+			if code != 0 {
+				t.Fatalf("mitigate %s stdout exit=%d stderr=%s", fc.format, code, e.String())
+			}
+			body := o.String()
+			for _, w := range fc.wants {
+				if !strings.Contains(body, w) {
+					t.Errorf("mitigate %s stdout missing %q:\n%s", fc.format, w, body)
+				}
+			}
+			for _, f := range fc.forbid {
+				if strings.Contains(body, f) {
+					t.Errorf("mitigate %s stdout leaked %q:\n%s", fc.format, f, body)
+				}
+			}
+		})
+	}
+
+	// 2. Write to -out file from raw pentest bundle and from compiled directory.
+	outNginx := filepath.Join(tmp, "out", "mitigate.conf")
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{
+		"mitigate",
+		"-in", filepath.Join(testdata, "sample.bundle.json"),
+		"-format", "nginx",
+		"-verdicts", iocsFile,
+		"-out", outNginx,
+	}, &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("mitigate -out file exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "Compiled nginx mitigation") || !strings.Contains(out.String(), outNginx) {
+		t.Fatalf("unexpected stdout summary for -out file: %q", out.String())
+	}
+	diskBytes, err := os.ReadFile(outNginx)
+	if err != nil || !strings.Contains(string(diskBytes), "198.51.100.10/32 1;") || strings.Contains(string(diskBytes), "/wp-admin/admin-ajax.php") {
+		t.Fatalf("unexpected written nginx file: err=%v\n%s", err, string(diskBytes))
+	}
+
+	// Compiled directory as -in also succeeds.
+	out.Reset()
+	errBuf.Reset()
+	if code := run([]string{"mitigate", "-in", compiledDir, "-format", "modsec"}, &out, &errBuf); code != 0 {
+		t.Fatalf("mitigate with compiled dir -in exit=%d stderr=%s", code, errBuf.String())
+	}
+	if !strings.Contains(out.String(), "id:9900001") {
+		t.Fatalf("expected modsec output from compiled dir, got:\n%s", out.String())
+	}
+
+	// 3. Exit code 2 cases: invalid flags, format, upstream, namespace, missing/symlink/bad inputs.
+	badJSON := filepath.Join(tmp, "bad.json")
+	if err := os.WriteFile(badJSON, []byte(`{broken`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	symIn := filepath.Join(tmp, "sym-in.json")
+	if err := os.Symlink(planFile, symIn); err != nil {
+		t.Fatal(err)
+	}
+	symVerdicts := filepath.Join(tmp, "sym-verdicts.json")
+	if err := os.Symlink(iocsFile, symVerdicts); err != nil {
+		t.Fatal(err)
+	}
+
+	exit2Cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "missing-all", args: []string{"mitigate"}},
+		{name: "missing-in", args: []string{"mitigate", "-format", "nginx"}},
+		{name: "missing-format", args: []string{"mitigate", "-in", planFile}},
+		{name: "unknown-flag", args: []string{"mitigate", "-bogus"}},
+		{name: "extra-positional", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "extra"}},
+		{name: "invalid-format", args: []string{"mitigate", "-in", planFile, "-format", "iptables"}},
+		{name: "invalid-format-newline", args: []string{"mitigate", "-in", planFile, "-format", "nginx\n"}},
+		{name: "invalid-upstream-host", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-decoy-upstream", "badhost"}},
+		{name: "invalid-upstream-port0", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-decoy-upstream", "127.0.0.1:0"}},
+		{name: "invalid-upstream-port-high", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-decoy-upstream", "127.0.0.1:70000"}},
+		{name: "invalid-upstream-inject", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-decoy-upstream", "127.0.0.1:8080;evil"}},
+		{name: "empty-upstream-explicit", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-decoy-upstream", ""}},
+		{name: "invalid-namespace-upper", args: []string{"mitigate", "-in", planFile, "-format", "k8s-netpol", "-namespace", "Prod"}},
+		{name: "invalid-namespace-inject", args: []string{"mitigate", "-in", planFile, "-format", "k8s-netpol", "-namespace", "default\n---\nkind: Secret"}},
+		{name: "empty-namespace-explicit", args: []string{"mitigate", "-in", planFile, "-format", "k8s-netpol", "-namespace", ""}},
+		{name: "missing-in-file", args: []string{"mitigate", "-in", filepath.Join(tmp, "nope.json"), "-format", "nginx"}},
+		{name: "symlink-in", args: []string{"mitigate", "-in", symIn, "-format", "nginx"}},
+		{name: "bad-json-in", args: []string{"mitigate", "-in", badJSON, "-format", "nginx"}},
+		{name: "symlink-verdicts", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-verdicts", symVerdicts}},
+		{name: "bad-json-verdicts", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-verdicts", badJSON}},
+	}
+	for _, tc := range exit2Cases {
+		t.Run("exit2-"+tc.name, func(t *testing.T) {
+			var o, e bytes.Buffer
+			if code := run(tc.args, &o, &e); code != 2 {
+				t.Fatalf("args=%v got exit=%d want 2 (stdout=%q stderr=%q)", tc.args, code, o.String(), e.String())
+			}
+		})
+	}
+
+	// 4. Exit code 1 cases: write I/O errors (symlink -out, directory -out, file-as-parent -out, stdout write failure).
+	victim := filepath.Join(tmp, "victim.conf")
+	if err := os.WriteFile(victim, []byte("untouched"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	symOut := filepath.Join(tmp, "sym-out.conf")
+	if err := os.Symlink(victim, symOut); err != nil {
+		t.Fatal(err)
+	}
+
+	exit1Cases := []struct {
+		name string
+		args []string
+	}{
+		{name: "symlink-out", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-out", symOut}},
+		{name: "dir-out", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-out", compiledDir}},
+		{name: "file-parent-out", args: []string{"mitigate", "-in", planFile, "-format", "nginx", "-out", filepath.Join(victim, "child.conf")}},
+	}
+	for _, tc := range exit1Cases {
+		t.Run("exit1-"+tc.name, func(t *testing.T) {
+			var o, e bytes.Buffer
+			if code := run(tc.args, &o, &e); code != 1 {
+				t.Fatalf("args=%v got exit=%d want 1 (stdout=%q stderr=%q)", tc.args, code, o.String(), e.String())
+			}
+		})
+	}
+	if rawVictim, err := os.ReadFile(victim); err != nil || string(rawVictim) != "untouched" {
+		t.Fatalf("symlink -out modified victim: err=%v content=%q", err, string(rawVictim))
+	}
+
+	// Failing stdout writer also returns exit code 1.
+	errBuf.Reset()
+	if code := run([]string{"mitigate", "-in", planFile, "-format", "nginx", "-out", "-"}, failingWriter{}, &errBuf); code != 1 {
+		t.Fatalf("failing stdout writer got exit=%d want 1 (stderr=%q)", code, errBuf.String())
 	}
 }

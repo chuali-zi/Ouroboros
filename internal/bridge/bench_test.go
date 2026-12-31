@@ -143,3 +143,55 @@ func BenchmarkBridgeDrift(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkBridgeMitigateAll4(b *testing.B) {
+	raw, err := LoadSources(
+		filepath.Join("testdata", "sample.bundle.json"),
+		filepath.Join("testdata", "sample.defense-report.json"),
+		"",
+	)
+	if err != nil {
+		b.Fatalf("LoadSources: %v", err)
+	}
+	fixedNow := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
+	res, err := Compile(raw, CompileOptions{Now: fixedNow})
+	if err != nil {
+		b.Fatalf("Compile: %v", err)
+	}
+	iocs := []byte(`{
+		"schema_version": "ouroboros-ioc-v1",
+		"items": [
+			{"type": "ipv4", "value": "198.51.100.10", "recommended_tier": "L4", "action": "contain"},
+			{"type": "ipv4", "value": "198.51.100.11", "recommended_tier": "L3", "action": "shadow_divert"},
+			{"type": "ipv6", "value": "2001:db8::1", "recommended_tier": "L4", "action": "contain"},
+			{"type": "ipv6", "value": "2001:db8::2", "recommended_tier": "L3", "action": "shadow_divert"},
+			{"type": "honeytoken_id", "value": "hlk_bench_tok_01", "recommended_tier": "L3", "action": "shadow_divert"},
+			{"type": "honeytoken_id", "value": "hlk_bench_tok_02", "recommended_tier": "L4", "action": "contain"}
+		]
+	}`)
+	input, err := BuildMitigationInputFromBytes(res.DefensePlanJSON, iocs, MitigationOptions{
+		DecoyUpstream: "127.0.0.1:8080",
+		Namespace:     "edge-prod",
+		Now:           fixedNow,
+	})
+	if err != nil {
+		b.Fatalf("BuildMitigationInputFromBytes: %v", err)
+	}
+	formats := []string{
+		MitigationFormatNginx,
+		MitigationFormatEnvoy,
+		MitigationFormatK8sNetPol,
+		MitigationFormatModSec,
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for _, format := range formats {
+			out, err := CompileMitigation(input, format)
+			if err != nil || len(out.Body) == 0 {
+				b.Fatalf("CompileMitigation(%s) failed: err=%v len=%d", format, err, len(out.Body))
+			}
+		}
+	}
+}

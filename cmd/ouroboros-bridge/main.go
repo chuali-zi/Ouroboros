@@ -1,11 +1,12 @@
-// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v7.0
+// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v7.1
 // dynamic defense artifacts (scenario.json, nginx-defense.conf, envoy-routes.json,
-// defense-plan.json, and optional federation-mesh.json), diffs defense plans with
-// auto-retire governance emission, validates compiled artifacts offline via
-// preflight, audits policy drift and high-value route coverage via drift, signs
-// and verifies HMAC-SHA256 policy distribution bundles via sign-bundle and
-// verify-bundle, and feeds live Ouroboros JSONL/OCSF telemetry back into Zhuying
-// governance.json.
+// defense-plan.json, and optional federation-mesh.json), emits zero-refactor
+// virtual-patch and active containment rules (nginx, envoy, k8s-netpol, modsec)
+// via mitigate, diffs defense plans with auto-retire governance emission,
+// validates compiled artifacts offline via preflight, audits policy drift and
+// high-value route coverage via drift, signs and verifies HMAC-SHA256 policy
+// distribution bundles via sign-bundle and verify-bundle, and feeds live
+// Ouroboros JSONL/OCSF telemetry back into Zhuying governance.json.
 package main
 
 import (
@@ -27,10 +28,11 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v7.0.0"
+const version = "v7.1.0"
 
-const usage = `ouroboros-bridge — Ouroboros v7.0.0 Pre-Pentest-to-Dynamic-Defense Compiler
+const usage = `ouroboros-bridge — Ouroboros v7.1.0 Pre-Pentest-to-Dynamic-Defense Compiler
   ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-nodes <comma-list>] [-out <dir>] [-strict]
+  ouroboros-bridge mitigate -in <findings.json|policy.json> -format nginx|envoy|k8s-netpol|modsec [-verdicts <iocs.json>] [-decoy-upstream 127.0.0.1:8080] [-namespace default] [-out <file|->]
   ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-retire-out <file>] [-json]
   ouroboros-bridge preflight -dir <compiled-out> [-governance <file>] [-json]
   ouroboros-bridge drift -plan <defense-plan.json> -scenario <scenario.json> [-governance <gov.json>] [-json]
@@ -58,6 +60,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	case "compile":
 		return runCompile(args[1:], stdout, stderr)
+	case "mitigate":
+		return runMitigate(args[1:], stdout, stderr)
 	case "diff":
 		return runDiff(args[1:], stdout, stderr)
 	case "preflight":
@@ -160,6 +164,91 @@ func runCompile(args []string, stdout, stderr io.Writer) int {
 	for _, p := range written {
 		fmt.Fprintln(stdout, "  wrote:", p)
 	}
+	return 0
+}
+
+func runMitigate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("mitigate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	inPath := fs.String("in", "", "path to defense-plan.json, policy JSON, pentest findings JSON, or compiled output directory")
+	format := fs.String("format", "", "target mitigation format: nginx|envoy|k8s-netpol|modsec")
+	verdictsPath := fs.String("verdicts", "", "optional path to Ouroboros iocs.json (ouroboros-ioc-v1) or verdicts JSON")
+	decoyUpstream := fs.String("decoy-upstream", bridge.DefaultMitigationDecoyUpstream, "Ouroboros decoy upstream host:port (default 127.0.0.1:8080)")
+	namespace := fs.String("namespace", bridge.DefaultMitigationNamespace, "Kubernetes namespace (RFC 1123 DNS label) for k8s-netpol")
+	outPath := fs.String("out", "-", "output file path (non-symlink atomic 0644) or - for stdout")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "ouroboros-bridge mitigate: unexpected positional arguments")
+		return 2
+	}
+	if strings.TrimSpace(*inPath) == "" || strings.TrimSpace(*format) == "" {
+		fmt.Fprintln(stderr, "ouroboros-bridge mitigate: -in and -format are required")
+		return 2
+	}
+
+	var visitedUpstream, visitedNamespace bool
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "decoy-upstream":
+			visitedUpstream = true
+		case "namespace":
+			visitedNamespace = true
+		}
+	})
+	if visitedUpstream && *decoyUpstream == "" {
+		fmt.Fprintln(stderr, "ouroboros-bridge mitigate: -decoy-upstream must not be empty")
+		return 2
+	}
+	if visitedNamespace && *namespace == "" {
+		fmt.Fprintln(stderr, "ouroboros-bridge mitigate: -namespace must not be empty")
+		return 2
+	}
+
+	canonFormat, err := bridge.ValidateMitigationFormat(*format)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge mitigate: %v\n", err)
+		return 2
+	}
+
+	input, err := bridge.LoadMitigationInputFiles(*inPath, *verdictsPath, bridge.MitigationOptions{
+		DecoyUpstream: *decoyUpstream,
+		Namespace:     *namespace,
+		Now:           time.Now().UTC(),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge mitigate: %v\n", err)
+		return 2
+	}
+
+	res, err := bridge.CompileMitigation(input, canonFormat)
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge mitigate: %v\n", err)
+		return 2
+	}
+
+	trimmedOut := strings.TrimSpace(*outPath)
+	if trimmedOut == "" || trimmedOut == "-" {
+		if _, err := stdout.Write(res.Body); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge mitigate: write stdout: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+
+	if err := bridge.WriteMitigationFile(trimmedOut, res.Body); err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge mitigate: write %s: %v\n", trimmedOut, err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Compiled %s mitigation · rules=%d ips=%d routes=%d tokens=%d · wrote=%s (%d bytes)\n",
+		res.Format, res.RuleCount, res.BlockedIPs, res.RouteCount, res.TokenCount, trimmedOut, len(res.Body))
 	return 0
 }
 
