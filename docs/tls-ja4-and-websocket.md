@@ -1,59 +1,59 @@
-# Ouroboros v6.3.0 原生 TLS JA4 指纹、WebSocket 诱捕与 24/7 韧性运维权威手册
+# Ouroboros v6.4.0 原生 TLS JA4 指纹、WebSocket 诱捕与 24/7 韧性运维权威手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v6.3.0**（始于 v4.2.0，现已与 gRPC/h2c 诱饵、离线/在线 `ouroboros-timeline-v1` 杀伤链血缘时间线、7 格式离线金丝雀、OASIS TAXII 2.1 只读威胁情报服务端、AMQP 0-9-1 消息队列诱饵、C7 Search 搜索集群诱饵、签名策略分发包、联邦集群指挥面、Edge 远程防回滚热更新、MySQL v10、Docker/OCI 容器 API、`ouroboros doctor`、LDAPv3/Memcached、Vault/Consul/etcd 云密钥控制面、Edge 突发自动分流、Bridge `drift`、Console UI v6.3 与 `ouroboros-sim -gauntlet` 5 原型 9 路解耦有线演练场完成全栈协同）四大核心能力的权威工程参考手册，所有常量、函数签名、结构体字段、线缆字节偏移、HTTP/WS 状态码、锁边界与 CLI 参数均逐字核对自仓库 Go 1.22 零依赖源码（全仓 **33/33 有测试覆盖 Go 包**，零第三方 `require`，零 CGO，零 `os/exec`）：
+本文档是 **Ouroboros v6.4.0**（始于 v4.2.0，现已与 MQTT 3.1.1 IoT/OT 线缆诱饵、C8 AI Agent 认知陷阱与 A2A/LLMs 发现面、gRPC/h2c 诱饵、离线/在线 `ouroboros-timeline-v1` 杀伤链血缘时间线、7 格式离线金丝雀、OASIS TAXII 2.1 只读威胁情报服务端、AMQP 0-9-1 消息队列诱饵、C7 Search 搜索集群诱饵、签名策略分发包、联邦集群指挥面、Edge 远程防回滚热更新、MySQL v10、Docker/OCI 容器 API、`ouroboros doctor`、LDAPv3/Memcached、Vault/Consul/etcd 云密钥控制面、Edge 突发自动分流、Bridge `drift`、Console UI v6.4 与 `ouroboros-sim -gauntlet` 5 原型 10 路解耦有线演练场完成全栈协同）四大核心能力的权威工程参考手册，所有常量、函数签名、结构体字段、线缆字节偏移、HTTP/WS 状态码、锁边界与 CLI 参数均逐字核对自仓库 Go 1.22 零依赖源码（全仓 **34/34 有测试覆盖 Go 包**，零第三方 `require`，零 CGO，零 `os/exec`）：
 
 1. **纯 Go 原生 TLS ClientHello JA4 被动指纹引擎（`internal/tlsfp/`）**：纯 Go 1.22 标准库无环叶包、零阻塞规避 Go `net/http` `(*tls.Conn)` 混凝土类型断言的 `WrapListener` + `prefixConn` + `ConnContext` 架构、RFC 8701 GREASE 剔除与 36 字节确定性 JA4 算法、`GenerateEphemeralCert` 零 OpSec 泄露与 `LoadCertFiles` `0600`/TOCTOU 校验（可由 `ouroboros doctor -tls-cert -tls-key` 自动化审计）、`ouroboros` / `ouroboros-edge` `-tls-listen` 接入，以及 OASIS TAXII 2.1 / STIX 2.1 / OCSF `2004` / Sigma v2 / IOC / 离线取证与时间线全链路透传；
 2. **纯 Go RFC 6455 双向 WebSocket 诱捕面（`internal/site/ws.go`）与 `GET /mcp` Streamable HTTP SSE（`internal/site/mcp.go`）**：`/ws`、`/api/v1/ws`、`/api/e<6hex>/ws` 路由、`Store.Execute` 锁外 `Hijack()` 架构、`426 Upgrade Required` 优雅降级、分配前 `8 KiB` 帧校验、`1002`/`1009`/`1000` 关闭码、`ChannelWebSocket = 23` 令牌签发与零输入反射，以及向后兼容 `405 Allow: POST` 的有界 3 帧 `GET /mcp` SSE；
 3. **24/7 有界遥测日志自动轮转与 Webhook 轻量退避重试（`internal/engine/sinks.go`）**：`-log-max-bytes` / `-log-max-backups`、`Lstat` 禁符号链接与 `0600` 原子轮转（单后台协程零 `Store.mu` 嵌套锁）、OpenMetrics `#53 ouroboros_sink_log_rotations_total` 与 `OuroborosSinkLogRotationsHigh` 告警，以及受 `stopCtx` 控制绝不阻塞优雅停机的 `50ms`/`150ms` 最多 2 次 Webhook 重试；
-4. **`ouroboros-sim v6.3.0` CI/CD 性能与精度回归闸门及 `-gauntlet` 演练场（`cmd/ouroboros-sim/` + `internal/adversary/`）**：默认模式全开 **21 项专项（含 `-grpc=true`）**并支持 `-baseline-out` / `-compare` / `-max-regression-pct` 原子基线回归断言；`-gauntlet` 模式提供 5 原型 **9 路解耦有线诱饵**全真回环对抗演练场与三格式计分卡。
+4. **`ouroboros-sim v6.4.0` CI/CD 性能与精度回归闸门及 `-gauntlet` 演练场（`cmd/ouroboros-sim/` + `internal/adversary/`）**：默认模式全开 **23 项专项（含 `-mqtt=true` 与 `-agent-trap=true`）**并支持 `-baseline-out` / `-compare` / `-max-regression-pct` 原子基线回归断言；`-gauntlet` 模式提供 5 原型 **10 路解耦有线诱饵 + C8 Agent Trap** 全真回环对抗演练场与三格式计分卡。
 
 ---
 
 ## 1. 端到端架构总览
 
-从原生 HTTPS/WSS 入口经限流连接层与无阻塞 `prefixConn` 捕获 36 字节 JA4 指纹，到锁外 `Hijack()` RFC 6455 WebSocket 双向诱捕与 `GET /mcp` Streamable HTTP SSE，再经 `Store.Execute` 汇入 24/7 自动轮转日志、带退避重试的 Signed Webhook v2、OASIS TAXII 2.1 / STIX / OCSF / Sigma / IOC / Forensics & Timeline、Console UI v6.3 与 **63 族 Core OpenMetrics** 观测面，全链路严格坚守三级锁序与严格无环 Import DAG：
+从原生 HTTPS/WSS 入口经限流连接层与无阻塞 `prefixConn` 捕获 36 字节 JA4 指纹，到锁外 `Hijack()` RFC 6455 WebSocket 双向诱捕与 `GET /mcp` Streamable HTTP SSE，再经 `Store.Execute` 汇入 24/7 自动轮转日志、带退避重试的 Signed Webhook v2、OASIS TAXII 2.1 / STIX / OCSF / Sigma / IOC / Forensics & Timeline、Console UI v6.4 与 **65 族 Core OpenMetrics** 观测面，全链路严格坚守三级锁序与严格无环 Import DAG：
 
 ```mermaid
 flowchart LR
     subgraph Clients["攻击客户端与边缘入口"]
         HTTPS["HTTPS / WSS / HTTP2 客户端 (TLS ClientHello)"]
-        EDGE["ouroboros-edge v6.3.0 (-tls-listen 原生 HTTPS + 远程签名拉取 + 突发分流)"]
+        EDGE["ouroboros-edge v6.4.0 (-tls-listen 原生 HTTPS + 远程签名拉取 + 突发分流)"]
         MCP["MCP Streamable HTTP 客户端 (GET /mcp Accept: text/event-stream)"]
     end
 
     subgraph NetTLS["网络限流与纯 Go TLS JA4 层 (internal/server + internal/tlsfp)"]
         LIM["server.limited TCP 连接槽 (128/256, *server.conn.Unwrap)"]
-        WRAP["tlsfp.WrapListener (Accept O(1) 零 I/O -> 返回真实 *tls.Conn)"]
-        PEEK["prefixConn 首次 Read 有界 peek (<=16 KiB, 5s 超时) -> atomic ja4Holder"]
-        CTX["http.Server.ConnContext -> tlsfp.ConnContext (O(1) 注入 ctx)"]
+        WRAP["tlsfp.WrapListener (Accept O(1) 零 I/O → 返回真实 *tls.Conn)"]
+        PEEK["prefixConn 首次 Read 有界 peek (≤16 KiB, 5s 超时) → atomic ja4Holder"]
+        CTX["http.Server.ConnContext → tlsfp.ConnContext (O(1) 注入 ctx)"]
         LIM --> WRAP --> PEEK --> CTX
     end
 
     subgraph Site["HTTP / WebSocket / MCP 诱捕面 (internal/site)"]
-        DISPATCH["Site.ServeHTTP (JA4FromContext -> meta.JA4)"]
+        DISPATCH["Site.ServeHTTP (JA4FromContext → meta.JA4)"]
         WSLOCK["Store.Execute 锁内: 记 ws_decoy + 签发 ChannelWebSocket=23 + 构造 session_ready"]
-        WSHIJACK["释放全部锁 -> Tarpit -> Hijack() -> RFC 6455 101 + 有界帧循环 (8KiB/16帧/10s/30s)"]
-        MCPSSE["handleMCP: Accept 含 text/event-stream -> 有界 3帧 SSE (否则 405 Allow: POST)"]
+        WSHIJACK["释放全部锁 → Tarpit → Hijack() → RFC 6455 101 + 有界帧循环 (8KiB/16帧/10s/30s)"]
+        MCPSSE["handleMCP: Accept 含 text/event-stream → 有界 3帧 SSE (否则 405 Allow: POST)"]
         DISPATCH --> WSLOCK --> WSHIJACK
         DISPATCH --> MCPSSE
     end
 
     subgraph Core["引擎、24/7 韧性 Sink 与全链路可观测 (internal/engine + console + forensics)"]
-        STORE["engine.Store (Event.JA4 / CampaignSummary.JA4s<=8 / WebSocketSessions)"]
+        STORE["engine.Store (Event.JA4 / CampaignSummary.JA4s≤8 / WebSocketSessions)"]
         LOG["logSink 单后台协程 (-log-max-bytes / -log-max-backups 0600 原子轮转)"]
         WH["webhookSink (网络错/5xx 重试 50ms/150ms 最多2次, stopCtx 可取消)"]
-        SOC["TAXII 2.1 + STIX x_ouroboros_ja4 + OCSF v6.3.0 unmapped.ja4 + Sigma tls.ja4 + Forensics & Timeline"]
-        OBS["Console UI v6.3 (Timeline Tab + TAXII抽屉 + 19协议卡 + /control/cluster + 23协议图谱) + /control/metrics (63族)"]
+        SOC["TAXII 2.1 + STIX x_ouroboros_ja4 + OCSF v6.4.0 unmapped.ja4 + Sigma tls.ja4 + Forensics & Timeline"]
+        OBS["Console UI v6.4 (Timeline Tab + TAXII抽屉 + 21协议卡 + /control/cluster + 25协议图谱) + /control/metrics (65族)"]
         STORE --> LOG
         STORE --> WH
         STORE --> SOC
         STORE --> OBS
     end
 
-    subgraph CI["CI/CD 仿真、基线回归与 5 原型 9 路有线演练场 (cmd/ouroboros-sim v6.3.0)"]
-        SIM["ouroboros-sim (21项快测 + -compare 基线闸门 + -gauntlet 5原型9路有线演练场)"]
+    subgraph CI["CI/CD 仿真、基线回归与 5 原型 10 路有线演练场 (cmd/ouroboros-sim v6.4.0)"]
+        SIM["ouroboros-sim (23项快测 + -compare 基线闸门 + -gauntlet 5原型10路有线演练场)"]
     end
 
     HTTPS --> LIM
@@ -72,7 +72,7 @@ flowchart LR
 
 ### 2.1 纯 Go 1.22 标准库无环叶包边界
 
-`internal/tlsfp` 作为纯 Go 标准库无环叶包（全仓已达 **33/33 有测试覆盖 Go 包**），严格坚守零依赖红线：
+`internal/tlsfp` 作为纯 Go 标准库无环叶包（全仓已达 **34/34 有测试覆盖 Go 包**），严格坚守零依赖红线：
 
 - **实际导入核验**：`go list -f '{{.Imports}}' ./internal/tlsfp` 仅包含 Go 1.22 标准库；
 - **四零禁令**：**零 `internal/*` 导入**、**零 `regexp`**、**零 `os/exec`**、**零第三方 `require`**。
@@ -96,7 +96,7 @@ Ouroboros 采用四步零破坏组合架构彻底解决上述两个工程陷阱�
 
 ### 2.3 RFC 8701 GREASE 剔除与 36 字节确定性 JA4 算法（`internal/tlsfp/ja4.go`）
 
-`ParseClientHello(record []byte) (Info, error)` 纯字节流解析单条完整 TLS `ClientHello` 记录（5 字节记录头 `0x16` + 4 字节握手头 `0x01` + `ClientHello` 体），全程使用栈上固定数组（`cipherStack [64]uint16`、`extStack [64]uint16`、`sigStack [32]uint16`、`scratch [512]byte`），v6.3.0 实测 **`705.3 ns/op`、`122 B/op`、`4 allocs/op`**。
+`ParseClientHello(record []byte) (Info, error)` 纯字节流解析单条完整 TLS `ClientHello` 记录（5 字节记录头 `0x16` + 4 字节握手头 `0x01` + `ClientHello` 体），全程使用栈上固定数组（`cipherStack [64]uint16`、`extStack [64]uint16`、`sigStack [32]uint16`、`scratch [512]byte`），v6.4.0 实测 **`728.8 ns/op`、`122 B/op`、`4 allocs/op`**。
 
 **核心常量与返回结构**：
 - `MaxClientHelloBytes = 16 << 10`（`16 KiB`），`DefaultHandshakePeekTimeout = 5 * time.Second`，`MaxCertFileBytes = 256 << 10`（`256 KiB`）。
@@ -139,10 +139,10 @@ t <ver:2> <sni:d|i> <ciphers:02d> <exts:02d> <alpn:2> _ <ja4_b:12hex> _ <ja4_c:1
 **JA4 全链路遥测与威胁情报透传**：
 - **核心引擎（`internal/engine/engine.go`）**：`MaxJA4sPerCampaign = 8`；`RequestMeta.JA4` 写入 `Event.JA4`（`json:"ja4,omitempty"`）与战役去重列表 `CampaignSummary.JA4s`（`json:"ja4s,omitempty"`，`cloneCampaignSummary` 深拷贝），同步递增 `Counters.TLSFingerprints` 与 OpenMetrics **`#51 ouroboros_tls_fingerprints_total`**（严格零标签，绝不将 JA4/SNI 暴露为 Prometheus 标签防高基数爆炸）。
 - **OASIS TAXII 2.1 & STIX 2.1（`internal/engine/stix.go` + `internal/console/taxii.go`）**：`STIXObject.XOuroborosJA4 []string`（`json:"x_ouroboros_ja4,omitempty"`）按字典序挂载于每场战役的 `indicator` 对象，并自动经 `GET /control/taxii2/api/collections/ouroboros-verdicts/objects/` 增量分发。
-- **OCSF `2004`（`internal/engine/ocsf.go`）**：`OCSFProductVersion = "v6.3.0"`，`FormatOCSFEvent` 当 `ev.JA4 != ""` 时写入 `unmapped["ja4"]`。
+- **OCSF `2004`（`internal/engine/ocsf.go`）**：`OCSFProductVersion = "v6.4.0"`，`FormatOCSFEvent` 当 `ev.JA4 != ""` 时写入 `unmapped["ja4"]`。
 - **在线 Sigma v2 与 IOC（`internal/engine/soc_export.go`）**：Sigma Rule 3 在观测到 JA4 时追加 `selection_tls_ja4`（字段 `tls.ja4`）；IOC 导出新增 `type="ja4"`（`labels: ["tls-ja4"]`）。
 - **离线全链路取证与时间线（`internal/forensics/{forensics,render,timeline}.go`）**：同时解析 native `event.ja4` 与 OCSF `unmapped.ja4`，填充 `CampaignReport.JA4s`、`WorkerProfile.JA4`（确定性最小字典序）与 `TimelineEntry.JA4`；Markdown 报告展示 **`TLS JA4 指纹`**，离线 Sigma Rule 3 同步输出 `selection_tls_ja4`（`tls.ja4`），IOC 归并 `type="ja4"`。
-- **Console UI v6.3（`internal/console/app.js`）**：顶部 **19 张协议态势卡**含 **`TLS JA4 指纹`** 卡片；战役详情展示 `TLS JA4 指纹 (<N>)`，事件行附加 `[ja4=<ja4>]` 标注。
+- **Console UI v6.4（`internal/console/app.js`）**：顶部 **21 张协议态势卡**含 **`TLS JA4 指纹`** 卡片；战役详情展示 `TLS JA4 指纹 (<N>)`，事件行附加 `[ja4=<ja4>]` 标注。
 
 ---
 
@@ -161,7 +161,7 @@ t <ver:2> <sni:d|i> <ciphers:02d> <exts:02d> <alpn:2> _ <ja4_b:12hex> _ <ja4_c:1
 | `MaxWSFrames` | `16` | 单次 WebSocket 会话最多接收处理的客户端帧数，达限后发 Close **`1000`** 优雅关闭 |
 | `WSIdleTimeout` | `10 * time.Second` | 单帧读写空闲截止时间，每步取 `min(now + WSIdleTimeout, hardDeadline)` |
 | `WSMaxDuration` | `30 * time.Second` | 单次 WebSocket 连接最长存活硬截止时间，防止慢速连接长期占用槽位 |
-| `ParseWSFrame(raw []byte)` | `(WSFrame, int, error)` | 纯 Go 零拷贝解包导出函数（不修改入参切片），受 `FuzzWSFrameParser` 与 `BenchmarkSiteWSParseFrame`（`101.3 ns/op, 96 B/op, 1 alloc/op`）守卫 |
+| `ParseWSFrame(raw []byte)` | `(WSFrame, int, error)` | 纯 Go 零拷贝解包导出函数（不修改入参切片），受 `FuzzWSFrameParser` 与 `BenchmarkSiteWSParseFrame`（`101.7 ns/op, 96 B/op, 1 alloc/op`）守卫 |
 | `ErrWSFrameIncomplete` / `ErrWSFrameTooLarge` / `ErrWSProtocol` | 导出哨兵错误 | 精确区分半包、超 `8 KiB` 帧与协议违例（非零 RSV、未知 Opcode、控制帧分片或 `> 125 B`、未掩码客户端帧、`Close` 1 字节载荷等） |
 
 **严格锁边界（严禁在 `Store.Execute` 内执行 `Hijack` 或长连接 I/O）**：
@@ -178,7 +178,7 @@ t <ver:2> <sni:d|i> <ciphers:02d> <exts:02d> <alpn:2> _ <ja4_b:12hex> _ <ja4_c:1
      - `0x8` Close、空闲超时、硬截止超时或达到 16 帧上限：回 Close **`1000`**（Normal Closure）优雅关闭；
      - `0x1` Text / `0x2` Binary（含 `0x0` Continuation 合法分片重组）：回复确定性世界品牌化 **`telemetry_ack`** JSON（递增 `seq`），**严格零用户输入反射、零 OpSec 泄露**。
 
-**全链路联动**：命中 `ws_decoy` 或 `ChannelWebSocket = 23` 时，引擎递增 OpenMetrics **`#52 ouroboros_websocket_sessions_total`**、触发告警 **`OuroborosWebSocketDecoyProbed`**，STIX 2.1 附加 **`"websocket-decoy"`** 标签，在线与离线 Sigma Rule 3 纳入 **`ws_decoy`**，IOC 协议映射为 **`"websocket"`**，Console UI v6.3 顶部 **19 张协议态势卡**与 5 层纯 SVG 攻击拓扑同步可视化。
+**全链路联动**：命中 `ws_decoy` 或 `ChannelWebSocket = 23` 时，引擎递增 OpenMetrics **`#52 ouroboros_websocket_sessions_total`**、触发告警 **`OuroborosWebSocketDecoyProbed`**，STIX 2.1 附加 **`"websocket-decoy"`** 标签，在线与离线 Sigma Rule 3 纳入 **`ws_decoy`**，IOC 协议映射为 **`"websocket"`**，Console UI v6.4 顶部 **21 张协议态势卡**与 5 层纯 SVG 攻击拓扑同步可视化。
 
 ### 3.2 `GET /mcp` Streamable HTTP SSE（向后兼容 `405 Allow: POST`）
 
@@ -210,7 +210,7 @@ t <ver:2> <sni:d|i> <ciphers:02d> <exts:02d> <alpn:2> _ <ja4_b:12hex> _ <ja4_c:1
 **核心安全与并发不变量**：
 - **全程禁符号链接与防 TOCTOU**：`OpenLogWriter` 与每次 `logSink.rotate()` 均调用 `rejectSymlinkIfExists`（基于 `os.Lstat`）检查活动文件及全部备份槽 `<target>.1..N`，拒绝任何符号链接与非普通文件；`OpenLogWriter` 额外通过 `os.SameFile` 验证打开句柄一致性并强制 `0600` 权限。
 - **单后台协程原子轮转（绝不与 `Store.mu` 嵌套锁）**：`rotate()` 仅运行于 `logSink.run()` 独占后台协程内，依次执行关闭当前句柄 → 删除最老备份 `.N` → 倒序 `os.Rename` 将 `.N-1 -> .N` 直至 `<target> -> <target>.1` → 以 **`os.O_CREATE | os.O_EXCL | os.O_WRONLY` + `0600`** 创建全新活动文件 → 原子递增 `s.logRotations.Add(1)`。
-- **可观测联动**：`SinkStatus` 透出 `log_max_bytes` / `log_max_backups`，`Counters` 透出 `log_rotations`；OpenMetrics 包含 **`#53 ouroboros_sink_log_rotations_total`**（`counter`），`deploy/prometheus/alerts.yml` 内置告警 **`OuroborosSinkLogRotationsHigh`**（`increase(ouroboros_sink_log_rotations_total[15m]) > 10`）；Console UI v6.3 实时展示轮转阈值与累计轮转次数。
+- **可观测联动**：`SinkStatus` 透出 `log_max_bytes` / `log_max_backups`，`Counters` 透出 `log_rotations`；OpenMetrics 包含 **`#53 ouroboros_sink_log_rotations_total`**（`counter`），`deploy/prometheus/alerts.yml` 内置告警 **`OuroborosSinkLogRotationsHigh`**（`increase(ouroboros_sink_log_rotations_total[15m]) > 10`）；Console UI v6.4 实时展示轮转阈值与累计轮转次数。
 
 ### 4.2 Signed Webhook v2 轻量退避重试
 
@@ -222,7 +222,7 @@ t <ver:2> <sni:d|i> <ciphers:02d> <exts:02d> <alpn:2> _ <ja4_b:12hex> _ <ja4_c:1
 
 ---
 
-## 5. `ouroboros-sim v6.3.0` CI/CD 基线回归闸门与 `-gauntlet` 演练场
+## 5. `ouroboros-sim v6.4.0` CI/CD 基线回归闸门与 `-gauntlet` 演练场
 
 实现位置：`cmd/ouroboros-sim/main.go`、`cmd/ouroboros-sim/sim.go`、`internal/adversary/`。
 
@@ -235,7 +235,7 @@ t <ver:2> <sni:d|i> <ciphers:02d> <exts:02d> <alpn:2> _ <ja4_b:12hex> _ <ja4_c:1
 | **`-baseline-out`** | `string` | `""` | 原子写出当前 `SimReport` JSON 作为基线文件（`os.Lstat` 拒符号链接、`CreateTemp` + `Sync` + `Chmod(0644)` + `os.Rename` 原子替换） |
 | **`-compare`** | `string` | `""` | 加载既有基线 `SimReport` JSON（`Lstat` + `SameFile` 拒符号链接，上限 `4 MiB`）并与本次实测执行回归闸门比对 |
 | **`-max-regression-pct`** | `float64` | `40.0` | `-compare` 模式下允许 `ops_per_sec` 与 `avg_est_adcr` 相对基线退化的最大百分比（范围 `0..100`） |
-| **`-gauntlet`** | `bool` | `false` | 启动 5 原型 **9 路解耦有线诱饵**全真回环自主攻击演练场并输出 `ouroboros-gauntlet-v1` 计分卡（详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)） |
+| **`-gauntlet`** | `bool` | `false` | 启动 5 原型 **10 路解耦有线诱饵 + C8 Agent Trap** 全真回环自主攻击演练场并输出 `ouroboros-gauntlet-v1` 计分卡（详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)） |
 
 ### 5.2 五项回归断言与退出码契约
 
@@ -256,7 +256,7 @@ t <ver:2> <sni:d|i> <ciphers:02d> <exts:02d> <alpn:2> _ <ja4_b:12hex> _ <ja4_c:1
 ## 6. 端到端实操与自动化验证命令
 
 ```bash
-# 1. 启动带原生 HTTPS/WSS + TLS JA4（零配置临时 ECDSA 证书）与 24/7 日志轮转的 Ouroboros v6.3.0
+# 1. 启动带原生 HTTPS/WSS + TLS JA4（零配置临时 ECDSA 证书）与 24/7 日志轮转的 Ouroboros v6.4.0
 ./ouroboros serve \
   -listen 127.0.0.1:8080 \
   -tls-listen 127.0.0.1:8443 \
@@ -279,7 +279,7 @@ curl -sk -i https://127.0.0.1:8443/mcp | head -n 6
 # 3. 验证非 Upgrade 访问 /ws 优雅返回 426 Upgrade Required（零崩溃）
 curl -sk -i https://127.0.0.1:8443/ws
 
-# 4. 启动带原生 TLS 终结与突发自动分流的 ouroboros-edge v6.3.0
+# 4. 启动带原生 TLS 终结与突发自动分流的 ouroboros-edge v6.4.0
 ./ouroboros-edge serve \
   -listen 127.0.0.1:8000 \
   -tls-listen 127.0.0.1:8444 \
@@ -288,7 +288,7 @@ curl -sk -i https://127.0.0.1:8443/ws
   -auto-divert-burst 60 -auto-divert-window 10s -auto-divert-ttl 60s \
   -admin 127.0.0.1:8001
 
-# 5. 执行 ouroboros-sim v6.3.0 5 原型 9 路解耦有线演练场与 21 项快测 CI/CD 回归基线闸门
+# 5. 执行 ouroboros-sim v6.4.0 5 原型 10 路解耦有线演练场与 23 项快测 CI/CD 回归基线闸门
 ./ouroboros-sim -gauntlet
 ./ouroboros-sim -baseline-out ./sim-baseline.json -json
 ./ouroboros-sim -compare ./sim-baseline.json -max-regression-pct 40.0 -json
@@ -304,18 +304,19 @@ go test -run='^$' -bench='BenchmarkTLS|BenchmarkSiteWSParseFrame' -benchmem -ben
 
 ## 7. 相关文档
 
-- **v6.3.0 纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy` + Channel 34）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline` + Console UI v6.3）**详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)。
+- **v6.4.0 纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy` + Channel 35）与 C8 AI Agent 认知陷阱与 A2A/LLMs 发现面（`internal/site/agent_trap.go` + Channel 36 + Console UI v6.4）**详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)。
+- **v6.3.0 纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy` + Channel 34）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline`）**详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)。
 - **v6.2.0 离线 7 格式金丝雀诱饵资产生成器（`internal/canary` + Channel 33）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - **v6.1.0 AMQP 0-9-1 消息队列诱饵、合成 Search 集群诱饵与全栈观测升级**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
 - **v6.0.0 签名策略分发包（`internal/bundle`）、联邦集群指挥面（`/federation/bundle` + `/control/cluster`）与边缘远程防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
-- 自主攻击智能体 5 原型 9 路解耦有线演练场与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- 自主攻击智能体 5 原型 10 路解耦有线演练场与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
 - Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
 - Redis RESP、PostgreSQL Wire、SMTP、RFC 4511 LDAPv3 与 Memcached ASCII 诱捕详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
-- MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **63 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
-- 全量 **24 包 67 项微基准**（含 `BenchmarkTLSParseClientHelloJA4` `705.3 ns/op`、`BenchmarkTLSListenerRoundTrip` `782.26 µs/op`、`BenchmarkSiteWSParseFrame` `101.3 ns/op`）、`ouroboros-sim v6.3.0` 21 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
-- **63 Core (69 序列) + 20 Edge (20 序列) = 83 OpenMetrics 指标族（89 序列）**、Console UI v6.3、**35 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- **33/33 有测 Go 包**严格无环 Import DAG、三级锁序与 OCSF `2004`（`v6.3.0`）契约详见 [系统架构与包契约](architecture.md)。
-- **34 通道 HoneyToken** 与全量多协议路由详见 [欺骗面与因果循环设计](deception-design.md)。
+- MySQL v10 诱饵、Docker/OCI 容器逃逸诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **65 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
+- 全量 **25 包 69 项微基准**（含 `BenchmarkTLSParseClientHelloJA4` `728.8 ns/op`、`BenchmarkTLSListenerRoundTrip` `770.59 µs/op`、`BenchmarkSiteWSParseFrame` `101.7 ns/op`）、`ouroboros-sim v6.4.0` 23 项快测与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- **65 Core (71 序列) + 20 Edge (20 序列) = 85 OpenMetrics 指标族（91 序列）**、Console UI v6.4、**37 条 Prometheus 告警**与 `deploy/` 编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- **34/34 有测 Go 包**严格无环 Import DAG、三级锁序与 OCSF `2004`（`v6.4.0`）契约详见 [系统架构与包契约](architecture.md)。
+- **36 通道 HoneyToken** 与全量多协议路由详见 [欺骗面与因果循环设计](deception-design.md)。
 - 离线取证 JA4 聚合与 **14 项** MITRE ATT&CK 规则详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
-- 安全边界、证书 `0600`/TOCTOU 校验、日志防符号链接轮转与全仓 **36 个原生 Go `func Fuzz*`（跨 23 包）**详见 [安全边界与合规](../SECURITY.md)。
-- 全部 v6.3.0 创新交付状态矩阵详见 [核心技术创新总纲](innovations/README.md)。
+- 安全边界、证书 `0600`/TOCTOU 校验、日志防符号链接轮转与全仓 **38 个原生 Go `func Fuzz*`（跨 24 包）**详见 [安全边界与合规](../SECURITY.md)。
+- 全部 v6.4.0 创新交付状态矩阵详见 [核心技术创新总纲](innovations/README.md)。

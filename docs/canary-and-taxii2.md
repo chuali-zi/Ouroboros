@@ -1,6 +1,6 @@
 # Ouroboros v6.2.0 离线多格式金丝雀诱饵与 OASIS TAXII 2.1 威胁情报服务手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
 本文档是 **Ouroboros v6.2.0** 两大核心能力支柱的权威工程参考手册。文中全部常量、数据结构、加密派生公式、MTD 兼容机制、6 级安全流水线、HTTP 状态码与响应头、CLI Flags、退出码、Console UI 契约与真机基准均 1:1 核验自仓库 Go 1.22 纯标准库源码（全仓 **32/32 有测试覆盖 Go 包**、**5 枚零依赖 CLI (`v6.2.0`)**、**33 HoneyToken 通道**、**62 Core (68 序列) + 20 Edge (20 序列) = 82 OpenMetrics 族 / 88 序列**、**34 条 Prometheus 告警**、**14 项 MITRE ATT&CK**、**34 个原生 Go `func Fuzz*`（跨 22 包）**、**23 包 / 65 项微基准**、**Console UI `OUROBOROS v6.2`**，零第三方 `require`、零 CGO、零 `os/exec`）：
 
@@ -485,13 +485,14 @@ curl -sS -H "Authorization: Bearer ${KEY}" -H "Accept: ${ACCEPT}" \
 
 ## 5. 相关文档
 
-- **v6.3.0 后续演进：纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy`, 第 33 包 + Channel 34 `ChannelGRPC`）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline` + Console UI `OUROBOROS v6.3`）**：[gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)
+- **v6.4.0 后续演进：纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy`, 第 34 包 + Channel 35 `ChannelMQTT`）与 C8 AI Agent 认知陷阱与 A2A/LLMs 发现面（`internal/site/agent_trap.go` + Channel 36 `ChannelAgentTrap` + Console UI `OUROBOROS v6.4`）**：[MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)
+- **v6.3.0 后续演进：纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy`, 第 33 包 + Channel 34 `ChannelGRPC`）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline`）**：[gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)
 - 全站总览与快速上手：[README.md](../README.md)
-- 安全隔离边界、36 个原生 Go Fuzz 目标与合规声明：[SECURITY.md](../SECURITY.md)
-- **v6.3.0 24 包 67 项微基准**与仿真/演练场真机实测：[量化性能基准报告](benchmarks.md)
-- 系统架构、**33/33 有测包** Import DAG 与 18 控制面端点契约：[系统架构与包契约](architecture.md)
+- 安全隔离边界、38 个原生 Go Fuzz 目标与合规声明：[SECURITY.md](../SECURITY.md)
+- **v6.4.0 25 包 69 项微基准**与仿真/演练场真机实测：[量化性能基准报告](benchmarks.md)
+- 系统架构、**34/34 有测包** Import DAG 与 18 控制面端点契约：[系统架构与包契约](architecture.md)
 - 离线场景编译与 `ouroboros-forge canary` 子命令集成：[离线场景编译器指南](forge.md)
-- 欺骗面、**34 通道 HoneyToken** 与 MTD 纪元窗口设计：[欺骗面与因果循环设计](deception-design.md)
-- Console UI **`OUROBOROS v6.3`**、83 族 OpenMetrics 与生产编排：[可观测性与生产部署手册](observability-and-deploy.md)
-- 5 二进制全量 CLI 参数（含 `-grpc-listen` 与 `-canary-key-file`）与部署升级：[构建与生产部署指南](deployment.md)
+- 欺骗面、**36 通道 HoneyToken** 与 MTD 纪元窗口设计：[欺骗面与因果循环设计](deception-design.md)
+- Console UI **`OUROBOROS v6.4`**、85 族 OpenMetrics 与生产编排：[可观测性与生产部署手册](observability-and-deploy.md)
+- 5 二进制全量 CLI 参数（含 `-mqtt-listen`、`-grpc-listen` 与 `-canary-key-file`）与部署升级：[构建与生产部署指南](deployment.md)
 - AMQP 0-9-1 消息队列与搜索集群诱饵手册：[AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)
