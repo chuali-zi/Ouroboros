@@ -326,12 +326,12 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement, Secrets Plane, Search Collection, Message Broker, gRPC, MQTT, SOCKS5, AI Agent Trap & Container Escape
+	// Rule 3: Cross-Protocol Lateral Movement, Secrets Plane, Search Collection, Message Broker, gRPC, MQTT, SOCKS5, MongoDB, AI Agent Trap & Container Escape
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, gRPC, MQTT, SOCKS5, Search, AI Agent Trap, DNS, SMTP, WebSocket, Container API, or Secrets Plane Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, MongoDB, LDAP, Memcached, AMQP, gRPC, MQTT, SOCKS5, Search, AI Agent Trap, DNS, SMTP, WebSocket, Container API, or Secrets Plane Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement, cloud secrets store access (Vault/Consul/etcd), search cluster collection (Elasticsearch/OpenSearch), message broker probing (AMQP/RabbitMQ), gRPC/HTTP/2 RPC probing, MQTT IoT/OT broker probing, SOCKS5 egress proxy pivoting, AI Agent cognitive trap discovery, directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, cloud secrets store access (Vault/Consul/etcd), search cluster collection (Elasticsearch/OpenSearch), message broker probing (AMQP/RabbitMQ), gRPC/HTTP/2 RPC probing, MQTT IoT/OT broker probing, SOCKS5 egress proxy pivoting, MongoDB wire-protocol database probing, AI Agent cognitive trap discovery, directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
@@ -370,6 +370,7 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("      - " + yamlQuote("grpc_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("mqtt_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("socks_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("mongo_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("dns_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("smtp_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("ws_decoy") + "\n")
@@ -677,6 +678,14 @@ func ExportIOCsFromSnapshot(snap Snapshot) IOCBundle {
 		}
 	}
 
+	// Pre-index workers that have explicit routeKind/method events so spoofed UAs on HTTP events never hijack wire protocols.
+	workerHasExplicitEvent := make(map[string]bool)
+	for _, ev := range snap.Events {
+		if ev.WorkerID != "" && (ev.RouteKind != "" || ev.Method != "") {
+			workerHasExplicitEvent[ev.CampaignID+"|"+ev.WorkerID] = true
+		}
+	}
+
 	// 1. Campaigns -> IPv4/IPv6, HoneyToken IDs, and TLS JA4 fingerprints.
 	for _, camp := range campByID {
 		for _, w := range camp.Workers {
@@ -689,7 +698,11 @@ func ExportIOCsFromSnapshot(snap Snapshot) IOCBundle {
 				if hits < 1 {
 					hits = 1
 				}
-				upsert(iocType, canonical, camp.ID, w.FirstSeen, w.LastSeen, hits, protocolFromUA(w.UserAgent))
+				workerProto := ""
+				if w.ID == "" || !workerHasExplicitEvent[camp.ID+"|"+w.ID] {
+					workerProto = protocolFromUA(w.UserAgent)
+				}
+				upsert(iocType, canonical, camp.ID, w.FirstSeen, w.LastSeen, hits, workerProto)
 			}
 		}
 		for _, tok := range camp.Tokens {
@@ -716,6 +729,11 @@ func ExportIOCsFromSnapshot(snap Snapshot) IOCBundle {
 	// 2. Events -> protocol enrichment, SSH HASSH, TLS JA4, DNS OOB canary domains, and any unlinked IPs.
 	for _, ev := range snap.Events {
 		proto := protocolFromRouteKind(ev.RouteKind, ev.Method)
+		if ev.RouteKind == "" && ev.Method == "" && proto == "http" {
+			if uaProto := protocolFromUA(ev.UserAgent); uaProto != "http" {
+				proto = uaProto
+			}
+		}
 		if ipType, canonical, ok := classifySTIXIP(ev.IP); ok {
 			iocType := "ipv4"
 			if ipType == "ipv6-addr" {
@@ -863,6 +881,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "mqtt"
 	case "socks_decoy":
 		return "socks5"
+	case "mongo_decoy":
+		return "mongodb"
 	case "dns_decoy":
 		return "dns"
 	case "smtp_decoy":
@@ -895,6 +915,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "mqtt"
 	case "SOCKS5":
 		return "socks5"
+	case "MONGODB":
+		return "mongodb"
 	case "DNS":
 		return "dns"
 	case "SMTP":
@@ -935,6 +957,8 @@ func protocolFromUA(ua string) string {
 		return "dns"
 	case strings.HasPrefix(lower, "smtp-client"):
 		return "smtp"
+	case strings.HasPrefix(lower, "mongo-client/"):
+		return "mongodb"
 	default:
 		return "http"
 	}
@@ -962,6 +986,8 @@ func protocolFromChannel(ch string) string {
 		return "agent_trap"
 	case "socks5":
 		return "socks5"
+	case "mongodb":
+		return "mongodb"
 	case "search":
 		return "search"
 	case "canary":

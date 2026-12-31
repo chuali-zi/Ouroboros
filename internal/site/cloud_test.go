@@ -244,8 +244,8 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token + mqtt_url + mqtt_client_id + socks5_proxy carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token", "mqtt_url", "mqtt_client_id", "socks5_proxy"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token + mqtt_url + mqtt_client_id + socks5_proxy + mongodb_uri carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token", "mqtt_url", "mqtt_client_id", "socks5_proxy", "mongodb_uri"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
@@ -302,6 +302,10 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode socks5_proxy: %v", err)
 	}
+	k8sMongoBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["mongodb_uri"])
+	if err != nil {
+		t.Fatalf("decode mongodb_uri: %v", err)
+	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
 		t.Fatalf("unexpected K8s redis_url %q (err=%v)", string(k8sRedisBytes), err)
@@ -357,13 +361,18 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected K8s socks5_proxy %q (err=%v)", string(k8sSOCKS5Bytes), err)
 	}
 	ksocksPass, _ := ksocksURL.User.Password()
-	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok || kmqttPass != rawTok || ksocksPass != rawTok {
-		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q mqtt=%q socks5=%q want=%q",
-			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, kmqttPass, ksocksPass, rawTok)
+	kmongoURL, err := url.Parse(string(k8sMongoBytes))
+	if err != nil || kmongoURL.Scheme != "mongodb" || kmongoURL.Host != "mongo.helios-ops.internal:27017" || kmongoURL.Path != "/helios_ops_prod" || kmongoURL.Query().Get("authSource") != "admin" || kmongoURL.User.Username() == "" {
+		t.Fatalf("unexpected K8s mongodb_uri %q (err=%v)", string(k8sMongoBytes), err)
+	}
+	kmongoPass, _ := kmongoURL.User.Password()
+	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok || kmqttPass != rawTok || ksocksPass != rawTok || kmongoPass != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q mqtt=%q socks5=%q mongo=%q want=%q",
+			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, kmqttPass, ksocksPass, kmongoPass, rawTok)
 	}
 	slot := store.EpochWindow().Current
 	for label, pass := range map[string]string{
-		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass, "grpc": k8sGRPCTok, "mqtt": kmqttPass, "socks5": ksocksPass,
+		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass, "grpc": k8sGRPCTok, "mqtt": kmqttPass, "socks5": ksocksPass, "mongodb": kmongoPass,
 	} {
 		if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass); !ok || cl.Channel != scene.ChannelK8sAPI {
 			t.Fatalf("K8s %s password failed scene.VerifyAnyToken: cl=%+v ok=%v", label, cl, ok)
@@ -509,6 +518,10 @@ func TestK8sSecretsGRPCLuresCustomProfileOpSec(t *testing.T) {
 	socksProxyBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["socks5_proxy"])
 	if err != nil || string(socksProxyBytes) != "socks5://svc-kestrel-db:"+customTok+"@egress.core.kestrel.internal:1080" {
 		t.Fatalf("unexpected custom K8s socks5_proxy=%q err=%v", string(socksProxyBytes), err)
+	}
+	mongoURIBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["mongodb_uri"])
+	if err != nil || string(mongoURIBytes) != "mongodb://svc-kestrel-db:"+customTok+"@mongo.core.kestrel.internal:27017/core_prod?authSource=admin" {
+		t.Fatalf("unexpected custom K8s mongodb_uri=%q err=%v", string(mongoURIBytes), err)
 	}
 	if tv := cStore.VerifyToken(customTok); !tv.Valid || tv.ChannelID != scene.ChannelK8sAPI {
 		t.Fatalf("custom K8s grpc_auth_token failed VerifyToken: %+v", tv)

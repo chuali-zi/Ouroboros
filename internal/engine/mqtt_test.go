@@ -193,7 +193,7 @@ func TestRecordMQTTAndAgentTrapProbesCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatalf("HTTP redemption of ChannelAgentTrap token failed: err=%v out=%+v", err, httpRedeem)
 	}
 
-	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.1.0 output.
+	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.2.0 output.
 	snap := store.Snapshot()
 	if snap.Total.MQTTProbes != 2 || snap.Total.AgentTrapProbes != 1 || snap.Total.Correlations < 3 || snap.Total.Pivots < 1 {
 		t.Fatalf("unexpected totals: mqtt=%d agent_trap=%d corr=%d pivots=%d",
@@ -341,7 +341,7 @@ func TestRecordMQTTAndAgentTrapProbesCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v7.1.0"`, `"mqtt_decoy"`, `"/mqtt/publish"`, `"MQTT"`, `"agent_trap_card"`, `"/.well-known/agent.json"`} {
+	for _, want := range []string{`"v7.2.0"`, `"mqtt_decoy"`, `"/mqtt/publish"`, `"MQTT"`, `"agent_trap_card"`, `"/.well-known/agent.json"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}

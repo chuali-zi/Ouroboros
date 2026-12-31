@@ -145,7 +145,7 @@ func TestRecordGRPCProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatalf("HTTP redemption of ChannelGRPC token failed: err=%v cid=%s", err, httpRedeem.CampaignID)
 	}
 
-	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.1.0 output.
+	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.2.0 output.
 	snap := store.Snapshot()
 	if snap.Total.GRPCProbes != 2 || snap.Total.Correlations < 2 {
 		t.Fatalf("unexpected totals: grpc=%d corr=%d", snap.Total.GRPCProbes, snap.Total.Correlations)
@@ -234,7 +234,7 @@ func TestRecordGRPCProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v7.1.0"`, `"grpc_decoy"`, `"/grpc/rpc"`, `"GRPC"`} {
+	for _, want := range []string{`"v7.2.0"`, `"grpc_decoy"`, `"/grpc/rpc"`, `"GRPC"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}

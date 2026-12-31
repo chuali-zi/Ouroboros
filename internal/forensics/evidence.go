@@ -26,7 +26,7 @@ const (
 	// EvidenceSchemaVersion identifies the frozen Ouroboros incident evidence bundle schema.
 	EvidenceSchemaVersion = "ouroboros-evidence-v1"
 	// EvidenceVersion identifies the Ouroboros release version recorded in evidence manifests.
-	EvidenceVersion = "v7.1.0"
+	EvidenceVersion = "v7.2.0"
 	// EvidenceSignatureAlg identifies the sole supported evidence signing algorithm.
 	EvidenceSignatureAlg = "HMAC-SHA256"
 	// EvidenceDomainPrefix is the domain-separation prefix prepended to raw MANIFEST.json bytes before HMAC-SHA256 signing.

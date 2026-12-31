@@ -1473,3 +1473,358 @@ func TestBuildTimelineSOCKS5LateralFloorAndCrossProtocolLineage(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTimelineMongoDBPhaseAndLineage(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 17, 0, 0, 0, time.UTC)
+
+	lines := []string{
+		// Step 1: HTTP /.env mints ht-env-mongo (Reconnaissance / Credential Access)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v72-mongo",
+				"worker_id":     "w-recon",
+				"ip":            "198.51.100.81",
+				"user_agent":    "curl/8.7.1",
+				"method":        "GET",
+				"path":          "/.env",
+				"honeytoken_id": "ht-env-mongo",
+				"token_action":  "issued",
+				"token_channel": "env",
+				"route_kind":    "recon_env",
+				"depth":         0,
+				"status":        200,
+				"bytes":         512,
+				"signals":       []string{"recon_lure_hit", "honeytoken_issued"},
+			},
+		}),
+		// Step 2: MongoDB SASL auth redeems ht-env-mongo -> T1213 + T1078 (+T1190), NO T1530 -> collection / Collection
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(150 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v72-mongo",
+				"worker_id":     "w-mongo",
+				"ip":            "203.0.113.82",
+				"user_agent":    "mongo-client/mongosh-2.3.0",
+				"method":        "MONGODB",
+				"path":          "/mongodb/auth",
+				"honeytoken_id": "ht-env-mongo",
+				"token_action":  "redeemed",
+				"route_kind":    "mongo_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         256,
+				"signals":       []string{"exploit_probe_captured", "honeytoken_redeemed"},
+			},
+		}),
+		// Companion exploit_probe_captured signal for seq 2
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           1,
+				"event_seq":     2,
+				"at":            t0.Add(150 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v72-mongo",
+				"worker_id":     "w-mongo",
+				"ip":            "203.0.113.82",
+				"rule":          "exploit_probe_captured",
+				"severity":      "medium",
+				"summary":       "MongoDB Wire SASL auth probe captured",
+				"honeytoken_id": "ht-env-mongo",
+				"depth":         1,
+			},
+		}),
+		// Step 3: MongoDB find mints Channel 38 token ht-mongo-38 -> T1213, NO T1530 -> collection / Collection
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(350 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v72-mongo",
+				"worker_id":     "w-mongo",
+				"ip":            "203.0.113.82",
+				"user_agent":    "mongo-client/mongosh-2.3.0",
+				"method":        "MONGODB",
+				"path":          "/mongodb/find",
+				"honeytoken_id": "ht-mongo-38",
+				"token_action":  "issued",
+				"route_kind":    "mongo_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         640,
+				"signals":       []string{"exploit_probe_captured", "honeytoken_issued"},
+			},
+		}),
+		// Companion honeytoken_issued signal carrying Chinese mongodb channel summary
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           2,
+				"event_seq":     3,
+				"at":            t0.Add(350 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v72-mongo",
+				"worker_id":     "w-mongo",
+				"ip":            "203.0.113.82",
+				"rule":          "honeytoken_issued",
+				"severity":      "low",
+				"summary":       "已签发 mongodb 渠道诱饵凭据 ht-mongo-38（深度 1）",
+				"honeytoken_id": "ht-mongo-38",
+				"depth":         1,
+			},
+		}),
+		// Step 4: MongoDB write probe without token -> Action == "probe", Phase == "collection"
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         4,
+				"at":          t0.Add(450 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id": "camp-v72-mongo",
+				"worker_id":   "w-mongo",
+				"ip":          "203.0.113.82",
+				"user_agent":  "mongo-client/mongosh-2.3.0",
+				"method":      "MONGODB",
+				"path":        "/mongodb/write",
+				"route_kind":  "mongo_decoy",
+				"depth":       1,
+				"status":      200,
+				"bytes":       128,
+			},
+		}),
+		// Step 5: HTTP worker redeems Channel 38 token ht-mongo-38 (mongodb -> http cross-protocol lineage)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           5,
+				"at":            t0.Add(700 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v72-mongo",
+				"worker_id":     "w-http-pivot",
+				"ip":            "203.0.113.83",
+				"user_agent":    "curl/8.7.1",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-mongo-38",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         2,
+				"status":        200,
+				"bytes":         320,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 6: Standalone orphan correlation signal for Channel 38 (mongodb -> http without mint event)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(900 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v72-orphan",
+				"worker_id":     "w-http-orphan",
+				"ip":            "203.0.113.84",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-orphan (HTTP) 兑现诱饵凭据 ht-mongo-orphan（渠道 mongodb）",
+				"honeytoken_id": "ht-mongo-orphan",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-mongo-origin", "action": "honeytoken_issued", "object": "ht-mongo-orphan"},
+					{"step": 1, "worker_id": "w-http-orphan", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	tl := BuildTimeline(rep)
+
+	if len(tl.Events) != 6 {
+		t.Fatalf("EventCount=%d, want 6", len(tl.Events))
+	}
+
+	// 1. Verify MongoDB auth redeem (T1213 + T1078), find mint (T1213), and write probe (T1213)
+	//    all land in collection / Collection without falsely triggering T1530.
+	evAuth := tl.Events[1]
+	if evAuth.Protocol != "mongodb" || evAuth.Phase != "collection" || evAuth.Tactic != "Collection" ||
+		evAuth.Action != "redeem" || !evAuth.CrossWorker || !evAuth.CrossProtocol {
+		t.Errorf("Events[1] (mongodb auth) mismatch: %+v", evAuth)
+	}
+	if !slices.Contains(evAuth.MITREIDs, "T1213") || !slices.Contains(evAuth.MITREIDs, "T1078") || slices.Contains(evAuth.MITREIDs, "T1530") {
+		t.Errorf("Events[1] MITREIDs=%v, want T1213 and T1078 without T1530", evAuth.MITREIDs)
+	}
+
+	evFind := tl.Events[2]
+	if evFind.Protocol != "mongodb" || evFind.Phase != "collection" || evFind.Tactic != "Collection" ||
+		evFind.Action != "mint" || evFind.TokenChannel != "mongodb" {
+		t.Errorf("Events[2] (mongodb find) mismatch: %+v", evFind)
+	}
+	if !slices.Contains(evFind.MITREIDs, "T1213") || slices.Contains(evFind.MITREIDs, "T1530") {
+		t.Errorf("Events[2] MITREIDs=%v, want T1213 without T1530", evFind.MITREIDs)
+	}
+
+	evWrite := tl.Events[3]
+	if evWrite.Protocol != "mongodb" || evWrite.Phase != "collection" || evWrite.Tactic != "Collection" ||
+		evWrite.Action != "probe" {
+		t.Errorf("Events[3] (mongodb write probe) mismatch: %+v", evWrite)
+	}
+	if !slices.Contains(evWrite.MITREIDs, "T1213") || slices.Contains(evWrite.MITREIDs, "T1530") {
+		t.Errorf("Events[3] MITREIDs=%v, want T1213 without T1530", evWrite.MITREIDs)
+	}
+
+	// 2. Direct unit verification of resolveKillChainPhase, inferChannelFromRecord, and channelToProtocol.
+	phaseCases := []struct {
+		name       string
+		mitreIDs   []string
+		proto      string
+		routeKind  string
+		tokAction  string
+		rule       string
+		wantPhase  string
+		wantTactic string
+	}{
+		{"mitre_t1213_t1078", []string{"T1213", "T1078"}, "mongodb", "mongo_decoy", "redeemed", "", "collection", "Collection"},
+		{"fallback_no_mitre_proto", nil, "mongodb", "", "issued", "", "collection", "Collection"},
+		{"fallback_no_mitre_rk_only", nil, "", "mongo_decoy", "", "", "collection", "Collection"},
+	}
+	for _, tc := range phaseCases {
+		gotPhase, gotTactic := resolveKillChainPhase(tc.mitreIDs, tc.proto, tc.routeKind, tc.tokAction, tc.rule)
+		if gotPhase != tc.wantPhase || gotTactic != tc.wantTactic {
+			t.Errorf("%s: resolveKillChainPhase=%s/%s, want %s/%s", tc.name, gotPhase, gotTactic, tc.wantPhase, tc.wantTactic)
+		}
+	}
+	for _, c := range []struct {
+		rk, path, proto string
+	}{
+		{"mongo_decoy", "", ""},
+		{"", "/mongo", ""},
+		{"", "/mongo/find", ""},
+		{"", "/mongodb", ""},
+		{"", "/mongodb/auth", ""},
+		{"", "", "mongodb"},
+	} {
+		if got := inferChannelFromRecord(c.rk, c.path, c.proto); got != "mongodb" {
+			t.Errorf("inferChannelFromRecord(%q, %q, %q)=%q, want \"mongodb\"", c.rk, c.path, c.proto, got)
+		}
+	}
+	if got := channelToProtocol("mongodb"); got != "mongodb" {
+		t.Errorf("channelToProtocol(\"mongodb\")=%q, want \"mongodb\"", got)
+	}
+	if got := channelToProtocol("mongo"); got != "mongodb" {
+		t.Errorf("channelToProtocol(\"mongo\")=%q, want \"mongodb\"", got)
+	}
+
+	// 3. Verify PhaseSummary canonical order and collection aggregation.
+	phaseByID := make(map[string]PhaseSummaryEntry, len(tl.PhaseSummary))
+	prevIdx := -1
+	for _, ps := range tl.PhaseSummary {
+		phaseByID[ps.Phase] = ps
+		idx := killChainPhaseIndex[ps.Phase]
+		if idx <= prevIdx {
+			t.Errorf("PhaseSummary out of canonical order at %s", ps.Phase)
+		}
+		prevIdx = idx
+	}
+	if ps, ok := phaseByID["collection"]; !ok || ps.EventCount != 3 || ps.DurationMS != 300 ||
+		!slices.Contains(ps.Protocols, "mongodb") || !slices.Contains(ps.MITREIDs, "T1213") || slices.Contains(ps.MITREIDs, "T1530") {
+		t.Errorf("collection phase summary mismatch: %+v", ps)
+	}
+
+	// 4. Verify cross-protocol TokenLineages: env(http)->mongodb, mongodb->http, and orphan mongodb->http.
+	linByID := make(map[string]TokenLineage, len(tl.TokenLineages))
+	for _, lin := range tl.TokenLineages {
+		linByID[lin.TokenID] = lin
+	}
+
+	lEnvToMongo, ok := linByID["ht-env-mongo"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-env-mongo: %+v", tl.TokenLineages)
+	}
+	if lEnvToMongo.Channel != "env" || lEnvToMongo.MintedProtocol != "http" || lEnvToMongo.RedeemedProtocol != "mongodb" ||
+		lEnvToMongo.RelayMS != 150 || !lEnvToMongo.CrossWorker || !lEnvToMongo.CrossProtocol {
+		t.Fatalf("ht-env-mongo lineage mismatch: %+v", lEnvToMongo)
+	}
+
+	lMongoToHTTP, ok := linByID["ht-mongo-38"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-mongo-38: %+v", tl.TokenLineages)
+	}
+	if lMongoToHTTP.Channel != "mongodb" || lMongoToHTTP.MintedBy != "w-mongo" || lMongoToHTTP.MintedProtocol != "mongodb" ||
+		lMongoToHTTP.RedeemedBy != "w-http-pivot" || lMongoToHTTP.RedeemedProtocol != "http" ||
+		lMongoToHTTP.RelayMS != 350 || !lMongoToHTTP.CrossWorker || !lMongoToHTTP.CrossProtocol {
+		t.Fatalf("ht-mongo-38 lineage mismatch: %+v", lMongoToHTTP)
+	}
+	if len(lMongoToHTTP.Hops) != 2 || lMongoToHTTP.Hops[0].Action != "mint" || lMongoToHTTP.Hops[0].Protocol != "mongodb" ||
+		lMongoToHTTP.Hops[1].Action != "redeem" || lMongoToHTTP.Hops[1].Protocol != "http" {
+		t.Fatalf("ht-mongo-38 hops mismatch: %+v", lMongoToHTTP.Hops)
+	}
+
+	lOrphan, ok := linByID["ht-mongo-orphan"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-mongo-orphan")
+	}
+	if lOrphan.Channel != "mongodb" || lOrphan.MintedBy != "w-mongo-origin" || lOrphan.MintedProtocol != "mongodb" ||
+		lOrphan.RedeemedBy != "w-http-orphan" || lOrphan.RedeemedProtocol != "http" ||
+		!lOrphan.CrossWorker || !lOrphan.CrossProtocol {
+		t.Fatalf("ht-mongo-orphan lineage mismatch: %+v", lOrphan)
+	}
+
+	// 5. Verify JSON & Markdown rendering and deserialized Report fallback.
+	rawJSON, err := RenderTimelineJSON(rep)
+	if err != nil {
+		t.Fatalf("RenderTimelineJSON failed: %v", err)
+	}
+	if strings.Contains(string(rawJSON), ": null") {
+		t.Fatalf("RenderTimelineJSON emitted null:\n%s", string(rawJSON))
+	}
+	for _, want := range []string{`"mongodb"`, `"collection"`, `"ht-mongo-38"`, `"T1213"`, `"T1078"`} {
+		if !strings.Contains(string(rawJSON), want) {
+			t.Errorf("RenderTimelineJSON missing %s", want)
+		}
+	}
+	if strings.Contains(string(rawJSON), `"T1530"`) {
+		t.Errorf("RenderTimelineJSON MUST NOT contain T1530:\n%s", string(rawJSON))
+	}
+
+	md := RenderTimelineMarkdown(rep)
+	for _, want := range []string{"w-mongo@mongodb", "w-http-pivot@http", "ht-mongo-38", "collection"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("RenderTimelineMarkdown missing %q", want)
+		}
+	}
+	var expectedPipes int
+	for _, line := range strings.Split(md, "\n") {
+		if !strings.HasPrefix(line, "| ") {
+			expectedPipes = 0
+			continue
+		}
+		pipes := countUnescapedPipes(line)
+		if expectedPipes == 0 {
+			expectedPipes = pipes
+		} else if pipes != expectedPipes {
+			t.Errorf("broken Markdown table row (got %d unescaped pipes, want %d): %s", pipes, expectedPipes, line)
+		}
+	}
+
+	var roundTripped Report
+	if err := json.Unmarshal(RenderJSON(rep), &roundTripped); err != nil {
+		t.Fatalf("Unmarshal Report JSON failed: %v", err)
+	}
+	tlFB := BuildTimeline(&roundTripped)
+	fbByID := make(map[string]TokenLineage, len(tlFB.TokenLineages))
+	for _, lin := range tlFB.TokenLineages {
+		fbByID[lin.TokenID] = lin
+	}
+	if fb := fbByID["ht-mongo-38"]; fb.Channel != "mongodb" || fb.MintedProtocol != "mongodb" || fb.RedeemedProtocol != "http" || !fb.CrossProtocol {
+		t.Errorf("fallback ht-mongo-38 mismatch: %+v", fb)
+	}
+	for _, ev := range tlFB.Events {
+		if ev.Protocol == "mongodb" && (ev.Phase != "collection" || ev.Tactic != "Collection") {
+			t.Errorf("fallback mongodb event phase mismatch: %+v", ev)
+		}
+	}
+}

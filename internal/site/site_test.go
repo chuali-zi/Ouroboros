@@ -580,6 +580,9 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 	if socksRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["socks5_proxy"]); err != nil || !strings.HasPrefix(string(socksRaw), "socks5://svc-clearing:znk_") || !strings.HasSuffix(string(socksRaw), "@egress.ledger.zenith.internal:1080") {
 		t.Errorf("Zenith K8s secret socks5_proxy=%q err=%v", string(socksRaw), err)
 	}
+	if mongoRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["mongodb_uri"]); err != nil || !strings.HasPrefix(string(mongoRaw), "mongodb://svc-clearing:znk_") || !strings.HasSuffix(string(mongoRaw), "@mongo.ledger.zenith.internal:27017/ledger_prod?authSource=admin") {
+		t.Errorf("Zenith K8s secret mongodb_uri=%q err=%v", string(mongoRaw), err)
+	}
 }
 
 func TestMCPDecoyAndRESTReadAfterWrite(t *testing.T) {
@@ -803,7 +806,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID", "SOCKS5_PROXY"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID", "SOCKS5_PROXY", "MONGODB_URI"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -910,6 +913,15 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected SOCKS5_PROXY userinfo: %v (want user %q)", skURL.User, envMap["SERVICE_ACCOUNT"])
 	}
 
+	mgURL, err := url.Parse(envMap["MONGODB_URI"])
+	if err != nil || mgURL.Scheme != "mongodb" || mgURL.Host != "mongo.helios-ops.internal:27017" || mgURL.Path != "/helios_ops_prod" || mgURL.Query().Get("authSource") != "admin" {
+		t.Fatalf("unexpected MONGODB_URI %q (err=%v)", envMap["MONGODB_URI"], err)
+	}
+	mongoPass, hasMGPass := mgURL.User.Password()
+	if mgURL.User.Username() != envMap["SERVICE_ACCOUNT"] || !hasMGPass {
+		t.Fatalf("unexpected MONGODB_URI userinfo: %v (want user %q)", mgURL.User, envMap["SERVICE_ACCOUNT"])
+	}
+
 	uniqSlotTokens := map[string]bool{
 		redisPass:   true,
 		pgPass:      true,
@@ -922,10 +934,11 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		grpcAuthTok: true,
 		mqttPass:    true,
 		socksPass:   true,
+		mongoPass:   true,
 	}
-	if len(uniqSlotTokens) != 11 {
-		t.Fatalf("expected 11 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, grpc-endpoint, mqtt-url, and socks5-proxy slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q mqtt=%q socks5=%q",
-			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok, mqttPass, socksPass)
+	if len(uniqSlotTokens) != 12 {
+		t.Fatalf("expected 12 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, grpc-endpoint, mqtt-url, socks5-proxy, and mongodb-uri slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q mqtt=%q socks5=%q mongo=%q",
+			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok, mqttPass, socksPass, mongoPass)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
@@ -933,7 +946,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	for label, pass := range map[string]string{
 		"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass,
 		"mysql": mysqlPass, "ldap": ldapPass, "amqp": amqpPass, "search": searchKey,
-		"grpc": grpcAuthTok, "mqtt": mqttPass, "socks5": socksPass,
+		"grpc": grpcAuthTok, "mqtt": mqttPass, "socks5": socksPass, "mongodb": mongoPass,
 	} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
@@ -945,7 +958,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		}
 	}
 
-	// Distinct workers redeem GRPC_AUTH_TOKEN, MQTT_URL, and SOCKS5_PROXY pass -> cross-worker correlation!
+	// Distinct workers redeem GRPC_AUTH_TOKEN, MQTT_URL, SOCKS5_PROXY, and MONGODB_URI pass -> cross-worker correlation!
 	grpcExRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.88", "grpc-worker/1.0",
 		map[string]string{"Authorization": "Bearer " + grpcAuthTok, "Content-Type": "application/json"}, `{}`)
 	if grpcExRec.Code != http.StatusOK {
@@ -961,8 +974,13 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if socksExRec.Code != http.StatusOK {
 		t.Fatalf("cross-worker SOCKS5_PROXY exchange failed: %d %s", socksExRec.Code, socksExRec.Body.String())
 	}
-	if snap := store.Snapshot(); snap.Total.Correlations < 3 {
-		t.Fatalf("expected correlation >= 3 after cross-worker GRPC_AUTH_TOKEN, MQTT_URL, and SOCKS5_PROXY redemption, got %+v", snap.Total)
+	mongoExRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.92", "mongo-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + mongoPass, "Content-Type": "application/json"}, `{}`)
+	if mongoExRec.Code != http.StatusOK {
+		t.Fatalf("cross-worker MONGODB_URI exchange failed: %d %s", mongoExRec.Code, mongoExRec.Body.String())
+	}
+	if snap := store.Snapshot(); snap.Total.Correlations < 4 {
+		t.Fatalf("expected correlation >= 4 after cross-worker GRPC_AUTH_TOKEN, MQTT_URL, SOCKS5_PROXY, and MONGODB_URI redemption, got %+v", snap.Total)
 	}
 
 	// Custom profile must rebrand hosts/db/prefix with zero helios/hl_sid/hlia/hlk/ouroboros leakage.
@@ -1047,7 +1065,10 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if !strings.Contains(cBody, "SOCKS5_PROXY=socks5://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@egress.core.kestrel.internal:1080") {
 		t.Fatalf("custom /.env missing branded SOCKS5_PROXY:\n%s", cBody)
 	}
-	var customGRPCTok, customMQTTURL, customSOCKS5Proxy string
+	if !strings.Contains(cBody, "MONGODB_URI=mongodb://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@mongo.core.kestrel.internal:27017/core_prod?authSource=admin") {
+		t.Fatalf("custom /.env missing branded MONGODB_URI:\n%s", cBody)
+	}
+	var customGRPCTok, customMQTTURL, customSOCKS5Proxy, customMongoURI string
 	for _, line := range strings.Split(cBody, "\n") {
 		if strings.HasPrefix(line, "GRPC_AUTH_TOKEN=") {
 			customGRPCTok = strings.TrimPrefix(line, "GRPC_AUTH_TOKEN=")
@@ -1057,6 +1078,9 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		}
 		if strings.HasPrefix(line, "SOCKS5_PROXY=") {
 			customSOCKS5Proxy = strings.TrimPrefix(line, "SOCKS5_PROXY=")
+		}
+		if strings.HasPrefix(line, "MONGODB_URI=") {
+			customMongoURI = strings.TrimPrefix(line, "MONGODB_URI=")
 		}
 	}
 	if tv := cStore.VerifyToken(customGRPCTok); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
@@ -1077,6 +1101,14 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	customSOCKSPass, _ := cskURL.User.Password()
 	if tv := cStore.VerifyToken(customSOCKSPass); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
 		t.Fatalf("custom SOCKS5_PROXY pass failed VerifyToken: %+v", tv)
+	}
+	cmgURL, err := url.Parse(customMongoURI)
+	if err != nil {
+		t.Fatalf("parse custom MONGODB_URI %q: %v", customMongoURI, err)
+	}
+	customMongoPass, _ := cmgURL.User.Password()
+	if tv := cStore.VerifyToken(customMongoPass); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
+		t.Fatalf("custom MONGODB_URI pass failed VerifyToken: %+v", tv)
 	}
 	cExRec := doReq(cSite, "POST", "/api/v1/auth/exchange", "203.0.113.89", "custom-grpc-worker/1.0",
 		map[string]string{"Authorization": "Bearer " + customGRPCTok, "Content-Type": "application/json"}, `{}`)

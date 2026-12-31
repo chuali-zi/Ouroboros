@@ -143,3 +143,17 @@ func BenchmarkStoreMetricsSnapshot(b *testing.B) {
 	}
 	_ = sink
 }
+
+func BenchmarkEngineClassifyAgentProfiles(b *testing.B) {
+	store := newBenchStore(b)
+	seedBenchStore(b, store, 16)
+	snap := store.Snapshot()
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink AgentProfileReport
+	for i := 0; i < b.N; i++ {
+		sink = ClassifyAgentProfiles(snap, "")
+	}
+	_ = sink
+}

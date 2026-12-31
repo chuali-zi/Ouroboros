@@ -8,7 +8,7 @@ import (
 const (
 	LogFormatJSONL     = "jsonl"
 	LogFormatOCSF      = "ocsf"
-	OCSFProductVersion = "v7.1.0"
+	OCSFProductVersion = "v7.2.0"
 
 	ocsfClassDetectionFinding = 2004
 	ocsfCategoryFindings      = 2

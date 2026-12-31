@@ -227,6 +227,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	mqttURL := "mqtt://" + svcAccount + ":" + rawTok + "@mqtt." + w.Domain() + ":1883"
 	mqttClientID := w.BrandSlug() + "-telemetry-gw-01"
 	socks5Proxy := "socks5://" + svcAccount + ":" + rawTok + "@egress." + w.Domain() + ":1080"
+	mongodbURI := "mongodb://" + svcAccount + ":" + rawTok + "@mongo." + w.Domain() + ":27017/" + dbName + "?authSource=admin"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -285,6 +286,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"mqtt_url":          b64(mqttURL),
 				"mqtt_client_id":    b64(mqttClientID),
 				"socks5_proxy":      b64(socks5Proxy),
+				"mongodb_uri":       b64(mongodbURI),
 			},
 		},
 	}

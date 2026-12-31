@@ -2828,9 +2828,356 @@ func TestSOCKS5AttributionIMDSAndSpoofUAGuard(t *testing.T) {
 	}
 }
 
-func TestCanonical26ProtocolLabels(t *testing.T) {
-	if len(canonicalProtocolLabels) != 26 {
-		t.Fatalf("canonicalProtocolLabels len=%d, want 26", len(canonicalProtocolLabels))
+func TestMongoDBAttributionAndSpoofUAGuard(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	forbiddenMITRE := []string{"T1530", "T1555.006", "T1021.004", "T1048.003", "T1071.003", "T1087.002", "T1610", "T1552.005"}
+
+	// 1. All canonical MongoDB Wire event shapes attribute to "mongodb", trigger T1213
+	//    (plus T1078 on credential redemption), NEVER trigger T1530, elevate single-event
+	//    mongo_decoy probes to L2, emit "mongo_decoy" in Sigma Rule 3, and emit SCRAM
+	//    hardening guidance in Markdown.
+	mongoCases := []struct {
+		name        string
+		event       map[string]any
+		wantMITRE   []string
+		wantMinTier string
+	}{
+		{
+			name: "mongo_route_kind_only_l2",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongo-rk", "ip": "203.0.113.210",
+				"route_kind": "mongo_decoy", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "mongo_method_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongo-method", "ip": "203.0.113.211",
+				"method": "MONGODB", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "mongo_path_exact",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongo-path-exact", "ip": "203.0.113.212",
+				"path": "/mongo", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "mongo_subpath_find",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongo-path-sub", "ip": "203.0.113.213",
+				"path": "/mongo/find", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "mongodb_path_exact",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongodb-path-exact", "ip": "203.0.113.214",
+				"path": "/mongodb", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "mongodb_find_full_event",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongodb-find", "ip": "203.0.113.215",
+				"user_agent": "mongo-client/mongosh-2.3.0", "method": "MONGODB", "path": "/mongodb/find",
+				"route_kind": "mongo_decoy", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "mongodb_write_uppercase_query",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongodb-write-upper", "ip": "203.0.113.216",
+				"path": "/MONGODB/WRITE?db=prod", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "mongo_ua_only_fallback",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongo-ua-only", "ip": "203.0.113.217",
+				"user_agent": "mongo-client/pymongo-4.8", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "mongodb_auth_credential_redemption",
+			event: map[string]any{
+				"at": t0, "campaign_id": "mongo-redeem", "ip": "203.0.113.218",
+				"user_agent": "mongo-client/mongosh-2.3.0", "method": "MONGODB", "path": "/mongodb/auth",
+				"route_kind": "mongo_decoy", "honeytoken_id": "ht-mongo-001", "token_action": "redeemed",
+				"signals": []string{"exploit_probe_captured", "honeytoken_redeemed"},
+			},
+			wantMITRE:   []string{"T1213", "T1078", "T1190"},
+			wantMinTier: "L3",
+		},
+	}
+
+	for _, tc := range mongoCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "mongodb") {
+			t.Errorf("%s: Protocols=%v, want \"mongodb\"", tc.name, rep.Summary.Protocols)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		for _, wantID := range tc.wantMITRE {
+			if !gotMITRE[wantID] {
+				t.Errorf("%s: MITRE=%+v, missing expected %s", tc.name, rep.MITRE, wantID)
+			}
+		}
+		for _, badID := range forbiddenMITRE {
+			if gotMITRE[badID] {
+				t.Errorf("%s: MITRE=%+v MUST NOT falsely trigger %s", tc.name, rep.MITRE, badID)
+			}
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		for _, want := range []string{`"mongo_decoy"`, "attack.t1213"} {
+			if !strings.Contains(sigma, want) {
+				t.Errorf("%s: RenderSigmaYAML missing %s:\n%s", tc.name, want, sigma)
+			}
+		}
+		if strings.Contains(sigma, "selection_search_decoy:") {
+			t.Errorf("%s: RenderSigmaYAML MUST NOT emit selection_search_decoy:\n%s", tc.name, sigma)
+		}
+		md := string(RenderMarkdown(rep))
+		for _, want := range []string{"MongoDB / NoSQL 文档库与 SCRAM 认证加固", "SCRAM-SHA-256", "mongodb"} {
+			if !strings.Contains(md, want) {
+				t.Errorf("%s: RenderMarkdown missing %q", tc.name, want)
+			}
+		}
+	}
+
+	// 2. OCSF 2004 MongoDB Wire event attributes to mongodb, L2, and T1213 without T1530.
+	ocsfLine := mustMarshalLine(t, map[string]any{
+		"class_uid":    2004,
+		"category_uid": 2,
+		"type_uid":     200401,
+		"activity_id":  1,
+		"severity_id":  1,
+		"time":         t0.UnixMilli(),
+		"message":      "MONGODB /mongodb/find -> 200 (mongo_decoy)",
+		"finding_info": map[string]any{
+			"uid":          "evt-mongo-ocsf-1",
+			"title":        "Ouroboros Decoy Event: mongo_decoy",
+			"types":        []string{"mongo_decoy"},
+			"created_time": t0.UnixMilli(),
+		},
+		"src_endpoint": map[string]any{"ip": "203.0.113.219"},
+		"unmapped": map[string]any{
+			"record_type": "event",
+			"campaign_id": "mongo-ocsf",
+			"worker_id":   "w-mongo-ocsf",
+			"user_agent":  "mongo-client/mongosh",
+			"rule":        "mongo_decoy",
+			"severity":    "info",
+			"path":        "/mongodb/find",
+			"method":      "MONGODB",
+			"status":      200,
+		},
+	})
+	repOCSF, err := Analyze(strings.NewReader(ocsfLine + "\n"))
+	if err != nil {
+		t.Fatalf("ocsf mongodb Analyze error: %v", err)
+	}
+	if !slices.Contains(repOCSF.Summary.Protocols, "mongodb") || repOCSF.Campaigns[0].RecommendedTier != "L2" {
+		t.Fatalf("unexpected OCSF mongodb result: protos=%v camps=%+v", repOCSF.Summary.Protocols, repOCSF.Campaigns)
+	}
+	if !slices.Contains(repOCSF.Campaigns[0].MITRETechniques, "T1213") {
+		t.Errorf("OCSF mongodb MITRE=%v, want T1213", repOCSF.Campaigns[0].MITRETechniques)
+	}
+	for _, badID := range forbiddenMITRE {
+		if slices.Contains(repOCSF.Campaigns[0].MITRETechniques, badID) {
+			t.Errorf("OCSF mongodb unexpectedly triggered %s: %v", badID, repOCSF.Campaigns[0].MITRETechniques)
+		}
+	}
+
+	// 3. Spoofed mongo-client/ UA MUST NOT hijack Vault/Consul/etcd/Search/AgentTrap/HTTP
+	//    or trigger false-positive T1213.
+	spoofCases := []struct {
+		name      string
+		event     map[string]any
+		wantProto string
+		wantTech  string
+	}{
+		{
+			name: "spoof_mongo_ua_on_search_with_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-search", "ip": "203.0.113.220",
+				"user_agent": "mongo-client/spoof", "method": "POST", "path": "/audit-2026/_search", "route_kind": "search_query", "status": 200,
+			},
+			wantProto: "search",
+			wantTech:  "T1530",
+		},
+		{
+			name: "spoof_mongo_ua_on_search_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-search-nork", "ip": "203.0.113.221",
+				"user_agent": "mongo-client/spoof", "path": "/audit-2026/_search", "status": 200,
+			},
+			wantProto: "search",
+			wantTech:  "T1530",
+		},
+		{
+			name: "spoof_mongo_ua_on_vault_with_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-vault", "ip": "203.0.113.222",
+				"user_agent": "mongo-client/spoof", "method": "GET", "path": "/v1/secret/data/prod/db", "route_kind": "vault_secret_data", "status": 200,
+			},
+			wantProto: "vault",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mongo_ua_on_vault_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-vault-nork", "ip": "203.0.113.223",
+				"user_agent": "mongo-client/spoof", "path": "/v1/secret/data/prod/db", "status": 200,
+			},
+			wantProto: "vault",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mongo_ua_on_consul_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-consul", "ip": "203.0.113.224",
+				"user_agent": "mongo-client/spoof", "path": "/v1/kv/prod/app", "status": 200,
+			},
+			wantProto: "consul",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mongo_ua_on_etcd_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-etcd", "ip": "203.0.113.225",
+				"user_agent": "mongo-client/spoof", "path": "/v3/kv/range", "status": 200,
+			},
+			wantProto: "etcd",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_mongo_ua_on_agent_trap",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-agent", "ip": "203.0.113.226",
+				"user_agent": "mongo-client/spoof", "method": "GET", "path": "/.well-known/agent.json", "route_kind": "agent_trap_card", "status": 200,
+			},
+			wantProto: "agent_trap",
+			wantTech:  "T1592",
+		},
+		{
+			name: "spoof_mongo_ua_on_http_recon",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-env", "ip": "203.0.113.227",
+				"user_agent": "mongo-client/spoof", "method": "GET", "path": "/.env", "route_kind": "recon_env", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "T1552.001",
+		},
+		{
+			name: "spoof_mongo_ua_on_plain_get",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-get", "ip": "203.0.113.228",
+				"user_agent": "mongo-client/spoof", "method": "GET", "path": "/healthz", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+		{
+			name: "spoof_mongo_ua_on_plain_post",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mongo-post", "ip": "203.0.113.229",
+				"user_agent": "mongo-client/spoof", "method": "POST", "path": "/api/v1/health", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+		{
+			name: "non_mongo_prefix_path",
+			event: map[string]any{
+				"at": t0, "campaign_id": "non-mongo-prefix", "ip": "203.0.113.230",
+				"method": "GET", "path": "/mongo-status", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+		{
+			name: "non_mongodb_prefix_path",
+			event: map[string]any{
+				"at": t0, "campaign_id": "non-mongodb-prefix", "ip": "203.0.113.231",
+				"method": "GET", "path": "/mongodb-health", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+	}
+
+	for _, tc := range spoofCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "mongodb") {
+			t.Errorf("%s: Protocols=%v, want %q without \"mongodb\"", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		if gotMITRE["T1213"] {
+			t.Errorf("%s: spoofed mongo-client/ UA falsely triggered T1213: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantTech != "" && !gotMITRE[tc.wantTech] {
+			t.Errorf("%s: expected MITRE %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+		}
+		if strings.Contains(string(RenderMarkdown(rep)), "MongoDB / NoSQL 文档库与 SCRAM 认证加固") {
+			t.Errorf("%s: RenderMarkdown unexpectedly emitted MongoDB containment guidance", tc.name)
+		}
+		if strings.Contains(string(RenderSigmaYAML(rep)), `"mongo_decoy"`) {
+			t.Errorf("%s: RenderSigmaYAML unexpectedly emitted \"mongo_decoy\"", tc.name)
+		}
+	}
+
+	// 4. ParseRecords preserves mongodb protocol, L2 tier, and T1213 without T1530.
+	var parsedRecs []TelemetryRecord
+	n, errs, err := ParseRecords(strings.NewReader(ocsfLine+"\n"), func(r TelemetryRecord) error {
+		parsedRecs = append(parsedRecs, r)
+		return nil
+	})
+	if err != nil || n != 1 || errs != 0 || len(parsedRecs) != 1 {
+		t.Fatalf("ParseRecords mongodb: n=%d errs=%d err=%v recs=%+v", n, errs, err, parsedRecs)
+	}
+	if parsedRecs[0].Protocol != "mongodb" || parsedRecs[0].ConfidenceTier != "L2" ||
+		!slices.Contains(parsedRecs[0].MITREIDs, "T1213") || slices.Contains(parsedRecs[0].MITREIDs, "T1530") {
+		t.Errorf("ParseRecords mongodb mismatch: %+v", parsedRecs[0])
+	}
+}
+
+func TestCanonical27ProtocolLabels(t *testing.T) {
+	if len(canonicalProtocolLabels) != 27 {
+		t.Fatalf("canonicalProtocolLabels len=%d, want 27", len(canonicalProtocolLabels))
 	}
 	if len(mitreCatalog) != 14 {
 		t.Fatalf("mitreCatalog len=%d, want 14 (frozen zero-breaking MITRE catalog)", len(mitreCatalog))
@@ -2843,6 +3190,12 @@ func TestCanonical26ProtocolLabels(t *testing.T) {
 	}
 	if got := ProtocolLabel("SOCKS5"); got != "SOCKS5 Pivot" {
 		t.Errorf("ProtocolLabel(SOCKS5)=%q, want \"SOCKS5 Pivot\"", got)
+	}
+	if got := ProtocolLabel("mongodb"); got != "MongoDB Wire" {
+		t.Errorf("ProtocolLabel(mongodb)=%q, want \"MongoDB Wire\"", got)
+	}
+	if got := ProtocolLabel("MONGODB"); got != "MongoDB Wire" {
+		t.Errorf("ProtocolLabel(MONGODB)=%q, want \"MongoDB Wire\"", got)
 	}
 	if got := ProtocolLabel("agent_trap"); got != "AI Agent Trap" {
 		t.Errorf("ProtocolLabel(agent_trap)=%q, want \"AI Agent Trap\"", got)

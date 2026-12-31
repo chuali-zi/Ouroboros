@@ -730,8 +730,8 @@ func TestTwoStageTarpitDelayBounds(t *testing.T) {
 }
 
 func TestOnEventHookCoverageIsolationLockFreeAndConcurrency(t *testing.T) {
-	if OCSFProductVersion != "v7.1.0" {
-		t.Fatalf("OCSFProductVersion=%q, want v7.1.0", OCSFProductVersion)
+	if OCSFProductVersion != "v7.2.0" {
+		t.Fatalf("OCSFProductVersion=%q, want v7.2.0", OCSFProductVersion)
 	}
 
 	var (
@@ -926,7 +926,7 @@ func TestOnEventHookCoverageIsolationLockFreeAndConcurrency(t *testing.T) {
 		}
 	}
 
-	// Verify OCSF log sink was also unaffected and emits v7.1.0.
+	// Verify OCSF log sink was also unaffected and emits v7.2.0.
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -934,8 +934,8 @@ func TestOnEventHookCoverageIsolationLockFreeAndConcurrency(t *testing.T) {
 	if strings.Contains(ocsf, "CORRUPTED_") {
 		t.Fatalf("OCSF log sink corrupted by OnEvent mutation: %s", ocsf)
 	}
-	if !strings.Contains(ocsf, `"v7.1.0"`) {
-		t.Fatalf("OCSF log output missing v7.1.0: %s", ocsf)
+	if !strings.Contains(ocsf, `"v7.2.0"`) {
+		t.Fatalf("OCSF log output missing v7.2.0: %s", ocsf)
 	}
 }
 
@@ -1012,7 +1012,7 @@ func TestOnEventHookPanicIsolation(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logBuf.String(), `"v7.1.0"`) {
-		t.Fatalf("OCSF output missing v7.1.0 after OnEvent panic")
+	if !strings.Contains(logBuf.String(), `"v7.2.0"`) {
+		t.Fatalf("OCSF output missing v7.2.0 after OnEvent panic")
 	}
 }

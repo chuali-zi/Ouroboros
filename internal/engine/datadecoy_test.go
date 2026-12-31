@@ -299,7 +299,7 @@ func TestRecordRedisAndPGProbesCrossProtocolL4AndSSE(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsfText := logBuf.String()
-	for _, want := range []string{`"v7.1.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v7.2.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(ocsfText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
