@@ -53,3 +53,49 @@ func BenchmarkForensicsAnalyze(b *testing.B) {
 	}
 	_ = sink
 }
+
+func BenchmarkEvidenceBundleExportAndVerify(b *testing.B) {
+	corpus := buildBenchCorpus(8)
+	rep, err := Analyze(bytes.NewReader(corpus))
+	if err != nil {
+		b.Fatalf("Analyze: %v", err)
+	}
+	tl := BuildTimeline(rep)
+	key := bytes.Repeat([]byte("e"), EvidenceMinKeyBytes)
+	genAt := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	warmupArchive, _, err := BuildOfflineEvidenceBundle(*rep, tl, EvidenceBuildOptions{
+		Key:         key,
+		GeneratedAt: genAt,
+	})
+	if err != nil {
+		b.Fatalf("warmup BuildOfflineEvidenceBundle: %v", err)
+	}
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(warmupArchive)))
+	b.ResetTimer()
+
+	var sink EvidenceVerifyResult
+	for i := 0; i < b.N; i++ {
+		archive, manifest, err := BuildOfflineEvidenceBundle(*rep, tl, EvidenceBuildOptions{
+			Key:         key,
+			GeneratedAt: genAt,
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		res, err := VerifyEvidenceBundle(archive, EvidenceVerifyOptions{
+			Key:           key,
+			RequireSigned: true,
+		})
+		if err != nil {
+			b.Fatal(err)
+		}
+		if !res.Valid || !res.SignatureVerified || res.BundleID != manifest.BundleID {
+			b.Fatalf("unexpected verify result: %+v", res)
+		}
+		sink = res
+	}
+	_ = sink
+}

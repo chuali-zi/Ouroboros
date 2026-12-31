@@ -114,6 +114,7 @@ type Options struct {
 	WebhookSecret    string
 	WebhookClient    *http.Client
 	OnLocalVerdict   func(Verdict)
+	OnEvent          func(ev Event, signals []Signal)
 }
 
 type SinkStatus struct {
@@ -402,6 +403,7 @@ type Store struct {
 	detIDs         bool
 	epochWin       atomic.Pointer[scene.EpochWindow]
 	onLocalVerdict func(Verdict)
+	onEvent        func(Event, []Signal)
 
 	logSink     *logSink
 	webhookSink *webhookSink
@@ -505,6 +507,7 @@ func New(w *scene.World, l Limits, opts Options) (*Store, error) {
 		detSeed:        append([]byte(nil), secret...),
 		detIDs:         opts.DeterministicIDs,
 		onLocalVerdict: opts.OnLocalVerdict,
+		onEvent:        opts.OnEvent,
 		verdictHub:     verdictHub{subs: make(map[uint64]chan Verdict)},
 		live:           make(map[string]*campaign),
 		byCookie:       make(map[string]string),
@@ -1347,6 +1350,26 @@ func (s *Store) fanOutSinks(outEvent Event, outSignals []Signal, outWorkerCount 
 			})
 		}
 	}
+	if s.onEvent != nil {
+		evCopy := outEvent
+		evCopy.Signals = slices.Clone(outEvent.Signals)
+		var sigCopy []Signal
+		if len(outSignals) > 0 {
+			sigCopy = make([]Signal, len(outSignals))
+			for i := range outSignals {
+				sigCopy[i] = outSignals[i]
+				sigCopy[i].Evidence = slices.Clone(outSignals[i].Evidence)
+			}
+		}
+		invokeEventHook(s.onEvent, evCopy, sigCopy)
+	}
+}
+
+func invokeEventHook(fn func(Event, []Signal), ev Event, signals []Signal) {
+	defer func() {
+		_ = recover()
+	}()
+	fn(ev, signals)
 }
 
 // Execute runs a single decoy HTTP interaction under two-level locking,

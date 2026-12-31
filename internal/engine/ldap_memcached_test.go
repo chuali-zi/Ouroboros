@@ -186,7 +186,7 @@ func TestRecordLDAPAndMemcachedProbesCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatalf("HTTP redemption of ChannelMemcached token failed: err=%v cid=%s", err, httpRedeem.CampaignID)
 	}
 
-	// Verify counters, metrics snapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v6.4.0 output.
+	// Verify counters, metrics snapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.0.0 output.
 	snap := store.Snapshot()
 	if snap.Total.LDAPProbes != 1 || snap.Total.MemcachedProbes != 1 || snap.Total.Correlations < 3 {
 		t.Fatalf("unexpected totals: %+v", snap.Total)
@@ -250,7 +250,7 @@ func TestRecordLDAPAndMemcachedProbesCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v6.4.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
+	for _, want := range []string{`"v7.0.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}

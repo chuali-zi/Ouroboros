@@ -1,11 +1,14 @@
 package forensics
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/csv"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 )
 
 func FuzzForensicsIngest(f *testing.F) {
@@ -83,6 +86,105 @@ func FuzzForensicsIngest(f *testing.F) {
 		yml := RenderSigmaYAML(rep)
 		if !bytes.Equal(yml, RenderSigmaYAML(rep)) {
 			t.Fatal("RenderSigmaYAML not deterministic")
+		}
+	})
+}
+
+func FuzzEvidenceBundleVerify(f *testing.F) {
+	fuzzKey := bytes.Repeat([]byte{0x5a}, EvidenceMinKeyBytes)
+	genAt := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+
+	f.Add([]byte{})
+	f.Add([]byte("not-a-gzip-archive"))
+	f.Add([]byte{0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xff})
+
+	// Seed 1 & 2: Valid unsigned and signed offline bundles.
+	rep, err := Analyze(strings.NewReader(`{"record_type":"event","event":{"seq":1,"at":"2026-12-31T12:00:00Z","campaign_id":"c1","worker_id":"w1","ip":"198.51.100.1","method":"GET","path":"/.env","route_kind":"recon_env","honeytoken_id":"ht-1","token_action":"issued","bytes":512}}` + "\n"))
+	if err == nil && rep != nil {
+		tl := BuildTimeline(rep)
+		if unsigned, _, err := BuildOfflineEvidenceBundle(*rep, tl, EvidenceBuildOptions{GeneratedAt: genAt}); err == nil {
+			f.Add(unsigned)
+		}
+		if signed, _, err := BuildOfflineEvidenceBundle(*rep, tl, EvidenceBuildOptions{Key: fuzzKey, GeneratedAt: genAt}); err == nil {
+			f.Add(signed)
+		}
+	}
+
+	// Seed 3: Valid signed console_live 7-payload bundle.
+	consolePayloads := map[string][]byte{
+		"attack-graph.json": []byte(`{"schema_version":"ouroboros-attack-graph-v1"}` + "\n"),
+		"iocs.csv":          []byte("type,value\nipv4,198.51.100.1\n"),
+		"iocs.json":         []byte(`{"iocs":[]}` + "\n"),
+		"sigma-rules.yml":   []byte("title: test\n"),
+		"snapshot.json":     []byte(`{"campaigns":[]}` + "\n"),
+		"stix21.json":       []byte(`{"type":"bundle","spec_version":"2.1"}` + "\n"),
+		"timeline.json":     []byte(`{"schema_version":"ouroboros-timeline-v1"}` + "\n"),
+	}
+	if liveArc, _, err := BuildEvidenceArchive(EvidenceSourceConsoleLive, "", genAt, consolePayloads, fuzzKey); err == nil {
+		f.Add(liveArc)
+	}
+
+	// Seed 4: Hostile tar.gz with path traversal and symlink entries.
+	var hostile bytes.Buffer
+	gz := gzip.NewWriter(&hostile)
+	tw := tar.NewWriter(gz)
+	_ = tw.WriteHeader(&tar.Header{
+		Typeflag: tar.TypeReg,
+		Name:     "../evil.txt",
+		Size:     4,
+		Mode:     0644,
+	})
+	_, _ = tw.Write([]byte("evil"))
+	_ = tw.WriteHeader(&tar.Header{
+		Typeflag: tar.TypeSymlink,
+		Name:     "link",
+		Linkname: "/etc/passwd",
+		Mode:     0777,
+	})
+	_ = tw.Close()
+	_ = gz.Close()
+	f.Add(hostile.Bytes())
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 2<<20 {
+			return
+		}
+
+		resUnsigned, errUnsigned := VerifyEvidenceBundle(data, EvidenceVerifyOptions{})
+		if errUnsigned != nil {
+			if resUnsigned.Valid {
+				t.Fatalf("VerifyEvidenceBundle(unsigned) set Valid=true on error: %v", errUnsigned)
+			}
+		} else {
+			if !resUnsigned.Valid {
+				t.Fatal("VerifyEvidenceBundle(unsigned) returned nil error with Valid=false")
+			}
+			if resUnsigned.SchemaVersion != EvidenceSchemaVersion || resUnsigned.Version != EvidenceVersion {
+				t.Fatalf("unexpected verified schema/version: %q / %q", resUnsigned.SchemaVersion, resUnsigned.Version)
+			}
+			if resUnsigned.FileCount <= 0 || resUnsigned.FileCount != len(resUnsigned.Files) {
+				t.Fatalf("inconsistent file_count=%d len(files)=%d", resUnsigned.FileCount, len(resUnsigned.Files))
+			}
+			if resUnsigned.SignatureVerified {
+				t.Fatal("SignatureVerified must be false when no verification key is supplied")
+			}
+		}
+
+		resSigned, errSigned := VerifyEvidenceBundle(data, EvidenceVerifyOptions{
+			Key:           fuzzKey,
+			RequireSigned: true,
+		})
+		if errSigned != nil {
+			if resSigned.Valid {
+				t.Fatalf("VerifyEvidenceBundle(signed) set Valid=true on error: %v", errSigned)
+			}
+		} else {
+			if !resSigned.Valid || !resSigned.Signed || !resSigned.SignatureVerified {
+				t.Fatalf("VerifyEvidenceBundle(signed) passed without full signature state: %+v", resSigned)
+			}
+			if resSigned.KeyID != EvidenceKeyID(fuzzKey) {
+				t.Fatalf("unexpected key_id %q, want %q", resSigned.KeyID, EvidenceKeyID(fuzzKey))
+			}
 		}
 	})
 }

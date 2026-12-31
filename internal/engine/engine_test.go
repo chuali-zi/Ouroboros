@@ -728,3 +728,291 @@ func TestTwoStageTarpitDelayBounds(t *testing.T) {
 		t.Fatalf("expected stage 2 mean (%v) > stage 1 mean (%v)", sumStage2/n, sumStage1/n)
 	}
 }
+
+func TestOnEventHookCoverageIsolationLockFreeAndConcurrency(t *testing.T) {
+	if OCSFProductVersion != "v7.0.0" {
+		t.Fatalf("OCSFProductVersion=%q, want v7.0.0", OCSFProductVersion)
+	}
+
+	var (
+		mu              sync.Mutex
+		seenRouteKinds  = make(map[string]int)
+		seenEventCount  atomic.Int64
+		seenSignalCount atomic.Int64
+		logBuf          bytes.Buffer
+		store           *Store
+	)
+
+	var err error
+	store, err = New(testWorld(t), Defaults(), Options{
+		InstanceSecret:   []byte("onevent-hook-secret-0123456789ab"),
+		DeterministicIDs: true,
+		LogWriter:        &logBuf,
+		LogFormat:        LogFormatOCSF,
+		OnEvent: func(ev Event, signals []Signal) {
+			seenEventCount.Add(1)
+			seenSignalCount.Add(int64(len(signals)))
+
+			// Verify lock-free invocation: calling Store locking read APIs from inside
+			// OnEvent must never deadlock on Campaign.serial or Store.mu.
+			if store != nil {
+				snap := store.Snapshot()
+				ms := store.MetricsSnapshot()
+				_ = store.VerdictForIP(ev.IP)
+				if snap.Total.Requests == 0 || ms.Total.Requests == 0 {
+					t.Errorf("expected non-zero requests in re-entrant snapshot/metrics inside OnEvent")
+				}
+			}
+
+			mu.Lock()
+			seenRouteKinds[ev.RouteKind]++
+			mu.Unlock()
+
+			// Mutate every slice handed to OnEvent to prove deep-copy isolation against
+			// Store internal ring buffers and async log/webhook sinks under -race.
+			for i := range ev.Signals {
+				ev.Signals[i] = "CORRUPTED_EVENT_SIGNAL"
+			}
+			for i := range signals {
+				signals[i].Rule = "CORRUPTED_SIGNAL_RULE"
+				for j := range signals[i].Evidence {
+					signals[i].Evidence[j].Action = "CORRUPTED_EVIDENCE_ACTION"
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	// 1. HTTP decoy interaction (issues honeytoken + recon lure signal).
+	var envTok string
+	_, err = store.Execute(RequestMeta{
+		IP:        "198.51.100.41",
+		UserAgent: "curl/8.7.1",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *Tx) ActionResult {
+		tx.MarkReconLure("/.env")
+		tok, _, _ := tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		envTok = tok
+		return ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	})
+	if err != nil {
+		t.Fatalf("HTTP Execute failed: %v", err)
+	}
+	if envTok == "" {
+		t.Fatal("expected non-empty honeytoken from HTTP Execute")
+	}
+
+	// 2. SSH wire decoy probe.
+	if _, err := store.RecordSSHProbe(SSHProbe{
+		IP:           "198.51.100.42",
+		ClientBanner: "SSH-2.0-OpenSSH_9.6",
+		HASSH:        "0123456789abcdef0123456789abcdef",
+		BytesRead:    128,
+		StallMS:      50,
+	}); err != nil {
+		t.Fatalf("RecordSSHProbe failed: %v", err)
+	}
+
+	// 3. Decoupled wire decoy probes (Redis + MQTT via recordDataProbe).
+	if _, err := store.RecordRedisProbe(RedisProbe{
+		IP:            "198.51.100.43",
+		ClientName:    "redis-cli",
+		AuthAttempted: true,
+		Commands:      []string{"AUTH", "CONFIG GET *"},
+		CommandCount:  2,
+		SensitiveKeys: []string{"app:secret"},
+	}); err != nil {
+		t.Fatalf("RecordRedisProbe failed: %v", err)
+	}
+	if _, err := store.RecordMQTTProbe(MQTTProbe{
+		RemoteIP:        "198.51.100.44",
+		ProtocolName:    "MQTT",
+		ProtocolLevel:   4,
+		ClientID:        "iot-probe-01",
+		AuthAttempted:   true,
+		Subscriptions:   []string{"$SYS/#"},
+		PublishedTopics: []string{"ot/plc/config"},
+		Operations:      []string{"CONNECT", "SUBSCRIBE", "PUBLISH"},
+	}); err != nil {
+		t.Fatalf("RecordMQTTProbe failed: %v", err)
+	}
+
+	// 4. Concurrent HTTP + SSH + wire decoy stress under -race.
+	const workers = 8
+	const iters = 5
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < iters; i++ {
+				ip := "203.0.113." + string(rune('1'+id))
+				switch (id + i) % 4 {
+				case 0:
+					_, _ = store.Execute(RequestMeta{
+						IP:        ip,
+						UserAgent: "agent-race/1.0",
+						Method:    "GET",
+						Path:      "/.env",
+					}, func(tx *Tx) ActionResult {
+						tx.MarkReconLure("/.env")
+						return ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+					})
+				case 1:
+					_, _ = store.RecordSSHProbe(SSHProbe{
+						IP:           ip,
+						ClientBanner: "SSH-2.0-RaceTest",
+						HASSH:        "fedcba9876543210fedcba9876543210",
+						BytesRead:    64,
+					})
+				case 2:
+					_, _ = store.RecordRedisProbe(RedisProbe{
+						IP:           ip,
+						ClientName:   "redis-race",
+						Commands:     []string{"PING", "INFO"},
+						CommandCount: 2,
+					})
+				case 3:
+					_, _ = store.RecordMQTTProbe(MQTTProbe{
+						RemoteIP:      ip,
+						ProtocolName:  "MQTT",
+						ProtocolLevel: 4,
+						ClientID:      "mqtt-race",
+						Operations:    []string{"CONNECT", "DISCONNECT"},
+					})
+				}
+			}
+		}(w)
+	}
+	wg.Wait()
+
+	wantTotal := int64(4 + workers*iters)
+	if got := seenEventCount.Load(); got != wantTotal {
+		t.Fatalf("OnEvent called %d times, want %d", got, wantTotal)
+	}
+	if seenSignalCount.Load() == 0 {
+		t.Fatal("expected OnEvent to receive non-empty signals across HTTP/SSH/wire decoys")
+	}
+
+	mu.Lock()
+	for _, rk := range []string{"recon_env", "ssh_decoy", "redis_decoy", "mqtt_decoy"} {
+		if seenRouteKinds[rk] == 0 {
+			t.Errorf("OnEvent missing route_kind %q (seen=%v)", rk, seenRouteKinds)
+		}
+	}
+	mu.Unlock()
+
+	// Verify Store internal ring buffers were completely isolated from OnEvent mutations.
+	snap := store.Snapshot()
+	for _, ev := range snap.Events {
+		for _, sig := range ev.Signals {
+			if sig == "CORRUPTED_EVENT_SIGNAL" {
+				t.Fatalf("Store event ring corrupted by OnEvent slice mutation: %+v", ev)
+			}
+		}
+	}
+	for _, sig := range snap.Signals.Items {
+		if sig.Rule == "CORRUPTED_SIGNAL_RULE" {
+			t.Fatalf("Store signal ring corrupted by OnEvent slice mutation: %+v", sig)
+		}
+		for _, ep := range sig.Evidence {
+			if ep.Action == "CORRUPTED_EVIDENCE_ACTION" {
+				t.Fatalf("Store signal evidence corrupted by OnEvent slice mutation: %+v", sig)
+			}
+		}
+	}
+
+	// Verify OCSF log sink was also unaffected and emits v7.0.0.
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ocsf := logBuf.String()
+	if strings.Contains(ocsf, "CORRUPTED_") {
+		t.Fatalf("OCSF log sink corrupted by OnEvent mutation: %s", ocsf)
+	}
+	if !strings.Contains(ocsf, `"v7.0.0"`) {
+		t.Fatalf("OCSF log output missing v7.0.0: %s", ocsf)
+	}
+}
+
+func TestOnEventHookPanicIsolation(t *testing.T) {
+	var (
+		logBuf        bytes.Buffer
+		localVerdicts atomic.Int64
+		onEventCalls  atomic.Int64
+	)
+	store, err := New(testWorld(t), Defaults(), Options{
+		InstanceSecret:   []byte("onevent-panic-secret-0123456789a"),
+		DeterministicIDs: true,
+		LogWriter:        &logBuf,
+		LogFormat:        LogFormatOCSF,
+		OnLocalVerdict: func(v Verdict) {
+			localVerdicts.Add(1)
+		},
+		OnEvent: func(ev Event, signals []Signal) {
+			onEventCalls.Add(1)
+			panic("simulated downstream observer panic")
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	var tok string
+	if _, err := store.Execute(RequestMeta{
+		IP:        "198.51.100.88",
+		UserAgent: "panic-probe/1.0",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *Tx) ActionResult {
+		tx.MarkReconLure("/.env")
+		tok, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("ok")}
+	}); err != nil {
+		t.Fatalf("Execute failed after OnEvent panic: %v", err)
+	}
+
+	// Second worker redeems token -> triggers L4 local verdict even though OnEvent panics.
+	if _, err := store.Execute(RequestMeta{
+		IP:             "203.0.113.89",
+		UserAgent:      "panic-probe/2.0",
+		Method:         "POST",
+		Path:           "/api/v1/auth/exchange",
+		PresentedToken: tok,
+	}, func(tx *Tx) ActionResult {
+		tx.AdvanceDepth("auth_exchange", tx.Shard(1).Service.ID)
+		return ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte("ok")}
+	}); err != nil {
+		t.Fatalf("second Execute failed after OnEvent panic: %v", err)
+	}
+
+	if _, err := store.RecordRedisProbe(RedisProbe{
+		IP:           "198.51.100.90",
+		ClientName:   "redis-panic",
+		Commands:     []string{"PING"},
+		CommandCount: 1,
+	}); err != nil {
+		t.Fatalf("RecordRedisProbe failed after OnEvent panic: %v", err)
+	}
+
+	if got := onEventCalls.Load(); got != 3 {
+		t.Fatalf("onEventCalls=%d, want 3", got)
+	}
+	if localVerdicts.Load() == 0 {
+		t.Fatal("expected OnLocalVerdict to still fire after OnEvent panic")
+	}
+	if snap := store.Snapshot(); snap.Total.Requests != 3 {
+		t.Fatalf("snap.Total.Requests=%d, want 3", snap.Total.Requests)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(logBuf.String(), `"v7.0.0"`) {
+		t.Fatalf("OCSF output missing v7.0.0 after OnEvent panic")
+	}
+}
