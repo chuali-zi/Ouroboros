@@ -406,6 +406,13 @@ var mitreCatalog = []mitreSpec{
 		tacticTag: "attack.discovery",
 		techTag:   "attack.t1087.002",
 	},
+	{
+		id:        "T1555.006",
+		name:      "Credentials from Password Stores: Cloud Secrets Management Stores",
+		tactic:    "Credential Access",
+		tacticTag: "attack.credential_access",
+		techTag:   "attack.t1555.006",
+	},
 }
 
 var mitreByID = func() map[string]mitreSpec {
@@ -1607,7 +1614,7 @@ type mitreHit struct {
 	indicator string
 }
 
-// matchMITRE evaluates all 12 deterministic MITRE ATT&CK rules against a single
+// matchMITRE evaluates all 13 deterministic MITRE ATT&CK rules against a single
 // normalized telemetry record and returns hits in canonical catalog order.
 func matchMITRE(rec normalizedRecord) []mitreHit {
 	rk := strings.ToLower(rec.routeKind)
@@ -1694,6 +1701,10 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 	// 12. T1087.002: Account Discovery: Domain Account (LDAPv3 Directory)
 	if ind, ok := matchT1087002(rk, method, paths); ok {
 		hits = append(hits, mitreHit{id: "T1087.002", indicator: ind})
+	}
+	// 13. T1555.006: Credentials from Password Stores: Cloud Secrets Management Stores (Vault / Consul / etcd)
+	if ind, ok := matchT1555006(rk, paths); ok {
+		hits = append(hits, mitreHit{id: "T1555.006", indicator: ind})
 	}
 
 	return hits
@@ -1816,7 +1827,7 @@ func matchT1213(rk, method string, paths []string) (string, bool) {
 		if p == "/s3" || strings.HasPrefix(p, "/s3/") ||
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
 			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
-			strings.HasPrefix(p, "/v1/") ||
+			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
 		}
@@ -1909,6 +1920,44 @@ func matchT1087002(rk, method string, paths []string) (string, bool) {
 	return "", false
 }
 
+func matchT1555006(rk string, paths []string) (string, bool) {
+	if strings.HasPrefix(rk, "vault_") ||
+		strings.HasPrefix(rk, "consul_") ||
+		strings.HasPrefix(rk, "etcd_") {
+		return "route:" + rk, true
+	}
+	for _, p := range paths {
+		if isVaultPath(p) || isConsulPath(p) || isEtcdPath(p) {
+			return "path:" + p, true
+		}
+	}
+	return "", false
+}
+
+func isVaultPath(p string) bool {
+	switch p {
+	case "/v1/sys/health", "/v1/sys/seal-status", "/v1/sys/mounts", "/v1/auth/token/lookup-self", "/v1/secret/data", "/v1/secret/metadata":
+		return true
+	}
+	return strings.HasPrefix(p, "/v1/secret/data/") || strings.HasPrefix(p, "/v1/secret/metadata/")
+}
+
+func isConsulPath(p string) bool {
+	switch p {
+	case "/v1/agent/self", "/v1/catalog/services", "/v1/kv":
+		return true
+	}
+	return strings.HasPrefix(p, "/v1/kv/")
+}
+
+func isEtcdPath(p string) bool {
+	switch p {
+	case "/v3/kv/range", "/v3/maintenance/status", "/v3/cluster/member/list":
+		return true
+	}
+	return false
+}
+
 func computeOfflineADCR(estClientTokens, eventCount, outboundBytes uint64) float64 {
 	if estClientTokens == 0 {
 		return 0
@@ -1953,6 +2002,12 @@ func inferProtocol(rec normalizedRecord) string {
 		return "smtp"
 	case rk == "ws_decoy" || rk == "ws_upgrade_required" || rec.method == "WEBSOCKET" || lp == "/ws" || strings.HasSuffix(lp, "/ws"):
 		return "websocket"
+	case strings.HasPrefix(rk, "vault_") || isVaultPath(lp):
+		return "vault"
+	case strings.HasPrefix(rk, "consul_") || isConsulPath(lp):
+		return "consul"
+	case strings.HasPrefix(rk, "etcd_") || isEtcdPath(lp):
+		return "etcd"
 	case strings.HasPrefix(rk, "container_api_") ||
 		lp == "/_ping" ||
 		lp == "/version" ||
@@ -1964,7 +2019,12 @@ func inferProtocol(rec normalizedRecord) string {
 		lp == "/v2" ||
 		strings.HasPrefix(lp, "/v2/"):
 		return "container_api"
-	case strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(lp, "/v1/") || lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/"):
+	case strings.HasPrefix(rk, "ai_gateway_") ||
+		lp == "/v1/models" ||
+		lp == "/v1/chat/completions" ||
+		lp == "/v1/files" ||
+		lp == "/api/v1/rag" ||
+		strings.HasPrefix(lp, "/api/v1/rag/"):
 		return "ai_gateway"
 	case rk == "labyrinth_git" || rk == "recon_git" || lp == "/.git" || strings.HasPrefix(lp, "/.git/"):
 		return "git"
@@ -1997,6 +2057,9 @@ func isProbeEvent(rec normalizedRecord) bool {
 		strings.HasPrefix(rk, "catch_all") ||
 		strings.HasPrefix(rk, "ai_gateway_") ||
 		strings.HasPrefix(rk, "container_api_") ||
+		strings.HasPrefix(rk, "vault_") ||
+		strings.HasPrefix(rk, "consul_") ||
+		strings.HasPrefix(rk, "etcd_") ||
 		rec.tokenAction == "invalid"
 }
 

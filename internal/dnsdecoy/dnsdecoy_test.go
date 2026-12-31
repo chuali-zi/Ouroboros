@@ -1376,4 +1376,3 @@ func TestEdgeCasesLongTXTClassFallbackAndConcurrentRace(t *testing.T) {
 	}
 	wg.Wait()
 }
-

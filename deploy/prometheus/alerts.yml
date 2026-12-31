@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v5.1.0.
-# Every metric name and label strictly matches the frozen v5.1.0 OpenMetrics contract (57 Core + 15 Edge = 72 families).
+# Prometheus alerting rules for Ouroboros v5.2.0.
+# Every metric name and label strictly matches the frozen v5.2.0 OpenMetrics contract (60 Core + 17 Edge = 77 families).
 
 groups:
   - name: ouroboros_active_defense
@@ -83,6 +83,36 @@ groups:
         annotations:
           summary: "Ouroboros Memcached ASCII cache decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} Memcached decoy session(s) in the last 5m; inspect /control/snapshot, STIX memcached-decoy labels, or Sigma T1213 rules for cache credential dumping."
+
+      - alert: OuroborosVaultDecoyProbed
+        expr: increase(ouroboros_vault_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros synthetic HashiCorp Vault secrets decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} synthetic Vault secrets plane probe(s) in the last 5m; inspect /control/snapshot, STIX vault-decoy labels, or Sigma T1555.006 rules for cloud secrets enumeration."
+
+      - alert: OuroborosConsulDecoyProbed
+        expr: increase(ouroboros_consul_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros synthetic HashiCorp Consul control-plane decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} synthetic Consul agent/KV probe(s) in the last 5m; inspect /control/snapshot, STIX consul-decoy labels, or Sigma T1555.006 rules."
+
+      - alert: OuroborosEtcdDecoyProbed
+        expr: increase(ouroboros_etcd_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros synthetic etcd v3 HTTP/JSON gateway decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} synthetic etcd v3 probe(s) in the last 5m; inspect /control/snapshot, STIX etcd-decoy labels, or Sigma T1555.006 rules."
 
       - alert: OuroborosDNSDecoyProbed
         expr: increase(ouroboros_dns_probes_total[5m]) > 0
@@ -257,6 +287,16 @@ groups:
         annotations:
           summary: "Ouroboros Edge zero-downtime policy hot-reload failed"
           description: "ouroboros_edge_policy_reload_errors_total increased by {{ $value | printf \"%.0f\" }} in 5m; previous policy remains active online — inspect defense-plan.json via ouroboros-edge check."
+
+      - alert: OuroborosEdgeAutoDivertBurst
+        expr: increase(ouroboros_edge_auto_diverts_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_edge
+        annotations:
+          summary: "Ouroboros Edge zero-config scanner auto-diversion triggered"
+          description: "ouroboros_edge_auto_diverts_total increased by {{ $value | printf \"%.0f\" }} in 5m; edge proxy automatically diverted traffic into the decoy pool via Stage 3(d) per-IP sliding-window request burst detection."
 
       - alert: OuroborosScrapeTargetDown
         expr: up{job=~"ouroboros_core|ouroboros_edge"} == 0

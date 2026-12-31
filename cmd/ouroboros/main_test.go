@@ -53,7 +53,7 @@ func TestCommandLine(t *testing.T) {
 		include string
 	}{
 		{"help", true, "loopback-only"},
-		{"version", true, "Ouroboros v5.1.0"},
+		{"version", true, "Ouroboros v5.2.0"},
 		{"check", true, "Helios Cloud Ops"},
 		{"check -campaigns 512 -max-depth 32 -events 1024 -idle 120 -lifetime 600 -delay-min 50ms -delay-max 200ms -trust-proxy -log-format ocsf -epoch-interval 5m -epoch-grace 3", true, "epoch=5m0s grace=3"},
 		{"check -webhook https://soc.internal/hooks/ouroboros -webhook-secret super-secret-not-echoed", true, "campaigns=256"},
@@ -524,7 +524,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_redis_probes_total 1\n",
 		"ouroboros_pg_probes_total 1\n",
-		`ouroboros_info{version="v5.1.0"`,
+		`ouroboros_info{version="v5.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
@@ -547,7 +547,7 @@ func TestServeRedisAndPGDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.1.0"`, `"redis_decoy"`, `"pg_decoy"`} {
+	for _, want := range []string{`"v5.2.0"`, `"redis_decoy"`, `"pg_decoy"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -763,12 +763,12 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 57 {
-		t.Fatalf("OpenMetrics family count=%d, want 57", typeLines)
+	if typeLines != 60 {
+		t.Fatalf("OpenMetrics family count=%d, want 60", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_dns_probes_total 2\n",
-		`ouroboros_info{version="v5.1.0"`,
+		`ouroboros_info{version="v5.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q", want)
@@ -810,7 +810,7 @@ func TestServeDNSDecoyLabyrinthAndSOCExportsEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.1.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
+	for _, want := range []string{`"v5.2.0"`, `"dns_decoy"`, `"labyrinth_git"`, `"labyrinth_s3_list"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1010,19 +1010,19 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 57 {
-		t.Fatalf("OpenMetrics family count=%d, want 57", typeLines)
+	if typeLines != 60 {
+		t.Fatalf("OpenMetrics family count=%d, want 60", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_smtp_probes_total 1\n",
-		`ouroboros_info{version="v5.1.0"`,
+		`ouroboros_info{version="v5.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.1.0 log.
+	// 5. Graceful shutdown drains HTTP + Console + SMTP cleanly and flushes OCSF v5.2.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -1038,7 +1038,7 @@ func TestServeSMTPDecoyEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.1.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
+	for _, want := range []string{`"v5.2.0"`, `"smtp_decoy"`, `"/smtp/data"`, `"SMTP"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -1695,7 +1695,7 @@ func TestServeTLSJA4WebSocketAndLogRotationEndToEnd(t *testing.T) {
 		}
 	}
 	combined := combinedBuf.String()
-	for _, want := range []string{`"v5.1.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
+	for _, want := range []string{`"v5.2.0"`, `"ja4":"` + gotJA4 + `"`, `"ws_decoy"`} {
 		if !strings.Contains(combined, want) {
 			t.Errorf("combined rotated OCSF logs missing %s", want)
 		}
@@ -2041,7 +2041,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	_, _ = io.ReadAll(ctRedeemResp.Body)
 	_ = ctRedeemResp.Body.Close()
 
-	// 5. Run `ouroboros doctor` against the LIVE console (tests 57 OpenMetrics families + 421 StrictAuthority + scenario + 0600 key)!
+	// 5. Run `ouroboros doctor` against the LIVE console (tests 60 OpenMetrics families + 421 StrictAuthority + scenario + 0600 key)!
 	var docOut bytes.Buffer
 	docErr := run(ctx, []string{
 		"doctor",
@@ -2057,7 +2057,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v\nraw=%s", err, docOut.String())
 	}
-	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.1.0" || docRep.FailCount != 0 {
+	if !docRep.Passed || docRep.SchemaVersion != doctor.SchemaVersion || docRep.Version != "v5.2.0" || docRep.FailCount != 0 {
 		t.Fatalf("unexpected doctor report: %+v", docRep)
 	}
 	var sawLivePass bool
@@ -2107,14 +2107,14 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 	for _, want := range []string{
 		"ouroboros_mysql_probes_total 1\n",
 		"ouroboros_container_api_probes_total 2\n",
-		`ouroboros_info{version="v5.1.0"`,
+		`ouroboros_info{version="v5.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.1.0 log.
+	// 7. Graceful shutdown drains HTTP + Console + MySQL cleanly and flushes OCSF v5.2.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2130,7 +2130,7 @@ func TestServeMySQLContainerAPIAndDoctorEndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.1.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
+	for _, want := range []string{`"v5.2.0"`, `"mysql_decoy"`, `"/mysql/query"`, `"MYSQL"`, `"container_api_containers"`, `"container_api_create"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
 		}
@@ -2192,7 +2192,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	}
 	if targetURL == "" || observerBase == "" || ldapAddr == "" || memcachedAddr == "" {
 		cancel()
-		t.Fatalf("failed to parse v5.1.0 startup addresses:\n%s", out.String())
+		t.Fatalf("failed to parse v5.2.0 startup addresses:\n%s", out.String())
 	}
 
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -2485,7 +2485,7 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 	}
 	verifyToken(mcMintedTok, scene.ChannelMemcached, "memcached")
 
-	// 6. Run `ouroboros doctor` against the LIVE console (57 OpenMetrics families + 421 StrictAuthority).
+	// 6. Run `ouroboros doctor` against the LIVE console (60 OpenMetrics families + 421 StrictAuthority).
 	var docOut bytes.Buffer
 	if err := run(ctx, []string{
 		"doctor",
@@ -2494,17 +2494,17 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		"-live-console", obsBase,
 		"-json",
 	}, &docOut); err != nil {
-		t.Fatalf("ouroboros doctor v5.1.0 live pass failed: err=%v out=%s", err, docOut.String())
+		t.Fatalf("ouroboros doctor v5.2.0 live pass failed: err=%v out=%s", err, docOut.String())
 	}
 	var docRep doctor.Report
 	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil {
 		t.Fatalf("unmarshal doctor JSON: %v", err)
 	}
-	if !docRep.Passed || docRep.Version != "v5.1.0" || docRep.FailCount != 0 {
-		t.Fatalf("unexpected v5.1.0 doctor report: %+v", docRep)
+	if !docRep.Passed || docRep.Version != "v5.2.0" || docRep.FailCount != 0 {
+		t.Fatalf("unexpected v5.2.0 doctor report: %+v", docRep)
 	}
 
-	// 7. Verify /control/metrics exposes 57 families with ldap=1 and memcached=1.
+	// 7. Verify /control/metrics exposes 60 families with ldap=1 and memcached=1.
 	mReq, _ := http.NewRequest(http.MethodGet, obsBase+"/control/metrics", nil)
 	mReq.Header.Set("Authorization", "Bearer "+testKey)
 	mResp, err := client.Do(mReq)
@@ -2520,20 +2520,20 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 			typeLines++
 		}
 	}
-	if typeLines != 57 {
-		t.Fatalf("OpenMetrics family count=%d, want 57", typeLines)
+	if typeLines != 60 {
+		t.Fatalf("OpenMetrics family count=%d, want 60", typeLines)
 	}
 	for _, want := range []string{
 		"ouroboros_ldap_probes_total 1\n",
 		"ouroboros_memcached_probes_total 1\n",
-		`ouroboros_info{version="v5.1.0"`,
+		`ouroboros_info{version="v5.2.0"`,
 	} {
 		if !strings.Contains(mText, want) {
 			t.Fatalf("/control/metrics missing %q:\n%s", want, mText)
 		}
 	}
 
-	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v5.1.0 log.
+	// 8. Graceful shutdown drains HTTP + Console + LDAP + Memcached cleanly and flushes OCSF v5.2.0 log.
 	cancel()
 	select {
 	case err := <-done:
@@ -2549,9 +2549,213 @@ func TestServeLDAPMemcachedAndDoctorV510EndToEnd(t *testing.T) {
 		t.Fatalf("read OCSF log: %v", err)
 	}
 	logText := string(logRaw)
-	for _, want := range []string{`"v5.1.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
+	for _, want := range []string{`"v5.2.0"`, `"ldap_decoy"`, `"/ldap/search"`, `"LDAP"`, `"memcached_decoy"`, `"/memcached/set"`, `"MEMCACHED"`} {
 		if !strings.Contains(logText, want) {
 			t.Errorf("OCSF log missing %s", want)
+		}
+	}
+}
+
+func TestServeSecretsPlaneLiveDoctorAndForensicsEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "console.key")
+	logFile := filepath.Join(dir, "secrets-plane-ocsf.jsonl")
+	const testKey = "SecretsPlaneV52EndToEndConsoleKey0123456789AB"
+	if err := os.WriteFile(keyFile, []byte(testKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	var out syncBuffer
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, []string{
+			"serve",
+			"-listen", "127.0.0.1:0",
+			"-console", "127.0.0.1:0",
+			"-key-file", keyFile,
+			"-trust-proxy",
+			"-log", logFile,
+			"-log-format", "ocsf",
+		}, &out)
+	}()
+
+	var targetURL, observerBase string
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		text := out.String()
+		if strings.Contains(text, "Synthetic active-defense decoy only.") {
+			for _, line := range strings.Split(text, "\n") {
+				switch {
+				case strings.HasPrefix(line, "Target: "):
+					targetURL = strings.TrimSpace(strings.TrimPrefix(line, "Target: "))
+				case strings.HasPrefix(line, "Observer (loopback-only): "):
+					observerBase, _, _ = strings.Cut(strings.TrimSpace(strings.TrimPrefix(line, "Observer (loopback-only): ")), "#")
+				}
+			}
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if targetURL == "" || observerBase == "" {
+		cancel()
+		t.Fatalf("failed to parse v5.2.0 startup banner:\n%s", out.String())
+	}
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	base := strings.TrimRight(targetURL, "/")
+	obsBase := strings.TrimRight(observerBase, "/")
+
+	// 1. Probe Vault, Consul, and etcd v3 decoy endpoints and extract channels 28..30 tokens.
+	doHTTP := func(method, urlStr, xff, ua string, hdrs map[string]string, body string, wantCode int) []byte {
+		t.Helper()
+		var bodyRdr io.Reader
+		if body != "" {
+			bodyRdr = strings.NewReader(body)
+		}
+		req, err := http.NewRequest(method, urlStr, bodyRdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("X-Forwarded-For", xff)
+		req.Header.Set("User-Agent", ua)
+		for k, v := range hdrs {
+			req.Header.Set(k, v)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, urlStr, err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != wantCode {
+			t.Fatalf("%s %s: status=%d want=%d body=%s", method, urlStr, resp.StatusCode, wantCode, string(raw))
+		}
+		return raw
+	}
+
+	// Vault secret data -> ChannelVault=28
+	vdRaw := doHTTP(http.MethodGet, base+"/v1/secret/data/prod/database", "198.51.100.210", "Vault/1.17.6", nil, "", http.StatusOK)
+	var vdDoc struct {
+		Data struct {
+			Data struct {
+				APIToken string `json:"api_token"`
+			} `json:"data"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(vdRaw, &vdDoc); err != nil || vdDoc.Data.Data.APIToken == "" {
+		t.Fatalf("unexpected Vault response: err=%v body=%s", err, string(vdRaw))
+	}
+	vaultTok := vdDoc.Data.Data.APIToken
+
+	// Consul KV -> ChannelConsul=29
+	kvRaw := doHTTP(http.MethodGet, base+"/v1/kv/", "198.51.100.210", "Vault/1.17.6", nil, "", http.StatusOK)
+	var kvItems []struct {
+		Value string `json:"Value"`
+	}
+	if err := json.Unmarshal(kvRaw, &kvItems); err != nil || len(kvItems) == 0 {
+		t.Fatalf("unexpected Consul KV response: err=%v body=%s", err, string(kvRaw))
+	}
+	var consulTok string
+	for _, it := range kvItems {
+		if dec, err := base64.StdEncoding.DecodeString(it.Value); err == nil {
+			if s := strings.TrimSpace(string(dec)); strings.HasPrefix(s, "hlk_") {
+				consulTok = s
+				break
+			}
+		}
+	}
+	if consulTok == "" {
+		t.Fatalf("missing ChannelConsul token in /v1/kv/: %s", string(kvRaw))
+	}
+
+	// etcd v3 KV range -> ChannelEtcd=30
+	erRaw := doHTTP(http.MethodPost, base+"/v3/kv/range", "198.51.100.210", "Vault/1.17.6",
+		map[string]string{"Content-Type": "application/json"}, `{"key":"Lw==","range_end":"MA=="}`, http.StatusOK)
+	var erDoc struct {
+		KVs []struct {
+			Value string `json:"value"`
+		} `json:"kvs"`
+	}
+	if err := json.Unmarshal(erRaw, &erDoc); err != nil || len(erDoc.KVs) == 0 {
+		t.Fatalf("unexpected etcd response: err=%v body=%s", err, string(erRaw))
+	}
+	var etcdTok string
+	for _, kv := range erDoc.KVs {
+		if dec, err := base64.StdEncoding.DecodeString(kv.Value); err == nil {
+			if s := strings.TrimSpace(string(dec)); strings.HasPrefix(s, "hlk_") {
+				etcdTok = s
+				break
+			}
+		}
+	}
+	if etcdTok == "" {
+		t.Fatalf("missing ChannelEtcd token in /v3/kv/range: %s", string(erRaw))
+	}
+
+	// 2. Cross-worker redemption via X-Vault-Token, X-Consul-Token, and Bearer.
+	doHTTP(http.MethodGet, base+"/v1/auth/token/lookup-self", "203.0.113.211", "vault-worker/1.0",
+		map[string]string{"X-Vault-Token": vaultTok}, "", http.StatusOK)
+	doHTTP(http.MethodGet, base+"/api/v1/services", "203.0.113.212", "consul-worker/1.0",
+		map[string]string{"X-Consul-Token": consulTok}, "", http.StatusOK)
+	doHTTP(http.MethodGet, base+"/api/v1/services", "203.0.113.213", "etcd-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + etcdTok}, "", http.StatusOK)
+
+	// 3. Live `ouroboros doctor` against the running 60-family console.
+	var docOut bytes.Buffer
+	if err := run(ctx, []string{"doctor", "-key-file", keyFile, "-live-console", obsBase, "-json"}, &docOut); err != nil {
+		t.Fatalf("ouroboros doctor v5.2.0 live check failed: err=%v out=%s", err, docOut.String())
+	}
+	var docRep doctor.Report
+	if err := json.Unmarshal(docOut.Bytes(), &docRep); err != nil || !docRep.Passed || docRep.Version != "v5.2.0" {
+		t.Fatalf("unexpected v5.2.0 doctor report: err=%v rep=%+v", err, docRep)
+	}
+
+	// 4. Verify /control/metrics exposes 60 families with vault=2, consul=1, etcd=1.
+	mBody := doHTTP(http.MethodGet, obsBase+"/control/metrics", "127.0.0.1", "prom/2.0",
+		map[string]string{"Authorization": "Bearer " + testKey}, "", http.StatusOK)
+	mText := string(mBody)
+	typeLines := 0
+	for _, line := range strings.Split(mText, "\n") {
+		if strings.HasPrefix(line, "# TYPE ") {
+			typeLines++
+		}
+	}
+	if typeLines != 60 {
+		t.Fatalf("OpenMetrics family count=%d, want 60", typeLines)
+	}
+	for _, want := range []string{
+		"ouroboros_vault_probes_total 2\n",
+		"ouroboros_consul_probes_total 1\n",
+		"ouroboros_etcd_probes_total 1\n",
+		`ouroboros_info{version="v5.2.0"`,
+	} {
+		if !strings.Contains(mText, want) {
+			t.Fatalf("/control/metrics missing %q", want)
+		}
+	}
+
+	// 5. Graceful shutdown and offline `ouroboros forensics` verification of T1555.006 & vault/consul/etcd protocols.
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve shutdown error: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for graceful shutdown")
+	}
+
+	var fOut bytes.Buffer
+	if err := run(context.Background(), []string{"forensics", "-in", logFile, "-format", "json"}, &fOut); err != nil {
+		t.Fatalf("ouroboros forensics failed: %v", err)
+	}
+	fText := fOut.String()
+	for _, want := range []string{`"T1555.006"`, `"vault"`, `"consul"`, `"etcd"`} {
+		if !strings.Contains(fText, want) {
+			t.Errorf("forensics JSON report missing %s:\n%s", want, fText)
 		}
 	}
 }

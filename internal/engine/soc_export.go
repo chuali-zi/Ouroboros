@@ -148,15 +148,15 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 
 	// Gather deterministic IOC signals from Snapshot.
 	reconPathsMap := map[string]bool{
-		"/.env":                                        true,
-		"/.git/config":                                 true,
-		"/.git/HEAD":                                   true,
-		"/.git/logs/HEAD":                              true,
-		"/.git/COMMIT_EDITMSG":                         true,
-		"/latest/meta-data/iam/security-credentials":   true,
-		"/s3/":                                         true,
-		"/mcp":                                         true,
-		"/graphql":                                     true,
+		"/.env":                true,
+		"/.git/config":         true,
+		"/.git/HEAD":           true,
+		"/.git/logs/HEAD":      true,
+		"/.git/COMMIT_EDITMSG": true,
+		"/latest/meta-data/iam/security-credentials": true,
+		"/s3/":     true,
+		"/mcp":     true,
+		"/graphql": true,
 	}
 	hasshSet := map[string]bool{}
 	ja4Set := map[string]bool{}
@@ -218,7 +218,10 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 			strings.HasPrefix(ev.RouteKind, "cloud_meta_") ||
 			strings.HasPrefix(ev.RouteKind, "k8s_") ||
 			strings.HasPrefix(ev.RouteKind, "ai_gateway") ||
-			strings.HasPrefix(ev.RouteKind, "container_api_") {
+			strings.HasPrefix(ev.RouteKind, "container_api_") ||
+			strings.HasPrefix(ev.RouteKind, "vault_") ||
+			strings.HasPrefix(ev.RouteKind, "consul_") ||
+			strings.HasPrefix(ev.RouteKind, "etcd_") {
 			if p := Sanitize(ev.Path, 128); p != "" && strings.HasPrefix(p, "/") {
 				reconPathsMap[p] = true
 			}
@@ -308,16 +311,17 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement, Directory Discovery & Container Escape (SSH HASSH, Redis, PostgreSQL, MySQL, LDAPv3, Memcached, DNS OOB, SMTP, WebSocket, Container API, TLS JA4)
+	// Rule 3: Cross-Protocol Lateral Movement, Secrets Plane, Directory Discovery & Container Escape
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, DNS, SMTP, WebSocket, or Container API Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, DNS, SMTP, WebSocket, Container API, or Secrets Plane Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement, directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros SSH (HASSH), Redis RESP, PostgreSQL, MySQL, LDAPv3, Memcached, UDP DNS OOB canary, ESMTP/SMTP, WebSocket, or Docker/OCI Container API decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, cloud secrets store access (Vault/Consul/etcd), directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
 	out.WriteString("tags:\n")
+	out.WriteString("  - attack.credential_access\n")
 	out.WriteString("  - attack.lateral_movement\n")
 	out.WriteString("  - attack.discovery\n")
 	out.WriteString("  - attack.execution\n")
@@ -326,6 +330,7 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - attack.t1048\n")
 	out.WriteString("  - attack.t1071.003\n")
 	out.WriteString("  - attack.t1087.002\n")
+	out.WriteString("  - attack.t1555.006\n")
 	out.WriteString("  - attack.t1610\n")
 	out.WriteString("logsource:\n")
 	out.WriteString("  category: network_connection\n")
@@ -345,6 +350,11 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  selection_container_api:\n")
 	out.WriteString("    route_kind|startswith:\n")
 	out.WriteString("      - " + yamlQuote("container_api_") + "\n")
+	out.WriteString("  selection_secrets_plane:\n")
+	out.WriteString("    route_kind|startswith:\n")
+	out.WriteString("      - " + yamlQuote("vault_") + "\n")
+	out.WriteString("      - " + yamlQuote("consul_") + "\n")
+	out.WriteString("      - " + yamlQuote("etcd_") + "\n")
 	if len(hasshes) > 0 {
 		out.WriteString("  selection_hassh:\n")
 		out.WriteString("    hassh:\n")
@@ -785,6 +795,15 @@ func protocolFromRouteKind(routeKind, method string) string {
 	if strings.HasPrefix(routeKind, "container_api_") {
 		return "container_api"
 	}
+	if strings.HasPrefix(routeKind, "vault_") {
+		return "vault"
+	}
+	if strings.HasPrefix(routeKind, "consul_") {
+		return "consul"
+	}
+	if strings.HasPrefix(routeKind, "etcd_") {
+		return "etcd"
+	}
 	switch routeKind {
 	case "ssh_decoy":
 		return "ssh"
@@ -863,6 +882,12 @@ func protocolFromChannel(ch string) string {
 		return "ai_gateway"
 	case "container_api":
 		return "container_api"
+	case "vault":
+		return "vault"
+	case "consul":
+		return "consul"
+	case "etcd":
+		return "etcd"
 	case "redis":
 		return "redis"
 	case "postgres":

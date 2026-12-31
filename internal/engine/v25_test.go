@@ -257,8 +257,8 @@ func TestCampaignMeterVHostsAndRecordSSHProbe(t *testing.T) {
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(logBuf.String(), `"v5.1.0"`) || !strings.Contains(logBuf.String(), `"ssh_decoy"`) {
-		t.Fatalf("OCSF output missing v5.1.0 or ssh_decoy: %s", logBuf.String())
+	if !strings.Contains(logBuf.String(), `"v5.2.0"`) || !strings.Contains(logBuf.String(), `"ssh_decoy"`) {
+		t.Fatalf("OCSF output missing v5.2.0 or ssh_decoy: %s", logBuf.String())
 	}
 }
 
@@ -404,4 +404,3 @@ func TestMetricsSnapshotMonotonicityAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
-

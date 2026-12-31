@@ -326,3 +326,123 @@ func FuzzContainerAPIRequest(f *testing.F) {
 		}
 	})
 }
+
+func FuzzSecretsPlaneRequest(f *testing.F) {
+	w, err := scene.Compile(config.Default)
+	if err != nil {
+		f.Fatal(err)
+	}
+	l := engine.Defaults()
+	l.DelayMin = 0
+	l.DelayMax = 0
+	now := time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC)
+	store, err := engine.New(w, l, engine.Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("fuzz-secplane-secret-0123456789a"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = store.Close() })
+	s := New(store)
+
+	fixedRoutes := []string{
+		"/v1/sys/health",
+		"/v1/sys/seal-status",
+		"/v1/sys/mounts",
+		"/v1/auth/token/lookup-self",
+		"/v1/secret/data",
+		"/v1/secret/metadata",
+		"/v1/secret/metadata/",
+		"/v1/agent/self",
+		"/v1/catalog/services",
+		"/v1/kv",
+		"/v1/kv/",
+		"/v3/kv/range",
+		"/v3/maintenance/status",
+		"/v3/cluster/member/list",
+	}
+	prefixRoutes := []string{
+		"/v1/secret/data/",
+		"/v1/secret/metadata/",
+		"/v1/kv/",
+	}
+	methods := []string{
+		http.MethodGet,
+		http.MethodHead,
+		"LIST",
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodDelete,
+	}
+
+	f.Add(uint8(0), uint8(0), "", "", "")
+	f.Add(uint8(3), uint8(0), "", "", "hlk_forged")
+	f.Add(uint8(5), uint8(2), "", "", "")
+	f.Add(uint8(10), uint8(0), "", "", "")
+	f.Add(uint8(11), uint8(3), "", `{"key":"Lw==","range_end":"MA==","note":"FUZZ_SP_REFLECT_X9Z"}`, "")
+	f.Add(uint8(11), uint8(3), "", `{"key":"!!!bad-b64!!!"}`, "")
+	f.Add(uint8(11), uint8(3), "", `{broken-json`, "")
+	f.Add(uint8(11), uint8(3), "", `{"key":"`+strings.Repeat("A", maxBodyParseBytes+128)+`"}`, "")
+	f.Add(uint8(12), uint8(3), "", `{}`, "")
+	f.Add(uint8(13), uint8(3), "", `{}`, "")
+	f.Add(uint8(14), uint8(0), "prod/database", "", "")
+	f.Add(uint8(14), uint8(0), "fuzz-sp-reflect-x9z/key", "", "")
+	f.Add(uint8(14), uint8(0), "../etc/passwd", "", "")
+	f.Add(uint8(15), uint8(2), "prod", "", "")
+	f.Add(uint8(16), uint8(0), "config/app/token", "", "FUZZ_SP_REFLECT_X9Z")
+	f.Add(uint8(16), uint8(0), strings.Repeat("a", maxSecretsSubpathBytes+10), "", "")
+
+	totalRoutes := len(fixedRoutes) + len(prefixRoutes)
+	f.Fuzz(func(t *testing.T, routeIdx, methodIdx uint8, subpath, body, hdrTok string) {
+		method := methods[int(methodIdx)%len(methods)]
+		slot := int(routeIdx) % totalRoutes
+		var path string
+		if slot < len(fixedRoutes) {
+			path = fixedRoutes[slot]
+		} else {
+			cleanSub := strings.Map(func(r rune) rune {
+				if r < 0x21 || r > 0x7e || r == '?' || r == '#' || r == '%' || r == '\\' {
+					return -1
+				}
+				return r
+			}, subpath)
+			if len(cleanSub) > 200 {
+				cleanSub = cleanSub[:200]
+			}
+			path = prefixRoutes[slot-len(fixedRoutes)] + cleanSub
+		}
+		if len(body) > maxBodyParseBytes+256 {
+			body = body[:maxBodyParseBytes+256]
+		}
+		req := httptest.NewRequest(method, path, strings.NewReader(body))
+		req.RemoteAddr = "198.51.100.89:55557"
+		req.Header.Set("User-Agent", "fuzz-secplane/1.0")
+		req.Header.Set("Content-Type", "application/json")
+		if hdrTok != "" {
+			if len(hdrTok) > 256 {
+				hdrTok = hdrTok[:256]
+			}
+			req.Header.Set("X-Vault-Token", hdrTok)
+		}
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+
+		switch rec.Code {
+		case http.StatusOK, http.StatusBadRequest, http.StatusMethodNotAllowed, http.StatusRequestEntityTooLarge:
+		default:
+			t.Fatalf("%s %s unexpected status %d: %s", method, path, rec.Code, rec.Body.String())
+		}
+		if method != http.MethodHead {
+			respBody := rec.Body.String()
+			if strings.Contains(respBody, "FUZZ_SP_REFLECT_X9Z") || strings.Contains(respBody, "fuzz-sp-reflect-x9z") {
+				t.Fatalf("%s %s reflected untrusted input sentinel!", method, path)
+			}
+			var decoded any
+			if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+				t.Fatalf("%s %s returned non-JSON body (%d): %v", method, path, rec.Code, err)
+			}
+		}
+	})
+}

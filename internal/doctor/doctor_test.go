@@ -908,8 +908,8 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := writeTestFile(t, dir, "console.key", []byte(testConsoleKey+"\n"), 0o600)
 
-	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 57 metric families (with & without trailing slash).
-	if Version != "v5.1.0" || DefaultExpectedMetricFamilies != 57 {
+	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 60 metric families (with & without trailing slash).
+	if Version != "v5.2.0" || DefaultExpectedMetricFamilies != 60 {
 		t.Fatalf("unexpected doctor version/families: version=%q families=%d", Version, DefaultExpectedMetricFamilies)
 	}
 	baseURL, _, stop := startMockConsole(t, mockConsoleOpts{
@@ -988,7 +988,7 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 		t.Fatalf("console without StrictAuthority should fail expecting 421: %+v", c)
 	}
 
-	// 5. Wrong metric family count (55 instead of 57) -> FAIL.
+	// 5. Wrong metric family count (55 instead of 60) -> FAIL.
 	wrongCountURL, _, stopWrongCount := startMockConsole(t, mockConsoleOpts{
 		strictAuthority: true,
 		families:        55,
@@ -1000,7 +1000,7 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 	})
 	c = findCheck(t, rep, "live_console_probe")
 	if c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "55") {
-		t.Fatalf("55-family console should fail when expecting 57: %+v", c)
+		t.Fatalf("55-family console should fail when expecting 60: %+v", c)
 	}
 
 	// 6. Custom ExpectedMetricFamilies override -> PASS.

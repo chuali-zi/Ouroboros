@@ -205,3 +205,31 @@ func BenchmarkSiteContainerAPI(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkSiteSecretsPlane(b *testing.B) {
+	s, _ := newBenchSite(b)
+	etcdPayload := `{"key":"Lw==","range_end":"MA=="}`
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		var req *http.Request
+		switch i % 3 {
+		case 0:
+			req = httptest.NewRequest(http.MethodGet, "/v1/secret/data/prod/database", nil)
+			req.Header.Set("User-Agent", "Vault/1.17.6")
+		case 1:
+			req = httptest.NewRequest(http.MethodGet, "/v1/kv/prod/config", nil)
+			req.Header.Set("User-Agent", "Consul/1.19.2")
+		default:
+			req = httptest.NewRequest(http.MethodPost, "/v3/kv/range", strings.NewReader(etcdPayload))
+			req.Header.Set("User-Agent", "etcdctl/3.5.16")
+			req.Header.Set("Content-Type", "application/json")
+		}
+		req.RemoteAddr = "198.51.100.29:40006"
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			b.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+}

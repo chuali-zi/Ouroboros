@@ -328,3 +328,134 @@ func TestExportIOCsJSONCSVFormulaInjectionAndConcurrency(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestSecretsPlaneMetricsSTIXSigmaIOCAndOCSF(t *testing.T) {
+	now := time.Date(2026, 12, 30, 18, 0, 0, 0, time.UTC)
+	var logBuf bytes.Buffer
+	store, err := New(testWorld(t), Defaults(), Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("secrets-plane-engine-test-32byte"),
+		DeterministicIDs: true,
+		LogWriter:        &logBuf,
+		LogFormat:        LogFormatOCSF,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var vaultTok, consulTok, etcdTok string
+	_, err = store.Execute(RequestMeta{
+		IP: "198.51.100.201", UserAgent: "Vault/1.17.6", Method: "GET", Path: "/v1/secret/data/prod/db",
+	}, func(tx *Tx) ActionResult {
+		tx.MarkVaultProbe()
+		tx.MarkReconLure("/v1/secret/data")
+		vaultTok, _, _ = tx.MintLureToken(scene.ChannelVault, "vault-db", 0)
+		return ActionResult{Status: 200, RouteKind: "vault_secret_data", Body: []byte(`{"ok":true}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = store.Execute(RequestMeta{
+		IP: "198.51.100.202", UserAgent: "Consul/1.19.2", Method: "GET", Path: "/v1/kv/prod/app", PresentedToken: vaultTok,
+	}, func(tx *Tx) ActionResult {
+		tx.MarkConsulProbe()
+		tx.MarkReconLure("/v1/kv")
+		consulTok, _, _ = tx.MintLureToken(scene.ChannelConsul, "consul-kv", 0)
+		return ActionResult{Status: 200, RouteKind: "consul_kv", Body: []byte(`[]`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = store.Execute(RequestMeta{
+		IP: "198.51.100.203", UserAgent: "etcdctl/3.5.16", Method: "POST", Path: "/v3/kv/range", PresentedToken: consulTok,
+	}, func(tx *Tx) ActionResult {
+		tx.MarkEtcdProbe()
+		tx.MarkReconLure("/v3/kv/range")
+		etcdTok, _, _ = tx.MintLureToken(scene.ChannelEtcd, "etcd-kv", 0)
+		return ActionResult{Status: 200, RouteKind: "etcd_kv_range", Body: []byte(`{"kvs":[]}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if tv := store.VerifyToken(vaultTok); !tv.Valid || tv.ChannelID != scene.ChannelVault || tv.Channel != "vault" {
+		t.Fatalf("VerifyToken(vaultTok) = %+v", tv)
+	}
+	if tv := store.VerifyToken(consulTok); !tv.Valid || tv.ChannelID != scene.ChannelConsul || tv.Channel != "consul" {
+		t.Fatalf("VerifyToken(consulTok) = %+v", tv)
+	}
+	if tv := store.VerifyToken(etcdTok); !tv.Valid || tv.ChannelID != scene.ChannelEtcd || tv.Channel != "etcd" {
+		t.Fatalf("VerifyToken(etcdTok) = %+v", tv)
+	}
+
+	snap := store.Snapshot()
+	if snap.Total.VaultProbes != 1 || snap.Total.ConsulProbes != 1 || snap.Total.EtcdProbes != 1 {
+		t.Fatalf("unexpected probe totals: vault=%d consul=%d etcd=%d", snap.Total.VaultProbes, snap.Total.ConsulProbes, snap.Total.EtcdProbes)
+	}
+	ms := store.MetricsSnapshot()
+	if ms.TotalVaultProbes != 1 || ms.TotalConsulProbes != 1 || ms.TotalEtcdProbes != 1 {
+		t.Fatalf("unexpected MetricsSnapshot: vault=%d consul=%d etcd=%d", ms.TotalVaultProbes, ms.TotalConsulProbes, ms.TotalEtcdProbes)
+	}
+
+	// STIX 2.1 indicator must carry vault-decoy, consul-decoy, etcd-decoy.
+	stixBundle := store.ExportSTIX21()
+	var sawInd bool
+	for _, obj := range stixBundle.Objects {
+		if obj.Type == "indicator" {
+			sawInd = true
+			joined := strings.Join(obj.Labels, ",")
+			for _, lbl := range []string{"vault-decoy", "consul-decoy", "etcd-decoy"} {
+				if !strings.Contains(joined, lbl) {
+					t.Errorf("STIX indicator missing label %q: %v", lbl, obj.Labels)
+				}
+			}
+		}
+	}
+	if !sawInd {
+		t.Fatal("STIX bundle missing indicator")
+	}
+
+	// Sigma YAML must include Rule 2 paths, Rule 3 selection_secrets_plane, and attack.t1555.006.
+	sigma := string(store.ExportSigmaYAML())
+	for _, want := range []string{
+		`"/v1/secret/data/prod/db"`,
+		`"/v1/kv/prod/app"`,
+		`"/v3/kv/range"`,
+		"attack.t1555.006",
+		"selection_secrets_plane:",
+		`"vault_"`,
+		`"consul_"`,
+		`"etcd_"`,
+	} {
+		if !strings.Contains(sigma, want) {
+			t.Errorf("Sigma YAML missing %s:\n%s", want, sigma)
+		}
+	}
+
+	// IOCs must map vault, consul, etcd protocols from both events and HoneyToken channels.
+	iocs := store.ExportIOCs()
+	seenProto := map[string]bool{}
+	for _, item := range iocs.Items {
+		for _, p := range item.Protocols {
+			seenProto[p] = true
+		}
+	}
+	for _, wantProto := range []string{"vault", "consul", "etcd"} {
+		if !seenProto[wantProto] {
+			t.Errorf("IOCBundle missing protocol %q (seen=%v)", wantProto, seenProto)
+		}
+	}
+
+	// OCSF v5.2.0 log output verification.
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ocsf := logBuf.String()
+	for _, want := range []string{`"v5.2.0"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`} {
+		if !strings.Contains(ocsf, want) {
+			t.Errorf("OCSF output missing %s", want)
+		}
+	}
+}

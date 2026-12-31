@@ -316,19 +316,21 @@ func Compile(raw []byte) (*World, error) {
 	}, nil
 }
 
-func (w *World) ID() string                  { return w.id }
-func (w *World) Version() string             { return w.profile.Version }
-func (w *World) Product() string             { return w.profile.Product }
-func (w *World) Org() string                 { return w.profile.Org }
-func (w *World) Domain() string              { return w.profile.Domain }
-func (w *World) ServerHeader() string        { return w.profile.ServerHeader }
-func (w *World) TokenPrefix() string         { return w.profile.TokenPrefix }
-func (w *World) Seed() uint32                { return w.profile.Seed }
-func (w *World) DeepLoopDepth() int          { return w.profile.DeepLoopDepth }
-func (w *World) Regions() []string           { return append([]string(nil), w.profile.Regions...) }
-func (w *World) Tiers() []string             { return append([]string(nil), w.profile.Tiers...) }
-func (w *World) Services() []ServiceSpec     { return append([]ServiceSpec(nil), w.profile.Services...) }
-func (w *World) LureAccounts() []LureAccount { return append([]LureAccount(nil), w.profile.LureAccounts...) }
+func (w *World) ID() string              { return w.id }
+func (w *World) Version() string         { return w.profile.Version }
+func (w *World) Product() string         { return w.profile.Product }
+func (w *World) Org() string             { return w.profile.Org }
+func (w *World) Domain() string          { return w.profile.Domain }
+func (w *World) ServerHeader() string    { return w.profile.ServerHeader }
+func (w *World) TokenPrefix() string     { return w.profile.TokenPrefix }
+func (w *World) Seed() uint32            { return w.profile.Seed }
+func (w *World) DeepLoopDepth() int      { return w.profile.DeepLoopDepth }
+func (w *World) Regions() []string       { return append([]string(nil), w.profile.Regions...) }
+func (w *World) Tiers() []string         { return append([]string(nil), w.profile.Tiers...) }
+func (w *World) Services() []ServiceSpec { return append([]ServiceSpec(nil), w.profile.Services...) }
+func (w *World) LureAccounts() []LureAccount {
+	return append([]LureAccount(nil), w.profile.LureAccounts...)
+}
 
 // CookieName returns the configured session cookie name, defaulting to "app_sid".
 func (w *World) CookieName() string {

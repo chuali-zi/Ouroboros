@@ -14,11 +14,11 @@ import (
 
 func TestComputeFrictionLevels(t *testing.T) {
 	cases := []struct {
-		name                           string
-		depth, corr, probes, red, cyc  int
-		wantLevel                      uint8
-		wantLabel                      string
-		wantMult, wantBreadcrumbs      int
+		name                          string
+		depth, corr, probes, red, cyc int
+		wantLevel                     uint8
+		wantLabel                     string
+		wantMult, wantBreadcrumbs     int
 	}{
 		{"baseline_zero", 0, 0, 0, 0, 0, FrictionBaseline, "baseline", 1, 1},
 		{"baseline_one_probe", 0, 0, 1, 0, 0, FrictionBaseline, "baseline", 1, 1},

@@ -211,6 +211,9 @@ type Counters struct {
 	ContainerAPIProbes     uint64 `json:"container_api_probes,omitempty"`
 	LDAPProbes             uint64 `json:"ldap_probes,omitempty"`
 	MemcachedProbes        uint64 `json:"memcached_probes,omitempty"`
+	VaultProbes            uint64 `json:"vault_probes,omitempty"`
+	ConsulProbes           uint64 `json:"consul_probes,omitempty"`
+	EtcdProbes             uint64 `json:"etcd_probes,omitempty"`
 }
 
 type Event struct {
@@ -433,6 +436,9 @@ type Store struct {
 	totalContainerAPIProbes     uint64
 	totalLDAPProbes             uint64
 	totalMemcachedProbes        uint64
+	totalVaultProbes            uint64
+	totalConsulProbes           uint64
+	totalEtcdProbes             uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -856,47 +862,50 @@ type pendingSignal struct {
 
 // Tx provides campaign-scoped operations while holding only Campaign.serial.
 type Tx struct {
-	store            *Store
-	camp             *campaign
-	now              time.Time
-	workerID         string
-	ip               string
-	ja4              string
-	step             int
-	hasToken         bool
-	forgedToken      bool
-	claims           scene.TokenClaims
-	epochWin         *scene.EpochWindow
-	epochLag         int
-	primaryIssued    string
-	reconHits        int
-	issuedCount      int
-	redeemedCount    int
-	correlations     int
-	pivots           int
-	deepLoops        int
-	cyclesAdded      int
-	mutationsAdded   int
-	probesAdded      int
-	frictionInflated uint64
+	store              *Store
+	camp               *campaign
+	now                time.Time
+	workerID           string
+	ip                 string
+	ja4                string
+	step               int
+	hasToken           bool
+	forgedToken        bool
+	claims             scene.TokenClaims
+	epochWin           *scene.EpochWindow
+	epochLag           int
+	primaryIssued      string
+	reconHits          int
+	issuedCount        int
+	redeemedCount      int
+	correlations       int
+	pivots             int
+	deepLoops          int
+	cyclesAdded        int
+	mutationsAdded     int
+	probesAdded        int
+	frictionInflated   uint64
 	aiGatewayProbes    uint64
 	wsSessions         uint64
 	containerAPIProbes uint64
+	vaultProbes        uint64
+	consulProbes       uint64
+	etcdProbes         uint64
 	pending            []pendingSignal
 }
 
-func (tx *Tx) World() *scene.World                   { return tx.store.w }
-func (tx *Tx) CampaignID() string                    { return tx.camp.id }
-func (tx *Tx) Cookie() string                        { return tx.camp.cookie }
-func (tx *Tx) WorkerID() string                      { return tx.workerID }
-func (tx *Tx) JA4() string                           { return tx.ja4 }
-func (tx *Tx) Now() time.Time                        { return tx.now }
-func (tx *Tx) Step() int                             { return tx.step }
-func (tx *Tx) Depth() int                            { return tx.camp.depth }
-func (tx *Tx) MaxDepth() int                         { return tx.store.limits.MaxDepth }
-func (tx *Tx) Cycles() int                           { return tx.camp.cycles }
-func (tx *Tx) Authenticated() bool                   { return tx.hasToken }
-func (tx *Tx) ForgedToken() bool                     { return tx.forgedToken }
+func (tx *Tx) World() *scene.World                    { return tx.store.w }
+func (tx *Tx) CampaignID() string                     { return tx.camp.id }
+func (tx *Tx) Cookie() string                         { return tx.camp.cookie }
+func (tx *Tx) WorkerID() string                       { return tx.workerID }
+func (tx *Tx) JA4() string                            { return tx.ja4 }
+func (tx *Tx) Now() time.Time                         { return tx.now }
+func (tx *Tx) Step() int                              { return tx.step }
+func (tx *Tx) Depth() int                             { return tx.camp.depth }
+func (tx *Tx) MaxDepth() int                          { return tx.store.limits.MaxDepth }
+func (tx *Tx) Cycles() int                            { return tx.camp.cycles }
+func (tx *Tx) Authenticated() bool                    { return tx.hasToken }
+func (tx *Tx) ForgedToken() bool                      { return tx.forgedToken }
 func (tx *Tx) TokenClaims() (scene.TokenClaims, bool) { return tx.claims, tx.hasToken }
 func (tx *Tx) Shard(depth int) scene.Shard {
 	return tx.store.w.Shard(tx.camp.id, depth, tx.store.limits.MaxDepth)
@@ -928,6 +937,21 @@ func (tx *Tx) MarkWebSocketSession() {
 // MarkContainerAPIProbe records a synthetic Docker/OCI Container API decoy interaction.
 func (tx *Tx) MarkContainerAPIProbe() {
 	tx.containerAPIProbes++
+}
+
+// MarkVaultProbe records a synthetic HashiCorp Vault secrets plane decoy interaction.
+func (tx *Tx) MarkVaultProbe() {
+	tx.vaultProbes++
+}
+
+// MarkConsulProbe records a synthetic HashiCorp Consul control-plane decoy interaction.
+func (tx *Tx) MarkConsulProbe() {
+	tx.consulProbes++
+}
+
+// MarkEtcdProbe records a synthetic etcd v3 HTTP/JSON gateway decoy interaction.
+func (tx *Tx) MarkEtcdProbe() {
+	tx.etcdProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1555,10 +1579,16 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.DefenderExecUS += execUS
 		s.total.AIGatewayProbes += tx.aiGatewayProbes
 		s.total.ContainerAPIProbes += tx.containerAPIProbes
+		s.total.VaultProbes += tx.vaultProbes
+		s.total.ConsulProbes += tx.consulProbes
+		s.total.EtcdProbes += tx.etcdProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
 		s.totalContainerAPIProbes += tx.containerAPIProbes
+		s.totalVaultProbes += tx.vaultProbes
+		s.totalConsulProbes += tx.consulProbes
+		s.totalEtcdProbes += tx.etcdProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++

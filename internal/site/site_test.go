@@ -916,4 +916,3 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("custom /.env missing branded MEMCACHED_ADDR:\n%s", cBody)
 	}
 }
-

@@ -169,7 +169,7 @@ func extractClientIP(r *http.Request, trustProxy bool) string {
 
 // extractToken implements the strict multi-source precedence:
 // (1) Authorization: Bearer (native/ak_/JWT) or Basic,
-// (2) X-API-Key / X-Auth-Token,
+// (2) X-API-Key / X-Auth-Token / X-Vault-Token / X-Consul-Token,
 // (3) any Cookie whose value yields a HoneyToken candidate across the active EpochWindow,
 // (4) query token / api_key / access_token,
 // (5) JSON/form body token / access_token / api_key / jwt, MCP params.arguments.*, and GraphQL variables.*.
@@ -192,7 +192,7 @@ func extractToken(r *http.Request, pb parsedBody, ew *scene.EpochWindow) string 
 			}
 		}
 	}
-	for _, hdr := range []string{"X-API-Key", "X-Auth-Token"} {
+	for _, hdr := range []string{"X-API-Key", "X-Auth-Token", "X-Vault-Token", "X-Consul-Token"} {
 		if v := strings.TrimSpace(r.Header.Get(hdr)); v != "" {
 			return v
 		}
@@ -442,6 +442,11 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 
 	// C5. Synthetic Docker Engine & OCI Registry v2 Container Escape Decoy Surface
 	if res, handled := s.handleContainerAPI(tx, r, normPath, pb); handled {
+		return res
+	}
+
+	// C6. Synthetic Cloud Secrets & Control Plane Decoy Surface (Vault / Consul / etcd v3)
+	if res, handled := s.handleSecretsPlane(tx, r, normPath, pb); handled {
 		return res
 	}
 

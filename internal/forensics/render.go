@@ -323,6 +323,11 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 	}
 	if hasTech["T1087.002"] {
 		fmt.Fprintf(b, "%d. **[目录服务与域账户枚举加固]**：检测到 LDAPv3 目录绑定与域账户枚举探测（`T1087.002`），禁用未加密匿名 LDAP 绑定、强制 LDAPS/StartTLS 通道绑定并审计服务账户目录查询基线。\n", step)
+		step++
+	}
+	if hasTech["T1555.006"] {
+		fmt.Fprintf(b, "%d. **[云密钥库与控制面加固]**：检测到 HashiCorp Vault / Consul / etcd 密钥与配置控制面探测（`T1555.006`），强制启用 Vault AppRole/mTLS 与最小权限策略、开启 Consul ACL 默认拒绝与 etcd 双向证书认证，并轮换疑似暴露令牌。\n", step)
+		step++
 	}
 }
 
@@ -375,7 +380,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 			}
@@ -534,13 +539,14 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across SSH (HASSH), Redis, PostgreSQL, MySQL, LDAPv3, Memcached, DNS OOB, SMTP, WebSocket, Container API, or synthetic AI gateway decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, cloud secrets management probing (Vault/Consul/etcd), directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")
 		out.WriteString("tags:\n")
 		out.WriteString("  - attack.collection\n")
 		out.WriteString("  - attack.command_and_control\n")
+		out.WriteString("  - attack.credential_access\n")
 		out.WriteString("  - attack.discovery\n")
 		out.WriteString("  - attack.execution\n")
 		out.WriteString("  - attack.exfiltration\n")
@@ -550,6 +556,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("  - attack.t1071.003\n")
 		out.WriteString("  - attack.t1087.002\n")
 		out.WriteString("  - attack.t1213\n")
+		out.WriteString("  - attack.t1555.006\n")
 		out.WriteString("  - attack.t1610\n")
 		out.WriteString("logsource:\n")
 		out.WriteString("  category: network_connection\n")

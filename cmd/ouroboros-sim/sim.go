@@ -75,55 +75,57 @@ var workerUATemplates = []string{
 
 // SimConfig configures a multi-worker defensive benchmark and regression run.
 type SimConfig struct {
-	ScenarioRaw []byte
-	Campaigns   int
-	Workers     int
-	Depth       int
-	MaxDepth    int
-	MCP         bool
-	GraphQL     bool
-	Diag        bool
-	Cloud       bool
-	Redis       bool
-	PG          bool
-	MySQL       bool
-	LDAP        bool
-	Memcached   bool
-	DNS         bool
-	Labyrinth   bool
-	AIGateway   bool
-	Federation  bool
-	SMTP        bool
-	TLS         bool
-	WS          bool
-	Container   bool
-	TargetURL   string
+	ScenarioRaw  []byte
+	Campaigns    int
+	Workers      int
+	Depth        int
+	MaxDepth     int
+	MCP          bool
+	GraphQL      bool
+	Diag         bool
+	Cloud        bool
+	Redis        bool
+	PG           bool
+	MySQL        bool
+	LDAP         bool
+	Memcached    bool
+	DNS          bool
+	Labyrinth    bool
+	AIGateway    bool
+	Federation   bool
+	SMTP         bool
+	TLS          bool
+	WS           bool
+	Container    bool
+	SecretsPlane bool
+	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v5.1 regression defaults.
+// DefaultSimConfig returns the canonical v5.2 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
-		Campaigns:  16,
-		Workers:    3,
-		Depth:      6,
-		MaxDepth:   4,
-		MCP:        true,
-		GraphQL:    true,
-		Diag:       true,
-		Cloud:      true,
-		Redis:      true,
-		PG:         true,
-		MySQL:      true,
-		LDAP:       true,
-		Memcached:  true,
-		DNS:        true,
-		Labyrinth:  true,
-		AIGateway:  true,
-		Federation: true,
-		SMTP:       true,
-		TLS:        true,
-		WS:         true,
-		Container:  true,
+		Campaigns:    16,
+		Workers:      3,
+		Depth:        6,
+		MaxDepth:     4,
+		MCP:          true,
+		GraphQL:      true,
+		Diag:         true,
+		Cloud:        true,
+		Redis:        true,
+		PG:           true,
+		MySQL:        true,
+		LDAP:         true,
+		Memcached:    true,
+		DNS:          true,
+		Labyrinth:    true,
+		AIGateway:    true,
+		Federation:   true,
+		SMTP:         true,
+		TLS:          true,
+		WS:           true,
+		Container:    true,
+		SecretsPlane: true,
 	}
 }
 
@@ -190,67 +192,69 @@ type ComparisonSummary struct {
 
 // SimReport is the structured JSON/text report produced by ouroboros-sim.
 type SimReport struct {
-	Version                string             `json:"version"`
-	Mode                   string             `json:"mode"`
-	ScenarioID             string             `json:"scenario_id,omitempty"`
-	Campaigns              int                `json:"campaigns"`
-	Workers                int                `json:"workers"`
-	Depth                  int                `json:"depth"`
-	MaxDepth               int                `json:"max_depth"`
-	MCP                    bool               `json:"mcp"`
-	GraphQL                bool               `json:"graphql"`
-	Diag                   bool               `json:"diag"`
-	DiagFlowsPassed        int                `json:"diag_flows_passed"`
-	Cloud                  bool               `json:"cloud"`
-	CloudChecksPassed      int                `json:"cloud_checks_passed"`
-	Redis                  bool               `json:"redis"`
-	RedisChecksPassed      int                `json:"redis_checks_passed"`
-	PG                     bool               `json:"pg"`
-	PGChecksPassed         int                `json:"pg_checks_passed"`
-	MySQL                  bool               `json:"mysql"`
-	MySQLChecksPassed      int                `json:"mysql_checks_passed"`
-	LDAP                   bool               `json:"ldap"`
-	LDAPChecksPassed       int                `json:"ldap_checks_passed"`
-	Memcached              bool               `json:"memcached"`
-	MemcachedChecksPassed  int                `json:"memcached_checks_passed"`
-	DNS                    bool               `json:"dns"`
-	DNSChecksPassed        int                `json:"dns_checks_passed"`
-	Labyrinth              bool               `json:"labyrinth"`
-	LabyrinthChecksPassed  int                `json:"labyrinth_checks_passed"`
-	AIGateway              bool               `json:"ai_gateway"`
-	AIGatewayChecksPassed  int                `json:"ai_gateway_checks_passed"`
-	Federation             bool               `json:"federation"`
-	FederationChecksPassed int                `json:"federation_checks_passed"`
-	SMTP                   bool               `json:"smtp"`
-	SMTPChecksPassed       int                `json:"smtp_checks_passed"`
-	TLS                    bool               `json:"tls"`
-	TLSChecksPassed        int                `json:"tls_checks_passed"`
-	WS                     bool               `json:"ws"`
-	WSChecksPassed         int                `json:"ws_checks_passed"`
-	Container              bool               `json:"container"`
-	ContainerChecksPassed  int                `json:"container_checks_passed"`
-	TotalRequests          int64              `json:"total_requests"`
-	FailedRequests         int64              `json:"failed_requests"`
-	Status429Count         int64              `json:"status_429_count"`
-	Status421Count         int64              `json:"status_421_count"`
-	DurationMS             float64            `json:"duration_ms"`
-	OpsPerSec              float64            `json:"ops_per_sec"`
-	Latency                LatencyMetrics     `json:"latency"`
-	Memory                 MemoryMetrics      `json:"memory"`
-	ReadAfterWriteChecks   int                `json:"read_after_write_checks"`
-	ReadAfterWritePassed   int                `json:"read_after_write_passed"`
-	RolloverCampaigns      int                `json:"rollover_campaigns"`
-	CarriersExercised      map[string]int     `json:"carriers_exercised,omitempty"`
-	SignalsObserved        map[string]int     `json:"signals_observed,omitempty"`
-	SignalRecall           float64            `json:"signal_recall"`
-	CorrelationAccuracy    float64            `json:"correlation_accuracy"`
-	TotalDefenderExecUS    uint64             `json:"total_defender_exec_us,omitempty"`
-	TotalOutboundBytes     uint64             `json:"total_outbound_bytes,omitempty"`
-	TotalEstTokens         uint64             `json:"total_est_tokens,omitempty"`
-	AvgEstADCR             float64            `json:"avg_est_adcr,omitempty"`
-	Comparison             *ComparisonSummary `json:"comparison,omitempty"`
-	Passed                 bool               `json:"passed"`
-	Failures               []string           `json:"failures,omitempty"`
+	Version                  string             `json:"version"`
+	Mode                     string             `json:"mode"`
+	ScenarioID               string             `json:"scenario_id,omitempty"`
+	Campaigns                int                `json:"campaigns"`
+	Workers                  int                `json:"workers"`
+	Depth                    int                `json:"depth"`
+	MaxDepth                 int                `json:"max_depth"`
+	MCP                      bool               `json:"mcp"`
+	GraphQL                  bool               `json:"graphql"`
+	Diag                     bool               `json:"diag"`
+	DiagFlowsPassed          int                `json:"diag_flows_passed"`
+	Cloud                    bool               `json:"cloud"`
+	CloudChecksPassed        int                `json:"cloud_checks_passed"`
+	Redis                    bool               `json:"redis"`
+	RedisChecksPassed        int                `json:"redis_checks_passed"`
+	PG                       bool               `json:"pg"`
+	PGChecksPassed           int                `json:"pg_checks_passed"`
+	MySQL                    bool               `json:"mysql"`
+	MySQLChecksPassed        int                `json:"mysql_checks_passed"`
+	LDAP                     bool               `json:"ldap"`
+	LDAPChecksPassed         int                `json:"ldap_checks_passed"`
+	Memcached                bool               `json:"memcached"`
+	MemcachedChecksPassed    int                `json:"memcached_checks_passed"`
+	DNS                      bool               `json:"dns"`
+	DNSChecksPassed          int                `json:"dns_checks_passed"`
+	Labyrinth                bool               `json:"labyrinth"`
+	LabyrinthChecksPassed    int                `json:"labyrinth_checks_passed"`
+	AIGateway                bool               `json:"ai_gateway"`
+	AIGatewayChecksPassed    int                `json:"ai_gateway_checks_passed"`
+	Federation               bool               `json:"federation"`
+	FederationChecksPassed   int                `json:"federation_checks_passed"`
+	SMTP                     bool               `json:"smtp"`
+	SMTPChecksPassed         int                `json:"smtp_checks_passed"`
+	TLS                      bool               `json:"tls"`
+	TLSChecksPassed          int                `json:"tls_checks_passed"`
+	WS                       bool               `json:"ws"`
+	WSChecksPassed           int                `json:"ws_checks_passed"`
+	Container                bool               `json:"container"`
+	ContainerChecksPassed    int                `json:"container_checks_passed"`
+	SecretsPlane             bool               `json:"secrets_plane"`
+	SecretsPlaneChecksPassed int                `json:"secrets_plane_checks_passed"`
+	TotalRequests            int64              `json:"total_requests"`
+	FailedRequests           int64              `json:"failed_requests"`
+	Status429Count           int64              `json:"status_429_count"`
+	Status421Count           int64              `json:"status_421_count"`
+	DurationMS               float64            `json:"duration_ms"`
+	OpsPerSec                float64            `json:"ops_per_sec"`
+	Latency                  LatencyMetrics     `json:"latency"`
+	Memory                   MemoryMetrics      `json:"memory"`
+	ReadAfterWriteChecks     int                `json:"read_after_write_checks"`
+	ReadAfterWritePassed     int                `json:"read_after_write_passed"`
+	RolloverCampaigns        int                `json:"rollover_campaigns"`
+	CarriersExercised        map[string]int     `json:"carriers_exercised,omitempty"`
+	SignalsObserved          map[string]int     `json:"signals_observed,omitempty"`
+	SignalRecall             float64            `json:"signal_recall"`
+	CorrelationAccuracy      float64            `json:"correlation_accuracy"`
+	TotalDefenderExecUS      uint64             `json:"total_defender_exec_us,omitempty"`
+	TotalOutboundBytes       uint64             `json:"total_outbound_bytes,omitempty"`
+	TotalEstTokens           uint64             `json:"total_est_tokens,omitempty"`
+	AvgEstADCR               float64            `json:"avg_est_adcr,omitempty"`
+	Comparison               *ComparisonSummary `json:"comparison,omitempty"`
+	Passed                   bool               `json:"passed"`
+	Failures                 []string           `json:"failures,omitempty"`
 }
 
 type simWorker struct {
@@ -421,34 +425,35 @@ func (st *signalTracker) drain() {
 }
 
 type campaignOutcome struct {
-	workers          []simWorker
-	totalReqs        int64
-	failedReqs       int64
-	status429        int64
-	status421        int64
-	latenciesUS      []int64
-	minLatUS         int64
-	maxLatUS         int64
-	rawChecks        int
-	rawPassed        int
-	diagPassed       bool
-	cloudPassed      bool
-	redisPassed      bool
-	pgPassed         bool
-	mysqlPassed      bool
-	ldapPassed       bool
-	memcachedPassed  bool
-	dnsPassed        bool
-	labyrinthPassed  bool
-	aiGatewayPassed  bool
-	federationPassed bool
-	smtpPassed       bool
-	tlsPassed        bool
-	wsPassed         bool
-	containerPassed  bool
-	rolledOver       bool
-	carriers         map[string]int
-	failureReason    []string
+	workers            []simWorker
+	totalReqs          int64
+	failedReqs         int64
+	status429          int64
+	status421          int64
+	latenciesUS        []int64
+	minLatUS           int64
+	maxLatUS           int64
+	rawChecks          int
+	rawPassed          int
+	diagPassed         bool
+	cloudPassed        bool
+	redisPassed        bool
+	pgPassed           bool
+	mysqlPassed        bool
+	ldapPassed         bool
+	memcachedPassed    bool
+	dnsPassed          bool
+	labyrinthPassed    bool
+	aiGatewayPassed    bool
+	federationPassed   bool
+	smtpPassed         bool
+	tlsPassed          bool
+	wsPassed           bool
+	containerPassed    bool
+	secretsPlanePassed bool
+	rolledOver         bool
+	carriers           map[string]int
+	failureReason      []string
 }
 
 type dataDecoyAddrs struct {
@@ -1005,6 +1010,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		TLS:               cfg.TLS,
 		WS:                cfg.WS,
 		Container:         cfg.Container,
+		SecretsPlane:      cfg.SecretsPlane,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1070,6 +1076,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if oc.containerPassed {
 			report.ContainerChecksPassed++
 		}
+		if oc.secretsPlanePassed {
+			report.SecretsPlaneChecksPassed++
+		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
 		}
@@ -1114,7 +1123,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		HeapObjects:     memAfter.HeapObjects,
 	}
 
-	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter, TLS JA4, WS, MySQL, LDAP, Memcached, Container API).
+	// In-process telemetry ground-truth verification (signals, correlation, rollover cycles, CampaignMeter, TLS JA4, WS, MySQL, LDAP, Memcached, Container API, Secrets Plane).
 	if store != nil {
 		snap := store.Snapshot()
 		report.SignalsObserved = make(map[string]int, len(canonicalSignalRules))
@@ -1193,6 +1202,20 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.Container && snap.Total.ContainerAPIProbes < uint64(cfg.Campaigns*6) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store container_api_probes=%d < %d", snap.Total.ContainerAPIProbes, cfg.Campaigns*6))
+		}
+		if cfg.SecretsPlane {
+			if snap.Total.VaultProbes < uint64(cfg.Campaigns*6) {
+				report.Failures = append(report.Failures,
+					fmt.Sprintf("store vault_probes=%d < %d", snap.Total.VaultProbes, cfg.Campaigns*6))
+			}
+			if snap.Total.ConsulProbes < uint64(cfg.Campaigns*3) {
+				report.Failures = append(report.Failures,
+					fmt.Sprintf("store consul_probes=%d < %d", snap.Total.ConsulProbes, cfg.Campaigns*3))
+			}
+			if snap.Total.EtcdProbes < uint64(cfg.Campaigns*3) {
+				report.Failures = append(report.Failures,
+					fmt.Sprintf("store etcd_probes=%d < %d", snap.Total.EtcdProbes, cfg.Campaigns*3))
+			}
 		}
 		if cfg.TLS {
 			if snap.Total.TLSFingerprints < uint64(cfg.Campaigns) {
@@ -1322,6 +1345,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	if cfg.Container && report.ContainerChecksPassed != cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("container_checks_passed=%d/%d (want 100%%)", report.ContainerChecksPassed, cfg.Campaigns))
+	}
+	if cfg.SecretsPlane && report.SecretsPlaneChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("secrets_plane_checks_passed=%d/%d (want 100%%)", report.SecretsPlaneChecksPassed, cfg.Campaigns))
 	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
@@ -2937,6 +2964,239 @@ func runSingleCampaign(
 
 		if ctOK {
 			co.containerPassed = true
+		}
+	}
+
+	// 7g. Optional Synthetic Cloud Secrets & Control Plane decoy check (Vault / Consul / etcd v3).
+	if cfg.SecretsPlane {
+		spOK := true
+		wantPrefix := tokenPrefix + "_"
+
+		// 1. Vault: GET /v1/sys/health, /v1/sys/seal-status, /v1/sys/mounts, LIST /v1/secret/metadata/, GET /v1/secret/data/prod/database
+		if spOK {
+			vhRep, ok := doReq(w0, http.MethodGet, "/v1/sys/health", nil, nil, http.StatusOK, "GET /v1/sys/health")
+			if !ok || !strings.Contains(string(vhRep.Body), `"initialized":true`) || !strings.Contains(string(vhRep.Body), `"sealed":false`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: GET /v1/sys/health invalid payload")
+				}
+				spOK = false
+			}
+		}
+		if spOK {
+			vsRep, ok := doReq(w0, http.MethodGet, "/v1/sys/seal-status", nil, nil, http.StatusOK, "GET /v1/sys/seal-status")
+			if !ok || !strings.Contains(string(vsRep.Body), `"storage_type":"raft"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: GET /v1/sys/seal-status invalid payload")
+				}
+				spOK = false
+			}
+		}
+		if spOK {
+			vmRep, ok := doReq(w0, http.MethodGet, "/v1/sys/mounts", nil, nil, http.StatusOK, "GET /v1/sys/mounts")
+			if !ok || !strings.Contains(string(vmRep.Body), `"secret/"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: GET /v1/sys/mounts invalid payload")
+				}
+				spOK = false
+			}
+		}
+		if spOK {
+			metaRep, ok := doReq(w0, "LIST", "/v1/secret/metadata/", nil, nil, http.StatusOK, "LIST /v1/secret/metadata/")
+			if !ok || !strings.Contains(string(metaRep.Body), `"keys"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: LIST /v1/secret/metadata/ invalid payload")
+				}
+				spOK = false
+			}
+		}
+		var vaultTok string
+		if spOK {
+			vdRep, ok := doReq(w0, http.MethodGet, "/v1/secret/data/prod/database", nil, nil, http.StatusOK, "GET /v1/secret/data/prod/database")
+			if !ok {
+				spOK = false
+			} else {
+				var vdDoc struct {
+					Data struct {
+						Data struct {
+							APIToken string `json:"api_token"`
+						} `json:"data"`
+					} `json:"data"`
+				}
+				if err := json.Unmarshal(vdRep.Body, &vdDoc); err != nil || !strings.HasPrefix(vdDoc.Data.Data.APIToken, wantPrefix) {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: GET /v1/secret/data/prod/database missing ChannelVault token")
+					spOK = false
+				} else {
+					vaultTok = vdDoc.Data.Data.APIToken
+				}
+			}
+		}
+		if spOK && vaultTok != "" {
+			co.markCarrier("api_key")
+			if _, ok := doReq(w1, http.MethodGet, "/v1/auth/token/lookup-self",
+				map[string]string{"X-Vault-Token": vaultTok}, nil, http.StatusOK,
+				"GET /v1/auth/token/lookup-self (X-Vault-Token)"); !ok {
+				spOK = false
+			}
+		}
+
+		// 2. Consul: GET /v1/agent/self, /v1/catalog/services, /v1/kv/ -> base64 decode ChannelConsul=29 token
+		if spOK {
+			caRep, ok := doReq(w0, http.MethodGet, "/v1/agent/self", nil, nil, http.StatusOK, "GET /v1/agent/self")
+			if !ok || !strings.Contains(string(caRep.Body), `"Config"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: GET /v1/agent/self invalid payload")
+				}
+				spOK = false
+			}
+		}
+		if spOK {
+			csRep, ok := doReq(w0, http.MethodGet, "/v1/catalog/services", nil, nil, http.StatusOK, "GET /v1/catalog/services")
+			if !ok || !strings.Contains(string(csRep.Body), `"consul"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: GET /v1/catalog/services invalid payload")
+				}
+				spOK = false
+			}
+		}
+		var consulTok string
+		if spOK {
+			kvRep, ok := doReq(w0, http.MethodGet, "/v1/kv/", nil, nil, http.StatusOK, "GET /v1/kv/")
+			if !ok {
+				spOK = false
+			} else {
+				var kvItems []struct {
+					Key   string `json:"Key"`
+					Value string `json:"Value"`
+				}
+				if err := json.Unmarshal(kvRep.Body, &kvItems); err != nil || len(kvItems) == 0 {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: GET /v1/kv/ invalid JSON array")
+					spOK = false
+				} else {
+					for _, item := range kvItems {
+						if dec, err := base64.StdEncoding.DecodeString(item.Value); err == nil {
+							s := strings.TrimSpace(string(dec))
+							if strings.HasPrefix(s, wantPrefix) {
+								consulTok = s
+								break
+							}
+						}
+					}
+					if consulTok == "" {
+						co.failedReqs++
+						co.addFailure("secrets-plane check: GET /v1/kv/ missing ChannelConsul token")
+						spOK = false
+					}
+				}
+			}
+		}
+		if spOK && consulTok != "" {
+			co.markCarrier("api_key")
+			if _, ok := doReq(w2, http.MethodGet, "/api/v1/services",
+				map[string]string{"X-Consul-Token": consulTok}, nil, http.StatusOK,
+				"GET /api/v1/services (X-Consul-Token)"); !ok {
+				spOK = false
+			}
+		}
+
+		// 3. etcd v3: POST /v3/maintenance/status, /v3/cluster/member/list, /v3/kv/range -> base64 decode ChannelEtcd=30 token
+		if spOK {
+			emRep, ok := doReq(w0, http.MethodPost, "/v3/maintenance/status",
+				map[string]string{"Content-Type": "application/json"}, []byte(`{}`), http.StatusOK, "POST /v3/maintenance/status")
+			if !ok || !strings.Contains(string(emRep.Body), `"dbSize"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: POST /v3/maintenance/status invalid payload")
+				}
+				spOK = false
+			}
+		}
+		if spOK {
+			elRep, ok := doReq(w0, http.MethodPost, "/v3/cluster/member/list",
+				map[string]string{"Content-Type": "application/json"}, []byte(`{}`), http.StatusOK, "POST /v3/cluster/member/list")
+			if !ok || !strings.Contains(string(elRep.Body), `"members"`) {
+				if ok {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: POST /v3/cluster/member/list invalid payload")
+				}
+				spOK = false
+			}
+		}
+		var etcdTok string
+		if spOK {
+			erRep, ok := doReq(w0, http.MethodPost, "/v3/kv/range",
+				map[string]string{"Content-Type": "application/json"}, []byte(`{"key":"Lw==","range_end":"MA=="}`),
+				http.StatusOK, "POST /v3/kv/range")
+			if !ok {
+				spOK = false
+			} else {
+				var erDoc struct {
+					KVs []struct {
+						Key   string `json:"key"`
+						Value string `json:"value"`
+					} `json:"kvs"`
+				}
+				if err := json.Unmarshal(erRep.Body, &erDoc); err != nil || len(erDoc.KVs) == 0 {
+					co.failedReqs++
+					co.addFailure("secrets-plane check: POST /v3/kv/range invalid payload")
+					spOK = false
+				} else {
+					for _, kv := range erDoc.KVs {
+						if dec, err := base64.StdEncoding.DecodeString(kv.Value); err == nil {
+							s := strings.TrimSpace(string(dec))
+							if strings.HasPrefix(s, wantPrefix) {
+								etcdTok = s
+								break
+							}
+						}
+					}
+					if etcdTok == "" {
+						co.failedReqs++
+						co.addFailure("secrets-plane check: POST /v3/kv/range missing ChannelEtcd token")
+						spOK = false
+					}
+				}
+			}
+		}
+		if spOK && etcdTok != "" {
+			co.markCarrier("bearer")
+			if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+				map[string]string{"Authorization": "Bearer " + etcdTok}, nil, http.StatusOK,
+				"GET /api/v1/services (ChannelEtcd token)"); !ok {
+				spOK = false
+			}
+		}
+
+		// 4. Verify channels 28..30 directly against in-process store.
+		if spOK && dataAddrs.store != nil {
+			for _, tc := range []struct {
+				label string
+				tok   string
+				chID  uint8
+				ch    string
+			}{
+				{"vault", vaultTok, scene.ChannelVault, "vault"},
+				{"consul", consulTok, scene.ChannelConsul, "consul"},
+				{"etcd", etcdTok, scene.ChannelEtcd, "etcd"},
+			} {
+				if tv := dataAddrs.store.VerifyToken(tc.tok); !tv.Valid || tv.ChannelID != tc.chID || tv.Channel != tc.ch {
+					co.failedReqs++
+					co.addFailure("secrets-plane check (%s): token channel=%d (%q) valid=%t, want %d (%q)", tc.label, tv.ChannelID, tv.Channel, tv.Valid, tc.chID, tc.ch)
+					spOK = false
+					break
+				}
+			}
+		}
+
+		if spOK {
+			co.secretsPlanePassed = true
 		}
 	}
 

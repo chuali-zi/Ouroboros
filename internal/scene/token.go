@@ -15,33 +15,36 @@ import (
 const (
 	TokenVersion uint8 = 0x01
 
-	ChannelEnv        uint8 = 1
-	ChannelGit        uint8 = 2
-	ChannelOpenAPI    uint8 = 3
-	ChannelLogin      uint8 = 4
-	ChannelExchange   uint8 = 5
-	ChannelSecret     uint8 = 6
-	ChannelRotate     uint8 = 7
-	ChannelVerify     uint8 = 8
-	ChannelActuator   uint8 = 9
-	ChannelBackup     uint8 = 10
-	ChannelCustomLure uint8 = 11
-	ChannelMCP        uint8 = 12
-	ChannelDiagVerify uint8 = 13
-	ChannelCloudMeta  uint8 = 14
-	ChannelK8sAPI     uint8 = 15
-	ChannelRedis      uint8 = 16
-	ChannelPostgres    uint8 = 17
-	ChannelDNS         uint8 = 18
-	ChannelObjectStore uint8 = 19
-	ChannelGitCommit   uint8 = 20
-	ChannelAIGateway   uint8 = 21
+	ChannelEnv          uint8 = 1
+	ChannelGit          uint8 = 2
+	ChannelOpenAPI      uint8 = 3
+	ChannelLogin        uint8 = 4
+	ChannelExchange     uint8 = 5
+	ChannelSecret       uint8 = 6
+	ChannelRotate       uint8 = 7
+	ChannelVerify       uint8 = 8
+	ChannelActuator     uint8 = 9
+	ChannelBackup       uint8 = 10
+	ChannelCustomLure   uint8 = 11
+	ChannelMCP          uint8 = 12
+	ChannelDiagVerify   uint8 = 13
+	ChannelCloudMeta    uint8 = 14
+	ChannelK8sAPI       uint8 = 15
+	ChannelRedis        uint8 = 16
+	ChannelPostgres     uint8 = 17
+	ChannelDNS          uint8 = 18
+	ChannelObjectStore  uint8 = 19
+	ChannelGitCommit    uint8 = 20
+	ChannelAIGateway    uint8 = 21
 	ChannelSMTP         uint8 = 22
 	ChannelWebSocket    uint8 = 23
 	ChannelMySQL        uint8 = 24
 	ChannelContainerAPI uint8 = 25
 	ChannelLDAP         uint8 = 26
 	ChannelMemcached    uint8 = 27
+	ChannelVault        uint8 = 28
+	ChannelConsul       uint8 = 29
+	ChannelEtcd         uint8 = 30
 
 	TokenFormatBearer = "bearer"
 	TokenFormatJWT    = "jwt"
@@ -82,6 +85,9 @@ var channelNames = map[uint8]string{
 	ChannelContainerAPI: "container_api",
 	ChannelLDAP:         "ldap",
 	ChannelMemcached:    "memcached",
+	ChannelVault:        "vault",
+	ChannelConsul:       "consul",
+	ChannelEtcd:         "etcd",
 }
 
 // ChannelName returns the canonical channel label for a HoneyToken channel ID.
@@ -125,7 +131,7 @@ func FormatTokenID(campaignID string, seq uint32) string {
 
 // EncodeToken mints a signed HoneyToken following the 24-byte binary layout:
 //   - byte[0]:     Version (0x01)
-//   - byte[1]:     Channel (1..27)
+//   - byte[1]:     Channel (1..30)
 //   - byte[2:4]:   uint16 BigEndian Depth (0..65535)
 //   - byte[4:10]:  Raw 6-byte CampaignID (12 lowercase hex chars)
 //   - byte[10:14]: uint32 BigEndian per-campaign TokenSeq

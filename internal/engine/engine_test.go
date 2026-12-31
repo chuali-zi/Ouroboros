@@ -728,4 +728,3 @@ func TestTwoStageTarpitDelayBounds(t *testing.T) {
 		t.Fatalf("expected stage 2 mean (%v) > stage 1 mean (%v)", sumStage2/n, sumStage1/n)
 	}
 }
-

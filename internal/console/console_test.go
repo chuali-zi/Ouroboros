@@ -95,8 +95,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v5.1") {
-		t.Fatal("static shell footer missing OUROBOROS v5.1")
+	if !strings.Contains(body, "OUROBOROS v5.2") {
+		t.Fatal("static shell footer missing OUROBOROS v5.2")
 	}
 	pageText := string(page)
 	for _, forbidden := range []string{"onclick=", "onchange=", "oninput=", "onsubmit=", "onerror=", "onload=", "http://", "https://"} {
@@ -128,6 +128,13 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"Docker / OCI 容器 API",
 		"container_api_probes",
 		"container_api_",
+		"云密钥面 (Vault/Consul/etcd)",
+		"vault_probes",
+		"consul_probes",
+		"etcd_probes",
+		"vault_",
+		"consul_",
+		"etcd_",
 		"WebSocket 双向诱饵",
 		"TLS JA4 指纹",
 		"websocket_sessions",
@@ -137,12 +144,12 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"57 族 / 63 序列",
+		"60 族 / 66 序列",
 		"v.federated",
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v5.1 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v5.2 feature marker %q", mustHave)
 		}
 	}
 }
@@ -516,6 +523,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_container_api_probes_total", "counter"},
 		{"ouroboros_ldap_probes_total", "counter"},
 		{"ouroboros_memcached_probes_total", "counter"},
+		{"ouroboros_vault_probes_total", "counter"},
+		{"ouroboros_consul_probes_total", "counter"},
+		{"ouroboros_etcd_probes_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -529,7 +539,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 63)
+		sampleOrder := make([]string, 0, 66)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -553,8 +563,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 57 || len(gotTypes) != 57 || len(sampleOrder) != 63 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 57/57/63)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 60 || len(gotTypes) != 60 || len(sampleOrder) != 66 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 60/60/66)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -596,9 +606,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" {
-		t.Fatalf("expected initial redis/pg/dns/smtp/mysql/ldap/memcached probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s",
-			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" {
+		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`])
 	}
 	if s0[`ouroboros_ai_gateway_probes_total`] != "0" ||
 		s0[`ouroboros_container_api_probes_total`] != "0" ||
@@ -608,7 +618,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s0[`ouroboros_tls_fingerprints_total`] != "0" ||
 		s0[`ouroboros_websocket_sessions_total`] != "0" ||
 		s0[`ouroboros_sink_log_rotations_total`] != "0" {
-		t.Fatalf("expected initial v4.0..v5.1 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s",
+		t.Fatalf("expected initial v4.0..v5.2 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s",
 			s0[`ouroboros_ai_gateway_probes_total`], s0[`ouroboros_container_api_probes_total`], s0[`ouroboros_friction_tokens_inflated_total`],
 			s0[`ouroboros_federation_verdicts_ingested_total`], s0[`ouroboros_federation_verdicts_active`],
 			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`])
@@ -623,7 +633,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
 	const testJA4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env", JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
@@ -638,6 +648,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		tx.AdvanceDepth("auth_exchange", "svc-1")
 		tx.MarkAIGatewayProbe()
 		tx.MarkContainerAPIProbe()
+		tx.MarkVaultProbe()
+		tx.MarkConsulProbe()
+		tx.MarkEtcdProbe()
 		tx.MarkWebSocketSession()
 		tx.RecordFrictionInflation(88)
 		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte(strings.Repeat("y", 200))}
@@ -811,6 +824,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
 		s1["ouroboros_mysql_probes_total"] != "1" ||
 		s1["ouroboros_ldap_probes_total"] != "1" || s1["ouroboros_memcached_probes_total"] != "1" ||
+		s1["ouroboros_vault_probes_total"] != "1" || s1["ouroboros_consul_probes_total"] != "1" || s1["ouroboros_etcd_probes_total"] != "1" ||
 		s1["ouroboros_dns_probes_total"] != "1" || s1["ouroboros_smtp_probes_total"] != "1" ||
 		s1["ouroboros_ai_gateway_probes_total"] != "1" ||
 		s1["ouroboros_container_api_probes_total"] != "1" ||
@@ -819,10 +833,11 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "10" ||
 		s1["ouroboros_correlations_total"] != "8" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
 			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_mysql_probes_total"],
 			s1["ouroboros_ldap_probes_total"], s1["ouroboros_memcached_probes_total"],
+			s1["ouroboros_vault_probes_total"], s1["ouroboros_consul_probes_total"], s1["ouroboros_etcd_probes_total"],
 			s1["ouroboros_dns_probes_total"], s1["ouroboros_smtp_probes_total"],
 			s1["ouroboros_ai_gateway_probes_total"], s1["ouroboros_container_api_probes_total"], s1["ouroboros_tls_fingerprints_total"], s1["ouroboros_websocket_sessions_total"],
 			s1["ouroboros_federation_verdicts_ingested_total"], s1["ouroboros_federation_verdicts_active"],
@@ -861,6 +876,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_mysql_probes_total"] != s1["ouroboros_mysql_probes_total"] ||
 		s2["ouroboros_ldap_probes_total"] != s1["ouroboros_ldap_probes_total"] ||
 		s2["ouroboros_memcached_probes_total"] != s1["ouroboros_memcached_probes_total"] ||
+		s2["ouroboros_vault_probes_total"] != s1["ouroboros_vault_probes_total"] ||
+		s2["ouroboros_consul_probes_total"] != s1["ouroboros_consul_probes_total"] ||
+		s2["ouroboros_etcd_probes_total"] != s1["ouroboros_etcd_probes_total"] ||
 		s2["ouroboros_dns_probes_total"] != s1["ouroboros_dns_probes_total"] ||
 		s2["ouroboros_smtp_probes_total"] != s1["ouroboros_smtp_probes_total"] ||
 		s2["ouroboros_ai_gateway_probes_total"] != s1["ouroboros_ai_gateway_probes_total"] ||
@@ -898,9 +916,12 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalContainerAPIProbes:     41,
 		TotalLDAPProbes:             43,
 		TotalMemcachedProbes:        47,
+		TotalVaultProbes:            53,
+		TotalConsulProbes:           59,
+		TotalEtcdProbes:             61,
 		LogRotations:                31,
-	}, "v5.1.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v5.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	}, "v5.2.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v5.2.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -927,13 +948,16 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_mysql_probes_total 37\n") ||
 		!strings.Contains(rendered, "ouroboros_container_api_probes_total 41\n") ||
 		!strings.Contains(rendered, "ouroboros_ldap_probes_total 43\n") ||
-		!strings.Contains(rendered, "ouroboros_memcached_probes_total 47\n") {
-		t.Fatalf("enabled epoch/data/v5.1 decoy metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_memcached_probes_total 47\n") ||
+		!strings.Contains(rendered, "ouroboros_vault_probes_total 53\n") ||
+		!strings.Contains(rendered, "ouroboros_consul_probes_total 59\n") ||
+		!strings.Contains(rendered, "ouroboros_etcd_probes_total 61\n") {
+		t.Fatalf("enabled epoch/data/v5.2 decoy metrics mismatch:\n%s", rendered)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v5.1.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v5.2.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -1119,5 +1143,3 @@ func TestSOCExportEndpointsSecurityAndETag304(t *testing.T) {
 		ep.checkBody(t, rec.Body.String(), true)
 	}
 }
-
-

@@ -404,4 +404,3 @@ func TestWrapListenerAndConnContextTLSAndCompat(t *testing.T) {
 		t.Fatal("server failed to shut down")
 	}
 }
-

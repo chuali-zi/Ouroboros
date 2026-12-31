@@ -1428,4 +1428,3 @@ func TestLenEncMalformedHandshakeAndAdditionalSQLPaths(t *testing.T) {
 	_ = conn.Close()
 	<-probes
 }
-

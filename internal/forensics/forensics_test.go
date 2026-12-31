@@ -621,6 +621,56 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			}),
 			wantTech: "T1213",
 		},
+		{
+			name: "T1555.006 via Native vault_secret_data event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c15", "ip": "203.0.113.85", "method": "GET", "path": "/v1/secret/data/prod/database", "route_kind": "vault_secret_data", "status": 200,
+				},
+			}),
+			wantTech: "T1555.006",
+		},
+		{
+			name: "T1555.006 via OCSF 2004 consul_kv event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(9 * time.Second).UnixMilli(),
+				"message":      "GET /v1/kv/prod/app -> 200 (consul_kv)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c16-1",
+					"title":        "Ouroboros Decoy Event: consul_kv",
+					"types":        []string{"consul_kv"},
+					"created_time": t0.Add(9 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.86"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c16",
+					"worker_id":   "w-consul-ocsf",
+					"rule":        "consul_kv",
+					"severity":    "info",
+					"path":        "/v1/kv/prod/app",
+					"method":      "GET",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1555.006",
+		},
+		{
+			name: "T1555.006 via Native etcd_kv_range event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c17", "ip": "203.0.113.87", "method": "POST", "path": "/v3/kv/range", "route_kind": "etcd_kv_range", "status": 200,
+				},
+			}),
+			wantTech: "T1555.006",
+		},
 	}
 
 	allLines := make([]string, 0, len(tests))
@@ -642,12 +692,52 @@ func TestMITREAllTenTechniques(t *testing.T) {
 		}
 	}
 
-	// Combined log must hit ALL 12 canonical MITRE techniques.
+	// Regression guard (§2.3): Vault and Consul /v1/* paths MUST NOT misclassify as ai_gateway or T1213!
+	for _, tc := range []struct {
+		name      string
+		path      string
+		routeKind string
+		wantProto string
+	}{
+		{"vault_path_only", "/v1/secret/data/prod/db", "", "vault"},
+		{"vault_health_only", "/v1/sys/health", "vault_sys_health", "vault"},
+		{"consul_kv_only", "/v1/kv/prod/config", "", "consul"},
+		{"consul_agent_only", "/v1/agent/self", "consul_agent_self", "consul"},
+		{"etcd_range_only", "/v3/kv/range", "", "etcd"},
+	} {
+		line := mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"at": t0, "campaign_id": "reg-" + tc.name, "ip": "198.51.100.91", "method": "GET", "path": tc.path, "route_kind": tc.routeKind, "status": 200,
+			},
+		})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "ai_gateway") {
+			t.Errorf("%s: Protocols=%v, want %q and MUST NOT contain ai_gateway", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		var sawT1555006, sawT1213 bool
+		for _, m := range rep.MITRE {
+			if m.TechniqueID == "T1555.006" {
+				sawT1555006 = true
+			}
+			if m.TechniqueID == "T1213" {
+				sawT1213 = true
+			}
+		}
+		if !sawT1555006 || sawT1213 {
+			t.Errorf("%s: MITRE=%+v, want T1555.006 without T1213 false positive", tc.name, rep.MITRE)
+		}
+	}
+
+	// Combined log must hit ALL 13 canonical MITRE techniques.
 	combined, err := Analyze(strings.NewReader(strings.Join(allLines, "\n") + "\n"))
 	if err != nil {
 		t.Fatalf("combined Analyze error: %v", err)
 	}
-	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002"}
+	wantAll := []string{"T1595", "T1552.001", "T1552.005", "T1078", "T1021.004", "T1048.003", "T1213", "T1190", "T1592", "T1071.003", "T1610", "T1087.002", "T1555.006"}
 	gotSet := map[string]bool{}
 	for _, m := range combined.MITRE {
 		gotSet[m.TechniqueID] = true
@@ -657,16 +747,16 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			t.Errorf("combined report missing MITRE technique %s (got %v)", id, gotSet)
 		}
 	}
-	if combined.Summary.MITRECount != 12 {
-		t.Errorf("MITRECount=%d, want 12", combined.Summary.MITRECount)
+	if combined.Summary.MITRECount != 13 {
+		t.Errorf("MITRECount=%d, want 13", combined.Summary.MITRECount)
 	}
-	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached"} {
+	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached", "vault", "consul", "etcd"} {
 		if !slices.Contains(combined.Summary.Protocols, wantProto) {
 			t.Errorf("Summary.Protocols missing %s: %v", wantProto, combined.Summary.Protocols)
 		}
 	}
-	// Verify c10 (SMTP), c11 (MySQL), c12 (Container API), c13 (LDAP), and c14 (Memcached) promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
-	var foundC10, foundC11, foundC12, foundC13, foundC14 bool
+	// Verify c10..c17 promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
+	var foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17 bool
 	for _, camp := range combined.Campaigns {
 		switch camp.CampaignID {
 		case "c10":
@@ -694,19 +784,34 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "memcached") || !slices.Contains(camp.MITRETechniques, "T1213") {
 				t.Errorf("unexpected c14 Memcached campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
 			}
+		case "c15":
+			foundC15 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "vault") || !slices.Contains(camp.MITRETechniques, "T1555.006") || slices.Contains(camp.MITRETechniques, "T1213") {
+				t.Errorf("unexpected c15 Vault campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
+		case "c16":
+			foundC16 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "consul") || !slices.Contains(camp.MITRETechniques, "T1555.006") || slices.Contains(camp.MITRETechniques, "T1213") {
+				t.Errorf("unexpected c16 Consul campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
+		case "c17":
+			foundC17 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "etcd") || !slices.Contains(camp.MITRETechniques, "T1555.006") || slices.Contains(camp.MITRETechniques, "T1213") {
+				t.Errorf("unexpected c17 etcd campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
 		}
 	}
-	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 {
-		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v", foundC10, foundC11, foundC12, foundC13, foundC14)
+	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 || !foundC15 || !foundC16 || !foundC17 {
+		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v c15=%v c16=%v c17=%v", foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17)
 	}
 	sigmaYAML := string(RenderSigmaYAML(combined))
-	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002"} {
+	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002", "attack.t1555.006"} {
 		if !strings.Contains(sigmaYAML, want) {
 			t.Errorf("RenderSigmaYAML missing %s:\n%s", want, sigmaYAML)
 		}
 	}
 	mdReport := string(RenderMarkdown(combined))
-	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固"} {
+	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固", "T1555.006", "Credentials from Password Stores: Cloud Secrets Management Stores", "云密钥库与控制面加固"} {
 		if !strings.Contains(mdReport, want) {
 			t.Errorf("RenderMarkdown missing %q", want)
 		}
@@ -1340,4 +1445,3 @@ func TestJA4AndWebSocketForensicsNativeOCSFAndRenderers(t *testing.T) {
 		t.Errorf("RenderIOCsCSV missing ja4 rows:\n%s", csvOut)
 	}
 }
-

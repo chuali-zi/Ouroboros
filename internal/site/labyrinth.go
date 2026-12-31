@@ -490,10 +490,10 @@ func (s *Site) handleS3Object(tx *engine.Tx, bucket, key string) engine.ActionRe
 			"serial":            10 + depth,
 			"lineage":           lineage,
 			"outputs": map[string]any{
-				"api_endpoint":         map[string]any{"value": "https://" + w.Domain() + mount, "type": "string"},
+				"api_endpoint":          map[string]any{"value": "https://" + w.Domain() + mount, "type": "string"},
 				"vault_bootstrap_token": map[string]any{"value": objTok, "type": "string", "sensitive": true},
-				"oob_telemetry_host":   map[string]any{"value": oobHost, "type": "string"},
-				"backup_bucket":        map[string]any{"value": "s3://" + bucket, "type": "string"},
+				"oob_telemetry_host":    map[string]any{"value": oobHost, "type": "string"},
+				"backup_bucket":         map[string]any{"value": "s3://" + bucket, "type": "string"},
 			},
 			"resources": []map[string]any{
 				{
