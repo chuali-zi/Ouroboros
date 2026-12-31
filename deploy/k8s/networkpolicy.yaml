@@ -9,7 +9,7 @@ metadata:
   namespace: ouroboros
   labels:
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v6.3.0
+    app.kubernetes.io/version: v6.4.0
 spec:
   podSelector: {}
   policyTypes:
@@ -25,7 +25,7 @@ metadata:
     app.kubernetes.io/name: ouroboros-edge
     app.kubernetes.io/component: edge
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v6.3.0
+    app.kubernetes.io/version: v6.4.0
 spec:
   podSelector:
     matchLabels:
@@ -77,7 +77,7 @@ metadata:
     app.kubernetes.io/name: ouroboros
     app.kubernetes.io/component: decoy
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v6.3.0
+    app.kubernetes.io/version: v6.4.0
 spec:
   podSelector:
     matchLabels:

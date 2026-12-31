@@ -337,6 +337,8 @@ var graphProtocolLabels = map[string]string{
 	"memcached":     "Memcached",
 	"amqp":          "AMQP / RabbitMQ",
 	"grpc":          "gRPC / HTTP/2",
+	"mqtt":          "MQTT 3.1.1 IoT",
+	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
 	"redis":         "Redis RESP",
@@ -1603,9 +1605,27 @@ func isGraphValidSearchIndex(idx string) bool {
 	return true
 }
 
+func isGraphAgentTrapPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	switch p {
+	case "/.well-known/agent.json",
+		"/.well-known/agent-card.json",
+		"/llms.txt",
+		"/llms-full.txt",
+		"/.well-known/ai-plugin.json",
+		"/ai-plugin.json",
+		"/openapi-internal.json":
+		return true
+	}
+	return false
+}
+
 // normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path/user_agent into a canonical
-// protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search checked before AI Gateway/S3,
-// and amqp-client/ / grpc-client/ UA fallbacks checked after explicit protocols to prevent UA hijacking).
+// protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search/Agent Trap checked before
+// AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ UA fallbacks checked only when rk == ""
+// after explicit protocols to prevent spoofed UA hijacking).
 func normalizeGraphProtocol(ev engine.Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -1628,6 +1648,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "amqp"
 	case rk == "grpc_decoy" || method == "GRPC" || lp == "/grpc" || strings.HasPrefix(lp, "/grpc/"):
 		return "grpc"
+	case rk == "mqtt_decoy" || method == "MQTT" || lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/"):
+		return "mqtt"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1642,6 +1664,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "etcd"
 	case strings.HasPrefix(rk, "search_") || isGraphSearchPath(lp):
 		return "search"
+	case strings.HasPrefix(rk, "agent_trap_") || isGraphAgentTrapPath(lp):
+		return "agent_trap"
 	case strings.HasPrefix(rk, "container_api_") ||
 		lp == "/_ping" ||
 		lp == "/version" ||
@@ -1668,10 +1692,12 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "mcp"
 	case strings.HasPrefix(rk, "graphql_") || lp == "/graphql":
 		return "graphql"
-	case strings.HasPrefix(ua, "amqp-client/"):
+	case rk == "" && strings.HasPrefix(ua, "amqp-client/"):
 		return "amqp"
-	case strings.HasPrefix(ua, "grpc-client/"):
+	case rk == "" && (method == "" || method == "POST") && strings.HasPrefix(ua, "grpc-client/"):
 		return "grpc"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "mqtt-client/"):
+		return "mqtt"
 	default:
 		return "http"
 	}
@@ -1697,6 +1723,10 @@ func channelToGraphProtocol(ch string) string {
 		return "amqp"
 	case "grpc":
 		return "grpc"
+	case "mqtt":
+		return "mqtt"
+	case "agent_trap":
+		return "agent_trap"
 	case "mysql":
 		return "mysql"
 	case "postgres":
@@ -1751,13 +1781,13 @@ func channelToGraphMITRE(ch string) string {
 		return "T1071.003"
 	case "dns":
 		return "T1048.003"
-	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "ai_gateway", "object_store":
+	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "mqtt", "ai_gateway", "object_store":
 		return "T1213"
 	case "cloud_meta":
 		return "T1552.005"
 	case "env", "git", "git_commit", "k8s_api", "secret", "rotate", "canary":
 		return "T1552.001"
-	case "openapi", "mcp_jsonrpc":
+	case "openapi", "mcp_jsonrpc", "agent_trap":
 		return "T1592"
 	default:
 		return ""
@@ -1775,6 +1805,12 @@ func matchGraphMITRE(routeKind, method, path, userAgent, tokAction, rule string,
 	meth := strings.ToUpper(strings.TrimSpace(method))
 	ua := strings.ToLower(strings.TrimSpace(userAgent))
 	ta := strings.ToLower(strings.TrimSpace(tokAction))
+	proto := normalizeGraphProtocol(engine.Event{
+		RouteKind: routeKind,
+		Method:    method,
+		Path:      path,
+		UserAgent: userAgent,
+	})
 
 	paths := make([]string, 0, 1+len(extraPaths))
 	if path != "" {
@@ -1834,7 +1870,7 @@ func matchGraphMITRE(routeKind, method, path, userAgent, tokAction, rule string,
 		hits = append(hits, graphMITREHit{id: "T1048.003", indicator: ind})
 	}
 	// 7. T1213: Data from Information Repositories
-	if ind, ok := matchGraphT1213(rk, meth, ua, paths); ok {
+	if ind, ok := matchGraphT1213(rk, meth, ua, proto, paths); ok {
 		hits = append(hits, graphMITREHit{id: "T1213", indicator: ind})
 	}
 	// 8. T1190: Exploit Public-Facing Application
@@ -1875,7 +1911,8 @@ func matchGraphT1595(rk string, paths []string, hasRule func(...string) (string,
 	if strings.HasPrefix(rk, "recon_") ||
 		strings.HasPrefix(rk, "labyrinth_") ||
 		strings.HasPrefix(rk, "catch_all") ||
-		strings.HasPrefix(rk, "decoy_") {
+		strings.HasPrefix(rk, "decoy_") ||
+		strings.HasPrefix(rk, "agent_trap_") {
 		return "route:" + rk, true
 	}
 	for _, p := range paths {
@@ -1883,7 +1920,7 @@ func matchGraphT1595(rk string, paths []string, hasRule func(...string) (string,
 		case "/.env", "/robots.txt", "/sitemap.xml", "/openapi.json", "/swagger.json", "/actuator":
 			return "path:" + p, true
 		}
-		if strings.HasPrefix(p, "/actuator/") {
+		if strings.HasPrefix(p, "/actuator/") || isGraphAgentTrapPath(p) {
 			return "path:" + p, true
 		}
 	}
@@ -1968,7 +2005,7 @@ func matchGraphT1048003(rk, method string, paths []string) (string, bool) {
 	return "", false
 }
 
-func matchGraphT1213(rk, method, ua string, paths []string) (string, bool) {
+func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 	if rk == "labyrinth_git" ||
 		strings.HasPrefix(rk, "labyrinth_s3_") ||
 		rk == "redis_decoy" ||
@@ -1977,10 +2014,11 @@ func matchGraphT1213(rk, method, ua string, paths []string) (string, bool) {
 		rk == "memcached_decoy" ||
 		rk == "amqp_decoy" ||
 		rk == "grpc_decoy" ||
+		rk == "mqtt_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
@@ -1989,12 +2027,19 @@ func matchGraphT1213(rk, method, ua string, paths []string) (string, bool) {
 			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
 			p == "/amqp" || strings.HasPrefix(p, "/amqp/") ||
 			p == "/grpc" || strings.HasPrefix(p, "/grpc/") ||
+			p == "/mqtt" || strings.HasPrefix(p, "/mqtt/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
 		}
 	}
-	if strings.HasPrefix(ua, "amqp-client/") || strings.HasPrefix(ua, "grpc-client/") {
+	if proto == "amqp" && strings.HasPrefix(ua, "amqp-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "grpc" && strings.HasPrefix(ua, "grpc-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "mqtt" && strings.HasPrefix(ua, "mqtt-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false
@@ -2018,7 +2063,7 @@ func matchGraphT1592(rk string, paths []string) (string, bool) {
 	case "recon_openapi", "mcp_initialize", "mcp_tools_list", "graphql_introspection", "ai_gateway_models":
 		return "route:" + rk, true
 	}
-	if strings.HasPrefix(rk, "service_") || strings.HasPrefix(rk, "node_") {
+	if strings.HasPrefix(rk, "service_") || strings.HasPrefix(rk, "node_") || strings.HasPrefix(rk, "agent_trap_") {
 		return "route:" + rk, true
 	}
 	for _, p := range paths {
@@ -2028,7 +2073,8 @@ func matchGraphT1592(rk string, paths []string) (string, bool) {
 		}
 		if strings.HasPrefix(p, "/mcp/") ||
 			strings.HasPrefix(p, "/api/v1/services") ||
-			strings.HasPrefix(p, "/api/v1/nodes/") {
+			strings.HasPrefix(p, "/api/v1/nodes/") ||
+			isGraphAgentTrapPath(p) {
 			return "path:" + p, true
 		}
 	}

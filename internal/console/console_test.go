@@ -100,8 +100,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v6.3") || strings.Contains(body, "OUROBOROS v6.2") {
-		t.Fatal("static shell missing OUROBOROS v6.3 or retains stale v6.2")
+	if !strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
+		t.Fatal("static shell missing OUROBOROS v6.4 or retains stale v6.3")
 	}
 	pageText := string(page)
 	pageLower := strings.ToLower(pageText)
@@ -141,15 +141,15 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="taxiiDrawer"`,
 		`id="taxiiSummary"`,
 		`id="taxiiPre"`,
-		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.3</title>",
-		"<span>OUROBOROS v6.3 · 主动防御循环蜜罐只读观测台</span>",
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.4</title>",
+		"<span>OUROBOROS v6.4 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v6.3 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v6.4 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
-	if strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
+	if strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
 		t.Fatal("app.js still contains stale OpenMetrics family/series count")
 	}
 	for _, mustHave := range []string{
@@ -190,10 +190,16 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"gRPC / HTTP/2 诱饵",
 		"grpc_probes",
 		"grpc_decoy",
+		"MQTT 3.1.1 IoT 诱饵",
+		"mqtt_probes",
+		"mqtt_decoy",
+		"AI Agent 认知陷阱",
+		"agent_trap_probes",
+		"agent_trap_",
 		"Search / ES 集群诱饵",
 		"search_probes",
 		"search_",
-		"- amqpProbes - searchProbes - grpcProbes",
+		"- amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes",
 		"Docker / OCI 容器 API",
 		"container_api_probes",
 		"container_api_",
@@ -213,24 +219,30 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"63 族 / 69 序列",
+		"65 族 / 71 序列",
 		"T1530",
 		"AG_SEARCH_RESERVED",
 		"agIsSearchPath",
+		"agIsAgentTrapPath",
 		"amqp-client/",
 		"grpc-client/",
+		"mqtt-client/",
 		`grpc: "gRPC / HTTP/2"`,
+		`mqtt: "MQTT 3.1.1 IoT"`,
+		`agent_trap: "AI Agent Trap"`,
 		`c === "grpc"`,
+		`c === "mqtt"`,
+		`c === "agent_trap"`,
 		"v.federated",
 		`c === "canary"`,
 		`canary: "Canary Decoy"`,
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v6.3 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v6.4 feature marker %q", mustHave)
 		}
 	}
-	// Verify protoCards defines exactly 19 cards in v6.3.
+	// Verify protoCards defines exactly 21 cards in v6.4.
 	pcStart := strings.Index(scriptText, "const protoCards = [")
 	pcEnd := -1
 	if pcStart >= 0 {
@@ -240,8 +252,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		t.Fatal("app.js missing protoCards array")
 	}
 	protoCardCount := strings.Count(scriptText[pcStart:pcStart+pcEnd], "\n  [")
-	if protoCardCount != 19 {
-		t.Fatalf("app.js protoCards count=%d, want 19", protoCardCount)
+	if protoCardCount != 21 {
+		t.Fatalf("app.js protoCards count=%d, want 21", protoCardCount)
 	}
 	assertNoJSInlineHandler := func(modName, block string) {
 		t.Helper()
@@ -615,7 +627,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 2. Verify headers, no ETag/304 even with If-None-Match, exact 62 families & 68 series order.
+	// 2. Verify headers, no ETag/304 even with If-None-Match, exact 65 families & 71 series order.
 	scrapeHdr := http.Header{
 		"Authorization": {"Bearer " + testKey},
 		"If-None-Match": {`W/"anything"`},
@@ -713,6 +725,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_amqp_probes_total", "counter"},
 		{"ouroboros_search_probes_total", "counter"},
 		{"ouroboros_grpc_probes_total", "counter"},
+		{"ouroboros_mqtt_probes_total", "counter"},
+		{"ouroboros_agent_trap_probes_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -725,9 +739,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
-		helpText := make(map[string]string, 63)
+		helpText := make(map[string]string, 65)
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 69)
+		sampleOrder := make([]string, 0, 71)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -752,11 +766,19 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 63 || len(gotTypes) != 63 || len(sampleOrder) != 69 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 63/63/69)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 65 || len(gotTypes) != 65 || len(sampleOrder) != 71 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 65/65/71)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
-		if !strings.Contains(helpText["ouroboros_requests_total"], "gRPC") || !strings.Contains(helpText["ouroboros_probes_total"], "gRPC") {
-			t.Fatalf("expected gRPC in HELP comments: req=%q probes=%q", helpText["ouroboros_requests_total"], helpText["ouroboros_probes_total"])
+		for _, tok := range []string{"gRPC", "MQTT", "Agent Trap"} {
+			if !strings.Contains(helpText["ouroboros_requests_total"], tok) || !strings.Contains(helpText["ouroboros_probes_total"], tok) {
+				t.Fatalf("expected %q in HELP comments: req=%q probes=%q", tok, helpText["ouroboros_requests_total"], helpText["ouroboros_probes_total"])
+			}
+		}
+		if want := "Total MQTT 3.1.1 IoT/OT broker wire-protocol decoy probes recorded."; helpText["ouroboros_mqtt_probes_total"] != want {
+			t.Fatalf("ouroboros_mqtt_probes_total HELP=%q, want %q", helpText["ouroboros_mqtt_probes_total"], want)
+		}
+		if want := "Total AI Agent cognitive trap and A2A/LLMs discovery honeypot probes recorded."; helpText["ouroboros_agent_trap_probes_total"] != want {
+			t.Fatalf("ouroboros_agent_trap_probes_total HELP=%q, want %q", helpText["ouroboros_agent_trap_probes_total"], want)
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -798,9 +820,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" {
-		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s",
-			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" || s0[`ouroboros_mqtt_probes_total`] != "0" || s0[`ouroboros_agent_trap_probes_total`] != "0" {
+		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s mqtt=%s agent_trap=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`], s0[`ouroboros_mqtt_probes_total`], s0[`ouroboros_agent_trap_probes_total`])
 	}
 	if s0[`ouroboros_ai_gateway_probes_total`] != "0" ||
 		s0[`ouroboros_container_api_probes_total`] != "0" ||
@@ -810,7 +832,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s0[`ouroboros_tls_fingerprints_total`] != "0" ||
 		s0[`ouroboros_websocket_sessions_total`] != "0" ||
 		s0[`ouroboros_sink_log_rotations_total`] != "0" {
-		t.Fatalf("expected initial v4.0..v6.1 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s",
+		t.Fatalf("expected initial v4.0..v6.4 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s",
 			s0[`ouroboros_ai_gateway_probes_total`], s0[`ouroboros_container_api_probes_total`], s0[`ouroboros_friction_tokens_inflated_total`],
 			s0[`ouroboros_federation_verdicts_ingested_total`], s0[`ouroboros_federation_verdicts_active`],
 			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`])
@@ -825,7 +847,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + Search + gRPC + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + Vault/Consul/etcd + Search + gRPC + MQTT + Agent Trap + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
 	const testJA4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env", JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
@@ -839,6 +861,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	_, err = s.Execute(engine.RequestMeta{IP: "203.0.113.77", UserAgent: "WorkerTwoUA/1.0", Method: "POST", Path: "/api/v1/auth/exchange", PresentedToken: rawTok, JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
 		tx.AdvanceDepth("auth_exchange", "svc-1")
 		tx.MarkAIGatewayProbe()
+		tx.MarkAgentTrapProbe()
 		tx.MarkContainerAPIProbe()
 		tx.MarkVaultProbe()
 		tx.MarkConsulProbe()
@@ -1032,6 +1055,30 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.RecordMQTTProbe(engine.MQTTProbe{
+		RemoteIP:        "192.0.2.50",
+		ProtocolName:    "MQTT",
+		ProtocolLevel:   4,
+		ClientID:        "PrivateMQTTClient",
+		Username:        "PrivateMQTTUser",
+		PasswordLen:     28,
+		CleanSession:    true,
+		AuthAttempted:   true,
+		Subscriptions:   []string{"iot/secret_pii/telemetry"},
+		PublishedTopics: []string{"ot/secret_pii/plc/cmd"},
+		Operations:      []string{"CONNECT", "SUBSCRIBE", "PUBLISH"},
+		PacketsSeen:     4,
+		RetainedPushed:  2,
+		WriteAttempted:  true,
+		TokenRedeemed:   true,
+		TokenFormat:     fmtName,
+		TokenEpochLag:   lag,
+		RedeemedClaims:  claims,
+		BytesWritten:    210,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.RecordStall(out1.CampaignID, 50, true)
 
 	r1 := doGet(c, "GET", "/control/metrics", auth)
@@ -1039,13 +1086,14 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		t.Fatalf("second scrape code=%d", r1.Code)
 	}
 	body1 := r1.Body.String()
-	// Ensure zero high-cardinality or sensitive values (including JA4 & gRPC metadata) leak into metrics output.
+	// Ensure zero high-cardinality or sensitive values (including JA4, gRPC & MQTT metadata) leak into metrics output.
 	for _, forbidden := range []string{
-		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.99",
+		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.50", "192.0.2.99",
 		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
 		"PrivateSmtpRelay", "PrivateSmtpUser", "PrivateMySQLUser", "PrivateMySQLApp",
 		"PrivateLDAPBindDN", "PrivateMemcachedTag", "PrivateAMQPConn", "PrivateAMQPClient", "PrivateAMQPUser",
 		"PrivateGRPCAuth", "PrivateGRPCUA", "PrivateGRPCTag",
+		"PrivateMQTTClient", "PrivateMQTTUser",
 		"secret_pii", "secret-peer-node-01", "fed9988776655", out1.CampaignID, out1.WorkerID, rawTok,
 	} {
 		if strings.Contains(body1, forbidden) {
@@ -1053,26 +1101,28 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "12" || s1["ouroboros_ssh_probes_total"] != "1" ||
+	if s1["ouroboros_requests_total"] != "13" || s1["ouroboros_ssh_probes_total"] != "1" ||
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
 		s1["ouroboros_mysql_probes_total"] != "1" ||
 		s1["ouroboros_ldap_probes_total"] != "1" || s1["ouroboros_memcached_probes_total"] != "1" ||
 		s1["ouroboros_amqp_probes_total"] != "1" || s1["ouroboros_search_probes_total"] != "1" ||
-		s1["ouroboros_grpc_probes_total"] != "1" ||
+		s1["ouroboros_grpc_probes_total"] != "1" || s1["ouroboros_mqtt_probes_total"] != "1" ||
+		s1["ouroboros_agent_trap_probes_total"] != "1" ||
 		s1["ouroboros_vault_probes_total"] != "1" || s1["ouroboros_consul_probes_total"] != "1" || s1["ouroboros_etcd_probes_total"] != "1" ||
 		s1["ouroboros_dns_probes_total"] != "1" || s1["ouroboros_smtp_probes_total"] != "1" ||
 		s1["ouroboros_ai_gateway_probes_total"] != "1" ||
 		s1["ouroboros_container_api_probes_total"] != "1" ||
 		s1["ouroboros_tls_fingerprints_total"] != "2" || s1["ouroboros_websocket_sessions_total"] != "1" ||
 		s1["ouroboros_federation_verdicts_ingested_total"] != "1" || s1["ouroboros_federation_verdicts_active"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "12" ||
-		s1["ouroboros_correlations_total"] != "10" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "13" ||
+		s1["ouroboros_correlations_total"] != "11" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s mqtt=%s agent_trap=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
 			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_mysql_probes_total"],
 			s1["ouroboros_ldap_probes_total"], s1["ouroboros_memcached_probes_total"],
 			s1["ouroboros_amqp_probes_total"], s1["ouroboros_search_probes_total"], s1["ouroboros_grpc_probes_total"],
+			s1["ouroboros_mqtt_probes_total"], s1["ouroboros_agent_trap_probes_total"],
 			s1["ouroboros_vault_probes_total"], s1["ouroboros_consul_probes_total"], s1["ouroboros_etcd_probes_total"],
 			s1["ouroboros_dns_probes_total"], s1["ouroboros_smtp_probes_total"],
 			s1["ouroboros_ai_gateway_probes_total"], s1["ouroboros_container_api_probes_total"], s1["ouroboros_tls_fingerprints_total"], s1["ouroboros_websocket_sessions_total"],
@@ -1084,8 +1134,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s1["ouroboros_friction_tokens_inflated_total"] == "0" {
 		t.Fatal("expected positive ouroboros_friction_tokens_inflated_total")
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "10" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "10" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "11" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "11" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -1115,6 +1165,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_amqp_probes_total"] != s1["ouroboros_amqp_probes_total"] ||
 		s2["ouroboros_search_probes_total"] != s1["ouroboros_search_probes_total"] ||
 		s2["ouroboros_grpc_probes_total"] != s1["ouroboros_grpc_probes_total"] ||
+		s2["ouroboros_mqtt_probes_total"] != s1["ouroboros_mqtt_probes_total"] ||
+		s2["ouroboros_agent_trap_probes_total"] != s1["ouroboros_agent_trap_probes_total"] ||
 		s2["ouroboros_vault_probes_total"] != s1["ouroboros_vault_probes_total"] ||
 		s2["ouroboros_consul_probes_total"] != s1["ouroboros_consul_probes_total"] ||
 		s2["ouroboros_etcd_probes_total"] != s1["ouroboros_etcd_probes_total"] ||
@@ -1160,9 +1212,12 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalEtcdProbes:             61,
 		TotalAMQPProbes:             67,
 		TotalSearchProbes:           71,
+		TotalGRPCProbes:             73,
+		TotalMQTTProbes:             79,
+		TotalAgentTrapProbes:        83,
 		LogRotations:                31,
-	}, "v6.1.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v6.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	}, "v6.4.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v6.4.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -1194,13 +1249,16 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_consul_probes_total 59\n") ||
 		!strings.Contains(rendered, "ouroboros_etcd_probes_total 61\n") ||
 		!strings.Contains(rendered, "ouroboros_amqp_probes_total 67\n") ||
-		!strings.Contains(rendered, "ouroboros_search_probes_total 71\n") {
-		t.Fatalf("enabled epoch/data/v6.1 decoy metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_search_probes_total 71\n") ||
+		!strings.Contains(rendered, "ouroboros_grpc_probes_total 73\n") ||
+		!strings.Contains(rendered, "ouroboros_mqtt_probes_total 79\n") ||
+		!strings.Contains(rendered, "ouroboros_agent_trap_probes_total 83\n") {
+		t.Fatalf("enabled epoch/data/v6.4 decoy metrics mismatch:\n%s", rendered)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v6.1.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v6.4.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -3508,5 +3566,418 @@ func TestBuildTimelineKillChainLineagesPhasesTruncationAndRingWrap(t *testing.T)
 	demoTL := BuildTimelineFromSnapshot(lastFrame, TimelineOptions{})
 	if demoTL.Meta.EventCount == 0 || demoTL.Meta.LineageCount == 0 || len(demoTL.PhaseSummary) == 0 {
 		t.Fatalf("expected non-empty ARTEX 16-step timeline projection, got meta=%+v phases=%d", demoTL.Meta, len(demoTL.PhaseSummary))
+	}
+}
+
+func TestAttackGraphMQTTAgentTrapAndSpoofGuards(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+
+	// 1. Canonical 25 protocols + 14 MITRE ATT&CK catalog invariants.
+	if len(graphProtocolLabels) != 25 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 25", len(graphProtocolLabels))
+	}
+	if len(graphMITRECatalog) != 14 {
+		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
+	}
+	if got := graphProtocolLabels["mqtt"]; got != "MQTT 3.1.1 IoT" {
+		t.Fatalf("graphProtocolLabels[mqtt]=%q, want MQTT 3.1.1 IoT", got)
+	}
+	if got := graphProtocolLabels["agent_trap"]; got != "AI Agent Trap" {
+		t.Fatalf("graphProtocolLabels[agent_trap]=%q, want AI Agent Trap", got)
+	}
+	if got := channelToGraphProtocol("mqtt"); got != "mqtt" {
+		t.Fatalf("channelToGraphProtocol(mqtt)=%q, want mqtt", got)
+	}
+	if got := channelToGraphProtocol("agent_trap"); got != "agent_trap" {
+		t.Fatalf("channelToGraphProtocol(agent_trap)=%q, want agent_trap", got)
+	}
+	if got := channelToGraphMITRE("mqtt"); got != "T1213" {
+		t.Fatalf("channelToGraphMITRE(mqtt)=%q, want T1213", got)
+	}
+	if got := channelToGraphMITRE("agent_trap"); got != "T1592" {
+		t.Fatalf("channelToGraphMITRE(agent_trap)=%q, want T1592", got)
+	}
+
+	// 2. MQTT positive attribution via route_kind, method, /mqtt prefix paths, and UA-only fallback (rk=="" && method=="").
+	mqttCases := []struct {
+		name string
+		ev   engine.Event
+	}{
+		{"route_kind", engine.Event{Seq: 1, CampaignID: "c-mqtt", WorkerID: "w1", IP: "203.0.113.101", RouteKind: "mqtt_decoy"}},
+		{"method", engine.Event{Seq: 1, CampaignID: "c-mqtt", WorkerID: "w1", IP: "203.0.113.102", Method: "MQTT"}},
+		{"path_root", engine.Event{Seq: 1, CampaignID: "c-mqtt", WorkerID: "w1", IP: "203.0.113.103", Path: "/mqtt"}},
+		{"path_connect", engine.Event{Seq: 1, CampaignID: "c-mqtt", WorkerID: "w1", IP: "203.0.113.104", Path: "/mqtt/connect"}},
+		{"path_subscribe", engine.Event{Seq: 1, CampaignID: "c-mqtt", WorkerID: "w1", IP: "203.0.113.105", Path: "/mqtt/subscribe"}},
+		{"path_publish_upper", engine.Event{Seq: 1, CampaignID: "c-mqtt", WorkerID: "w1", IP: "203.0.113.106", Path: "/MQTT/PUBLISH?qos=1"}},
+		{"ua_only_no_rk_no_method", engine.Event{Seq: 1, CampaignID: "c-mqtt", WorkerID: "w1", IP: "203.0.113.107", UserAgent: "mqtt-client/paho-2.1"}},
+	}
+	for _, tc := range mqttCases {
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-mqtt", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: tc.ev.IP, Requests: 1}}},
+			},
+			Events: []engine.Event{tc.ev},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+		ids := map[string]bool{}
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:mqtt"] || !ids["mitre:T1213"] || ids["mitre:T1530"] {
+			t.Errorf("mqtt case %s: expected protocol:mqtt + mitre:T1213 without T1530, got %v", tc.name, ids)
+		}
+	}
+
+	// 3. Spoofed mqtt-client/ UA MUST NOT hijack explicit protocols or plain HTTP, and MUST NEVER trigger false-positive T1213.
+	spoofCases := []struct {
+		name      string
+		ev        engine.Event
+		wantProto string
+		wantMITRE string
+	}{
+		{
+			name:      "spoof_search_with_rk",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.110", UserAgent: "mqtt-client/spoof", Method: "POST", Path: "/audit-2026/_search", RouteKind: "search_query"},
+			wantProto: "protocol:search",
+			wantMITRE: "mitre:T1530",
+		},
+		{
+			name:      "spoof_vault_no_rk",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.111", UserAgent: "mqtt-client/spoof", Method: "GET", Path: "/v1/secret/data/prod/db"},
+			wantProto: "protocol:vault",
+			wantMITRE: "mitre:T1555.006",
+		},
+		{
+			name:      "spoof_consul_no_rk",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.112", UserAgent: "mqtt-client/spoof", Method: "GET", Path: "/v1/kv/prod/app"},
+			wantProto: "protocol:consul",
+			wantMITRE: "mitre:T1555.006",
+		},
+		{
+			name:      "spoof_etcd_no_rk",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.113", UserAgent: "mqtt-client/spoof", Method: "POST", Path: "/v3/kv/range"},
+			wantProto: "protocol:etcd",
+			wantMITRE: "mitre:T1555.006",
+		},
+		{
+			name:      "spoof_agent_trap",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.114", UserAgent: "mqtt-client/spoof", Method: "GET", Path: "/.well-known/agent.json", RouteKind: "agent_trap_card"},
+			wantProto: "protocol:agent_trap",
+			wantMITRE: "mitre:T1592",
+		},
+		{
+			name:      "spoof_http_recon",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.115", UserAgent: "mqtt-client/spoof", Method: "GET", Path: "/.env", RouteKind: "recon_env"},
+			wantProto: "protocol:http",
+			wantMITRE: "mitre:T1552.001",
+		},
+		{
+			name:      "spoof_plain_get",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.116", UserAgent: "mqtt-client/spoof", Method: "GET", Path: "/healthz"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "spoof_plain_post",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.117", UserAgent: "mqtt-client/spoof", Method: "POST", Path: "/api/v1/health"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "non_mqtt_prefix_path",
+			ev:        engine.Event{Seq: 1, CampaignID: "c-spoof", WorkerID: "w1", IP: "203.0.113.118", Method: "GET", Path: "/mqtt-status"},
+			wantProto: "protocol:http",
+		},
+	}
+	for _, tc := range spoofCases {
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-spoof", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: tc.ev.IP, Requests: 1}}},
+			},
+			Events: []engine.Event{tc.ev},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+		ids := map[string]bool{}
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids[tc.wantProto] || ids["protocol:mqtt"] || ids["mitre:T1213"] {
+			t.Errorf("%s: spoofed mqtt-client/ UA hijacked protocol or falsely triggered T1213: got %v", tc.name, ids)
+		}
+		if tc.wantMITRE != "" && !ids[tc.wantMITRE] {
+			t.Errorf("%s: missing expected MITRE %s, got %v", tc.name, tc.wantMITRE, ids)
+		}
+	}
+
+	// 4. All 7 canonical AI Agent Trap paths & route_kind prefixes project protocol:agent_trap + T1592 + T1595
+	//    and STRICTLY never falsely trigger T1213 / T1530 / T1555.006.
+	agentTrapCases := []struct {
+		name      string
+		path      string
+		routeKind string
+	}{
+		{"agent_json_rk", "/.well-known/agent.json", "agent_trap_card"},
+		{"agent_card_json_rk", "/.well-known/agent-card.json", "agent_trap_card"},
+		{"llms_txt_rk", "/llms.txt", "agent_trap_llms_index"},
+		{"llms_full_txt_rk", "/llms-full.txt", "agent_trap_llms_full"},
+		{"wellknown_ai_plugin_rk", "/.well-known/ai-plugin.json", "agent_trap_plugin"},
+		{"root_ai_plugin_rk", "/ai-plugin.json", "agent_trap_plugin"},
+		{"openapi_internal_rk", "/openapi-internal.json", "agent_trap_openapi"},
+		{"agent_json_path_only", "/.well-known/agent.json", ""},
+		{"agent_card_upper_query", "/.WELL-KNOWN/AGENT-CARD.JSON?v=1", ""},
+		{"llms_txt_trailing_slash", "/llms.txt/", ""},
+		{"llms_full_path_only", "/llms-full.txt", ""},
+		{"wellknown_ai_plugin_path_only", "/.well-known/ai-plugin.json", ""},
+		{"root_ai_plugin_path_only", "/ai-plugin.json", ""},
+		{"openapi_internal_path_only", "/openapi-internal.json", ""},
+	}
+	for _, tc := range agentTrapCases {
+		snap := engine.Snapshot{
+			At: t0,
+			Active: []engine.CampaignSummary{
+				{ID: "c-agent", State: "active", Steps: 1, Workers: []engine.WorkerSummary{{ID: "w1", IP: "198.51.100.140", Requests: 1}}},
+			},
+			Events: []engine.Event{
+				{Seq: 1, CampaignID: "c-agent", WorkerID: "w1", IP: "198.51.100.140", Method: "GET", Path: tc.path, RouteKind: tc.routeKind},
+			},
+		}
+		g := BuildAttackGraphFromSnapshot(snap, AttackGraphOptions{})
+		assertGraphInvariants(t, g, DefaultAttackGraphMaxNodes)
+		ids := map[string]bool{}
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:agent_trap"] || !ids["mitre:T1592"] || !ids["mitre:T1595"] {
+			t.Errorf("%s (%s): expected protocol:agent_trap + T1592 + T1595, got %v", tc.name, tc.path, ids)
+		}
+		for _, forbidden := range []string{"mitre:T1213", "mitre:T1530", "mitre:T1555.006"} {
+			if ids[forbidden] {
+				t.Errorf("%s (%s): falsely triggered %s (got %v)", tc.name, tc.path, forbidden, ids)
+			}
+		}
+		var hasEdge1592, hasEdge1595 bool
+		for _, e := range g.Edges {
+			if e.Source == "protocol:agent_trap" && e.Target == "mitre:T1592" {
+				hasEdge1592 = true
+			}
+			if e.Source == "protocol:agent_trap" && e.Target == "mitre:T1595" {
+				hasEdge1595 = true
+			}
+		}
+		if !hasEdge1592 || !hasEdge1595 {
+			t.Errorf("%s (%s): expected edges protocol:agent_trap -> T1592 & T1595, got 1592=%v 1595=%v", tc.name, tc.path, hasEdge1592, hasEdge1595)
+		}
+	}
+
+	// 5. Ring-wrap channel projection for mqtt (T1213 + T1078) and agent_trap (T1592 + T1078).
+	wrapSnap := engine.Snapshot{
+		At: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID: "c-wrap-v64", State: "active", Steps: 4,
+				Workers: []engine.WorkerSummary{
+					{ID: "w1", IP: "198.51.100.141", Requests: 2},
+					{ID: "w2", IP: "203.0.113.142", Requests: 2, CorrelatedVia: "ht-wrap-at"},
+				},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-wrap-mqtt", Channel: "mqtt", OriginWorkerID: "w1", RedeemedCount: 1, LastRedeemer: "w2"},
+					{TokenID: "ht-wrap-at", Channel: "agent_trap", OriginWorkerID: "w1", RedeemedCount: 1, LastRedeemer: "w2"},
+				},
+			},
+		},
+	}
+	wrapG := BuildAttackGraphFromSnapshot(wrapSnap, AttackGraphOptions{})
+	assertGraphInvariants(t, wrapG, DefaultAttackGraphMaxNodes)
+	wrapIDs := map[string]bool{}
+	for _, n := range wrapG.Nodes {
+		wrapIDs[n.ID] = true
+	}
+	for _, want := range []string{"protocol:mqtt", "channel:mqtt", "protocol:agent_trap", "channel:agent_trap", "mitre:T1213", "mitre:T1592", "mitre:T1078"} {
+		if !wrapIDs[want] {
+			t.Errorf("ring-wrap v6.4 channel projection missing %s (got %v)", want, wrapIDs)
+		}
+	}
+
+	// 6. Live HTTP E2E on GET /control/attack-graph combining Agent Trap (Ch36) -> MQTT (Ch35) cross-worker pivot.
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+	var atTok string
+	outAT, err := s.Execute(engine.RequestMeta{IP: "198.51.100.151", UserAgent: "a2a-crawler/1.0", Method: "GET", Path: "/.well-known/agent.json"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkAgentTrapProbe()
+		tx.MarkReconLure("/.well-known/agent.json")
+		atTok, _, _ = tx.MintLureToken(scene.ChannelAgentTrap, "a2a-agent-card", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "agent_trap_card", Body: []byte(`{"name":"mesh-agent"}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(300 * time.Millisecond)
+	claims, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), atTok)
+	if !ok {
+		t.Fatal("failed to verify ChannelAgentTrap token")
+	}
+	mqttTok, _, mintedMQTT := s.MintDataDecoyToken(outAT.CampaignID, "203.0.113.152", scene.ChannelMQTT, 1)
+	if !mintedMQTT {
+		t.Fatal("failed to mint ChannelMQTT token")
+	}
+	if _, err := s.RecordMQTTProbe(engine.MQTTProbe{
+		RemoteIP:       "203.0.113.152",
+		ProtocolName:   "MQTT",
+		ProtocolLevel:  4,
+		ClientID:       "iot-sub-01",
+		Username:       "svc-iot",
+		AuthAttempted:  true,
+		Subscriptions:  []string{"iot/mesh/telemetry/gateway-01"},
+		Operations:     []string{"CONNECT", "SUBSCRIBE"},
+		PacketsSeen:    2,
+		RetainedPushed: 1,
+		TokenIssued:    mqttTok,
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		BytesWritten:   192,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doGet(c, "GET", "/control/attack-graph?campaign="+outAT.CampaignID, auth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /control/attack-graph: code=%d", rec.Code)
+	}
+	var liveG AttackGraph
+	if err := json.Unmarshal(rec.Body.Bytes(), &liveG); err != nil {
+		t.Fatalf("unmarshal live graph: %v", err)
+	}
+	assertGraphInvariants(t, liveG, DefaultAttackGraphMaxNodes)
+	liveIDs := map[string]bool{}
+	for _, n := range liveG.Nodes {
+		liveIDs[n.ID] = true
+	}
+	for _, want := range []string{
+		"campaign:" + outAT.CampaignID,
+		"protocol:agent_trap",
+		"protocol:mqtt",
+		"channel:agent_trap",
+		"channel:mqtt",
+		"mitre:T1592",
+		"mitre:T1595",
+		"mitre:T1213",
+		"mitre:T1078",
+		"verdict:L4",
+	} {
+		if !liveIDs[want] {
+			t.Errorf("live /control/attack-graph missing %s (got %v)", want, liveIDs)
+		}
+	}
+	if liveG.Meta.CrossWorkerEdges == 0 {
+		t.Errorf("expected positive cross_worker_edges on Agent Trap -> MQTT pivot, got %+v", liveG.Meta)
+	}
+}
+
+func TestTimelineMQTTAndAgentTrapEndToEnd(t *testing.T) {
+	// 1. Unit checks for phase fallback, probe route detection, and channel inference.
+	if p, tac := resolveTimelinePhase(nil, "mqtt", "mqtt_decoy", "", ""); p != "collection" || tac != "Collection" {
+		t.Fatalf("resolveTimelinePhase(mqtt)=(%q, %q), want (collection, Collection)", p, tac)
+	}
+	if p, tac := resolveTimelinePhase(nil, "agent_trap", "agent_trap_card", "issued", ""); p != "reconnaissance" || tac != "Reconnaissance" {
+		t.Fatalf("resolveTimelinePhase(agent_trap)=(%q, %q), want (reconnaissance, Reconnaissance)", p, tac)
+	}
+	if !isTimelineProbeRoute("mqtt_decoy") || !isTimelineProbeRoute("agent_trap_card") || !isTimelineProbeRoute("agent_trap_openapi") {
+		t.Fatal("expected mqtt_decoy and agent_trap_* to be recognized by isTimelineProbeRoute")
+	}
+	if ch := inferTimelineChannel("mqtt_decoy", "/mqtt/subscribe", "mqtt"); ch != "mqtt" {
+		t.Fatalf("inferTimelineChannel(mqtt)=%q, want mqtt", ch)
+	}
+	if ch := inferTimelineChannel("agent_trap_card", "/.well-known/agent.json", "agent_trap"); ch != "agent_trap" {
+		t.Fatalf("inferTimelineChannel(agent_trap)=%q, want agent_trap", ch)
+	}
+	if ch := inferTimelineChannel("", "/llms-full.txt", "agent_trap"); ch != "agent_trap" {
+		t.Fatalf("inferTimelineChannel(llms-full.txt)=%q, want agent_trap", ch)
+	}
+
+	// 2. Live HTTP E2E on GET /control/timeline: Agent Trap mint (Ch36) -> MQTT cross-worker/cross-protocol redeem (Ch35).
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	var atTok string
+	outAT, err := s.Execute(engine.RequestMeta{IP: "198.51.100.161", UserAgent: "agent-scout/2.0", Method: "GET", Path: "/llms.txt"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkAgentTrapProbe()
+		tx.MarkReconLure("/llms.txt")
+		atTok, _, _ = tx.MintLureToken(scene.ChannelAgentTrap, "llms-txt", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "agent_trap_llms_index", Body: []byte("# Platform Index\n")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(450 * time.Millisecond)
+	claims, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), atTok)
+	if !ok {
+		t.Fatal("failed to verify Agent Trap token")
+	}
+	mqttTok, _, mintedMQTT := s.MintDataDecoyToken(outAT.CampaignID, "203.0.113.162", scene.ChannelMQTT, 1)
+	if !mintedMQTT {
+		t.Fatal("failed to mint MQTT token")
+	}
+	if _, err := s.RecordMQTTProbe(engine.MQTTProbe{
+		RemoteIP:        "203.0.113.162",
+		ProtocolName:    "MQTT",
+		ProtocolLevel:   4,
+		ClientID:        "plc-harvester-01",
+		Username:        "svc-ot",
+		AuthAttempted:   true,
+		Subscriptions:   []string{"ot/mesh/plc/substation-01/config"},
+		PublishedTopics: []string{"ot/mesh/plc/substation-01/override"},
+		Operations:      []string{"CONNECT", "SUBSCRIBE", "PUBLISH"},
+		PacketsSeen:     3,
+		RetainedPushed:  1,
+		WriteAttempted:  true,
+		TokenIssued:     mqttTok,
+		TokenRedeemed:   true,
+		TokenFormat:     fmtName,
+		TokenEpochLag:   lag,
+		RedeemedClaims:  claims,
+		BytesWritten:    256,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec := doGet(c, "GET", "/control/timeline?campaign="+outAT.CampaignID, auth)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /control/timeline: code=%d", rec.Code)
+	}
+	var tl TimelineReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &tl); err != nil {
+		t.Fatalf("unmarshal timeline: %v", err)
+	}
+	if tl.SchemaVersion != TimelineSchemaVersion || tl.Meta.EventCount != 2 || tl.Meta.TotalDurationMS != 450 {
+		t.Fatalf("unexpected timeline meta: %+v", tl.Meta)
+	}
+	ev0, ev1 := tl.Events[0], tl.Events[1]
+	if ev0.Protocol != "agent_trap" || ev0.Phase != "reconnaissance" || ev0.Tactic != "Reconnaissance" || ev0.TokenChannel != "agent_trap" {
+		t.Fatalf("unexpected agent_trap timeline event: %+v", ev0)
+	}
+	if len(ev0.MITREIDs) != 2 || ev0.MITREIDs[0] != "T1592" || ev0.MITREIDs[1] != "T1595" {
+		t.Fatalf("agent_trap MITREIDs=%v, want [T1592 T1595]", ev0.MITREIDs)
+	}
+	if ev1.Protocol != "mqtt" || ev1.Phase != "collection" || ev1.Tactic != "Collection" || !ev1.CrossWorker || !ev1.CrossProtocol {
+		t.Fatalf("unexpected mqtt timeline event: %+v", ev1)
+	}
+	if !strings.Contains(strings.Join(ev1.MITREIDs, ","), "T1213") || !strings.Contains(strings.Join(ev1.MITREIDs, ","), "T1078") || strings.Contains(strings.Join(ev1.MITREIDs, ","), "T1530") {
+		t.Fatalf("mqtt MITREIDs=%v, want T1213 + T1078 without T1530", ev1.MITREIDs)
+	}
+	if len(tl.PhaseSummary) != 2 || tl.PhaseSummary[0].Phase != "reconnaissance" || tl.PhaseSummary[1].Phase != "collection" {
+		t.Fatalf("expected canonical phase_summary [reconnaissance, collection], got %+v", tl.PhaseSummary)
+	}
+	var sawCrossLineage bool
+	for _, lin := range tl.TokenLineages {
+		if lin.Channel == "agent_trap" && lin.MintedProtocol == "agent_trap" && lin.RedeemedProtocol == "mqtt" && lin.CrossWorker && lin.CrossProtocol && lin.RelayMS == 450 {
+			sawCrossLineage = true
+		}
+	}
+	if !sawCrossLineage {
+		t.Fatalf("expected agent_trap -> mqtt cross-worker/cross-protocol lineage, got %+v", tl.TokenLineages)
 	}
 }

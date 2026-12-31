@@ -1198,9 +1198,9 @@ func resolveTimelinePhase(mitreIDs []string, proto, routeKind, tokenAction, rule
 		return "exfiltration", "Exfiltration"
 	case proto == "smtp" || rk == "smtp_decoy":
 		return "command_and_control", "Command and Control"
-	case proto == "grpc" || proto == "amqp" || proto == "redis" || proto == "postgres" ||
+	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "redis" || proto == "postgres" ||
 		proto == "mysql" || proto == "memcached" || proto == "ai_gateway" ||
-		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy":
+		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy":
 		return "collection", "Collection"
 	case proto == "ssh" || proto == "websocket" || rk == "ssh_decoy" || rk == "ws_decoy":
 		return "lateral_movement", "Lateral Movement"
@@ -1211,6 +1211,8 @@ func resolveTimelinePhase(mitreIDs []string, proto, routeKind, tokenAction, rule
 	case tokenAction == "redeemed" || rule == engine.SignalHoneyTokenRedeemed || rule == engine.SignalMultiWorkerCorrelate ||
 		rule == engine.SignalStatefulChainPivot || tokenAction == "invalid" || rule == engine.SignalExploitProbeCaptured:
 		return "initial_access", "Initial Access"
+	case proto == "agent_trap" || strings.HasPrefix(rk, "agent_trap_"):
+		return "reconnaissance", "Reconnaissance"
 	case tokenAction == "issued" || rule == engine.SignalHoneyTokenIssued || proto == "vault" ||
 		proto == "consul" || proto == "etcd" || proto == "canary":
 		return "credential_access", "Credential Access"
@@ -1223,7 +1225,7 @@ func isTimelineProbeRoute(rk string) bool {
 	rk = strings.ToLower(strings.TrimSpace(rk))
 	switch rk {
 	case "mcp_probe", "graphql_probe", "ssh_decoy", "redis_decoy", "pg_decoy",
-		"mysql_decoy", "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy",
+		"mysql_decoy", "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy",
 		"dns_decoy", "smtp_decoy", "ws_decoy", "ws_upgrade_required":
 		return true
 	}
@@ -1233,7 +1235,8 @@ func isTimelineProbeRoute(rk string) bool {
 		strings.HasPrefix(rk, "vault_") ||
 		strings.HasPrefix(rk, "consul_") ||
 		strings.HasPrefix(rk, "etcd_") ||
-		strings.HasPrefix(rk, "search_")
+		strings.HasPrefix(rk, "search_") ||
+		strings.HasPrefix(rk, "agent_trap_")
 }
 
 func initialTimelineAction(ev engine.Event, allRules []string, phase string) string {
@@ -1399,6 +1402,10 @@ func inferTimelineChannel(routeKind, path, proto string) string {
 		return "canary"
 	case rk == "grpc_decoy" || proto == "grpc":
 		return "grpc"
+	case rk == "mqtt_decoy" || proto == "mqtt":
+		return "mqtt"
+	case strings.HasPrefix(rk, "agent_trap_") || isGraphAgentTrapPath(lp) || proto == "agent_trap":
+		return "agent_trap"
 	case proto == "ssh":
 		return "ssh"
 	case proto == "git":

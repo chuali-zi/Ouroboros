@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v6.3.0.
-# Every metric name and label strictly matches the frozen v6.3.0 OpenMetrics contract (63 Core + 20 Edge = 83 families / 35 alerts).
+# Prometheus alerting rules for Ouroboros v6.4.0.
+# Every metric name and label strictly matches the frozen v6.4.0 OpenMetrics contract (65 Core + 20 Edge = 85 families / 37 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -193,6 +193,26 @@ groups:
         annotations:
           summary: "Ouroboros gRPC / HTTP/2 cleartext (h2c) wire-protocol decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} gRPC / HTTP/2 (h2c) decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX grpc-decoy labels, or Sigma T1213 rules for reflection enumeration and credential replay."
+
+      - alert: OuroborosMQTTDecoyProbed
+        expr: increase(ouroboros_mqtt_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros MQTT 3.1.1 IoT/OT broker wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} MQTT 3.1.1 IoT/OT decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX mqtt-decoy labels, or Sigma T1213 rules for broker topic enumeration and credential replay."
+
+      - alert: OuroborosAgentTrapProbed
+        expr: increase(ouroboros_agent_trap_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros AI Agent cognitive trap and A2A/LLMs discovery honeypot probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} AI Agent cognitive trap / A2A/LLMs discovery probe(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX agent-trap-decoy labels, or Sigma T1592/T1595 rules for autonomous agent reconnaissance and credential replay."
 
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0
