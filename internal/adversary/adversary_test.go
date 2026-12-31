@@ -5,12 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"math"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
@@ -30,8 +32,8 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.SchemaVersion != SchemaVersion {
 		t.Errorf("schema_version=%q, want %q", sc.SchemaVersion, SchemaVersion)
 	}
-	if Version != "v6.3.0" {
-		t.Errorf("Version constant=%q, want v6.3.0", Version)
+	if Version != "v6.4.0" {
+		t.Errorf("Version constant=%q, want v6.4.0", Version)
 	}
 	if sc.Version != Version {
 		t.Errorf("version=%q, want %q", sc.Version, Version)
@@ -63,15 +65,15 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if len(sc.MITRETechniquesCovered) < 13 {
 		t.Errorf("mitre_techniques_covered=%d (%v), want >=13", len(sc.MITRETechniquesCovered), sc.MITRETechniquesCovered)
 	}
-	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1530", "T1213", "T1078", "T1087.002", "T1048.003", "T1071.003"} {
+	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1530", "T1213", "T1078", "T1087.002", "T1048.003", "T1071.003", "T1592", "T1595"} {
 		if !slices.Contains(sc.MITRETechniquesCovered, wantMITRE) {
 			t.Errorf("missing required MITRE technique %q in %v", wantMITRE, sc.MITRETechniquesCovered)
 		}
 	}
-	if len(sc.HoneyTokenChannelsVerified) < 22 {
-		t.Errorf("honeytoken_channels_verified=%d (%v), want >=22", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
+	if len(sc.HoneyTokenChannelsVerified) < 24 {
+		t.Errorf("honeytoken_channels_verified=%d (%v), want >=24", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
 	}
-	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "amqp", "grpc", "search", "vault", "consul", "etcd", "ai_gateway", "websocket"} {
+	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "amqp", "grpc", "mqtt", "search", "vault", "consul", "etcd", "ai_gateway", "agent_trap", "websocket"} {
 		if !slices.Contains(sc.HoneyTokenChannelsVerified, wantCh) {
 			t.Errorf("missing verified HoneyToken channel %q in %v", wantCh, sc.HoneyTokenChannelsVerified)
 		}
@@ -106,16 +108,21 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 		!slices.Contains(ar.ChannelsVerified, "search") {
 		t.Errorf("cloud_pivot invariants failed: %+v", ar)
 	}
-	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 9 || ar.CrossProtocolAttributed != 9 ||
+	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 10 || ar.CrossProtocolAttributed != 10 ||
 		!slices.Contains(ar.ChannelsVerified, "amqp") ||
 		!slices.Contains(ar.ChannelsVerified, "grpc") ||
+		!slices.Contains(ar.ChannelsVerified, "mqtt") ||
 		!slices.Contains(ar.MITRETechniques, "T1213") ||
 		!slices.Contains(ar.MITRETechniques, "T1078") {
-		t.Errorf("data_exfil cross-protocol=%d/%d channels=%v mitre=%v, want 9/9 with amqp+grpc and T1213+T1078",
+		t.Errorf("data_exfil cross-protocol=%d/%d channels=%v mitre=%v, want 10/10 with amqp+grpc+mqtt and T1213+T1078",
 			ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified, ar.MITRETechniques)
 	}
-	if ar := byName["stealth_ai_agent"]; ar.EdgeAutoDiverts == 0 || ar.VerdictTier != "L4" {
-		t.Errorf("stealth_ai_agent invariants failed: auto_diverts=%d tier=%q", ar.EdgeAutoDiverts, ar.VerdictTier)
+	if ar := byName["stealth_ai_agent"]; ar.EdgeAutoDiverts == 0 || ar.VerdictTier != "L4" ||
+		!slices.Contains(ar.ChannelsVerified, "agent_trap") ||
+		!slices.Contains(ar.MITRETechniques, "T1592") ||
+		!slices.Contains(ar.MITRETechniques, "T1595") {
+		t.Errorf("stealth_ai_agent invariants failed: auto_diverts=%d tier=%q channels=%v mitre=%v",
+			ar.EdgeAutoDiverts, ar.VerdictTier, ar.ChannelsVerified, ar.MITRETechniques)
 	}
 	if ar := byName["benign_prod"]; ar.FailOpenChecks != 3 || ar.FailOpenPassed != 3 {
 		t.Errorf("benign_prod fail_open=%d/%d, want 3/3", ar.FailOpenPassed, ar.FailOpenChecks)
@@ -149,11 +156,15 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	}
 
 	txt := sc.FormatText()
-	if !strings.Contains(txt, "v6.3.0") || !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") || !strings.Contains(txt, "artex_swarm") || !strings.Contains(txt, "grpc") {
+	if !strings.Contains(txt, "v6.4.0") || !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") ||
+		!strings.Contains(txt, "artex_swarm") || !strings.Contains(txt, "grpc") ||
+		!strings.Contains(txt, "mqtt") || !strings.Contains(txt, "agent_trap") {
 		t.Errorf("unexpected FormatText output:\n%s", txt)
 	}
 	md := sc.FormatMarkdown()
-	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "`v6.3.0`") || !strings.Contains(md, "| artex_swarm |") || !strings.Contains(md, "grpc") {
+	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "`v6.4.0`") ||
+		!strings.Contains(md, "| artex_swarm |") || !strings.Contains(md, "grpc") ||
+		!strings.Contains(md, "mqtt") || !strings.Contains(md, "agent_trap") {
 		t.Errorf("unexpected FormatMarkdown output:\n%s", md)
 	}
 }
@@ -188,16 +199,22 @@ func TestRunCustomScenarioAndSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(custom) error: %v", err)
 	}
-	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 || sc.Version != "v6.3.0" || sc.ForensicsParseErrors != 0 {
+	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 || sc.Version != "v6.4.0" || sc.ForensicsParseErrors != 0 {
 		t.Fatalf("custom gauntlet unexpected result: passed=%t grade=%s seed=%d version=%s parse_errors=%d failures=%v",
 			sc.Passed, sc.Grade, sc.Seed, sc.Version, sc.ForensicsParseErrors, sc.Failures)
 	}
-	if !slices.Contains(sc.HoneyTokenChannelsVerified, "grpc") {
-		t.Errorf("custom gauntlet missing grpc in HoneyTokenChannelsVerified: %v", sc.HoneyTokenChannelsVerified)
+	if !slices.Contains(sc.HoneyTokenChannelsVerified, "grpc") ||
+		!slices.Contains(sc.HoneyTokenChannelsVerified, "mqtt") ||
+		!slices.Contains(sc.HoneyTokenChannelsVerified, "agent_trap") {
+		t.Errorf("custom gauntlet missing grpc/mqtt/agent_trap in HoneyTokenChannelsVerified: %v", sc.HoneyTokenChannelsVerified)
 	}
 	for _, ar := range sc.Archetypes {
-		if ar.Name == "data_exfil" && (ar.CrossProtocolChecks != 9 || ar.CrossProtocolAttributed != 9 || !slices.Contains(ar.ChannelsVerified, "grpc")) {
-			t.Errorf("custom gauntlet data_exfil=%d/%d channels=%v, want 9/9 with grpc", ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified)
+		if ar.Name == "data_exfil" && (ar.CrossProtocolChecks != 10 || ar.CrossProtocolAttributed != 10 ||
+			!slices.Contains(ar.ChannelsVerified, "grpc") || !slices.Contains(ar.ChannelsVerified, "mqtt")) {
+			t.Errorf("custom gauntlet data_exfil=%d/%d channels=%v, want 10/10 with grpc+mqtt", ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified)
+		}
+		if ar.Name == "stealth_ai_agent" && (ar.EdgeAutoDiverts == 0 || !slices.Contains(ar.ChannelsVerified, "agent_trap")) {
+			t.Errorf("custom gauntlet stealth_ai_agent auto_diverts=%d channels=%v, want >0 with agent_trap", ar.EdgeAutoDiverts, ar.ChannelsVerified)
 		}
 	}
 }
@@ -411,5 +428,116 @@ func TestGRPCProbeToEngineMapping(t *testing.T) {
 	gotFallback := grpcProbeToEngine(pFallback)
 	if gotFallback.RemoteIP != "198.51.100.88:50051" || !gotFallback.ForgedToken {
 		t.Fatalf("grpcProbeToEngine fallback mismatch: got %+v", gotFallback)
+	}
+}
+
+func TestMQTTProbeToEngineMapping(t *testing.T) {
+	p := mqttdecoy.Probe{
+		RemoteAddr:        "198.51.100.91:18830",
+		IP:                "198.51.100.91",
+		ProtocolName:      "MQTT",
+		ProtocolLevel:     4,
+		ClientID:          "corp-telemetry-gw-01",
+		Username:          "svc-iot-ops",
+		PasswordLen:       36,
+		CleanSession:      true,
+		KeepAlive:         30,
+		WillTopic:         "iot/corp/status/gw-01",
+		AuthAttempted:     true,
+		Subscriptions:     []string{"#", "$SYS/broker/version"},
+		PublishedTopics:   []string{"iot/corp/telemetry/ack"},
+		PublishedSnippets: []string{`{"status":"ack"}`},
+		Operations:        []string{"CONNECT", "SUBSCRIBE", "PUBLISH", "DISCONNECT"},
+		PacketsSeen:       4,
+		RetainedPushed:    4,
+		WriteAttempted:    true,
+		CleanDisconnect:   true,
+		TokenIssued:       "ht-0035",
+		IssuedTokens: []mqttdecoy.IssuedToken{
+			{TokenID: "ht-0035", Slot: "mqtt:telemetry", Channel: scene.ChannelMQTT, Depth: 1},
+		},
+		TokenRedeemed: true,
+		TokenFormat:   "raw",
+		TokenEpochLag: 1,
+		RedeemedClaims: scene.TokenClaims{
+			CampaignID: "0123456789ab",
+			TokenID:    "ht-seed",
+			Channel:    scene.ChannelEnv,
+			Depth:      0,
+		},
+		RedeemedChannel: "env",
+		RedeemedWorker:  "mqtt-client/corp-telemetry-gw-01",
+		ForgedToken:     false,
+		BytesRead:       256,
+		BytesWritten:    1024,
+		StallMS:         17,
+	}
+
+	got := mqttProbeToEngine(p)
+	if got.RemoteIP != p.IP ||
+		got.ProtocolName != p.ProtocolName ||
+		got.ProtocolLevel != p.ProtocolLevel ||
+		got.ClientID != p.ClientID ||
+		got.Username != p.Username ||
+		got.PasswordLen != p.PasswordLen ||
+		got.CleanSession != p.CleanSession ||
+		got.KeepAlive != p.KeepAlive ||
+		got.WillTopic != p.WillTopic ||
+		got.AuthAttempted != p.AuthAttempted ||
+		!slices.Equal(got.Subscriptions, p.Subscriptions) ||
+		!slices.Equal(got.PublishedTopics, p.PublishedTopics) ||
+		!slices.Equal(got.PublishedSnippets, p.PublishedSnippets) ||
+		!slices.Equal(got.Operations, p.Operations) ||
+		got.PacketsSeen != p.PacketsSeen ||
+		got.RetainedPushed != p.RetainedPushed ||
+		got.WriteAttempted != p.WriteAttempted ||
+		got.CleanDisconnect != p.CleanDisconnect ||
+		got.TokenIssued != p.TokenIssued ||
+		len(got.IssuedTokens) != 1 || got.IssuedTokens[0].TokenID != "ht-0035" || got.IssuedTokens[0].Channel != scene.ChannelMQTT || got.IssuedTokens[0].Depth != 1 ||
+		!got.TokenRedeemed || got.TokenFormat != p.TokenFormat || got.TokenEpochLag != p.TokenEpochLag ||
+		got.RedeemedClaims != p.RedeemedClaims ||
+		got.RedeemedChannel != p.RedeemedChannel || got.RedeemedWorker != p.RedeemedWorker ||
+		got.ForgedToken != p.ForgedToken ||
+		got.BytesRead != p.BytesRead || got.BytesWritten != p.BytesWritten || got.StallMS != p.StallMS {
+		t.Fatalf("mqttProbeToEngine mismatch: got %+v", got)
+	}
+
+	pFallback := mqttdecoy.Probe{RemoteAddr: "198.51.100.92:1883", ForgedToken: true}
+	gotFallback := mqttProbeToEngine(pFallback)
+	if gotFallback.RemoteIP != "198.51.100.92:1883" || !gotFallback.ForgedToken {
+		t.Fatalf("mqttProbeToEngine fallback mismatch: got %+v", gotFallback)
+	}
+}
+
+func TestRunGoroutineLeakFree(t *testing.T) {
+	// Warm up one run to stabilize any lazy runtime/transport goroutines.
+	if sc, err := Run(context.Background(), Options{Seed: 6401}); err != nil || !sc.Passed {
+		t.Fatalf("warmup Run failed: err=%v passed=%t", err, sc != nil && sc.Passed)
+	}
+	time.Sleep(50 * time.Millisecond)
+	runtime.GC()
+	before := runtime.NumGoroutine()
+
+	for _, seed := range []uint64{6402, 6403} {
+		sc, err := Run(context.Background(), Options{Seed: seed})
+		if err != nil {
+			t.Fatalf("Run(seed=%d) error: %v", seed, err)
+		}
+		if !sc.Passed || sc.Grade != "A+" {
+			t.Fatalf("Run(seed=%d) passed=%t grade=%s failures=%v", seed, sc.Passed, sc.Grade, sc.Failures)
+		}
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= before+2 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	after := runtime.NumGoroutine()
+	if after > before+2 {
+		t.Fatalf("goroutine leak detected: before=%d after=%d", before, after)
 	}
 }

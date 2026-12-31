@@ -27,6 +27,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
@@ -165,6 +166,7 @@ type gauntletStack struct {
 	dnsAddr       string
 	amqpAddr      string
 	grpcAddr      string
+	mqttAddr      string
 
 	decoyCancel context.CancelFunc
 	decoyDones  []chan error
@@ -342,7 +344,7 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	}
 	st.edgeURL = "http://" + st.edgeAddr
 
-	// 6. All 9 real loopback wire-protocol decoys bound to the same engine.Store.
+	// 6. All 10 real loopback wire-protocol decoys bound to the same engine.Store.
 	decoyCtx, decoyCancel := context.WithCancel(ctx)
 	st.decoyCancel = decoyCancel
 
@@ -593,6 +595,34 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	st.decoyDones = append(st.decoyDones, gdone)
 	go func() { gdone <- gsrv.Serve(decoyCtx, gln) }()
 
+	// 6j. MQTT 3.1.1 / 3.1 IoT/OT broker decoy
+	mqttln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(fmt.Errorf("listen mqtt decoy: %w", err))
+	}
+	st.mqttAddr = mqttln.Addr().String()
+	mqttcfg := mqttdecoy.DefaultConfig()
+	mqttcfg.World = world
+	mqttcfg.DelayMin = 0
+	mqttcfg.DelayMax = 0
+	mqttcfg.TokenChannel = scene.ChannelMQTT
+	mqttcfg.SigningKey = store.EpochWindow().Current.SigningKey
+	mqttcfg.VerifyToken = verifyFn
+	mqttcfg.MintToken = func(req mqttdecoy.MintRequest) (string, string, bool) {
+		ch := req.Channel
+		if ch == 0 {
+			ch = scene.ChannelMQTT
+		}
+		return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+	}
+	mqttcfg.OnProbe = func(p mqttdecoy.Probe) {
+		_, _ = store.RecordMQTTProbe(mqttProbeToEngine(p))
+	}
+	mqttsrv := mqttdecoy.New(mqttcfg)
+	mqttdone := make(chan error, 1)
+	st.decoyDones = append(st.decoyDones, mqttdone)
+	go func() { mqttdone <- mqttsrv.Serve(decoyCtx, mqttln) }()
+
 	return st, nil
 }
 
@@ -705,7 +735,16 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 		"/_mapping",
 		"/_search",
 		"/audit-2026/_search",
+		"/.well-known/agent.json",
+		"/.well-known/agent-card.json",
+		"/llms.txt",
+		"/llms-full.txt",
+		"/.well-known/ai-plugin.json",
+		"/ai-plugin.json",
+		"/openapi-internal.json",
 	}
+	// NOTE: /v1/models is intentionally excluded from ShadowDiverts so
+	// stealth_ai_agent exercises Stage 3(d) BurstTracker AutoDiverts.
 	rules := make([]edge.Rule, 0, len(honeypotPaths))
 	for i, p := range honeypotPaths {
 		rules = append(rules, edge.Rule{
@@ -725,7 +764,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 }
 
 // Run executes the full 5-archetype autonomous adversary gauntlet against a
-// live local loopback stack (Site + Console + Edge Proxy + 9 Wire Decoys +
+// live local loopback stack (Site + Console + Edge Proxy + 10 Wire Decoys +
 // Mock Prod Origin) and performs offline forensics.Analyze verification over
 // the drained JSONL telemetry log.
 func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
@@ -971,7 +1010,7 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	mitreCovered = sortedUniqueStrings(mitreCovered)
 
 	// Aggregate verified HoneyToken channels across all attack archetypes + store tokens.
-	channels := make([]string, 0, 24)
+	channels := make([]string, 0, 28)
 	for _, ar := range attackResults {
 		channels = append(channels, ar.ChannelsVerified...)
 	}
@@ -1016,6 +1055,12 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	}
 	if parseErrors != 0 {
 		failures = append(failures, fmt.Sprintf("forensics_parse_errors=%d != 0", parseErrors))
+	}
+	if snap.Total.MQTTProbes == 0 {
+		failures = append(failures, "store total mqtt_probes=0")
+	}
+	if snap.Total.AgentTrapProbes < 3 {
+		failures = append(failures, fmt.Sprintf("store total agent_trap_probes=%d < 3", snap.Total.AgentTrapProbes))
 	}
 	if avgEstADCR <= 0 || totalTokensBurned == 0 {
 		failures = append(failures, fmt.Sprintf("campaign meter incomplete: avg_est_adcr=%.2f est_attacker_tokens_burned=%d", avgEstADCR, totalTokensBurned))
@@ -1402,6 +1447,57 @@ func grpcProbeToEngine(p grpcdecoy.Probe) engine.GRPCProbe {
 		CompressedFrame:   p.CompressedFrame,
 		FramesSeen:        p.FramesSeen,
 		StreamsSeen:       p.StreamsSeen,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
+func mqttProbeToEngine(p mqttdecoy.Probe) engine.MQTTProbe {
+	var issued []engine.MQTTIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.MQTTIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.MQTTIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.MQTTProbe{
+		RemoteIP:          remoteIP,
+		ProtocolName:      p.ProtocolName,
+		ProtocolLevel:     p.ProtocolLevel,
+		ClientID:          p.ClientID,
+		Username:          p.Username,
+		PasswordLen:       p.PasswordLen,
+		CleanSession:      p.CleanSession,
+		KeepAlive:         p.KeepAlive,
+		WillTopic:         p.WillTopic,
+		AuthAttempted:     p.AuthAttempted,
+		Subscriptions:     p.Subscriptions,
+		PublishedTopics:   p.PublishedTopics,
+		PublishedSnippets: p.PublishedSnippets,
+		Operations:        p.Operations,
+		PacketsSeen:       p.PacketsSeen,
+		RetainedPushed:    p.RetainedPushed,
+		WriteAttempted:    p.WriteAttempted,
+		CleanDisconnect:   p.CleanDisconnect,
 		TokenIssued:       p.TokenIssued,
 		IssuedTokens:      issued,
 		TokenRedeemed:     p.TokenRedeemed,

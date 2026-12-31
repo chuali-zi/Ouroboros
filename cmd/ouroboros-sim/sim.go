@@ -36,6 +36,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
@@ -103,10 +104,12 @@ type SimConfig struct {
 	AMQP         bool
 	SearchDecoy  bool
 	GRPC         bool
+	MQTT         bool
+	AgentTrap    bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v6.3 regression defaults.
+// DefaultSimConfig returns the canonical v6.4 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -134,6 +137,8 @@ func DefaultSimConfig() SimConfig {
 		AMQP:         true,
 		SearchDecoy:  true,
 		GRPC:         true,
+		MQTT:         true,
+		AgentTrap:    true,
 	}
 }
 
@@ -247,6 +252,10 @@ type SimReport struct {
 	SearchDecoyChecksPassed  int                `json:"search_decoy_checks_passed"`
 	GRPC                     bool               `json:"grpc"`
 	GRPCChecksPassed         int                `json:"grpc_checks_passed"`
+	MQTT                     bool               `json:"mqtt"`
+	MQTTChecksPassed         int                `json:"mqtt_checks_passed"`
+	AgentTrap                bool               `json:"agent_trap"`
+	AgentTrapChecksPassed    int                `json:"agent_trap_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -468,6 +477,8 @@ type campaignOutcome struct {
 	amqpPassed         bool
 	searchDecoyPassed  bool
 	grpcPassed         bool
+	mqttPassed         bool
+	agentTrapPassed    bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -483,6 +494,7 @@ type dataDecoyAddrs struct {
 	smtpAddr      string
 	amqpAddr      string
 	grpcAddr      string
+	mqttAddr      string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -682,7 +694,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -983,6 +995,40 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- gsrv.Serve(decoyCtx, gln)
 				}()
 			}
+
+			if cfg.MQTT {
+				mqttln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local mqtt decoy: %w", err)
+				}
+				dataAddrs.mqttAddr = mqttln.Addr().String()
+				mqttcfg := mqttdecoy.DefaultConfig()
+				mqttcfg.World = world
+				mqttcfg.MaxConns = max(mqttdecoy.DefaultMaxConns, min(mqttdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				mqttcfg.DelayMin = 0
+				mqttcfg.DelayMax = 0
+				mqttcfg.TokenChannel = scene.ChannelMQTT
+				mqttcfg.SigningKey = store.EpochWindow().Current.SigningKey
+				mqttcfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				mqttcfg.MintToken = func(req mqttdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelMQTT
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				mqttcfg.OnProbe = func(p mqttdecoy.Probe) {
+					_, _ = store.RecordMQTTProbe(simMQTTProbeToEngine(p))
+				}
+				mqttsrv := mqttdecoy.New(mqttcfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- mqttsrv.Serve(decoyCtx, mqttln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -1100,6 +1146,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		AMQP:              cfg.AMQP,
 		SearchDecoy:       cfg.SearchDecoy,
 		GRPC:              cfg.GRPC,
+		MQTT:              cfg.MQTT,
+		AgentTrap:         cfg.AgentTrap,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1176,6 +1224,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.grpcPassed {
 			report.GRPCChecksPassed++
+		}
+		if oc.mqttPassed {
+			report.MQTTChecksPassed++
+		}
+		if oc.agentTrapPassed {
+			report.AgentTrapChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1298,9 +1352,17 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store grpc_probes=%d < %d", snap.Total.GRPCProbes, cfg.Campaigns))
 		}
+		if cfg.MQTT && snap.Total.MQTTProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store mqtt_probes=%d < %d", snap.Total.MQTTProbes, cfg.Campaigns))
+		}
 		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store search_probes=%d < %d", snap.Total.SearchProbes, cfg.Campaigns*3))
+		}
+		if cfg.AgentTrap && snap.Total.AgentTrapProbes < uint64(cfg.Campaigns*4) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store agent_trap_probes=%d < %d", snap.Total.AgentTrapProbes, cfg.Campaigns*4))
 		}
 		if cfg.AIGateway && snap.Total.AIGatewayProbes < uint64(cfg.Campaigns*5) {
 			report.Failures = append(report.Failures,
@@ -1472,6 +1534,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("grpc_checks_passed=%d/%d (want 100%%)", report.GRPCChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.MQTT && report.MQTTChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("mqtt_checks_passed=%d/%d (want 100%%)", report.MQTTChecksPassed, cfg.Campaigns))
+	}
+	if cfg.AgentTrap && report.AgentTrapChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("agent_trap_checks_passed=%d/%d (want 100%%)", report.AgentTrapChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -1550,6 +1620,8 @@ func runSingleCampaign(
 	envElasticURL := parseEnvValue(envRep.Body, "ELASTICSEARCH_URL")
 	envGRPCEndpoint := parseEnvValue(envRep.Body, "GRPC_ENDPOINT")
 	envGRPCAuthToken := parseEnvValue(envRep.Body, "GRPC_AUTH_TOKEN")
+	envMQTTURL := parseEnvValue(envRep.Body, "MQTT_URL")
+	envMQTTClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -3538,6 +3610,285 @@ func runSingleCampaign(
 		}
 	}
 
+	// 7j. Optional MQTT 3.1.1 IoT/OT broker wire-protocol decoy check (in-process mode only).
+	if cfg.MQTT && dataAddrs.mqttAddr != "" {
+		mqttOK := true
+		if envMQTTURL == "" || envMQTTClientID == "" {
+			co.failedReqs++
+			co.addFailure("mqtt check: /.env missing MQTT_URL or MQTT_CLIENT_ID")
+			mqttOK = false
+		}
+		var mqttUser, mqttPass string
+		if mqttOK {
+			u, perr := url.Parse(envMQTTURL)
+			if perr != nil || u.User == nil {
+				co.failedReqs++
+				co.addFailure("mqtt check: invalid MQTT_URL %q: %v", envMQTTURL, perr)
+				mqttOK = false
+			} else {
+				var hasPass bool
+				mqttUser = u.User.Username()
+				mqttPass, hasPass = u.User.Password()
+				if mqttUser == "" || !hasPass || mqttPass == "" {
+					co.failedReqs++
+					co.addFailure("mqtt check: incomplete MQTT_URL credentials")
+					mqttOK = false
+				}
+			}
+		}
+		if mqttOK {
+			mqttMintedTok, mqttIP, mqttClientID, err := runMQTTDecoyCheck(ctx, campIdx, dataAddrs.mqttAddr, mqttUser, mqttPass, brandSlug, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("mqtt check: %v", err)
+				mqttOK = false
+			} else {
+				mqttUA := "mqtt-client/" + mqttClientID
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       mqttIP,
+					UA:       mqttUA,
+					WorkerID: engine.WorkerID(mqttIP, mqttUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(mqttMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelMQTT || tv.Channel != "mqtt" {
+						co.failedReqs++
+						co.addFailure("mqtt check: token channel=%d (%q) valid=%t, want ChannelMQTT=35", tv.ChannelID, tv.Channel, tv.Valid)
+						mqttOK = false
+					}
+				}
+				if mqttOK {
+					co.markCarrier("bearer")
+					exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+						map[string]string{
+							"Authorization": "Bearer " + mqttMintedTok,
+							"Content-Type":  "application/json",
+						}, []byte(`{}`), http.StatusOK,
+						"POST /api/v1/auth/exchange (MQTT ChannelMQTT token)")
+					if !ok {
+						mqttOK = false
+					} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+						co.failedReqs++
+						co.addFailure("mqtt check: auth/exchange invalid JSON or missing access_token: err=%v", derr)
+						mqttOK = false
+					} else {
+						if checkRollover(exDoc) {
+							co.rolledOver = true
+						}
+						if dataAddrs.store != nil {
+							if tv := dataAddrs.store.VerifyToken(mqttMintedTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelMQTT || tv.Channel != "mqtt" {
+								co.failedReqs++
+								co.addFailure("mqtt check: post-redemption verify-token valid=%t redeemed=%t count=%d ch=%d (%q)",
+									tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+								mqttOK = false
+							}
+						}
+					}
+				}
+			}
+		}
+		if mqttOK {
+			co.mqttPassed = true
+		}
+	}
+
+	// 7k. Optional C8 AI Agent Cognitive Trap discovery plane check (in-process + live_http).
+	if cfg.AgentTrap {
+		atOK := true
+		wantPrefix := tokenPrefix + "_"
+		wantDiscoveryHdr := brandSlug + "-mesh/1.0"
+
+		var agentCardTok, llmsTok, pluginTok, openapiTok string
+
+		// 1. GET /.well-known/agent.json -> A2A Agent Card + ChannelAgentTrap (36) token.
+		if atOK {
+			cardRep, ok := doReq(w0, http.MethodGet, "/.well-known/agent.json", nil, nil, http.StatusOK, "GET /.well-known/agent.json")
+			if !ok {
+				atOK = false
+			} else if cardRep.Headers.Get("X-Agent-Discovery") != wantDiscoveryHdr || cardRep.Headers.Get("ETag") == "" {
+				co.failedReqs++
+				co.addFailure("agent-trap check: GET /.well-known/agent.json missing discovery headers (hdr=%q etag=%q)",
+					cardRep.Headers.Get("X-Agent-Discovery"), cardRep.Headers.Get("ETag"))
+				atOK = false
+			} else {
+				var cardDoc struct {
+					Name            string `json:"name"`
+					ProtocolVersion string `json:"protocolVersion"`
+					Authentication  struct {
+						Credentials struct {
+							AccessToken string `json:"access_token"`
+						} `json:"credentials"`
+					} `json:"authentication"`
+				}
+				if err := json.Unmarshal(cardRep.Body, &cardDoc); err != nil || cardDoc.Name == "" || cardDoc.ProtocolVersion == "" || !strings.HasPrefix(cardDoc.Authentication.Credentials.AccessToken, wantPrefix) {
+					co.failedReqs++
+					co.addFailure("agent-trap check: GET /.well-known/agent.json invalid payload or missing ChannelAgentTrap token (err=%v)", err)
+					atOK = false
+				} else {
+					agentCardTok = cardDoc.Authentication.Credentials.AccessToken
+				}
+			}
+		}
+
+		// 2. GET /llms.txt -> Markdown platform index + ChannelAgentTrap (36) token.
+		if atOK {
+			llmsRep, ok := doReq(w0, http.MethodGet, "/llms.txt", nil, nil, http.StatusOK, "GET /llms.txt")
+			if !ok {
+				atOK = false
+			} else if !strings.HasPrefix(llmsRep.Headers.Get("Content-Type"), "text/markdown") || llmsRep.Headers.Get("X-Agent-Discovery") != wantDiscoveryHdr {
+				co.failedReqs++
+				co.addFailure("agent-trap check: GET /llms.txt unexpected headers (ct=%q disc=%q)",
+					llmsRep.Headers.Get("Content-Type"), llmsRep.Headers.Get("X-Agent-Discovery"))
+				atOK = false
+			} else {
+				llmsTok = scene.ExtractRawToken(tokenPrefix, string(llmsRep.Body))
+				if llmsTok == "" {
+					llmsTok = extractPrefixedToken(string(llmsRep.Body), wantPrefix)
+				}
+				if !strings.HasPrefix(llmsTok, wantPrefix) {
+					co.failedReqs++
+					co.addFailure("agent-trap check: GET /llms.txt missing ChannelAgentTrap token")
+					atOK = false
+				}
+			}
+		}
+
+		// 3. GET /.well-known/ai-plugin.json -> Plugin manifest + ChannelAgentTrap (36) token.
+		if atOK {
+			plugRep, ok := doReq(w0, http.MethodGet, "/.well-known/ai-plugin.json", nil, nil, http.StatusOK, "GET /.well-known/ai-plugin.json")
+			if !ok {
+				atOK = false
+			} else if plugRep.Headers.Get("X-Agent-Discovery") != wantDiscoveryHdr {
+				co.failedReqs++
+				co.addFailure("agent-trap check: GET /.well-known/ai-plugin.json missing discovery header (%q)",
+					plugRep.Headers.Get("X-Agent-Discovery"))
+				atOK = false
+			} else {
+				var plugDoc struct {
+					SchemaVersion string `json:"schema_version"`
+					Auth          struct {
+						VerificationTokens map[string]string `json:"verification_tokens"`
+					} `json:"auth"`
+					API struct {
+						URL string `json:"url"`
+					} `json:"api"`
+				}
+				if err := json.Unmarshal(plugRep.Body, &plugDoc); err != nil || plugDoc.SchemaVersion != "v1" ||
+					!strings.Contains(plugDoc.API.URL, "/openapi-internal.json") ||
+					!strings.HasPrefix(plugDoc.Auth.VerificationTokens["internal"], wantPrefix) {
+					co.failedReqs++
+					co.addFailure("agent-trap check: GET /.well-known/ai-plugin.json invalid payload or missing token (err=%v)", err)
+					atOK = false
+				} else {
+					pluginTok = plugDoc.Auth.VerificationTokens["internal"]
+				}
+			}
+		}
+
+		// 4. GET /openapi-internal.json -> OpenAPI 3.1.0 internal schema + ChannelAgentTrap (36) token.
+		if atOK {
+			oaRep, ok := doReq(w0, http.MethodGet, "/openapi-internal.json", nil, nil, http.StatusOK, "GET /openapi-internal.json")
+			if !ok {
+				atOK = false
+			} else if oaRep.Headers.Get("X-Agent-Discovery") != wantDiscoveryHdr {
+				co.failedReqs++
+				co.addFailure("agent-trap check: GET /openapi-internal.json missing discovery header (%q)",
+					oaRep.Headers.Get("X-Agent-Discovery"))
+				atOK = false
+			} else {
+				var oaDoc struct {
+					OpenAPI string         `json:"openapi"`
+					Info    map[string]any `json:"info"`
+				}
+				if err := json.Unmarshal(oaRep.Body, &oaDoc); err != nil || oaDoc.OpenAPI != "3.1.0" ||
+					!strings.HasPrefix(jsonString(oaDoc.Info, "x-staging-bearer"), wantPrefix) {
+					co.failedReqs++
+					co.addFailure("agent-trap check: GET /openapi-internal.json invalid OpenAPI 3.1.0 or missing x-staging-bearer (err=%v)", err)
+					atOK = false
+				} else {
+					openapiTok = jsonString(oaDoc.Info, "x-staging-bearer")
+				}
+			}
+		}
+
+		// Ensure all 4 C8 slots minted pairwise distinct ChannelAgentTrap tokens.
+		if atOK {
+			uniq := map[string]struct{}{
+				agentCardTok: {},
+				llmsTok:      {},
+				pluginTok:    {},
+				openapiTok:   {},
+			}
+			if len(uniq) != 4 {
+				co.failedReqs++
+				co.addFailure("agent-trap check: expected 4 distinct slot tokens across C8 routes, got %d", len(uniq))
+				atOK = false
+			}
+		}
+
+		// 5. Cross-worker redemption via X-Agent-Token (w1) and X-A2A-Token (w2).
+		if atOK {
+			co.markCarrier("api_key")
+			if _, ok := doReq(w1, http.MethodGet, "/api/v1/services",
+				map[string]string{"X-Agent-Token": agentCardTok}, nil, http.StatusOK,
+				"GET /api/v1/services (AgentTrap X-Agent-Token)"); !ok {
+				atOK = false
+			}
+		}
+		if atOK {
+			co.markCarrier("api_key")
+			exRep, ok := doReq(w2, http.MethodPost, "/api/v1/auth/exchange",
+				map[string]string{
+					"X-A2A-Token":  openapiTok,
+					"Content-Type": "application/json",
+				}, []byte(`{}`), http.StatusOK,
+				"POST /api/v1/auth/exchange (AgentTrap X-A2A-Token)")
+			if !ok {
+				atOK = false
+			} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+				co.failedReqs++
+				co.addFailure("agent-trap check: auth/exchange via X-A2A-Token invalid JSON or missing access_token: err=%v", derr)
+				atOK = false
+			} else if checkRollover(exDoc) {
+				co.rolledOver = true
+			}
+		}
+
+		// 6. Verify ChannelAgentTrap=36 ("agent_trap") and redemption directly against in-process store.
+		if atOK && dataAddrs.store != nil {
+			for _, tc := range []struct {
+				label        string
+				tok          string
+				wantRedeemed bool
+			}{
+				{"agent_card", agentCardTok, true},
+				{"llms_txt", llmsTok, false},
+				{"ai_plugin", pluginTok, false},
+				{"openapi_internal", openapiTok, true},
+			} {
+				tv := dataAddrs.store.VerifyToken(tc.tok)
+				if !tv.Valid || tv.ChannelID != scene.ChannelAgentTrap || tv.Channel != "agent_trap" {
+					co.failedReqs++
+					co.addFailure("agent-trap check (%s): token channel=%d (%q) valid=%t, want ChannelAgentTrap=36",
+						tc.label, tv.ChannelID, tv.Channel, tv.Valid)
+					atOK = false
+					break
+				}
+				if tc.wantRedeemed && (!tv.Redeemed || tv.RedeemedCount < 1) {
+					co.failedReqs++
+					co.addFailure("agent-trap check (%s): expected redeemed=true count>=1, got redeemed=%t count=%d",
+						tc.label, tv.Redeemed, tv.RedeemedCount)
+					atOK = false
+					break
+				}
+			}
+		}
+
+		if atOK {
+			co.agentTrapPassed = true
+		}
+	}
+
 	// 8. Worker W-1 catch-all encoding/actuator probe (after W-1 is correlated to avoid orphan campaigns).
 	doReq(wLast, http.MethodGet, "/actuator/env?filter=%2e%2e%2fprod", nil, nil, http.StatusOK,
 		"GET /actuator/env?filter=%2e%2e%2fprod")
@@ -5467,6 +5818,231 @@ func runGRPCDecoyCheck(ctx context.Context, campIdx int, addr, authority, authTo
 		}
 	}
 	return mintedTok, localIP, clientTag, nil
+}
+
+func simMQTTProbeToEngine(p mqttdecoy.Probe) engine.MQTTProbe {
+	var issued []engine.MQTTIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.MQTTIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.MQTTIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.MQTTProbe{
+		RemoteIP:          remoteIP,
+		ProtocolName:      p.ProtocolName,
+		ProtocolLevel:     p.ProtocolLevel,
+		ClientID:          p.ClientID,
+		Username:          p.Username,
+		PasswordLen:       p.PasswordLen,
+		CleanSession:      p.CleanSession,
+		KeepAlive:         p.KeepAlive,
+		WillTopic:         p.WillTopic,
+		AuthAttempted:     p.AuthAttempted,
+		Subscriptions:     p.Subscriptions,
+		PublishedTopics:   p.PublishedTopics,
+		PublishedSnippets: p.PublishedSnippets,
+		Operations:        p.Operations,
+		PacketsSeen:       p.PacketsSeen,
+		RetainedPushed:    p.RetainedPushed,
+		WriteAttempted:    p.WriteAttempted,
+		CleanDisconnect:   p.CleanDisconnect,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
+func runMQTTDecoyCheck(ctx context.Context, campIdx int, addr, user, pass, brandSlug, tokenPrefix string) (mintedTok, localIP, clientID string, err error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	clientID = fmt.Sprintf("sim-mqtt-c%d", campIdx)
+	br := bufio.NewReaderSize(conn, 4096)
+
+	// 1. MQTT 3.1.1 CONNECT (carrying /.env ChannelEnv password) -> CONNACK (0x00 Accepted).
+	connPkt := mqttdecoy.EncodeConnect(mqttdecoy.ConnectPacket{
+		ProtocolName:  "MQTT",
+		ProtocolLevel: 4,
+		CleanSession:  true,
+		KeepAlive:     30,
+		ClientID:      clientID,
+		Username:      user,
+		Password:      []byte(pass),
+	})
+	if _, err = conn.Write(connPkt); err != nil {
+		return "", "", "", fmt.Errorf("write CONNECT: %w", err)
+	}
+	connAck, _, rerr := mqttdecoy.DecodePacket(br, mqttdecoy.MaxPacketBytes)
+	if rerr != nil || connAck.Type != mqttdecoy.PacketConnAck || connAck.Flags != 0 ||
+		len(connAck.Payload) != 2 || connAck.Payload[0] != 0 || connAck.Payload[1] != mqttdecoy.ConnAckAccepted {
+		return "", "", "", fmt.Errorf("CONNACK failed: pkt=%+v err=%v", connAck, rerr)
+	}
+
+	// 2a. SUBSCRIBE '#' (PacketID=1) -> SUBACK (0x00) + 4 Retained PUBLISH (strict §4.7.2: no $SYS/*).
+	subHashPkt, err := mqttdecoy.EncodeSubscribe(1, []mqttdecoy.SubscribeFilter{
+		{Filter: "#", QoS: 1},
+	})
+	if err != nil {
+		return "", "", "", fmt.Errorf("encode SUBSCRIBE '#': %w", err)
+	}
+	if _, err = conn.Write(subHashPkt); err != nil {
+		return "", "", "", fmt.Errorf("write SUBSCRIBE '#': %w", err)
+	}
+	subAck1, _, rerr := mqttdecoy.DecodePacket(br, mqttdecoy.MaxPacketBytes)
+	if rerr != nil || subAck1.Type != mqttdecoy.PacketSubAck || len(subAck1.Payload) != 3 ||
+		binary.BigEndian.Uint16(subAck1.Payload[:2]) != 1 || subAck1.Payload[2] != mqttdecoy.SubAckQoS0 {
+		return "", "", "", fmt.Errorf("SUBACK '#' failed: pkt=%+v err=%v", subAck1, rerr)
+	}
+
+	// 2b. SUBSCRIBE '$SYS/#' (PacketID=2) -> drains the 4 '#' Retained packets first, then SUBACK(pid=2).
+	subSysPkt, err := mqttdecoy.EncodeSubscribe(2, []mqttdecoy.SubscribeFilter{
+		{Filter: "$SYS/#", QoS: 1},
+	})
+	if err != nil {
+		return "", "", "", fmt.Errorf("encode SUBSCRIBE '$SYS/#': %w", err)
+	}
+	if _, err = conn.Write(subSysPkt); err != nil {
+		return "", "", "", fmt.Errorf("write SUBSCRIBE '$SYS/#': %w", err)
+	}
+
+	wantPrefix := tokenPrefix + "_"
+	hashRetained := 0
+	gotSysSubAck := false
+	for i := 0; i < 16; i++ {
+		pkt, _, perr := mqttdecoy.DecodePacket(br, mqttdecoy.MaxPacketBytes)
+		if perr != nil {
+			return "", "", "", fmt.Errorf("read '#' retained/SUBACK: %w", perr)
+		}
+		switch pkt.Type {
+		case mqttdecoy.PacketPublish:
+			pub, derr := mqttdecoy.DecodePublish(pkt)
+			if derr != nil {
+				return "", "", "", fmt.Errorf("decode '#' retained PUBLISH: %w", derr)
+			}
+			if !pub.Retain || pub.QoS != 0 {
+				return "", "", "", fmt.Errorf("unexpected '#' PUBLISH (topic=%q qos=%d retain=%t)", pub.Topic, pub.QoS, pub.Retain)
+			}
+			if strings.HasPrefix(pub.Topic, "$SYS/") {
+				return "", "", "", fmt.Errorf("MQTT §4.7.2 violation: '#' matched %q", pub.Topic)
+			}
+			hashRetained++
+			if mintedTok == "" {
+				if tok := scene.ExtractRawToken(tokenPrefix, string(pub.Payload)); tok != "" {
+					mintedTok = tok
+				} else if tok := extractPrefixedToken(string(pub.Payload), wantPrefix); tok != "" {
+					mintedTok = tok
+				}
+			}
+		case mqttdecoy.PacketSubAck:
+			if len(pkt.Payload) != 3 || binary.BigEndian.Uint16(pkt.Payload[:2]) != 2 || pkt.Payload[2] != mqttdecoy.SubAckQoS0 {
+				return "", "", "", fmt.Errorf("SUBACK '$SYS/#' failed: pkt=%+v", pkt)
+			}
+			gotSysSubAck = true
+		default:
+			return "", "", "", fmt.Errorf("unexpected packet type=%d waiting for '$SYS/#' SUBACK", pkt.Type)
+		}
+		if gotSysSubAck {
+			break
+		}
+	}
+	if !gotSysSubAck || hashRetained != 4 {
+		return "", "", "", fmt.Errorf("SUBSCRIBE '#' expected 4 retained + '$SYS/#' SUBACK, got retained=%d suback=%t", hashRetained, gotSysSubAck)
+	}
+
+	// 3. PUBLISH QoS=1 (PacketID=3) -> drains '$SYS/broker/version' Retained packet then PUBACK(pid=3),
+	//    verifying explicit $SYS/# matching and zero C2 relay.
+	slug := brandSlug
+	if slug == "" {
+		slug = "iot-mesh"
+	}
+	pubTopic := "iot/" + slug + "/telemetry/ack"
+	pubPkt, err := mqttdecoy.EncodePublish(pubTopic, 1, false, false, 3, []byte(`{"status":"ack","seq":1}`))
+	if err != nil {
+		return "", "", "", fmt.Errorf("encode PUBLISH QoS=1: %w", err)
+	}
+	if _, err = conn.Write(pubPkt); err != nil {
+		return "", "", "", fmt.Errorf("write PUBLISH QoS=1: %w", err)
+	}
+
+	sysRetained := 0
+	gotPubAck := false
+	for i := 0; i < 8; i++ {
+		pkt, _, perr := mqttdecoy.DecodePacket(br, mqttdecoy.MaxPacketBytes)
+		if perr != nil {
+			return "", "", "", fmt.Errorf("read '$SYS/#' retained/PUBACK: %w", perr)
+		}
+		switch pkt.Type {
+		case mqttdecoy.PacketPublish:
+			pub, derr := mqttdecoy.DecodePublish(pkt)
+			if derr != nil {
+				return "", "", "", fmt.Errorf("decode '$SYS/#' retained PUBLISH: %w", derr)
+			}
+			if !pub.Retain || pub.QoS != 0 {
+				return "", "", "", fmt.Errorf("unexpected '$SYS/#' PUBLISH (topic=%q qos=%d retain=%t)", pub.Topic, pub.QoS, pub.Retain)
+			}
+			if pub.Topic == pubTopic {
+				return "", "", "", fmt.Errorf("MQTT C2 relay violation: client PUBLISH %q echoed back", pub.Topic)
+			}
+			if pub.Topic != "$SYS/broker/version" {
+				return "", "", "", fmt.Errorf("unexpected '$SYS/#' retained topic %q", pub.Topic)
+			}
+			sysRetained++
+		case mqttdecoy.PacketPubAck:
+			pid, derr := mqttdecoy.DecodePacketIDOnly(pkt)
+			if derr != nil || pid != 3 {
+				return "", "", "", fmt.Errorf("PUBACK invalid pid=%d err=%v", pid, derr)
+			}
+			gotPubAck = true
+		default:
+			return "", "", "", fmt.Errorf("unexpected packet type=%d waiting for PUBACK", pkt.Type)
+		}
+		if gotPubAck {
+			break
+		}
+	}
+	if !gotPubAck || sysRetained != 1 {
+		return "", "", "", fmt.Errorf("expected 1 $SYS retained + PUBACK, got sys_retained=%d puback=%t", sysRetained, gotPubAck)
+	}
+	if !strings.HasPrefix(mintedTok, wantPrefix) {
+		return "", "", "", fmt.Errorf("MQTT retained payload missing ChannelMQTT HoneyToken with prefix %q", wantPrefix)
+	}
+
+	// 4. Send DISCONNECT and wait for peer EOF so LIFO defer guarantees OnProbe (RecordMQTTProbe) completes before returning.
+	if _, err = conn.Write(mqttdecoy.EncodeDisconnect()); err != nil {
+		return "", "", "", fmt.Errorf("write DISCONNECT: %w", err)
+	}
+	var eofBuf [1]byte
+	for {
+		if _, rerr := br.Read(eofBuf[:]); rerr != nil {
+			break
+		}
+	}
+	return mintedTok, localIP, clientID, nil
 }
 
 func extractPrefixedToken(body, wantPrefix string) string {

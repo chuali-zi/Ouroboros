@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v6.3.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v6.4.0 active-defense decoy server,
 // its isolated loopback-only observer console (with cluster control plane),
 // optional native TLS/JA4 listener, optional HMAC verdict federation & signed
 // policy bundle distribution, pre-deployment doctor auditor, and offline
@@ -41,6 +41,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
@@ -52,10 +53,10 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v6.3.0"
+const version = "v6.4.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json] [-out <file|->]
@@ -166,7 +167,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile, canaryKeyFile string
 	if cmd == "serve" {
 		flags.StringVar(&listen, "listen", "127.0.0.1:8080", "decoy HTTP listen address (e.g. 0.0.0.0:8080, :8080, 127.0.0.1:8080)")
@@ -185,6 +186,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&smtpListen, "smtp-listen", "", "optional RFC 5321/4954 ESMTP/SMTP decoy listen address (e.g. 0.0.0.0:2525, empty=off)")
 		flags.StringVar(&amqpListen, "amqp-listen", "", "optional AMQP 0-9-1 / RabbitMQ message broker decoy listen address (e.g. 0.0.0.0:5672, empty=off)")
 		flags.StringVar(&grpcListen, "grpc-listen", "", "optional gRPC / HTTP/2 Cleartext (h2c) wire-protocol decoy listen address (e.g. 0.0.0.0:50051, empty=off)")
+		flags.StringVar(&mqttListen, "mqtt-listen", "", "optional MQTT 3.1.1 / 3.1 IoT/OT broker wire-protocol decoy listen address (e.g. 0.0.0.0:1883, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
 		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
 		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
@@ -817,6 +819,39 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var mqttLn net.Listener
+	if mqttListen != "" {
+		mqttLn, err = server.Listen(mqttListen)
+		if err != nil {
+			return fmt.Errorf("listen -mqtt-listen: %w", err)
+		}
+		defer mqttLn.Close()
+		mqttCfg := mqttdecoy.DefaultConfig()
+		mqttCfg.World = w
+		mqttCfg.DelayMin = l.DelayMin
+		mqttCfg.DelayMax = l.DelayMax
+		mqttCfg.TokenChannel = scene.ChannelMQTT
+		mqttCfg.SigningKey = store.EpochWindow().Current.SigningKey
+		mqttCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		mqttCfg.MintToken = func(req mqttdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelMQTT
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		mqttCfg.OnProbe = func(p mqttdecoy.Probe) {
+			_, _ = store.RecordMQTTProbe(toEngineMQTTProbe(p))
+		}
+		mqttSrv := mqttdecoy.New(mqttCfg)
+		ln := mqttLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return mqttSrv.Serve(runCtx, ln)
+		})
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	if tlsLn != nil {
 		tlsMode := "ephemeral self-signed"
@@ -855,6 +890,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if grpcLn != nil {
 		fmt.Fprintln(out, "gRPC Decoy:", grpcLn.Addr().String())
+	}
+	if mqttLn != nil {
+		fmt.Fprintln(out, "MQTT Decoy:", mqttLn.Addr().String())
 	}
 	if fedHub != nil {
 		fedListenLabel := "off"
@@ -1281,6 +1319,57 @@ func toEngineGRPCProbe(p grpcdecoy.Probe) engine.GRPCProbe {
 		CompressedFrame:   p.CompressedFrame,
 		FramesSeen:        p.FramesSeen,
 		StreamsSeen:       p.StreamsSeen,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
+func toEngineMQTTProbe(p mqttdecoy.Probe) engine.MQTTProbe {
+	var issued []engine.DataDecoyIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.DataDecoyIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.DataDecoyIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.MQTTProbe{
+		RemoteIP:          remoteIP,
+		ProtocolName:      p.ProtocolName,
+		ProtocolLevel:     p.ProtocolLevel,
+		ClientID:          p.ClientID,
+		Username:          p.Username,
+		PasswordLen:       p.PasswordLen,
+		CleanSession:      p.CleanSession,
+		KeepAlive:         p.KeepAlive,
+		WillTopic:         p.WillTopic,
+		AuthAttempted:     p.AuthAttempted,
+		Subscriptions:     p.Subscriptions,
+		PublishedTopics:   p.PublishedTopics,
+		PublishedSnippets: p.PublishedSnippets,
+		Operations:        p.Operations,
+		PacketsSeen:       p.PacketsSeen,
+		RetainedPushed:    p.RetainedPushed,
+		WriteAttempted:    p.WriteAttempted,
+		CleanDisconnect:   p.CleanDisconnect,
 		TokenIssued:       p.TokenIssued,
 		IssuedTokens:      issued,
 		TokenRedeemed:     p.TokenRedeemed,

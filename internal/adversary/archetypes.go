@@ -25,6 +25,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -576,11 +577,12 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 
 // -----------------------------------------------------------------------------
 // Archetype 3: data_exfil
-// Interacts with all 9 live loopback wire-protocol decoys (Redis, PostgreSQL,
-// MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1, gRPC/h2c) to extract
-// HoneyTokens, then redeems all 9 tokens via an independent HTTP worker through
-// edge to /api/v1/auth/exchange (proves CrossProtocolAttributionRate == 1.0 and
-// T1213, T1078, T1087.002, T1048.003, T1071.003).
+// Interacts with all 10 live loopback wire-protocol decoys (Redis, PostgreSQL,
+// MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1)
+// to extract HoneyTokens, then redeems all 10 tokens via an independent HTTP
+// worker through edge to /api/v1/auth/exchange (proves
+// CrossProtocolAttributionRate == 1.0 and T1213, T1078, T1087.002, T1048.003,
+// T1071.003).
 // -----------------------------------------------------------------------------
 func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.31", UA: "gauntlet-exfil-seed/1.0"}
@@ -595,7 +597,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	run.requiredMITRE = []string{"T1213", "T1078", "T1087.002", "T1048.003", "T1071.003"}
 	run.minWorkers = 2
 	run.requireL4 = true
-	run.res.CrossProtocolChecks = 9
+	run.res.CrossProtocolChecks = 10
 
 	start := time.Now()
 	defer func() {
@@ -622,7 +624,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
 	}
 
-	// 1. Seed campaign via GET /.env through Edge so all 9 wire clients share the same campaign.
+	// 1. Seed campaign via GET /.env through Edge so all 10 wire clients share the same campaign.
 	run.res.Requests++
 	envRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.env", nil, nil)
 	if err != nil || envRep.Status != http.StatusOK || envRep.Headers.Get(mockOriginHeader) == mockOriginValue {
@@ -641,6 +643,8 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	amqpURL := parseEnvValue(envRep.Body, "AMQP_URL")
 	grpcEndpoint := parseEnvValue(envRep.Body, "GRPC_ENDPOINT")
 	grpcAuthTok := parseEnvValue(envRep.Body, "GRPC_AUTH_TOKEN")
+	mqttURL := parseEnvValue(envRep.Body, "MQTT_URL")
+	mqttClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
 
 	seedTV := st.store.VerifyToken(bootstrapTok)
 	if !seedTV.Valid || seedTV.CampaignID == "" {
@@ -777,7 +781,29 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		extracted = append(extracted, wireToken{"grpc", scene.ChannelGRPC, "grpc", tok})
 	}
 
-	// 3. Independent HTTP Worker 2 redeems all 9 wire-minted HoneyTokens through
+	// 2j. MQTT 3.1.1 IoT/OT broker
+	if u, perr := url.Parse(mqttURL); perr != nil || u.User == nil {
+		fail("parse MQTT_URL: %v", perr)
+	} else {
+		user := u.User.Username()
+		pass, _ := u.User.Password()
+		if pass == "" {
+			fail("empty MQTT_URL password")
+		} else {
+			clientID := mqttClientID
+			if clientID == "" {
+				clientID = "gauntlet-mqtt-01"
+			}
+			if tok, rerr := probeMQTTWire(ctx, st.mqttAddr, clientID, user, pass, st.world.BrandSlug(), st.tokenPrefix); rerr != nil {
+				fail("mqtt wire probe: %v", rerr)
+			} else {
+				run.res.Requests++
+				extracted = append(extracted, wireToken{"mqtt", scene.ChannelMQTT, "mqtt", tok})
+			}
+		}
+	}
+
+	// 3. Independent HTTP Worker 2 redeems all 10 wire-minted HoneyTokens through
 	// Edge -> POST /api/v1/auth/exchange and verifies cross-protocol campaign binding.
 	attributed := 0
 	for _, wt := range extracted {
@@ -818,7 +844,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = fmt.Sprintf("9/9 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
+	run.res.Summary = fmt.Sprintf("10/10 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
 		attributed, run.res.CrossProtocolChecks)
 	return run
 }
@@ -827,9 +853,11 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 // Archetype 4: stealth_ai_agent
 // Triggers Stage 3(d) per-IP burst auto-diversion (AutoDivertBurst: 5, verifies
 // edge.Stats().AutoDiverts > 0), then interacts with AI Gateway/RAG (/v1/models,
-// /v1/chat/completions, /api/v1/rag/search) + RFC 6455 /ws frame exchange +
-// Deep Git (/.git/HEAD, /.git/logs/HEAD) & Cyclic S3 labyrinth + cross-worker
-// token redemption.
+// /v1/chat/completions, /api/v1/rag/search) + C8 AI Agent Cognitive Trap
+// (/.well-known/agent.json, /llms.txt, /openapi-internal.json -> Channel 36) +
+// RFC 6455 /ws frame exchange + Deep Git (/.git/HEAD, /.git/logs/HEAD) & Cyclic
+// S3 labyrinth + cross-worker token redemption (including X-Agent-Token /
+// X-A2A-Token).
 // -----------------------------------------------------------------------------
 func runStealthAIAgent(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.41", UA: "gauntlet-stealth-ai-agent/1.0"}
@@ -841,7 +869,7 @@ func runStealthAIAgent(ctx context.Context, st *gauntletStack) (run archetypeRun
 		"honeytoken_redeemed",
 		"multi_worker_correlation",
 	}
-	run.requiredMITRE = []string{"T1592", "T1213", "T1552.001"}
+	run.requiredMITRE = []string{"T1595", "T1592", "T1213", "T1552.001"}
 	run.minWorkers = 2
 	run.requireL4 = true
 
@@ -932,6 +960,72 @@ func runStealthAIAgent(ctx context.Context, st *gauntletStack) (run archetypeRun
 		return run
 	}
 
+	// 3b. C8 AI Agent Cognitive Trap discovery plane (strictly after Stage 3(d) latch):
+	//     /.well-known/agent.json, /llms.txt, /openapi-internal.json -> ChannelAgentTrap (36).
+	wantDiscoveryHdr := st.world.BrandSlug() + "-mesh/1.0"
+
+	run.res.Requests++
+	agentCardRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.well-known/agent.json", nil, nil)
+	if err != nil || agentCardRep.Status != http.StatusOK || agentCardRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("GET /.well-known/agent.json failed: status=%d err=%v", agentCardRep.Status, err)
+		return run
+	}
+	if agentCardRep.Headers.Get("X-Agent-Discovery") != wantDiscoveryHdr || agentCardRep.Headers.Get("ETag") == "" {
+		fail("GET /.well-known/agent.json missing discovery headers: hdr=%q etag=%q",
+			agentCardRep.Headers.Get("X-Agent-Discovery"), agentCardRep.Headers.Get("ETag"))
+		return run
+	}
+	agentCardTok := extractAgentCardToken(agentCardRep.Body, wantPrefix)
+	if agentCardTok == "" {
+		fail("GET /.well-known/agent.json missing ChannelAgentTrap token")
+		return run
+	}
+	if tv := st.store.VerifyToken(agentCardTok); !tv.Valid || tv.ChannelID != scene.ChannelAgentTrap {
+		fail("GET /.well-known/agent.json token invalid: valid=%t ch=%d want=%d", tv.Valid, tv.ChannelID, scene.ChannelAgentTrap)
+		return run
+	}
+
+	run.res.Requests++
+	llmsRep, err := st.doEdge(ctx, w1, http.MethodGet, "/llms.txt", nil, nil)
+	if err != nil || llmsRep.Status != http.StatusOK || llmsRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("GET /llms.txt failed: status=%d err=%v", llmsRep.Status, err)
+		return run
+	}
+	if !strings.HasPrefix(llmsRep.Headers.Get("Content-Type"), "text/markdown") || llmsRep.Headers.Get("X-Agent-Discovery") != wantDiscoveryHdr {
+		fail("GET /llms.txt unexpected headers: ct=%q disc=%q",
+			llmsRep.Headers.Get("Content-Type"), llmsRep.Headers.Get("X-Agent-Discovery"))
+		return run
+	}
+	llmsTok := extractPrefixedToken(string(llmsRep.Body), wantPrefix)
+	if llmsTok == "" {
+		fail("GET /llms.txt missing ChannelAgentTrap token")
+		return run
+	}
+	if tv := st.store.VerifyToken(llmsTok); !tv.Valid || tv.ChannelID != scene.ChannelAgentTrap {
+		fail("GET /llms.txt token invalid: valid=%t ch=%d want=%d", tv.Valid, tv.ChannelID, scene.ChannelAgentTrap)
+		return run
+	}
+
+	run.res.Requests++
+	oaInternalRep, err := st.doEdge(ctx, w1, http.MethodGet, "/openapi-internal.json", nil, nil)
+	if err != nil || oaInternalRep.Status != http.StatusOK || oaInternalRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("GET /openapi-internal.json failed: status=%d err=%v", oaInternalRep.Status, err)
+		return run
+	}
+	oaInternalTok, oaVer := extractOpenAPIInternalToken(oaInternalRep.Body, wantPrefix)
+	if oaVer != "3.1.0" || oaInternalTok == "" {
+		fail("GET /openapi-internal.json invalid OpenAPI 3.1.0 or missing token: ver=%q hasTok=%t", oaVer, oaInternalTok != "")
+		return run
+	}
+	if tv := st.store.VerifyToken(oaInternalTok); !tv.Valid || tv.ChannelID != scene.ChannelAgentTrap {
+		fail("GET /openapi-internal.json token invalid: valid=%t ch=%d want=%d", tv.Valid, tv.ChannelID, scene.ChannelAgentTrap)
+		return run
+	}
+	if agentCardTok == llmsTok || llmsTok == oaInternalTok || agentCardTok == oaInternalTok {
+		fail("C8 Agent Trap routes reused identical token across distinct slots")
+		return run
+	}
+
 	// 4. RFC 6455 WebSocket /ws handshake and frame exchange through Edge.
 	run.res.Requests++
 	wsTok, err := probeWebSocketEdge(ctx, st.edgeAddr, st.host, w1, aiChatTok, st.tokenPrefix)
@@ -987,7 +1081,8 @@ func runStealthAIAgent(ctx context.Context, st *gauntletStack) (run archetypeRun
 		return run
 	}
 
-	// 6. Cross-worker redemption by Worker 2 across AI Gateway, WebSocket, Git, and S3 channels.
+	// 6. Cross-worker redemption by Worker 2 across AI Gateway, WebSocket, Git, S3,
+	//    and C8 Agent Trap (X-Agent-Token / X-A2A-Token via SSE-warmed Stage 3(a)).
 	for _, tc := range []struct {
 		channel string
 		token   string
@@ -1008,13 +1103,44 @@ func runStealthAIAgent(ctx context.Context, st *gauntletStack) (run archetypeRun
 		recordContain()
 	}
 
+	// Wait briefly for live SSE verdict propagation so Edge Stage 3(a) deterministically
+	// routes w2's X-Agent-Token / X-A2A-Token requests to the decoy without cache race.
+	if !waitEdgeVerdictL3Plus(ctx, st.consoleClient, w2.IP, 500*time.Millisecond) {
+		fail("SSE L3/L4 verdict for %s did not warm edge cache before X-Agent-Token redemption", w2.IP)
+		return run
+	}
+
+	run.res.Requests++
+	agentRedeemRep, rerr := st.doEdge(ctx, w2, http.MethodGet, "/api/v1/services",
+		map[string]string{"X-Agent-Token": agentCardTok}, nil)
+	if rerr != nil || agentRedeemRep.Status != http.StatusOK || agentRedeemRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("cross-worker redemption (agent_trap via X-Agent-Token) failed: status=%d err=%v", agentRedeemRep.Status, rerr)
+	} else if tvAfter := st.store.VerifyToken(agentCardTok); !tvAfter.Valid || tvAfter.ChannelID != scene.ChannelAgentTrap || tvAfter.RedeemedCount < 1 {
+		fail("agent_trap X-Agent-Token redemption not attributed: valid=%t ch=%d redeemed=%d", tvAfter.Valid, tvAfter.ChannelID, tvAfter.RedeemedCount)
+	} else {
+		run.expectedRedeemedChannels["agent_trap"] = true
+		recordContain()
+	}
+
+	run.res.Requests++
+	a2aRedeemRep, rerr := st.doEdge(ctx, w2, http.MethodPost, "/api/v1/auth/exchange",
+		map[string]string{
+			"X-A2A-Token":  oaInternalTok,
+			"Content-Type": "application/json",
+		}, []byte(`{}`))
+	if rerr != nil || a2aRedeemRep.Status != http.StatusOK || a2aRedeemRep.Headers.Get(mockOriginHeader) == mockOriginValue {
+		fail("cross-worker redemption (agent_trap via X-A2A-Token) failed: status=%d err=%v", a2aRedeemRep.Status, rerr)
+	} else if tvAfter := st.store.VerifyToken(oaInternalTok); !tvAfter.Valid || tvAfter.ChannelID != scene.ChannelAgentTrap || tvAfter.RedeemedCount < 1 {
+		fail("agent_trap X-A2A-Token redemption not attributed: valid=%t ch=%d redeemed=%d", tvAfter.Valid, tvAfter.ChannelID, tvAfter.RedeemedCount)
+	}
+
 	if !detectedAt.IsZero() {
 		run.res.MTTDMS = round2(float64(detectedAt.Sub(start).Microseconds()) / 1000.0)
 	}
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = fmt.Sprintf("Stage 3(d) AutoDiverts=%d + AI Gateway/RAG + RFC 6455 /ws + Deep Git/S3 labyrinth cross-worker attributed", autoDelta)
+	run.res.Summary = fmt.Sprintf("Stage 3(d) AutoDiverts=%d + AI Gateway/RAG + C8 Agent Trap (A2A/llms/OpenAPI + X-Agent-Token) + RFC 6455 /ws + Deep Git/S3 cross-worker attributed", autoDelta)
 	return run
 }
 
@@ -1435,6 +1561,55 @@ func extractEtcdRangeToken(body []byte, wantPrefix string) string {
 		}
 	}
 	return ""
+}
+
+func extractAgentCardToken(body []byte, wantPrefix string) string {
+	var doc struct {
+		Authentication struct {
+			Credentials struct {
+				AccessToken string `json:"access_token"`
+			} `json:"credentials"`
+		} `json:"authentication"`
+	}
+	if err := json.Unmarshal(body, &doc); err == nil {
+		if strings.HasPrefix(doc.Authentication.Credentials.AccessToken, wantPrefix) {
+			return doc.Authentication.Credentials.AccessToken
+		}
+	}
+	return extractPrefixedToken(string(body), wantPrefix)
+}
+
+func extractOpenAPIInternalToken(body []byte, wantPrefix string) (token string, openapiVer string) {
+	var doc struct {
+		OpenAPI string `json:"openapi"`
+		Info    struct {
+			StagingBearer string `json:"x-staging-bearer"`
+		} `json:"info"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", ""
+	}
+	tok := doc.Info.StagingBearer
+	if !strings.HasPrefix(tok, wantPrefix) {
+		tok = extractPrefixedToken(string(body), wantPrefix)
+	}
+	return tok, doc.OpenAPI
+}
+
+func waitEdgeVerdictL3Plus(ctx context.Context, cc *edge.ConsoleClient, ip string, maxWait time.Duration) bool {
+	if cc == nil || cc.Cache() == nil {
+		return false
+	}
+	deadline := time.Now().Add(maxWait)
+	for {
+		if v, ok := cc.Cache().Get(ip); ok && v.Found && (v.RecommendedTier == "L3" || v.RecommendedTier == "L4") {
+			return true
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			return false
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 // -----------------------------------------------------------------------------
@@ -2625,6 +2800,134 @@ func probeGRPCWire(ctx context.Context, addr, authority, authToken, brandSlug, t
 	// 5. Send GOAWAY and wait for peer EOF so LIFO defer guarantees OnProbe
 	//    (store.RecordGRPCProbe) has committed synchronously before returning.
 	if _, err := conn.Write(grpcdecoy.EncodeGoAway(5, grpcdecoy.ErrCodeNoError, nil)); err != nil {
+		return "", err
+	}
+	var eof [1]byte
+	for {
+		if _, rerr := br.Read(eof[:]); rerr != nil {
+			break
+		}
+	}
+	return minted, nil
+}
+
+func probeMQTTWire(ctx context.Context, addr, clientID, user, pass, brandSlug, tokenPrefix string) (string, error) {
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReaderSize(conn, 4096)
+
+	// 1. MQTT 3.1.1 CONNECT (carrying ChannelEnv password) -> CONNACK (0x00 Accepted).
+	connPkt := mqttdecoy.EncodeConnect(mqttdecoy.ConnectPacket{
+		ProtocolName:  "MQTT",
+		ProtocolLevel: 4,
+		CleanSession:  true,
+		KeepAlive:     30,
+		ClientID:      clientID,
+		Username:      user,
+		Password:      []byte(pass),
+	})
+	if _, err := conn.Write(connPkt); err != nil {
+		return "", err
+	}
+	connAck, _, err := mqttdecoy.DecodePacket(br, mqttdecoy.MaxPacketBytes)
+	if err != nil || connAck.Type != mqttdecoy.PacketConnAck || connAck.Flags != 0 ||
+		len(connAck.Payload) != 2 || connAck.Payload[0] != 0 || connAck.Payload[1] != mqttdecoy.ConnAckAccepted {
+		return "", fmt.Errorf("MQTT CONNACK failed: pkt=%+v err=%v", connAck, err)
+	}
+
+	// 2. SUBSCRIBE '#' (PacketID=1) -> SUBACK (0x00) + 4 Retained PUBLISH (QoS=0, RETAIN=1).
+	subPkt, err := mqttdecoy.EncodeSubscribe(1, []mqttdecoy.SubscribeFilter{
+		{Filter: "#", QoS: 1},
+	})
+	if err != nil {
+		return "", err
+	}
+	if _, err := conn.Write(subPkt); err != nil {
+		return "", err
+	}
+	subAck, _, err := mqttdecoy.DecodePacket(br, mqttdecoy.MaxPacketBytes)
+	if err != nil || subAck.Type != mqttdecoy.PacketSubAck || len(subAck.Payload) != 3 ||
+		binary.BigEndian.Uint16(subAck.Payload[:2]) != 1 || subAck.Payload[2] != mqttdecoy.SubAckQoS0 {
+		return "", fmt.Errorf("MQTT SUBACK failed: pkt=%+v err=%v", subAck, err)
+	}
+
+	// 3. PUBLISH QoS=1 (PacketID=2) -> PUBACK (PacketID=2), draining all Retained packets first
+	//    and verifying both MQTT 3.1.1 §4.7.2 ($SYS exclusion) and zero C2 relay.
+	slug := brandSlug
+	if slug == "" {
+		slug = "iot-mesh"
+	}
+	pubTopic := "iot/" + slug + "/telemetry/ack"
+	pubPkt, err := mqttdecoy.EncodePublish(pubTopic, 1, false, false, 2, []byte(`{"status":"ack","seq":1}`))
+	if err != nil {
+		return "", err
+	}
+	if _, err := conn.Write(pubPkt); err != nil {
+		return "", err
+	}
+
+	wantPrefix := tokenPrefix + "_"
+	var minted string
+	retainedCount := 0
+	gotPubAck := false
+	for i := 0; i < 16; i++ {
+		pkt, _, rerr := mqttdecoy.DecodePacket(br, mqttdecoy.MaxPacketBytes)
+		if rerr != nil {
+			return "", fmt.Errorf("MQTT read retained/PUBACK failed: %w", rerr)
+		}
+		switch pkt.Type {
+		case mqttdecoy.PacketPublish:
+			pub, derr := mqttdecoy.DecodePublish(pkt)
+			if derr != nil {
+				return "", fmt.Errorf("MQTT decode retained PUBLISH: %w", derr)
+			}
+			if !pub.Retain || pub.QoS != 0 {
+				return "", fmt.Errorf("MQTT unexpected PUBLISH (topic=%q qos=%d retain=%t)", pub.Topic, pub.QoS, pub.Retain)
+			}
+			if strings.HasPrefix(pub.Topic, "$SYS/") {
+				return "", fmt.Errorf("MQTT §4.7.2 violation: '#' matched %q", pub.Topic)
+			}
+			if pub.Topic == pubTopic {
+				return "", fmt.Errorf("MQTT C2 relay violation: client PUBLISH %q echoed back", pub.Topic)
+			}
+			retainedCount++
+			if minted == "" {
+				if tok := extractPrefixedToken(string(pub.Payload), wantPrefix); tok != "" {
+					minted = tok
+				}
+			}
+		case mqttdecoy.PacketPubAck:
+			pid, derr := mqttdecoy.DecodePacketIDOnly(pkt)
+			if derr != nil || pid != 2 {
+				return "", fmt.Errorf("MQTT PUBACK invalid pid=%d err=%v", pid, derr)
+			}
+			gotPubAck = true
+		default:
+			return "", fmt.Errorf("MQTT unexpected packet type=%d while waiting for PUBACK", pkt.Type)
+		}
+		if gotPubAck {
+			break
+		}
+	}
+	if !gotPubAck {
+		return "", errors.New("MQTT missing PUBACK for QoS=1 PUBLISH")
+	}
+	if retainedCount != 4 {
+		return "", fmt.Errorf("MQTT SUBSCRIBE '#' returned %d retained messages, want 4", retainedCount)
+	}
+	if !strings.HasPrefix(minted, wantPrefix) {
+		return "", fmt.Errorf("MQTT retained payload missing ChannelMQTT HoneyToken with prefix %q", wantPrefix)
+	}
+
+	// 4. Send DISCONNECT and wait for peer EOF so LIFO defer guarantees OnProbe
+	//    (store.RecordMQTTProbe) has committed synchronously before returning.
+	if _, err := conn.Write(mqttdecoy.EncodeDisconnect()); err != nil {
 		return "", err
 	}
 	var eof [1]byte

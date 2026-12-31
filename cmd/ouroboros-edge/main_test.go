@@ -61,7 +61,7 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	if code := run(context.Background(), []string{"version"}, &out, &errBuf); code != 0 {
 		t.Fatalf("version exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v6.3.0") {
+	if !strings.Contains(out.String(), "ouroboros-edge v6.4.0") {
 		t.Fatalf("unexpected version output: %q", out.String())
 	}
 
@@ -69,7 +69,7 @@ func TestVersionHelpAndCLIUsageErrors(t *testing.T) {
 	out.Reset()
 	if code := run(context.Background(), nil, &out, &errBuf); code != 0 ||
 		!strings.Contains(out.String(), "ouroboros-edge serve") ||
-		!strings.Contains(out.String(), "v6.3.0") ||
+		!strings.Contains(out.String(), "v6.4.0") ||
 		!strings.Contains(out.String(), "-auto-divert-burst") ||
 		!strings.Contains(out.String(), "-policy-url") ||
 		!strings.Contains(out.String(), "-policy-key-file") ||
@@ -150,7 +150,7 @@ func TestCheckSubcommand(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("check dir exit=%d stderr=%s", code, errBuf.String())
 	}
-	if !strings.Contains(out.String(), "ouroboros-edge v6.3.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
+	if !strings.Contains(out.String(), "ouroboros-edge v6.4.0") || !strings.Contains(out.String(), "virtual_patches=1") || !strings.Contains(out.String(), "shadow_diverts=1") {
 		t.Fatalf("unexpected check output: %q", out.String())
 	}
 
@@ -395,7 +395,7 @@ func TestServeEndToEndAndAdminLoopback(t *testing.T) {
 		t.Fatalf("admin metrics status=%d ct=%q", mResp.StatusCode, mResp.Header.Get("Content-Type"))
 	}
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.3.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.4.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_requests_total 3\n") ||
 		!strings.Contains(mText, "ouroboros_edge_sse_connected 1\n") ||
 		!strings.Contains(mText, "ouroboros_edge_policy_reloads_total 0\n") ||
@@ -997,7 +997,7 @@ func TestServeMultiDecoyPoolAndTarpitCLI(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	_ = mResp.Body.Close()
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.3.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.4.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_decoy_failovers_total 1\n") ||
 		!strings.Contains(mText, fmt.Sprintf("ouroboros_edge_tarpit_ms_total %d\n", st.TarpitTotalMS)) ||
 		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 0\n") ||
@@ -1300,7 +1300,7 @@ func TestServeAutoDivertBurstCLI(t *testing.T) {
 	mBody, _ := io.ReadAll(mResp.Body)
 	_ = mResp.Body.Close()
 	mText := string(mBody)
-	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.3.0",mode="enforce"} 1`) ||
+	if !strings.Contains(mText, `ouroboros_edge_info{version="v6.4.0",mode="enforce"} 1`) ||
 		!strings.Contains(mText, "ouroboros_edge_auto_diverts_total 2\n") ||
 		!strings.Contains(mText, "ouroboros_edge_burst_tracked_ips 1\n") {
 		cancel()
@@ -1552,7 +1552,7 @@ func TestServePolicyURLPureAndFallbackWithRealFederationHub(t *testing.T) {
 			t.Fatalf("after rev1: /api/v2/admin?q=evil got %d, want 200", code)
 		}
 
-		// Verify live /edge/metrics reflects v6.3.0 and bundle_revision 1.
+		// Verify live /edge/metrics reflects v6.4.0 and bundle_revision 1.
 		metricsURL := strings.TrimSuffix(adminURL, "/edge/stats") + "/edge/metrics"
 		mResp, err := http.Get(metricsURL)
 		if err != nil {
@@ -1562,7 +1562,7 @@ func TestServePolicyURLPureAndFallbackWithRealFederationHub(t *testing.T) {
 		mBody, _ := io.ReadAll(mResp.Body)
 		_ = mResp.Body.Close()
 		mText := string(mBody)
-		if !strings.Contains(mText, `ouroboros_edge_info{version="v6.3.0",mode="enforce"} 1`) ||
+		if !strings.Contains(mText, `ouroboros_edge_info{version="v6.4.0",mode="enforce"} 1`) ||
 			!strings.Contains(mText, "ouroboros_edge_bundle_revision 1\n") ||
 			!strings.Contains(mText, "ouroboros_edge_bundle_rejections_total 0\n") {
 			cancel()

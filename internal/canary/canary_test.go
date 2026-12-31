@@ -132,8 +132,8 @@ func TestGenerateAllAndSingleFormatByteIdentical(t *testing.T) {
 	if len(allPack.Artifacts) != 7 || len(allPack.Manifest.Artifacts) != 7 {
 		t.Fatalf("want 7 artifacts, got %d/%d", len(allPack.Artifacts), len(allPack.Manifest.Artifacts))
 	}
-	if Version != "v6.3.0" {
-		t.Fatalf("Version=%q, want v6.3.0", Version)
+	if Version != "v6.4.0" {
+		t.Fatalf("Version=%q, want v6.4.0", Version)
 	}
 	if allPack.Manifest.SchemaVersion != SchemaVersion || allPack.Manifest.Version != Version {
 		t.Fatalf("unexpected manifest schema/version: %+v", allPack.Manifest)
