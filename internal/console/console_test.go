@@ -1,11 +1,16 @@
 package console
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -100,8 +105,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
-		t.Fatal("static shell missing OUROBOROS v6.4 or retains stale v6.3")
+	if !strings.Contains(body, "OUROBOROS v7.0") || strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
+		t.Fatal("static shell missing OUROBOROS v7.0 or retains stale v6.x version")
 	}
 	pageText := string(page)
 	pageLower := strings.ToLower(pageText)
@@ -141,15 +146,22 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="taxiiDrawer"`,
 		`id="taxiiSummary"`,
 		`id="taxiiPre"`,
-		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v6.4</title>",
-		"<span>OUROBOROS v6.4 · 主动防御循环蜜罐只读观测台</span>",
+		`id="exportEvidence"`,
+		`下载取证包 (.tar.gz)`,
+		`id="siemStatusPanel"`,
+		`id="siemStateBadge"`,
+		`id="siemTargetMeta"`,
+		`id="siemRefresh"`,
+		`id="siemStatsGrid"`,
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v7.0</title>",
+		"<span>OUROBOROS v7.0 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v6.4 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v7.0 marker %q", mustPage)
 		}
 	}
 	scriptText := string(script)
-	if strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
+	if strings.Contains(scriptText, "65 族 / 71 序列") || strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
 		t.Fatal("app.js still contains stale OpenMetrics family/series count")
 	}
 	for _, mustHave := range []string{
@@ -158,6 +170,17 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"/control/timeline",
 		"/control/cluster",
 		"/control/taxii2/",
+		"/control/incident-bundle.tar.gz",
+		"ouroboros-evidence-v1",
+		"X-Ouroboros-Evidence-SHA256",
+		"X-Ouroboros-Evidence-Signed",
+		"X-Ouroboros-Evidence-Bundle-ID",
+		"exportEvidence",
+		"siemStatusPanel",
+		"siemStateBadge",
+		"siemTargetMeta",
+		"siemRefresh",
+		"siemStatsGrid",
 		"application/taxii+json;version=2.1",
 		"ouroboros-cluster-v1",
 		"ouroboros-timeline-v1",
@@ -219,7 +242,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"65 族 / 71 序列",
+		"68 族 / 74 序列",
 		"T1530",
 		"AG_SEARCH_RESERVED",
 		"agIsSearchPath",
@@ -239,10 +262,10 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v6.4 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v7.0 feature marker %q", mustHave)
 		}
 	}
-	// Verify protoCards defines exactly 21 cards in v6.4.
+	// Verify protoCards defines exactly 21 cards in v7.0.
 	pcStart := strings.Index(scriptText, "const protoCards = [")
 	pcEnd := -1
 	if pcStart >= 0 {
@@ -346,6 +369,26 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener"} {
 		if !strings.Contains(tlBlock, mustDOM) {
 			t.Fatalf("app.js Timeline module missing safe DOM primitive %q", mustDOM)
+		}
+	}
+	// Verify the Evidence & SIEM module (5th CSP-audited section) strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
+	const evStart = "// === BEGIN EVIDENCE & SIEM MODULE ==="
+	const evEnd = "// === END EVIDENCE & SIEM MODULE ==="
+	evSIdx := strings.Index(scriptText, evStart)
+	evEIdx := strings.Index(scriptText, evEnd)
+	if evSIdx < 0 || evEIdx <= evSIdx {
+		t.Fatal("app.js missing Evidence & SIEM module delimiters")
+	}
+	evBlock := scriptText[evSIdx:evEIdx]
+	for _, forbidden := range []string{"innerHTML", ".style.", "foreignObject", "<image", ".onclick", ".onchange", ".oninput", ".onsubmit"} {
+		if strings.Contains(evBlock, forbidden) {
+			t.Fatalf("app.js Evidence & SIEM module violates XSS/CSP invariant (%q found)", forbidden)
+		}
+	}
+	assertNoJSInlineHandler("Evidence & SIEM module", evBlock)
+	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener", "URL.createObjectURL", "response.blob()"} {
+		if !strings.Contains(evBlock, mustDOM) {
+			t.Fatalf("app.js Evidence & SIEM module missing safe DOM/download primitive %q", mustDOM)
 		}
 	}
 }
@@ -727,6 +770,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_grpc_probes_total", "counter"},
 		{"ouroboros_mqtt_probes_total", "counter"},
 		{"ouroboros_agent_trap_probes_total", "counter"},
+		{"ouroboros_siem_events_delivered_total", "counter"},
+		{"ouroboros_siem_events_dropped_total", "counter"},
+		{"ouroboros_evidence_bundles_exported_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -739,9 +785,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
-		helpText := make(map[string]string, 65)
+		helpText := make(map[string]string, 68)
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 71)
+		sampleOrder := make([]string, 0, 74)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -766,8 +812,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 65 || len(gotTypes) != 65 || len(sampleOrder) != 71 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 65/65/71)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 68 || len(gotTypes) != 68 || len(sampleOrder) != 74 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 68/68/74)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
 		for _, tok := range []string{"gRPC", "MQTT", "Agent Trap"} {
 			if !strings.Contains(helpText["ouroboros_requests_total"], tok) || !strings.Contains(helpText["ouroboros_probes_total"], tok) {
@@ -779,6 +825,15 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		if want := "Total AI Agent cognitive trap and A2A/LLMs discovery honeypot probes recorded."; helpText["ouroboros_agent_trap_probes_total"] != want {
 			t.Fatalf("ouroboros_agent_trap_probes_total HELP=%q, want %q", helpText["ouroboros_agent_trap_probes_total"], want)
+		}
+		if want := "Total telemetry events and alerts delivered by the async SIEM/SOAR exporter."; helpText["ouroboros_siem_events_delivered_total"] != want {
+			t.Fatalf("ouroboros_siem_events_delivered_total HELP=%q, want %q", helpText["ouroboros_siem_events_delivered_total"], want)
+		}
+		if want := "Total telemetry events dropped by the async SIEM/SOAR exporter."; helpText["ouroboros_siem_events_dropped_total"] != want {
+			t.Fatalf("ouroboros_siem_events_dropped_total HELP=%q, want %q", helpText["ouroboros_siem_events_dropped_total"], want)
+		}
+		if want := "Total cryptographically-hashed incident evidence bundles exported via the observer console."; helpText["ouroboros_evidence_bundles_exported_total"] != want {
+			t.Fatalf("ouroboros_evidence_bundles_exported_total HELP=%q, want %q", helpText["ouroboros_evidence_bundles_exported_total"], want)
 		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
@@ -831,11 +886,15 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s0[`ouroboros_federation_verdicts_active`] != "0" ||
 		s0[`ouroboros_tls_fingerprints_total`] != "0" ||
 		s0[`ouroboros_websocket_sessions_total`] != "0" ||
-		s0[`ouroboros_sink_log_rotations_total`] != "0" {
-		t.Fatalf("expected initial v4.0..v6.4 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s",
+		s0[`ouroboros_sink_log_rotations_total`] != "0" ||
+		s0[`ouroboros_siem_events_delivered_total`] != "0" ||
+		s0[`ouroboros_siem_events_dropped_total`] != "0" ||
+		s0[`ouroboros_evidence_bundles_exported_total`] != "0" {
+		t.Fatalf("expected initial v4.0..v7.0 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s siemDel=%s siemDrop=%s evid=%s",
 			s0[`ouroboros_ai_gateway_probes_total`], s0[`ouroboros_container_api_probes_total`], s0[`ouroboros_friction_tokens_inflated_total`],
 			s0[`ouroboros_federation_verdicts_ingested_total`], s0[`ouroboros_federation_verdicts_active`],
-			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`])
+			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`],
+			s0[`ouroboros_siem_events_delivered_total`], s0[`ouroboros_siem_events_dropped_total`], s0[`ouroboros_evidence_bundles_exported_total`])
 	}
 	if s0[`ouroboros_epoch_enabled`] != "0" || s0[`ouroboros_epoch_current_index`] != "0" || s0[`ouroboros_epoch_grace_slots`] != "0" {
 		t.Fatalf("expected disabled epoch metrics at 0, got enabled=%s idx=%s grace=%s",
@@ -1216,8 +1275,8 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalMQTTProbes:             79,
 		TotalAgentTrapProbes:        83,
 		LogRotations:                31,
-	}, "v6.4.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v6.4.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	}, "v7.0.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v7.0.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -1252,13 +1311,30 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_search_probes_total 71\n") ||
 		!strings.Contains(rendered, "ouroboros_grpc_probes_total 73\n") ||
 		!strings.Contains(rendered, "ouroboros_mqtt_probes_total 79\n") ||
-		!strings.Contains(rendered, "ouroboros_agent_trap_probes_total 83\n") {
-		t.Fatalf("enabled epoch/data/v6.4 decoy metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_agent_trap_probes_total 83\n") ||
+		!strings.Contains(rendered, "ouroboros_siem_events_delivered_total 0\n") ||
+		!strings.Contains(rendered, "ouroboros_siem_events_dropped_total 0\n") ||
+		!strings.Contains(rendered, "ouroboros_evidence_bundles_exported_total 0\n") {
+		t.Fatalf("enabled epoch/data/v7.0 decoy metrics mismatch:\n%s", rendered)
+	}
+
+	renderedExtras := string(renderMetricsWithExtras(engine.MetricsSnapshot{
+		Profile:         "p",
+		ScenarioVersion: "1.0",
+	}, "v7.0.0", consoleMetrics{
+		SIEMDelivered:           101,
+		SIEMDropped:             7,
+		EvidenceBundlesExported: 5,
+	}))
+	if !strings.Contains(renderedExtras, "ouroboros_siem_events_delivered_total 101\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_siem_events_dropped_total 7\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_evidence_bundles_exported_total 5\n") {
+		t.Fatalf("renderMetricsWithExtras mismatch:\n%s", renderedExtras)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v6.4.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v7.0.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -3980,4 +4056,652 @@ func TestTimelineMQTTAndAgentTrapEndToEnd(t *testing.T) {
 	if !sawCrossLineage {
 		t.Fatalf("expected agent_trap -> mqtt cross-worker/cross-protocol lineage, got %+v", tl.TokenLineages)
 	}
+}
+
+func unpackAndVerifyConsoleEvidenceTarGz(t *testing.T, raw []byte, signingKey []byte, wantCampaign string) (EvidenceManifest, map[string][]byte) {
+	t.Helper()
+	gr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("gzip.NewReader failed: %v", err)
+	}
+	defer gr.Close()
+
+	// Verify deterministic gzip wire header fields (RFC 1952 MTIME=0 -> IsZero() in gzip.Reader, OS=255).
+	if len(raw) < 10 || raw[4] != 0 || raw[5] != 0 || raw[6] != 0 || raw[7] != 0 || raw[9] != 255 {
+		t.Fatalf("non-deterministic raw gzip header bytes: %x", raw[:min(len(raw), 10)])
+	}
+	if gr.Header.Name != "" || gr.Header.Comment != "" || (!gr.Header.ModTime.IsZero() && !gr.Header.ModTime.Equal(time.Unix(0, 0).UTC())) || gr.Header.OS != 255 {
+		t.Fatalf("non-deterministic gzip header: name=%q comment=%q modtime=%v os=%d", gr.Header.Name, gr.Header.Comment, gr.Header.ModTime, gr.Header.OS)
+	}
+
+	tr := tar.NewReader(gr)
+	files := make(map[string][]byte, 9)
+	var names []string
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("tar.Next failed: %v", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			t.Fatalf("tar entry %q has non-regular typeflag=%v", hdr.Name, hdr.Typeflag)
+		}
+		if hdr.Mode != 0644 || hdr.Uid != 0 || hdr.Gid != 0 || hdr.Uname != "" || hdr.Gname != "" || !hdr.ModTime.Equal(time.Unix(0, 0).UTC()) {
+			t.Fatalf("non-deterministic tar header for %q: mode=%o uid=%d gid=%d uname=%q gname=%q modtime=%v",
+				hdr.Name, hdr.Mode, hdr.Uid, hdr.Gid, hdr.Uname, hdr.Gname, hdr.ModTime)
+		}
+		data, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatalf("read tar entry %q: %v", hdr.Name, err)
+		}
+		if bytes.Contains(data, []byte(testKey)) {
+			t.Fatalf("evidence archive entry %q leaked console bearer key", hdr.Name)
+		}
+		if len(signingKey) > 0 && bytes.Contains(data, signingKey) {
+			t.Fatalf("evidence archive entry %q leaked raw HMAC signing key", hdr.Name)
+		}
+		if _, dup := files[hdr.Name]; dup {
+			t.Fatalf("duplicate tar entry %q", hdr.Name)
+		}
+		names = append(names, hdr.Name)
+		files[hdr.Name] = data
+	}
+
+	// Verify exact ASCII ascending order and presence/absence of SIGNATURE.hmac.
+	wantSigned := len(signingKey) > 0
+	var wantNames []string
+	if wantSigned {
+		wantNames = []string{
+			"MANIFEST.json",
+			"SIGNATURE.hmac",
+			"attack-graph.json",
+			"iocs.csv",
+			"iocs.json",
+			"sigma-rules.yml",
+			"snapshot.json",
+			"stix21.json",
+			"timeline.json",
+		}
+	} else {
+		wantNames = []string{
+			"MANIFEST.json",
+			"attack-graph.json",
+			"iocs.csv",
+			"iocs.json",
+			"sigma-rules.yml",
+			"snapshot.json",
+			"stix21.json",
+			"timeline.json",
+		}
+	}
+	if len(names) != len(wantNames) {
+		t.Fatalf("tar entry count=%d (%v), want %d (%v)", len(names), names, len(wantNames), wantNames)
+	}
+	for i := range wantNames {
+		if names[i] != wantNames[i] {
+			t.Fatalf("tar entry[%d]=%q, want %q (all=%v)", i, names[i], wantNames[i], names)
+		}
+	}
+
+	manifestRaw := files["MANIFEST.json"]
+	if !bytes.HasSuffix(manifestRaw, []byte("\n")) {
+		t.Fatal("MANIFEST.json must end with trailing LF")
+	}
+	if !bytes.Contains(manifestRaw, []byte("\n  \"schema_version\": \"ouroboros-evidence-v1\",")) {
+		t.Fatalf("MANIFEST.json must be 2-space indented:\n%s", string(manifestRaw))
+	}
+
+	// Verify exact 12 top-level JSON fields.
+	var rawFields map[string]json.RawMessage
+	if err := json.Unmarshal(manifestRaw, &rawFields); err != nil {
+		t.Fatalf("unmarshal MANIFEST.json keys: %v", err)
+	}
+	if len(rawFields) != 12 {
+		t.Fatalf("MANIFEST.json top-level field count=%d, want 12 (fields=%v)", len(rawFields), rawFields)
+	}
+
+	var manifest EvidenceManifest
+	dec := json.NewDecoder(bytes.NewReader(manifestRaw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&manifest); err != nil {
+		t.Fatalf("strict decode MANIFEST.json: %v", err)
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		t.Fatalf("MANIFEST.json has trailing JSON token: %v", err)
+	}
+
+	if manifest.SchemaVersion != EvidenceSchemaVersion || manifest.Version != EvidenceProductVersion ||
+		manifest.Source != EvidenceSourceLive || manifest.CampaignFilter != wantCampaign ||
+		manifest.FileCount != 7 || len(manifest.Files) != 7 || manifest.Signed != wantSigned {
+		t.Fatalf("unexpected MANIFEST.json fields: %+v", manifest)
+	}
+	if _, err := time.Parse(time.RFC3339, manifest.GeneratedAt); err != nil {
+		t.Fatalf("invalid generated_at %q: %v", manifest.GeneratedAt, err)
+	}
+
+	var sumBytes int64
+	for i, f := range manifest.Files {
+		if i > 0 && manifest.Files[i-1].Path >= f.Path {
+			t.Fatalf("MANIFEST.files not strictly sorted: %q >= %q", manifest.Files[i-1].Path, f.Path)
+		}
+		payload, ok := files[f.Path]
+		if !ok {
+			t.Fatalf("MANIFEST.files references missing tar payload %q", f.Path)
+		}
+		if f.Size != int64(len(payload)) {
+			t.Fatalf("size mismatch for %q: manifest=%d actual=%d", f.Path, f.Size, len(payload))
+		}
+		digest := sha256.Sum256(payload)
+		if f.SHA256 != hex.EncodeToString(digest[:]) {
+			t.Fatalf("sha256 mismatch for %q: manifest=%s actual=%x", f.Path, f.SHA256, digest)
+		}
+		sumBytes += f.Size
+	}
+	if manifest.TotalBytes != sumBytes {
+		t.Fatalf("total_bytes=%d, want %d", manifest.TotalBytes, sumBytes)
+	}
+
+	// Recompute bundle_id using the frozen domain-separated formula.
+	wantBundleID := computeEvidenceBundleID(EvidenceSourceLive, wantCampaign, manifest.Files)
+	if manifest.BundleID != wantBundleID || !strings.HasPrefix(manifest.BundleID, "evid-") || len(manifest.BundleID) != 21 {
+		t.Fatalf("bundle_id=%q, want %q", manifest.BundleID, wantBundleID)
+	}
+
+	if !wantSigned {
+		if manifest.SignatureAlg != "" || manifest.KeyID != "" {
+			t.Fatalf("unsigned manifest must have empty signature_alg and key_id, got alg=%q key_id=%q", manifest.SignatureAlg, manifest.KeyID)
+		}
+	} else {
+		wantKeySum := sha256.Sum256(signingKey)
+		wantKeyID := hex.EncodeToString(wantKeySum[:8])
+		if manifest.SignatureAlg != EvidenceSignatureAlg || manifest.KeyID != wantKeyID {
+			t.Fatalf("signed manifest metadata mismatch: alg=%q key_id=%q wantKeyID=%q", manifest.SignatureAlg, manifest.KeyID, wantKeyID)
+		}
+		sigRaw := files["SIGNATURE.hmac"]
+		if len(sigRaw) == 0 || len(sigRaw) > 512 || !bytes.HasSuffix(sigRaw, []byte("\n")) {
+			t.Fatalf("invalid SIGNATURE.hmac size/ending: len=%d", len(sigRaw))
+		}
+		lines := strings.Split(strings.TrimSuffix(string(sigRaw), "\n"), "\n")
+		if len(lines) != 5 {
+			t.Fatalf("SIGNATURE.hmac line count=%d, want 5: %q", len(lines), string(sigRaw))
+		}
+		mDigest := sha256.Sum256(manifestRaw)
+		mac := hmac.New(sha256.New, signingKey)
+		_, _ = mac.Write([]byte("ouroboros-evidence-v1\n"))
+		_, _ = mac.Write(manifestRaw)
+		wantSigLines := []string{
+			"schema_version=ouroboros-evidence-v1",
+			"signature_alg=HMAC-SHA256",
+			"key_id=" + wantKeyID,
+			"manifest_sha256=" + hex.EncodeToString(mDigest[:]),
+			"signature_hex=" + hex.EncodeToString(mac.Sum(nil)),
+		}
+		for i := range wantSigLines {
+			if lines[i] != wantSigLines[i] {
+				t.Fatalf("SIGNATURE.hmac line[%d]=%q, want %q", i, lines[i], wantSigLines[i])
+			}
+		}
+	}
+
+	return manifest, files
+}
+
+func TestIncidentEvidenceBundleEndpointPipelineAndIntegrity(t *testing.T) {
+	c, s, now := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// 0. Nil receiver & key validation checks.
+	var nilConsole *Console
+	if err := nilConsole.SetEvidenceSigningKey(nil); err != nil {
+		t.Fatalf("nil console SetEvidenceSigningKey(nil): %v", err)
+	}
+	if err := nilConsole.SetEvidenceSigningKey(bytes.Repeat([]byte("k"), 32)); err == nil {
+		t.Fatal("nil console SetEvidenceSigningKey(valid) should return error")
+	}
+	nilConsole.ClearEvidenceSigningKey()
+	nilConsole.SetEvidenceRateLimit(10, time.Second)
+
+	if err := c.SetEvidenceSigningKey(bytes.Repeat([]byte("a"), 31)); err != ErrEvidenceKeyInvalid {
+		t.Fatalf("31-byte key: err=%v, want ErrEvidenceKeyInvalid", err)
+	}
+	if err := c.SetEvidenceSigningKey(bytes.Repeat([]byte("a"), 129)); err != ErrEvidenceKeyInvalid {
+		t.Fatalf("129-byte key: err=%v, want ErrEvidenceKeyInvalid", err)
+	}
+	if err := c.SetEvidenceSigningKey(bytes.Repeat([]byte("b"), 128)); err != nil {
+		t.Fatalf("128-byte key rejected: %v", err)
+	}
+	if err := c.SetEvidenceSigningKey([]byte{}); err != nil {
+		t.Fatalf("empty key clear failed: %v", err)
+	}
+
+	// Seed two distinct campaigns for full & campaign-filtered bundle verification.
+	var tokA string
+	outA, err := s.Execute(engine.RequestMeta{IP: "198.51.100.11", UserAgent: "evidence-a/1.0", Method: "GET", Path: "/.env"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		tokA, _, _ = tx.MintLureToken(scene.ChannelEnv, "bootstrap", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("env-a")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(250 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{IP: "203.0.113.22", UserAgent: "evidence-a2/1.0", Method: "POST", Path: "/api/v1/auth/exchange", PresentedToken: tokA}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("auth_exchange", "svc-a")
+		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte("exchanged")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(250 * time.Millisecond)
+	outB, err := s.Execute(engine.RequestMeta{IP: "192.0.2.99", UserAgent: "evidence-b/1.0", Method: "GET", Path: "/.git/HEAD"}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.git/HEAD")
+		tx.MintLureToken(scene.ChannelGit, "git-ref", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "labyrinth_git", Body: []byte("ref: refs/heads/main\n")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Stage 1: Method gate (only GET and HEAD allowed; others -> 405 + Allow: GET, HEAD).
+	for _, m := range []string{http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch} {
+		rec := doGet(c, m, "/control/incident-bundle.tar.gz", auth)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+			t.Errorf("%s /control/incident-bundle.tar.gz: code=%d Allow=%q, want 405 / GET, HEAD", m, rec.Code, rec.Header().Get("Allow"))
+		}
+		if rec.Header().Get("X-Ouroboros-Evidence-SHA256") != "" || rec.Header().Get("Content-Disposition") != "" {
+			t.Errorf("%s leaked evidence headers on 405", m)
+		}
+	}
+	// Regression: HEAD on existing GET-only endpoints MUST still return 405 + Allow: GET.
+	for _, p := range []string{"/control/cluster", "/control/metrics", "/control/timeline", "/control/attack-graph", "/control/snapshot"} {
+		rec := doGet(c, http.MethodHead, p, auth)
+		if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != http.MethodGet {
+			t.Fatalf("HEAD %s regression: code=%d Allow=%q, want 405 / GET", p, rec.Code, rec.Header().Get("Allow"))
+		}
+	}
+
+	// Stage 2: Request hygiene checks (ForceQuery, RawPath, IsAbs, non-zero ContentLength, TransferEncoding -> 400).
+	for _, name := range []string{"force_query", "raw_path", "is_abs", "body", "chunked"} {
+		var req *http.Request
+		switch name {
+		case "force_query":
+			req = httptest.NewRequest(http.MethodGet, "/control/incident-bundle.tar.gz?", nil)
+		case "raw_path":
+			req = httptest.NewRequest(http.MethodGet, "/control/incident-bundle.tar.gz", nil)
+			req.URL.RawPath = "/control/incident-bundle.tar.gz%20"
+		case "is_abs":
+			req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:12345/control/incident-bundle.tar.gz", nil)
+		case "body":
+			req = httptest.NewRequest(http.MethodGet, "/control/incident-bundle.tar.gz", strings.NewReader("bad-body"))
+		case "chunked":
+			req = httptest.NewRequest(http.MethodGet, "/control/incident-bundle.tar.gz", nil)
+			req.TransferEncoding = []string{"chunked"}
+		}
+		req.Host = consoleHost
+		req.Header = auth.Clone()
+		rec := httptest.NewRecorder()
+		c.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("hygiene case %s: code=%d, want 400", name, rec.Code)
+		}
+		if rec.Header().Get("X-Ouroboros-Evidence-SHA256") != "" {
+			t.Errorf("hygiene case %s leaked evidence headers", name)
+		}
+	}
+
+	// Stage 3: Pre-Auth 401/403 strictly precedes rate limit, query parsing, and packaging with zero header leakage.
+	for _, tc := range []struct {
+		method, path string
+		hdr          http.Header
+		want         int
+	}{
+		{http.MethodGet, "/control/incident-bundle.tar.gz", nil, http.StatusUnauthorized},
+		{http.MethodHead, "/control/incident-bundle.tar.gz", nil, http.StatusUnauthorized},
+		{http.MethodGet, "/control/incident-bundle.tar.gz?bad=1", nil, http.StatusUnauthorized},
+		{http.MethodGet, "/control/incident-bundle.tar.gz", http.Header{"Authorization": {testKey}}, http.StatusUnauthorized},
+		{http.MethodGet, "/control/incident-bundle.tar.gz", http.Header{"Authorization": {"Bearer " + testKey, "Bearer " + testKey}}, http.StatusUnauthorized},
+		{http.MethodGet, "/control/incident-bundle.tar.gz", http.Header{"Authorization": {"Bearer " + testKey}, "Origin": {"http://evil.invalid"}}, http.StatusForbidden},
+		{http.MethodGet, "/control/incident-bundle.tar.gz", http.Header{"Authorization": {"Bearer " + testKey}, "Sec-Fetch-Site": {"cross-site"}}, http.StatusForbidden},
+	} {
+		rec := doGet(c, tc.method, tc.path, tc.hdr)
+		if rec.Code != tc.want {
+			t.Errorf("pre-auth %s %s: code=%d, want %d", tc.method, tc.path, rec.Code, tc.want)
+		}
+		if tc.want == http.StatusUnauthorized && rec.Header().Get("WWW-Authenticate") != `Bearer realm="Ouroboros"` {
+			t.Errorf("pre-auth %s %s missing WWW-Authenticate", tc.method, tc.path)
+		}
+		for _, leaked := range []string{"X-Ouroboros-Evidence-SHA256", "X-Ouroboros-Evidence-Signed", "X-Ouroboros-Evidence-Bundle-ID", "Content-Disposition", "Retry-After"} {
+			if rec.Header().Get(leaked) != "" {
+				t.Errorf("pre-auth %s %s leaked header %s=%q", tc.method, tc.path, leaked, rec.Header().Get(leaked))
+			}
+		}
+	}
+
+	// Stage 5: Invalid query parameters (after auth -> 400).
+	for _, badQuery := range []string{
+		"foo=bar",
+		"campaign=",
+		"campaign=a&campaign=b",
+		"campaign=a&extra=1",
+		"campaign=../etc/passwd",
+		"campaign=a%20b",
+		"campaign=a;b",
+		"campaign=a=b",
+		"campaign=" + strings.Repeat("a", 129),
+		strings.Repeat("x", 260),
+	} {
+		rec := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz?"+badQuery, auth)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("bad query %q: code=%d, want 400", badQuery, rec.Code)
+		}
+	}
+
+	// Reset limiter cleanly to default (30 req / 10s when clamped from <= 0).
+	c.SetEvidenceRateLimit(0, 0)
+
+	// Stage 6A: Unsigned HEAD + GET (HEAD does not write body or increment counter; GET does both).
+	recHead := doGet(c, http.MethodHead, "/control/incident-bundle.tar.gz", auth)
+	if recHead.Code != http.StatusOK {
+		t.Fatalf("HEAD unsigned: code=%d", recHead.Code)
+	}
+	if recHead.Body.Len() != 0 {
+		t.Fatalf("HEAD must not write response body, got %d bytes", recHead.Body.Len())
+	}
+	if ct := recHead.Header().Get("Content-Type"); ct != "application/gzip" {
+		t.Fatalf("HEAD Content-Type=%q, want application/gzip", ct)
+	}
+	if cc := recHead.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("HEAD Cache-Control=%q, want no-store", cc)
+	}
+	if sigHdr := recHead.Header().Get("X-Ouroboros-Evidence-Signed"); sigHdr != "false" {
+		t.Fatalf("HEAD X-Ouroboros-Evidence-Signed=%q, want false", sigHdr)
+	}
+	headBundleID := recHead.Header().Get("X-Ouroboros-Evidence-Bundle-ID")
+	headSHA := recHead.Header().Get("X-Ouroboros-Evidence-SHA256")
+	headCL := recHead.Header().Get("Content-Length")
+	if !strings.HasPrefix(headBundleID, "evid-") || len(headSHA) != 64 || headCL == "" || headCL == "0" {
+		t.Fatalf("invalid HEAD evidence headers: id=%q sha=%q cl=%q", headBundleID, headSHA, headCL)
+	}
+	wantDisp := fmt.Sprintf(`attachment; filename="ouroboros-evidence-%s.tar.gz"`, headBundleID)
+	if recHead.Header().Get("Content-Disposition") != wantDisp {
+		t.Fatalf("HEAD Content-Disposition=%q, want %q", recHead.Header().Get("Content-Disposition"), wantDisp)
+	}
+	// Verify HEAD did NOT increment ouroboros_evidence_bundles_exported_total.
+	if mBody := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mBody, "ouroboros_evidence_bundles_exported_total 0\n") {
+		t.Fatalf("HEAD must not increment evidenceBundlesExported:\n%s", mBody)
+	}
+
+	recGet := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz", auth)
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET unsigned: code=%d", recGet.Code)
+	}
+	getBytes := recGet.Body.Bytes()
+	getDigest := sha256.Sum256(getBytes)
+	getSHA := hex.EncodeToString(getDigest[:])
+	if getSHA != recGet.Header().Get("X-Ouroboros-Evidence-SHA256") || getSHA != headSHA {
+		t.Fatalf("SHA-256 mismatch: actual=%s header=%s head=%s", getSHA, recGet.Header().Get("X-Ouroboros-Evidence-SHA256"), headSHA)
+	}
+	if recGet.Header().Get("X-Ouroboros-Evidence-Bundle-ID") != headBundleID {
+		t.Fatalf("Bundle-ID mismatch between GET and HEAD: %q vs %q", recGet.Header().Get("X-Ouroboros-Evidence-Bundle-ID"), headBundleID)
+	}
+	if recGet.Header().Get("Content-Length") != fmt.Sprintf("%d", len(getBytes)) || recGet.Header().Get("Content-Length") != headCL {
+		t.Fatalf("Content-Length mismatch: hdr=%q actual=%d head=%q", recGet.Header().Get("Content-Length"), len(getBytes), headCL)
+	}
+	if mBody := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mBody, "ouroboros_evidence_bundles_exported_total 1\n") {
+		t.Fatalf("GET must increment evidenceBundlesExported to 1:\n%s", mBody)
+	}
+	uManifest, uFiles := unpackAndVerifyConsoleEvidenceTarGz(t, getBytes, nil, "")
+	if uManifest.BundleID != headBundleID {
+		t.Fatalf("manifest bundle_id=%q != header %q", uManifest.BundleID, headBundleID)
+	}
+	if !bytes.Contains(uFiles["snapshot.json"], []byte(outA.CampaignID)) || !bytes.Contains(uFiles["snapshot.json"], []byte(outB.CampaignID)) {
+		t.Fatal("unfiltered snapshot.json should contain both campaigns")
+	}
+
+	// Stage 6B: Signed bundle export + deep-copy key isolation.
+	rawKey := []byte("0123456789abcdef0123456789abcdef-v7-evidence")
+	keyCopy := append([]byte(nil), rawKey...)
+	if err := c.SetEvidenceSigningKey(rawKey); err != nil {
+		t.Fatalf("SetEvidenceSigningKey: %v", err)
+	}
+	// Mutate caller slice after registration to prove internal deep copy.
+	for i := range rawKey {
+		rawKey[i] = 'X'
+	}
+
+	recSigned := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz", auth)
+	if recSigned.Code != http.StatusOK || recSigned.Header().Get("X-Ouroboros-Evidence-Signed") != "true" {
+		t.Fatalf("GET signed: code=%d signed=%q", recSigned.Code, recSigned.Header().Get("X-Ouroboros-Evidence-Signed"))
+	}
+	sDigest := sha256.Sum256(recSigned.Body.Bytes())
+	if hex.EncodeToString(sDigest[:]) != recSigned.Header().Get("X-Ouroboros-Evidence-SHA256") {
+		t.Fatal("signed archive SHA-256 header mismatch")
+	}
+	sManifest, _ := unpackAndVerifyConsoleEvidenceTarGz(t, recSigned.Body.Bytes(), keyCopy, "")
+	if sManifest.BundleID != recSigned.Header().Get("X-Ouroboros-Evidence-Bundle-ID") {
+		t.Fatalf("signed manifest bundle_id=%q != header %q", sManifest.BundleID, recSigned.Header().Get("X-Ouroboros-Evidence-Bundle-ID"))
+	}
+	if mBody := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mBody, "ouroboros_evidence_bundles_exported_total 2\n") {
+		t.Fatalf("second GET must increment evidenceBundlesExported to 2:\n%s", mBody)
+	}
+
+	// Stage 6C: Campaign-filtered signed bundle (?campaign=outA.CampaignID).
+	recCamp := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz?campaign="+outA.CampaignID, auth)
+	if recCamp.Code != http.StatusOK || recCamp.Header().Get("X-Ouroboros-Evidence-Signed") != "true" {
+		t.Fatalf("GET campaign-filtered: code=%d", recCamp.Code)
+	}
+	campManifest, campFiles := unpackAndVerifyConsoleEvidenceTarGz(t, recCamp.Body.Bytes(), keyCopy, outA.CampaignID)
+	if campManifest.BundleID == sManifest.BundleID {
+		t.Fatalf("campaign-filtered bundle_id %q must differ from unfiltered %q", campManifest.BundleID, sManifest.BundleID)
+	}
+	if !bytes.Contains(campFiles["snapshot.json"], []byte(outA.CampaignID)) || bytes.Contains(campFiles["snapshot.json"], []byte(outB.CampaignID)) {
+		t.Fatal("campaign-filtered snapshot.json leaked other campaign or omitted target campaign")
+	}
+	if bytes.Contains(campFiles["attack-graph.json"], []byte(outB.CampaignID)) || bytes.Contains(campFiles["timeline.json"], []byte(outB.CampaignID)) {
+		t.Fatal("campaign-filtered attack-graph.json or timeline.json leaked other campaign")
+	}
+
+	// ClearEvidenceSigningKey switches back to unsigned.
+	c.ClearEvidenceSigningKey()
+	recUnsignedAgain := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz", auth)
+	if recUnsignedAgain.Code != http.StatusOK || recUnsignedAgain.Header().Get("X-Ouroboros-Evidence-Signed") != "false" {
+		t.Fatalf("post-clear GET: code=%d signed=%q", recUnsignedAgain.Code, recUnsignedAgain.Header().Get("X-Ouroboros-Evidence-Signed"))
+	}
+	unpackAndVerifyConsoleEvidenceTarGz(t, recUnsignedAgain.Body.Bytes(), nil, "")
+
+	// Stage 4: Dedicated rate limit (429 + Retry-After: 1 + JSON body on GET, empty body on HEAD; Pre-Auth still returns 401 when saturated).
+	c.SetEvidenceRateLimit(2, time.Minute)
+	if rec := doGet(c, http.MethodHead, "/control/incident-bundle.tar.gz", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit req 1: code=%d", rec.Code)
+	}
+	if rec := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz", auth); rec.Code != http.StatusOK {
+		t.Fatalf("rate-limit req 2: code=%d", rec.Code)
+	}
+	rec429 := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz", auth)
+	if rec429.Code != http.StatusTooManyRequests || rec429.Header().Get("Retry-After") != "1" ||
+		rec429.Body.String() != "{\"error\":\"rate_limit_exceeded\"}\n" {
+		t.Fatalf("expected 429 rate_limit_exceeded: code=%d retry=%q body=%q", rec429.Code, rec429.Header().Get("Retry-After"), rec429.Body.String())
+	}
+	recHead429 := doGet(c, http.MethodHead, "/control/incident-bundle.tar.gz", auth)
+	if recHead429.Code != http.StatusTooManyRequests || recHead429.Header().Get("Retry-After") != "1" || recHead429.Body.Len() != 0 {
+		t.Fatalf("expected HEAD 429 empty body: code=%d retry=%q len=%d", recHead429.Code, recHead429.Header().Get("Retry-After"), recHead429.Body.Len())
+	}
+	// Unauthenticated request while limiter is saturated MUST still return 401 (never 429).
+	recUnauthSat := doGet(c, http.MethodGet, "/control/incident-bundle.tar.gz", nil)
+	if recUnauthSat.Code != http.StatusUnauthorized || recUnauthSat.Header().Get("Retry-After") != "" {
+		t.Fatalf("pre-auth violated while rate-limited: code=%d retry=%q", recUnauthSat.Code, recUnauthSat.Header().Get("Retry-After"))
+	}
+
+	// Concurrent -race stress: rotating signing keys while serving GET/HEAD bundles and scraping /control/metrics.
+	c.SetEvidenceRateLimit(10000, time.Minute)
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		k := bytes.Repeat([]byte("r"), 32)
+		for i := 0; i < 30; i++ {
+			if i%2 == 0 {
+				_ = c.SetEvidenceSigningKey(k)
+			} else {
+				c.ClearEvidenceSigningKey()
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			m := http.MethodGet
+			if i%2 == 1 {
+				m = http.MethodHead
+			}
+			rec := doGet(c, m, "/control/incident-bundle.tar.gz", auth)
+			if rec.Code != http.StatusOK {
+				t.Errorf("concurrent %s[%d]: code=%d", m, i, rec.Code)
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 20; i++ {
+			rec := doGet(c, http.MethodGet, "/control/metrics", auth)
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ouroboros_evidence_bundles_exported_total ") {
+				t.Errorf("concurrent metrics[%d]: code=%d", i, rec.Code)
+			}
+		}
+	}()
+	wg.Wait()
+}
+
+func TestSIEMStatsProviderMetricsAndClusterETag(t *testing.T) {
+	c, _, _ := newTestConsole(t)
+	auth := http.Header{"Authorization": {"Bearer " + testKey}}
+
+	// Nil receiver safety.
+	var nilConsole *Console
+	nilConsole.SetSIEMStatsProvider(func() SIEMStats { return SIEMStats{Enabled: true} })
+
+	// Track provider calls to guarantee unauthorized requests NEVER invoke SIEMStatsProvider.
+	var calls atomic.Int64
+	var delivered atomic.Uint64
+	var dropped atomic.Uint64
+	delivered.Store(42)
+	dropped.Store(3)
+
+	c.SetSIEMStatsProvider(func() SIEMStats {
+		calls.Add(1)
+		return SIEMStats{
+			Enabled:        true,
+			Format:         "ecs",
+			TargetRedacted: "https://siem.example.invalid/ingest",
+			QueueDepth:     4,
+			QueueCapacity:  1024,
+			Delivered:      delivered.Load(),
+			Dropped:        dropped.Load(),
+			Errors:         1,
+		}
+	})
+
+	// Unauthorized requests MUST NOT invoke SIEMStatsProvider.
+	for _, p := range []string{"/control/metrics", "/control/cluster"} {
+		if rec := doGet(c, http.MethodGet, p, nil); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("unauth GET %s: code=%d", p, rec.Code)
+		}
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("SIEMStatsProvider invoked on unauthorized requests: calls=%d", calls.Load())
+	}
+
+	// Authorized /control/metrics exposes delivered/dropped counters without leaking target URL.
+	m1 := doGet(c, http.MethodGet, "/control/metrics", auth)
+	if m1.Code != http.StatusOK {
+		t.Fatalf("GET /control/metrics: code=%d", m1.Code)
+	}
+	mBody := m1.Body.String()
+	if !strings.Contains(mBody, "ouroboros_siem_events_delivered_total 42\n") ||
+		!strings.Contains(mBody, "ouroboros_siem_events_dropped_total 3\n") {
+		t.Fatalf("SIEM metrics mismatch:\n%s", mBody)
+	}
+	if strings.Contains(mBody, "siem.example.invalid") {
+		t.Fatal("/control/metrics must never leak SIEM target URL")
+	}
+
+	// Authorized /control/cluster embeds SIEMStats and folds it into weak ETag / 304.
+	cl1 := doGet(c, http.MethodGet, "/control/cluster", auth)
+	if cl1.Code != http.StatusOK {
+		t.Fatalf("GET /control/cluster: code=%d", cl1.Code)
+	}
+	tag1 := cl1.Header().Get("ETag")
+	var st1 ClusterState
+	if err := json.Unmarshal(cl1.Body.Bytes(), &st1); err != nil {
+		t.Fatalf("unmarshal ClusterState: %v", err)
+	}
+	if !st1.SIEM.Enabled || st1.SIEM.Format != "ecs" || st1.SIEM.TargetRedacted != "https://siem.example.invalid/ingest" ||
+		st1.SIEM.QueueDepth != 4 || st1.SIEM.QueueCapacity != 1024 || st1.SIEM.Delivered != 42 || st1.SIEM.Dropped != 3 || st1.SIEM.Errors != 1 {
+		t.Fatalf("unexpected ClusterState.SIEM: %+v", st1.SIEM)
+	}
+
+	h304 := auth.Clone()
+	h304.Set("If-None-Match", tag1)
+	if cl304 := doGet(c, http.MethodGet, "/control/cluster", h304); cl304.Code != http.StatusNotModified {
+		t.Fatalf("unchanged SIEM state expected 304, got %d", cl304.Code)
+	}
+
+	// Mutating SIEMStats rotates /control/cluster ETag -> 200.
+	delivered.Store(99)
+	cl2 := doGet(c, http.MethodGet, "/control/cluster", h304)
+	if cl2.Code != http.StatusOK || cl2.Header().Get("ETag") == tag1 {
+		t.Fatalf("mutated SIEM stats must rotate cluster ETag: code=%d old=%q new=%q", cl2.Code, tag1, cl2.Header().Get("ETag"))
+	}
+	var st2 ClusterState
+	if err := json.Unmarshal(cl2.Body.Bytes(), &st2); err != nil {
+		t.Fatalf("unmarshal updated ClusterState: %v", err)
+	}
+	if st2.SIEM.Delivered != 99 {
+		t.Fatalf("expected updated SIEM delivered=99, got %+v", st2.SIEM)
+	}
+
+	// Resetting provider to nil returns disabled zero defaults.
+	c.SetSIEMStatsProvider(nil)
+	cl3 := doGet(c, http.MethodGet, "/control/cluster", auth)
+	var st3 ClusterState
+	if err := json.Unmarshal(cl3.Body.Bytes(), &st3); err != nil {
+		t.Fatalf("unmarshal reset ClusterState: %v", err)
+	}
+	if st3.SIEM.Enabled || st3.SIEM.Delivered != 0 || st3.SIEM.Dropped != 0 {
+		t.Fatalf("expected disabled SIEM after nil reset, got %+v", st3.SIEM)
+	}
+	if mReset := doGet(c, http.MethodGet, "/control/metrics", auth).Body.String(); !strings.Contains(mReset, "ouroboros_siem_events_delivered_total 0\n") || !strings.Contains(mReset, "ouroboros_siem_events_dropped_total 0\n") {
+		t.Fatalf("expected zero SIEM metrics after nil reset:\n%s", mReset)
+	}
+
+	// Concurrent -race stress swapping SIEMStatsProvider while serving /control/metrics and /control/cluster.
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			n := uint64(i + 1)
+			if i%4 == 0 {
+				c.SetSIEMStatsProvider(nil)
+			} else {
+				c.SetSIEMStatsProvider(func() SIEMStats {
+					return SIEMStats{Enabled: true, Format: "cef", Delivered: n, Dropped: n / 2}
+				})
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 60; i++ {
+			if rec := doGet(c, http.MethodGet, "/control/metrics", auth); rec.Code != http.StatusOK {
+				t.Errorf("concurrent metrics[%d]: code=%d", i, rec.Code)
+			}
+			if rec := doGet(c, http.MethodGet, "/control/cluster", auth); rec.Code != http.StatusOK {
+				t.Errorf("concurrent cluster[%d]: code=%d", i, rec.Code)
+			}
+		}
+	}()
+	wg.Wait()
 }

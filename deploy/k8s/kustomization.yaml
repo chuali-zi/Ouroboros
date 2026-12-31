@@ -13,4 +13,4 @@ resources:
 
 images:
   - name: ouroboros
-    newTag: v6.4.0
+    newTag: v7.0.0

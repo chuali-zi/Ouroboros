@@ -10,12 +10,65 @@ import (
 
 const metricsContentType = "text/plain; version=0.0.4; charset=utf-8"
 
+// SIEMStats captures non-secret telemetry delivery counters and queue health
+// for the optional async SIEM/SOAR exporter without coupling internal/console
+// to the exporter package.
+type SIEMStats struct {
+	Enabled        bool   `json:"enabled"`
+	Format         string `json:"format,omitempty"`
+	TargetRedacted string `json:"target_redacted,omitempty"`
+	QueueDepth     int    `json:"queue_depth"`
+	QueueCapacity  int    `json:"queue_capacity"`
+	Delivered      uint64 `json:"delivered"`
+	Dropped        uint64 `json:"dropped"`
+	Errors         uint64 `json:"errors"`
+}
+
+// SIEMStatsProvider returns a fresh SIEM/SOAR exporter statistics snapshot.
+type SIEMStatsProvider func() SIEMStats
+
+// SetSIEMStatsProvider thread-safely registers a provider callback for async
+// SIEM/SOAR exporter telemetry stats exposed via /control/metrics and
+// /control/cluster. Passing nil resets stats to disabled defaults.
+func (c *Console) SetSIEMStatsProvider(fn SIEMStatsProvider) {
+	if c == nil {
+		return
+	}
+	if fn == nil {
+		c.siemProvider.Store(nil)
+		return
+	}
+	c.siemProvider.Store(&fn)
+}
+
+func (c *Console) snapshotSIEMStats() SIEMStats {
+	if c == nil {
+		return SIEMStats{}
+	}
+	if fnPtr := c.siemProvider.Load(); fnPtr != nil && *fnPtr != nil {
+		return (*fnPtr)()
+	}
+	return SIEMStats{}
+}
+
+type consoleMetrics struct {
+	SIEMDelivered           uint64
+	SIEMDropped             uint64
+	EvidenceBundlesExported uint64
+}
+
 func (c *Console) handleMetrics(w http.ResponseWriter, r *http.Request) {
 	if !c.authorize(w, r) {
 		return
 	}
 	snap := c.store.MetricsSnapshot()
-	body := renderMetrics(snap, c.build)
+	siemStats := c.snapshotSIEMStats()
+	extras := consoleMetrics{
+		SIEMDelivered:           siemStats.Delivered,
+		SIEMDropped:             siemStats.Dropped,
+		EvidenceBundlesExported: c.evidenceBundlesExported.Load(),
+	}
+	body := renderMetricsWithExtras(snap, c.build, extras)
 	w.Header().Set("Content-Type", metricsContentType)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(body)
@@ -72,9 +125,15 @@ func appendIntMetric(buf []byte, name, help, typ string, val int64) []byte {
 	return buf
 }
 
-// renderMetrics renders the frozen 65 metric families (71 fixed time series)
+// renderMetrics renders the frozen 68 metric families (74 fixed time series)
 // in Prometheus 0.0.4 text exposition format with strictly low-cardinality labels.
+// It delegates to renderMetricsWithExtras with zeroed console-local extras for
+// backward compatibility.
 func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
+	return renderMetricsWithExtras(m, build, consoleMetrics{})
+}
+
+func renderMetricsWithExtras(m engine.MetricsSnapshot, build string, extras consoleMetrics) []byte {
 	buf := make([]byte, 0, 8192)
 
 	// 1. ouroboros_info
@@ -296,6 +355,15 @@ func renderMetrics(m engine.MetricsSnapshot, build string) []byte {
 
 	// 65. ouroboros_agent_trap_probes_total
 	buf = appendUintMetric(buf, "ouroboros_agent_trap_probes_total", "Total AI Agent cognitive trap and A2A/LLMs discovery honeypot probes recorded.", "counter", m.TotalAgentTrapProbes)
+
+	// 66. ouroboros_siem_events_delivered_total
+	buf = appendUintMetric(buf, "ouroboros_siem_events_delivered_total", "Total telemetry events and alerts delivered by the async SIEM/SOAR exporter.", "counter", extras.SIEMDelivered)
+
+	// 67. ouroboros_siem_events_dropped_total
+	buf = appendUintMetric(buf, "ouroboros_siem_events_dropped_total", "Total telemetry events dropped by the async SIEM/SOAR exporter.", "counter", extras.SIEMDropped)
+
+	// 68. ouroboros_evidence_bundles_exported_total
+	buf = appendUintMetric(buf, "ouroboros_evidence_bundles_exported_total", "Total cryptographically-hashed incident evidence bundles exported via the observer console.", "counter", extras.EvidenceBundlesExported)
 
 	return buf
 }

@@ -18,6 +18,7 @@ import (
 	"net/netip"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -63,16 +64,22 @@ func Document(target, build string) ([]byte, error) {
 }
 
 type Console struct {
-	store           *engine.Store
-	hash            [32]byte
-	build           string
-	html            []byte
-	policy          string
-	keepalive       atomic.Int64
-	graphLimiter    fixedWindowLimiter
-	taxiiLimiter    fixedWindowLimiter
-	timelineLimiter fixedWindowLimiter
-	clusterProvider atomic.Pointer[ClusterProvider]
+	store                   *engine.Store
+	hash                    [32]byte
+	build                   string
+	html                    []byte
+	policy                  string
+	keepalive               atomic.Int64
+	graphLimiter            fixedWindowLimiter
+	taxiiLimiter            fixedWindowLimiter
+	timelineLimiter         fixedWindowLimiter
+	evidenceLimiter         fixedWindowLimiter
+	clusterProvider         atomic.Pointer[ClusterProvider]
+	siemProvider            atomic.Pointer[SIEMStatsProvider]
+	evidenceBundlesExported atomic.Uint64
+	evidenceMu              sync.RWMutex
+	evidenceKey             []byte
+	evidenceKeyID           string
 }
 
 func New(s *engine.Store, target, key, build string) (*Console, error) {
@@ -96,6 +103,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	c.graphLimiter.configure(defaultAttackGraphRateLimit, defaultAttackGraphRateWindow)
 	c.taxiiLimiter.configure(defaultTAXII2RateLimit, defaultTAXII2RateWindow)
 	c.timelineLimiter.configure(defaultTimelineRateLimit, defaultTimelineRateWindow)
+	c.evidenceLimiter.configure(defaultEvidenceRateLimit, defaultEvidenceRateWindow)
 	return c, nil
 }
 
@@ -288,6 +296,11 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		res := c.store.VerifyToken(req.Token)
 		h.Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(res)
+		return
+	}
+
+	if r.URL.Path == "/control/incident-bundle.tar.gz" {
+		c.handleIncidentBundle(w, r)
 		return
 	}
 

@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v6.4.0.
-# Every metric name and label strictly matches the frozen v6.4.0 OpenMetrics contract (65 Core + 20 Edge = 85 families / 37 alerts).
+# Prometheus alerting rules for Ouroboros v7.0.0.
+# Every metric name and label strictly matches the frozen v7.0.0 OpenMetrics contract (68 Core + 20 Edge = 88 families / 39 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -275,6 +275,26 @@ groups:
         annotations:
           summary: "Ouroboros SSE verdict stream dropped events for slow subscriber"
           description: "ouroboros_verdict_stream_dropped_total increased by {{ $value | printf \"%.0f\" }} in 5m; check ouroboros-edge SSE consumer health."
+
+      - alert: OuroborosSIEMEventsDropped
+        expr: increase(ouroboros_siem_events_dropped_total[5m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros async SIEM/SOAR exporter is dropping telemetry events"
+          description: "ouroboros_siem_events_dropped_total increased by {{ $value | printf \"%.0f\" }} in 5m; check downstream SIEM endpoint latency, transport reachability, and bounded queue saturation."
+
+      - alert: OuroborosEvidenceBundleExported
+        expr: increase(ouroboros_evidence_bundles_exported_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: info
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros incident evidence bundle exported"
+          description: "Ouroboros exported {{ $value | printf \"%.0f\" }} incident evidence bundle(s) via /control/incident-bundle.tar.gz in the last 5m; verify operator authorization and retain the X-Ouroboros-Evidence-SHA256 digest for chain-of-custody auditing."
 
   - name: ouroboros_edge_health
     rules:

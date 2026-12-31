@@ -31,6 +31,7 @@ const pageSize = 10;
 by("version").textContent = init.build;
 by("modes").hidden = offline;
 by("launch").hidden = offline;
+by("exportEvidence").hidden = offline;
 by("exportStix").hidden = offline;
 by("exportSigma").hidden = offline;
 by("exportIOCJson").hidden = offline;
@@ -312,16 +313,22 @@ function rules() {
   ? s.log_target + " (" + (s.log_format || "jsonl").toUpperCase() + (s.log_max_bytes > 0 ? " · 轮转 " + bytes(s.log_max_bytes) + "×" + num(s.log_max_backups || 3) : "") + ")"
   : "未启用";
  const whLabel = s.webhook_enabled ? s.webhook_target + (s.webhook_signed ? " [HMAC-SHA256]" : "") : "未启用";
+ const siemSt = clusterData?.siem || null;
+ const siemLabel = siemSt && siemSt.enabled
+  ? ((siemSt.format || "siem").toUpperCase() + (siemSt.target_redacted ? (" · " + siemSt.target_redacted) : "") + " (投递 " + num(siemSt.delivered || 0) + " / 丢弃 " + num(siemSt.dropped || 0) + ")")
+  : "未启用";
  const sinkGrid = [
   ["遥测日志 Sink", logLabel],
   ["日志已写入 / 丢弃 / 轮转", num(t.log_written) + " / " + num(t.log_dropped) + " / " + num(t.log_rotations || 0)],
   ["Webhook 告警 Sink", whLabel],
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
+  ["SIEM / SOAR 异步导出", siemLabel],
+  ["签名事件取证包导出", "GET|HEAD /control/incident-bundle.tar.gz (ouroboros-evidence-v1 · SHA-256/HMAC)"],
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["TAXII 2.1 威胁情报服务端", "GET /control/taxii2/ (OASIS TAXII 2.1 只读)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (65 族 / 71 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (68 族 / 74 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
   ["杀伤链与血缘时间线", "GET /control/timeline (ouroboros-timeline-v1 · ETag 304)"],
   ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
@@ -358,6 +365,7 @@ function paint() {
  by("signals").hidden = tab !== "signals" || !currentFeed();
  by("rules").hidden = !data || tab !== "rules";
  by("export").disabled = observing() ? !feed : !data;
+ by("exportEvidence").disabled = !liveReady || evidenceExportBusy;
  by("exportStix").disabled = !liveReady;
  by("exportSigma").disabled = !liveReady;
  by("exportIOCJson").disabled = !liveReady;
@@ -365,12 +373,16 @@ function paint() {
  by("openTaxii").disabled = !liveReady;
  by("openMetrics").disabled = !liveReady;
  by("verdictStreamPanel").hidden = !liveReady || tab !== "overview";
+ by("siemStatusPanel").hidden = !liveReady || tab !== "overview";
  by("subtitle").textContent = mode === "demo"
   ? "离线 16 步多 Worker ARTEX 回放 · 经真实 HTTP/MCP 处理器录制，覆盖全部 7 类主动防御信号。"
   : "实时只读观测 · 监控诱饵面活跃战役、跨协议横向移动、实时 SSE 裁决流与告警 Sink。";
  by("foot").textContent = "";
  signalStatus();
- if (liveReady) renderVerdicts();
+ if (liveReady) {
+  renderVerdicts();
+  if (tab === "overview") renderSIEMOverview();
+ }
  if (observing()) {
   by("subtitle").textContent = "增量信号流 · 仅拉取 /control/signals 增量游标，零冗余全量拷贝。";
   if (feed) signals();
@@ -456,7 +468,7 @@ function signalStatus() {
  warning.textContent = (traffic.restarted ? "服务端进程已重启，游标已重置。" : "") + (traffic.lost ? "期间有 " + num(traffic.lost) + " 条信号超出环形窗口。" : "");
  by("foot").textContent = traffic.checked ? "最近核对 " + traffic.checked + " UTC" : "";
 }
-function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; resetAttackGraphLive(); resetTimelineLive(); resetClusterLive(); }
+function clearLive() { live = null; feed = null; feedTag = ""; etag = ""; selected = ""; signalPage = 0; siemAutoFetchedKey = ""; resetAttackGraphLive(); resetTimelineLive(); resetClusterLive(); }
 function cancelRequest() { if (pending) { pending.abort(); pending = null; } }
 
 function mergeFeed(old, f, after) {
@@ -2023,6 +2035,16 @@ function buildOfflineClusterState() {
   },
   bundle: {
    published: false
+  },
+  siem: {
+   enabled: false,
+   format: "",
+   target_redacted: "",
+   queue_depth: 0,
+   queue_capacity: 0,
+   delivered: 0,
+   dropped: 0,
+   errors: 0
   }
  };
 }
@@ -2229,6 +2251,7 @@ async function fetchClusterState(manual) {
    connect("实时连接", "on");
    setClusterStatus("");
    if (tab === "cluster") by("foot").textContent = "集群核对于 " + checked + " UTC";
+   renderSIEMPanel(clusterData?.siem || null);
    return true;
   }
   if (!response.ok) throw new Error("cluster state unavailable");
@@ -2239,9 +2262,12 @@ async function fetchClusterState(manual) {
   clusterLastChecked = checked;
   connect("实时连接", "on");
   setClusterStatus("");
+  renderSIEMPanel(clusterData?.siem || null);
   if (tab === "cluster") {
    by("foot").textContent = "集群更新于 " + checked + " UTC";
    renderCluster(clusterData);
+  } else if (tab === "rules" && data) {
+   rules();
   }
   return true;
  } catch {
@@ -3365,6 +3391,120 @@ by("tlLimit").addEventListener("change", ev => {
 });
 by("tlRefresh").addEventListener("click", () => fetchTimeline(true));
 // === END TIMELINE MODULE ===
+
+// === BEGIN EVIDENCE & SIEM MODULE ===
+let evidenceExportBusy = false;
+let siemAutoFetchedKey = "";
+
+function evEl(tag, cls, text) {
+ const el = document.createElement(tag);
+ if (cls) el.className = cls;
+ if (text !== undefined) el.textContent = String(text);
+ return el;
+}
+
+function renderSIEMPanel(siemStats) {
+ const st = siemStats || {};
+ const enabled = Boolean(st.enabled);
+ const badge = by("siemStateBadge");
+ if (badge) {
+  if (!enabled) {
+   badge.textContent = "未启用";
+   badge.className = "pill low";
+  } else if ((st.errors || 0) > 0 || (st.dropped || 0) > 0) {
+   badge.textContent = "已启用 · 存在告警";
+   badge.className = "pill warn";
+  } else {
+   badge.textContent = "实时转发中";
+   badge.className = "pill good";
+  }
+ }
+
+ const meta = by("siemTargetMeta");
+ if (meta) {
+  if (enabled) {
+   const fmt = st.format ? String(st.format).toUpperCase() : "SIEM";
+   const target = st.target_redacted ? String(st.target_redacted) : "—";
+   meta.textContent = fmt + " · " + target;
+  } else {
+   meta.textContent = "未启用异步 SIEM/SOAR 转发（可通过 -siem-format / -siem-url 启用）";
+  }
+ }
+
+ const grid = by("siemStatsGrid");
+ if (!grid) return;
+ const items = [
+  ["导出格式", enabled && st.format ? String(st.format).toUpperCase() : "未启用"],
+  ["队列水位", num(st.queue_depth || 0) + " / " + num(st.queue_capacity || 0)],
+  ["已成功投递", num(st.delivered || 0)],
+  ["丢弃 / 投递错误", num(st.dropped || 0) + " / " + num(st.errors || 0)]
+ ];
+ const frag = document.createDocumentFragment();
+ for (const [k, v] of items) {
+  const card = evEl("div", "siemStatItem");
+  card.append(evEl("span", "siemStatKey", k), evEl("span", "siemStatVal", v));
+  frag.append(card);
+ }
+ grid.replaceChildren(frag);
+}
+
+function renderSIEMOverview() {
+ renderSIEMPanel(clusterData?.siem || null);
+ if (!offline && mode === "live" && key && !clusterData && siemAutoFetchedKey !== key) {
+  siemAutoFetchedKey = key;
+  fetchClusterState(false);
+ }
+}
+
+async function exportEvidenceBundle() {
+ if (offline || mode !== "live" || !key || evidenceExportBusy) return;
+ evidenceExportBusy = true;
+ const btn = by("exportEvidence");
+ if (btn) btn.disabled = true;
+ notice("正在生成确定性事件取证包 (/control/incident-bundle.tar.gz)…");
+ try {
+  const response = await fetch("/control/incident-bundle.tar.gz", {
+   headers: {Authorization: "Bearer " + key},
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error"
+  });
+  if (response.status === 401) {
+   unauthorized();
+   return;
+  }
+  if (response.status === 429) {
+   notice("取证包导出触发速率限制 (429)，请稍候 1 秒后重试。");
+   return;
+  }
+  if (!response.ok) {
+   throw new Error("evidence bundle unavailable");
+  }
+  const sha256Hex = response.headers.get("X-Ouroboros-Evidence-SHA256") || "";
+  const signed = response.headers.get("X-Ouroboros-Evidence-Signed") === "true";
+  const bundleID = response.headers.get("X-Ouroboros-Evidence-Bundle-ID") || "";
+  const blob = await response.blob();
+  const objURL = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const safeID = bundleID && /^[A-Za-z0-9._-]+$/.test(bundleID) ? bundleID : "bundle";
+  link.href = objURL;
+  link.download = "ouroboros-evidence-" + safeID + ".tar.gz";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objURL), 1000);
+  const signLabel = signed ? "HMAC-SHA256 已签名" : "未签名（仅 SHA-256 完整性）";
+  const digestText = sha256Hex ? (" · SHA-256 " + sha256Hex) : "";
+  notice("已下载取证包 " + safeID + " (" + signLabel + digestText + ")。");
+ } catch {
+  notice("无法导出事件取证包，请检查本地观测台连接与 Bearer 密钥。");
+ } finally {
+  evidenceExportBusy = false;
+  if (btn) btn.disabled = !(!offline && mode === "live" && !!key);
+ }
+}
+
+by("exportEvidence").addEventListener("click", () => { exportEvidenceBundle(); });
+by("siemRefresh").addEventListener("click", () => { fetchClusterState(true); });
+// === END EVIDENCE & SIEM MODULE ===
 
 change(mode);
 if (!offline) {

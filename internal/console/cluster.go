@@ -67,6 +67,7 @@ type ClusterState struct {
 	NodeID        string            `json:"node_id,omitempty"`
 	Federation    ClusterFederation `json:"federation"`
 	Bundle        ClusterBundle     `json:"bundle"`
+	SIEM          SIEMStats         `json:"siem"`
 }
 
 // ClusterProvider returns a fresh cluster, federation, and signed policy bundle
@@ -91,6 +92,9 @@ func (c *Console) snapshotClusterState() ClusterState {
 	var st ClusterState
 	if fnPtr := c.clusterProvider.Load(); fnPtr != nil && *fnPtr != nil {
 		st = (*fnPtr)()
+	}
+	if fnPtr := c.siemProvider.Load(); fnPtr != nil && *fnPtr != nil {
+		st.SIEM = (*fnPtr)()
 	}
 	st.SchemaVersion = ClusterSchemaVersion
 	if st.Build == "" {
@@ -118,11 +122,13 @@ func clusterStateTag(st ClusterState) string {
 		NodeID     string            `json:"node_id,omitempty"`
 		Federation ClusterFederation `json:"federation"`
 		Bundle     ClusterBundle     `json:"bundle"`
+		SIEM       SIEMStats         `json:"siem"`
 	}{
 		Build:      st.Build,
 		NodeID:     st.NodeID,
 		Federation: st.Federation,
 		Bundle:     st.Bundle,
+		SIEM:       st.SIEM,
 	})
 	sum := sha256.Sum256(payload)
 	return "cluster-v1-" + hex.EncodeToString(sum[:8])
