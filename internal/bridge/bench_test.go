@@ -115,3 +115,31 @@ func BenchmarkBridgePreflightDir(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkBridgeDrift(b *testing.B) {
+	raw, err := LoadSources(
+		filepath.Join("testdata", "sample.bundle.json"),
+		filepath.Join("testdata", "sample.defense-report.json"),
+		"",
+	)
+	if err != nil {
+		b.Fatalf("LoadSources: %v", err)
+	}
+	fixedNow := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
+	res, err := Compile(raw, CompileOptions{Now: fixedNow})
+	if err != nil {
+		b.Fatalf("Compile: %v", err)
+	}
+	govBytes, err := os.ReadFile(filepath.Join("testdata", "sample.governance.json"))
+	if err != nil {
+		b.Fatalf("read sample.governance.json: %v", err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rep, err := AnalyzeDriftBytes(res.DefensePlanJSON, res.ScenarioJSON, govBytes, fixedNow)
+		if err != nil || rep.SchemaVersion != DriftSchemaVersion {
+			b.Fatalf("AnalyzeDriftBytes failed: err=%v rep=%+v", err, rep)
+		}
+	}
+}

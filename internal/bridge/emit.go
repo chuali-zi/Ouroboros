@@ -79,10 +79,10 @@ type SOARRule struct {
 
 // CircuitBreakerConfig protects production traffic against mass-blocking misconfigurations.
 type CircuitBreakerConfig struct {
-	WindowSeconds            int    `json:"window_seconds"`
-	MaxAutoBlocksPerWindow   int    `json:"max_auto_blocks_per_window"`
-	MaxIAMRevocationsPerWin  int    `json:"max_iam_revocations_per_window"`
-	OnTrip                   string `json:"on_trip"`
+	WindowSeconds           int    `json:"window_seconds"`
+	MaxAutoBlocksPerWindow  int    `json:"max_auto_blocks_per_window"`
+	MaxIAMRevocationsPerWin int    `json:"max_iam_revocations_per_window"`
+	OnTrip                  string `json:"on_trip"`
 }
 
 // DefensePlan is the canonical schema for defense-plan.json.
@@ -155,14 +155,14 @@ type EnvoyClusterRef struct {
 }
 
 type EnvoyRouteEntry struct {
-	Name           string              `json:"name"`
-	FindingID      string              `json:"finding_id,omitempty"`
-	Action         string              `json:"action"`
-	Match          EnvoyRouteMatch     `json:"match"`
-	TargetCluster  string              `json:"target_cluster,omitempty"`
-	DirectResponse *EnvoyDirectResp    `json:"direct_response,omitempty"`
-	TimeoutSeconds int                 `json:"timeout_seconds,omitempty"`
-	HeadersToAdd   map[string]string   `json:"headers_to_add,omitempty"`
+	Name           string            `json:"name"`
+	FindingID      string            `json:"finding_id,omitempty"`
+	Action         string            `json:"action"`
+	Match          EnvoyRouteMatch   `json:"match"`
+	TargetCluster  string            `json:"target_cluster,omitempty"`
+	DirectResponse *EnvoyDirectResp  `json:"direct_response,omitempty"`
+	TimeoutSeconds int               `json:"timeout_seconds,omitempty"`
+	HeadersToAdd   map[string]string `json:"headers_to_add,omitempty"`
 }
 
 type EnvoyRouteMatch struct {
@@ -173,11 +173,11 @@ type EnvoyRouteMatch struct {
 }
 
 type EnvoyHeaderCond struct {
-	Name       string `json:"name"`
-	Prefix     string `json:"prefix,omitempty"`
-	SafeRegex  string `json:"safe_regex,omitempty"`
-	Present    *bool  `json:"present_match,omitempty"`
-	Invert     bool   `json:"invert_match,omitempty"`
+	Name      string `json:"name"`
+	Prefix    string `json:"prefix,omitempty"`
+	SafeRegex string `json:"safe_regex,omitempty"`
+	Present   *bool  `json:"present_match,omitempty"`
+	Invert    bool   `json:"invert_match,omitempty"`
 }
 
 type EnvoyQueryCond struct {
@@ -920,9 +920,9 @@ func buildEnvoyRoutes(doc Document, prof emittedProfile, opts CompileOptions) En
 
 	routes := []EnvoyRouteEntry{
 		{
-			Name:          "uafg_honeytoken_sticky_divert",
-			Action:        ActionShadowDivert,
-			TargetCluster: "ouroboros_decoy_cluster",
+			Name:           "uafg_honeytoken_sticky_divert",
+			Action:         ActionShadowDivert,
+			TargetCluster:  "ouroboros_decoy_cluster",
 			TimeoutSeconds: 25,
 			Match: EnvoyRouteMatch{
 				Prefix: "/",

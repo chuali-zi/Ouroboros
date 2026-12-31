@@ -1,12 +1,13 @@
-// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v5.1
+// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v5.2
 // dynamic defense artifacts (scenario.json, nginx-defense.conf, envoy-routes.json,
 // defense-plan.json, and optional federation-mesh.json), diffs defense plans with
 // auto-retire governance emission, validates compiled artifacts offline via
-// preflight, and feeds live Ouroboros JSONL/OCSF telemetry back into Zhuying
-// governance.json.
+// preflight, audits policy drift and high-value route coverage via drift, and
+// feeds live Ouroboros JSONL/OCSF telemetry back into Zhuying governance.json.
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -21,12 +22,13 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 )
 
-const version = "v5.1.0"
+const version = "v5.2.0"
 
-const usage = `ouroboros-bridge — Ouroboros v5.1.0 Pre-Pentest-to-Dynamic-Defense Compiler
+const usage = `ouroboros-bridge — Ouroboros v5.2.0 Pre-Pentest-to-Dynamic-Defense Compiler
   ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-nodes <comma-list>] [-out <dir>] [-strict]
   ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-retire-out <file>] [-json]
   ouroboros-bridge preflight -dir <compiled-out> [-governance <file>] [-json]
+  ouroboros-bridge drift -plan <defense-plan.json> -scenario <scenario.json> [-governance <gov.json>] [-json]
   ouroboros-bridge feedback -log <jsonl-or-ocsf> [-governance <file>] [-plan <plan-or-dir>] [-out <dir>]
   ouroboros-bridge version
 Use a subcommand with -h for detailed flags.
@@ -53,6 +55,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return runDiff(args[1:], stdout, stderr)
 	case "preflight":
 		return runPreflight(args[1:], stdout, stderr)
+	case "drift":
+		return runDrift(args[1:], stdout, stderr)
 	case "feedback":
 		return runFeedback(args[1:], stdout, stderr)
 	default:
@@ -247,6 +251,65 @@ func runPreflight(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if !rep.Passed {
+		return 1
+	}
+	return 0
+}
+
+func runDrift(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("drift", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	planPath := fs.String("plan", "", "path to defense-plan.json or compiled output directory")
+	scenarioPath := fs.String("scenario", "", "path to Ouroboros scenario.json")
+	govPath := fs.String("governance", "", "optional path to Zhuying governance.json")
+	asJSON := fs.Bool("json", false, "output policy drift report as JSON")
+
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "ouroboros-bridge drift: unexpected positional arguments")
+		return 2
+	}
+	if strings.TrimSpace(*planPath) == "" || strings.TrimSpace(*scenarioPath) == "" {
+		fmt.Fprintln(stderr, "ouroboros-bridge drift: -plan and -scenario are required")
+		return 2
+	}
+
+	rep, err := bridge.AnalyzeDrift(*planPath, *scenarioPath, bridge.DriftOptions{
+		GovernancePath: *govPath,
+		Now:            time.Now().UTC(),
+	})
+	if err != nil {
+		fmt.Fprintf(stderr, "ouroboros-bridge drift: %v\n", err)
+		return 2
+	}
+
+	if *asJSON {
+		var buf bytes.Buffer
+		enc := json.NewEncoder(&buf)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(rep); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge drift: encode JSON: %v\n", err)
+			return 2
+		}
+		if _, err := stdout.Write(buf.Bytes()); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge drift: write stdout: %v\n", err)
+			return 2
+		}
+	} else {
+		if _, err := io.WriteString(stdout, rep.FormatText()); err != nil {
+			fmt.Fprintf(stderr, "ouroboros-bridge drift: write stdout: %v\n", err)
+			return 2
+		}
+	}
+
+	if rep.HasCriticalDrift {
 		return 1
 	}
 	return 0

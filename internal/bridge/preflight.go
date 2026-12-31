@@ -60,14 +60,14 @@ type PreflightReport struct {
 }
 
 var (
-	rePreflightTokenPrefix    = regexp.MustCompile(`(?:^|[^a-z0-9_])([a-z0-9]{2,8})_\[A-Za-z0-9_-\]\{32\}`)
-	reNginxUpstreamDecoy      = regexp.MustCompile(`\bupstream\s+ouroboros_decoy_upstream\s*\{`)
-	reNginxUpstreamOrigin     = regexp.MustCompile(`\bupstream\s+prod_app_origin\s*\{`)
-	reNginxShadowDivertLoc    = regexp.MustCompile(`\blocation\s+\^~\s+/__shadow_divert/\s*\{`)
-	reNginxRootLoc            = regexp.MustCompile(`\blocation\s+/\s*\{`)
-	reNginxInternalDirective  = regexp.MustCompile(`\binternal\s*;`)
-	reNginxXFFRemoteAddr      = regexp.MustCompile(`\bproxy_set_header\s+X-Forwarded-For\s+\$remote_addr\s*;`)
-	reNginxProxyPassOrigin    = regexp.MustCompile(`\bproxy_pass\s+https?://prod_app_origin\s*;`)
+	rePreflightTokenPrefix   = regexp.MustCompile(`(?:^|[^a-z0-9_])([a-z0-9]{2,8})_\[A-Za-z0-9_-\]\{32\}`)
+	reNginxUpstreamDecoy     = regexp.MustCompile(`\bupstream\s+ouroboros_decoy_upstream\s*\{`)
+	reNginxUpstreamOrigin    = regexp.MustCompile(`\bupstream\s+prod_app_origin\s*\{`)
+	reNginxShadowDivertLoc   = regexp.MustCompile(`\blocation\s+\^~\s+/__shadow_divert/\s*\{`)
+	reNginxRootLoc           = regexp.MustCompile(`\blocation\s+/\s*\{`)
+	reNginxInternalDirective = regexp.MustCompile(`\binternal\s*;`)
+	reNginxXFFRemoteAddr     = regexp.MustCompile(`\bproxy_set_header\s+X-Forwarded-For\s+\$remote_addr\s*;`)
+	reNginxProxyPassOrigin   = regexp.MustCompile(`\bproxy_pass\s+https?://prod_app_origin\s*;`)
 )
 
 // PreflightDir runs all 8 deterministic offline validation gates against a

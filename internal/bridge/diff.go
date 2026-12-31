@@ -28,23 +28,23 @@ type ArtifactChange struct {
 
 // DiffReport summarizes semantic differences between two defense-plan.json artifacts.
 type DiffReport struct {
-	OldPath             string           `json:"old_path"`
-	NewPath             string           `json:"new_path"`
-	OldRunID            string           `json:"old_run_id"`
-	NewRunID            string           `json:"new_run_id"`
-	HasChanges          bool             `json:"has_changes"`
-	FindingsAdded       []string         `json:"findings_added,omitempty"`
-	FindingsRemoved     []string         `json:"findings_removed,omitempty"`
-	FindingsChanged     []FindingChange  `json:"findings_changed,omitempty"`
-	QuarantinedAdded    []string         `json:"quarantined_added,omitempty"`
-	QuarantinedRemoved  []string         `json:"quarantined_removed,omitempty"`
-	ChokePointsAdded    []string         `json:"choke_points_added,omitempty"`
-	ChokePointsRemoved  []string         `json:"choke_points_removed,omitempty"`
-	OldMaxFlow          int              `json:"old_max_flow"`
-	NewMaxFlow          int              `json:"new_max_flow"`
-	MitigationsAdded    []string         `json:"mitigations_added,omitempty"`
-	MitigationsRemoved  []string         `json:"mitigations_removed,omitempty"`
-	ArtifactChanges     []ArtifactChange `json:"artifact_changes,omitempty"`
+	OldPath            string           `json:"old_path"`
+	NewPath            string           `json:"new_path"`
+	OldRunID           string           `json:"old_run_id"`
+	NewRunID           string           `json:"new_run_id"`
+	HasChanges         bool             `json:"has_changes"`
+	FindingsAdded      []string         `json:"findings_added,omitempty"`
+	FindingsRemoved    []string         `json:"findings_removed,omitempty"`
+	FindingsChanged    []FindingChange  `json:"findings_changed,omitempty"`
+	QuarantinedAdded   []string         `json:"quarantined_added,omitempty"`
+	QuarantinedRemoved []string         `json:"quarantined_removed,omitempty"`
+	ChokePointsAdded   []string         `json:"choke_points_added,omitempty"`
+	ChokePointsRemoved []string         `json:"choke_points_removed,omitempty"`
+	OldMaxFlow         int              `json:"old_max_flow"`
+	NewMaxFlow         int              `json:"new_max_flow"`
+	MitigationsAdded   []string         `json:"mitigations_added,omitempty"`
+	MitigationsRemoved []string         `json:"mitigations_removed,omitempty"`
+	ArtifactChanges    []ArtifactChange `json:"artifact_changes,omitempty"`
 }
 
 // DiffPlans compares two defense-plan.json files or compiled output directories.

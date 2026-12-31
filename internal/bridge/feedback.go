@@ -17,8 +17,8 @@ const (
 	// MaxFeedbackLogBytes caps telemetry log ingestion at 32 MiB.
 	MaxFeedbackLogBytes int64 = 32 << 20
 
-	circuitBreakerWindow     = 5 * time.Minute
-	circuitBreakerMaxBlocks  = 50
+	circuitBreakerWindow    = 5 * time.Minute
+	circuitBreakerMaxBlocks = 50
 )
 
 // TelemetryFindingUpdate records live telemetry correlated to a specific pre-pentest finding.
