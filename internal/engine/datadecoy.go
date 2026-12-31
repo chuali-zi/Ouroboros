@@ -267,6 +267,7 @@ const (
 	protoLDAP
 	protoMemcached
 	protoAMQP
+	protoGRPC
 )
 
 type dataDecoyInput struct {
@@ -883,6 +884,9 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		case protoAMQP:
 			s.total.AMQPProbes++
 			s.totalAMQPProbes++
+		case protoGRPC:
+			s.total.GRPCProbes++
+			s.totalGRPCProbes++
 		}
 
 		if len(outCorrelatedIPs) > 0 {

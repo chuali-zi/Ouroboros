@@ -79,6 +79,9 @@ type Report struct {
 	MITRE         []MITREMatch     `json:"mitre"`
 	Campaigns     []CampaignReport `json:"campaigns"`
 	IOCs          []IOCEntry       `json:"iocs"`
+
+	timelineRecords []timelineSourceRecord `json:"-"`
+	timelineTotal   int                    `json:"-"`
 }
 
 // Summary aggregates top-level ingestion, campaign, protocol, MITRE, and ADCR KPIs.
@@ -240,6 +243,8 @@ type rawEvent struct {
 	PayloadSample string    `json:"payload_sample"`
 	HoneyTokenID  string    `json:"honeytoken_id"`
 	TokenAction   string    `json:"token_action"`
+	TokenChannel  string    `json:"token_channel"`
+	Channel       string    `json:"channel"`
 	RouteKind     string    `json:"route_kind"`
 	ResourceID    string    `json:"resource_id"`
 	Depth         int       `json:"depth"`
@@ -267,6 +272,8 @@ type rawSignal struct {
 	Severity     string             `json:"severity"`
 	Summary      string             `json:"summary"`
 	HoneyTokenID string             `json:"honeytoken_id"`
+	TokenChannel string             `json:"token_channel"`
+	Channel      string             `json:"channel"`
 	Depth        int                `json:"depth"`
 	ElapsedMS    int64              `json:"elapsed_ms"`
 	Evidence     []rawEvidencePoint `json:"evidence"`
@@ -285,32 +292,35 @@ type rawOCSFEndp struct {
 
 // normalizedRecord is the unified internal representation of native and OCSF records.
 type normalizedRecord struct {
-	kind          string // "event" or "signal"
-	source        string // "native" or "ocsf"
-	seq           uint64
-	at            time.Time
-	campaignID    string
-	workerID      string
-	ip            string
-	userAgent     string
-	method        string
-	path          string
-	vhost         string
-	ja4           string
-	payloadSample string
-	honeyTokenID  string
-	tokenAction   string
-	routeKind     string
-	resourceID    string
-	rule          string
-	severity      string
-	summary       string
-	depth         int
-	status        int
-	latencyMS     int64
-	bytes         int
-	extraSignals  []string
-	extraPaths    []string
+	kind                 string // "event" or "signal"
+	source               string // "native" or "ocsf"
+	seq                  uint64
+	eventSeq             uint64
+	at                   time.Time
+	campaignID           string
+	workerID             string
+	ip                   string
+	userAgent            string
+	method               string
+	path                 string
+	vhost                string
+	ja4                  string
+	payloadSample        string
+	honeyTokenID         string
+	tokenAction          string
+	tokenChannel         string
+	evidenceOriginWorker string
+	routeKind            string
+	resourceID           string
+	rule                 string
+	severity             string
+	summary              string
+	depth                int
+	status               int
+	latencyMS            int64
+	bytes                int
+	extraSignals         []string
+	extraPaths           []string
 }
 
 type mitreSpec struct {
@@ -530,6 +540,9 @@ type analyzer struct {
 	mitre            map[string]*mitreAccum
 	iocs             map[string]*iocAccum
 	droppedIOCs      map[string]bool
+
+	timelineRecords []timelineSourceRecord
+	timelineTotal   int
 }
 
 func newAnalyzer() *analyzer {
@@ -714,6 +727,14 @@ func normalizeRawLine(raw *rawLine) (normalizedRecord, bool) {
 			return normalizedRecord{}, false
 		}
 		ev := raw.Event
+		payloadSample := cleanField(ev.PayloadSample, maxSummaryLen)
+		tokChan := normalizeChannelName(ev.TokenChannel)
+		if tokChan == "" {
+			tokChan = normalizeChannelName(ev.Channel)
+		}
+		if tokChan == "" {
+			tokChan = extractChannelFromText(payloadSample)
+		}
 		rec := normalizedRecord{
 			kind:          "event",
 			source:        "native",
@@ -727,9 +748,10 @@ func normalizeRawLine(raw *rawLine) (normalizedRecord, bool) {
 			path:          cleanField(ev.Path, maxFieldLen),
 			vhost:         cleanField(ev.VHost, maxFieldLen),
 			ja4:           cleanField(ev.JA4, 64),
-			payloadSample: cleanField(ev.PayloadSample, maxSummaryLen),
+			payloadSample: payloadSample,
 			honeyTokenID:  cleanField(ev.HoneyTokenID, maxFieldLen),
 			tokenAction:   strings.ToLower(cleanField(ev.TokenAction, 32)),
+			tokenChannel:  tokChan,
 			routeKind:     cleanField(ev.RouteKind, maxFieldLen),
 			resourceID:    cleanField(ev.ResourceID, maxFieldLen),
 			severity:      "info",
@@ -758,21 +780,36 @@ func normalizeRawLine(raw *rawLine) (normalizedRecord, bool) {
 			return normalizedRecord{}, false
 		}
 		sig := raw.Signal
+		summary := cleanField(sig.Summary, maxSummaryLen)
+		tokChan := normalizeChannelName(sig.TokenChannel)
+		if tokChan == "" {
+			tokChan = normalizeChannelName(sig.Channel)
+		}
+		if tokChan == "" {
+			tokChan = extractChannelFromText(summary)
+		}
 		rec := normalizedRecord{
 			kind:         "signal",
 			source:       "native",
 			seq:          sig.Seq,
+			eventSeq:     sig.EventSeq,
 			at:           clampTime(sig.At),
 			campaignID:   cleanField(sig.CampaignID, maxFieldLen),
 			workerID:     cleanField(sig.WorkerID, maxFieldLen),
 			ip:           cleanField(sig.IP, 64),
 			rule:         cleanField(sig.Rule, 64),
 			severity:     normalizeSeverity(sig.Severity, sig.Rule),
-			summary:      cleanField(sig.Summary, maxSummaryLen),
+			summary:      summary,
 			honeyTokenID: cleanField(sig.HoneyTokenID, maxFieldLen),
+			tokenChannel: tokChan,
 			depth:        clampInt(sig.Depth, 1_000_000),
 		}
 		for _, evp := range sig.Evidence {
+			if rec.evidenceOriginWorker == "" && strings.EqualFold(strings.TrimSpace(evp.Action), "honeytoken_issued") {
+				if ow := cleanField(evp.WorkerID, maxFieldLen); ow != "" {
+					rec.evidenceOriginWorker = ow
+				}
+			}
 			obj := cleanField(evp.Object, maxFieldLen)
 			if obj == "" {
 				continue
@@ -842,11 +879,28 @@ func normalizeOCSF(raw *rawLine) normalizedRecord {
 		}
 		seq = uidSeq
 	}
+	eventSeq := uint64(0)
+	if evSeqInt := unmappedInt(u, "event_seq"); evSeqInt > 0 {
+		eventSeq = uint64(evSeqInt)
+	}
+	summary := cleanField(raw.Message, maxSummaryLen)
+	payloadSample := cleanField(unmappedString(u, "payload_sample"), maxSummaryLen)
+	tokChan := normalizeChannelName(unmappedString(u, "token_channel"))
+	if tokChan == "" {
+		tokChan = normalizeChannelName(unmappedString(u, "channel"))
+	}
+	if tokChan == "" {
+		tokChan = extractChannelFromText(summary)
+	}
+	if tokChan == "" {
+		tokChan = extractChannelFromText(payloadSample)
+	}
 
 	rec := normalizedRecord{
 		kind:          recType,
 		source:        "ocsf",
 		seq:           seq,
+		eventSeq:      eventSeq,
 		at:            at,
 		campaignID:    cid,
 		workerID:      cleanField(unmappedString(u, "worker_id"), maxFieldLen),
@@ -856,15 +910,16 @@ func normalizeOCSF(raw *rawLine) normalizedRecord {
 		path:          cleanField(unmappedString(u, "path"), maxFieldLen),
 		vhost:         cleanField(unmappedString(u, "vhost"), maxFieldLen),
 		ja4:           cleanField(unmappedString(u, "ja4"), 64),
-		payloadSample: cleanField(unmappedString(u, "payload_sample"), maxSummaryLen),
+		payloadSample: payloadSample,
 		honeyTokenID:  cleanField(unmappedString(u, "honeytoken_id"), maxFieldLen),
 		tokenAction:   strings.ToLower(cleanField(unmappedString(u, "token_action"), 32)),
+		tokenChannel:  tokChan,
 		resourceID:    cleanField(unmappedString(u, "resource_id"), maxFieldLen),
 		depth:         clampInt(unmappedInt(u, "depth"), 1_000_000),
 		status:        clampInt(unmappedInt(u, "status"), 999),
 		latencyMS:     clampInt64(int64(unmappedInt(u, "latency_ms")), 86_400_000*365),
 		bytes:         clampInt(unmappedInt(u, "bytes"), 1<<30),
-		summary:       cleanField(raw.Message, maxSummaryLen),
+		summary:       summary,
 	}
 
 	// Preserve extra OCSF indicators (e.g., hassh / qname) if carried in unmapped.
@@ -1172,6 +1227,38 @@ func (az *analyzer) ingestRecord(rec normalizedRecord) {
 		})
 	} else {
 		camp.timelineDropped++
+	}
+
+	az.timelineTotal++
+	if len(az.timelineRecords) < maxTimelineSourceRecords {
+		az.timelineRecords = append(az.timelineRecords, timelineSourceRecord{
+			order:                az.orderSeq,
+			seq:                  rec.seq,
+			eventSeq:             rec.eventSeq,
+			at:                   rec.at,
+			kind:                 rec.kind,
+			campaignID:           cid,
+			workerID:             wid,
+			ip:                   rec.ip,
+			protocol:             proto,
+			method:               rec.method,
+			path:                 rec.path,
+			routeKind:            rec.routeKind,
+			rule:                 rec.rule,
+			severity:             rec.severity,
+			status:               rec.status,
+			depth:                rec.depth,
+			honeyTokenID:         rec.honeyTokenID,
+			tokenAction:          rec.tokenAction,
+			tokenChannel:         rec.tokenChannel,
+			evidenceOriginWorker: rec.evidenceOriginWorker,
+			summary:              rec.summary,
+			techniques:           techIDs,
+			extraSignals:         rec.extraSignals,
+			isProbe:              isProbeEvent(rec),
+			hasCorrelationSignal: rec.rule == "multi_worker_correlation" || slices.Contains(rec.extraSignals, "multi_worker_correlation"),
+			summarySevRank:       severityRank(rec.severity),
+		})
 	}
 }
 
@@ -1610,9 +1697,11 @@ func (az *analyzer) buildReport() *Report {
 			RecommendedMaxTier: maxTier,
 			RecommendedAction:  actionForTier(maxTier),
 		},
-		MITRE:     mitreList,
-		Campaigns: campReports,
-		IOCs:      iocList,
+		MITRE:           mitreList,
+		Campaigns:       campReports,
+		IOCs:            iocList,
+		timelineRecords: az.timelineRecords,
+		timelineTotal:   az.timelineTotal,
 	}
 }
 
@@ -1628,6 +1717,7 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 	method := strings.ToUpper(rec.method)
 	ua := strings.ToLower(rec.userAgent)
 	tokAction := strings.ToLower(rec.tokenAction)
+	proto := inferProtocol(rec)
 
 	// Gather normalized lowercase paths (primary path + any signal evidence objects).
 	paths := make([]string, 0, 1+len(rec.extraPaths))
@@ -1687,7 +1777,7 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 		hits = append(hits, mitreHit{id: "T1048.003", indicator: ind})
 	}
 	// 7. T1213: Data from Information Repositories
-	if ind, ok := matchT1213(rk, method, ua, paths); ok {
+	if ind, ok := matchT1213(rk, method, ua, proto, paths); ok {
 		hits = append(hits, mitreHit{id: "T1213", indicator: ind})
 	}
 	// 8. T1190: Exploit Public-Facing Application
@@ -1822,7 +1912,7 @@ func matchT1048003(rk, method string, paths []string) (string, bool) {
 	return "", false
 }
 
-func matchT1213(rk, method, ua string, paths []string) (string, bool) {
+func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 	if rk == "labyrinth_git" ||
 		strings.HasPrefix(rk, "labyrinth_s3_") ||
 		rk == "redis_decoy" ||
@@ -1830,10 +1920,11 @@ func matchT1213(rk, method, ua string, paths []string) (string, bool) {
 		rk == "mysql_decoy" ||
 		rk == "memcached_decoy" ||
 		rk == "amqp_decoy" ||
+		rk == "grpc_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
@@ -1841,12 +1932,16 @@ func matchT1213(rk, method, ua string, paths []string) (string, bool) {
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
 			p == "/memcached" || strings.HasPrefix(p, "/memcached/") ||
 			p == "/amqp" || strings.HasPrefix(p, "/amqp/") ||
+			p == "/grpc" || strings.HasPrefix(p, "/grpc/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
 		}
 	}
-	if strings.HasPrefix(ua, "amqp-client/") {
+	if proto == "amqp" && strings.HasPrefix(ua, "amqp-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "grpc" && strings.HasPrefix(ua, "grpc-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false
@@ -2068,6 +2163,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "memcached"
 	case rk == "amqp_decoy" || rec.method == "AMQP" || lp == "/amqp" || strings.HasPrefix(lp, "/amqp/"):
 		return "amqp"
+	case rk == "grpc_decoy" || rec.method == "GRPC" || lp == "/grpc" || strings.HasPrefix(lp, "/grpc/"):
+		return "grpc"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2108,8 +2205,10 @@ func inferProtocol(rec normalizedRecord) string {
 		return "mcp"
 	case strings.HasPrefix(rk, "graphql_") || lp == "/graphql":
 		return "graphql"
-	case strings.HasPrefix(ua, "amqp-client/"):
+	case rk == "" && strings.HasPrefix(ua, "amqp-client/"):
 		return "amqp"
+	case rk == "" && (rec.method == "" || rec.method == "POST") && strings.HasPrefix(ua, "grpc-client/"):
+		return "grpc"
 	case rec.method != "" || lp != "" || rk != "" || rec.rule != "":
 		return "http"
 	default:
@@ -2126,6 +2225,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "ldap_decoy" ||
 		rk == "memcached_decoy" ||
 		rk == "amqp_decoy" ||
+		rk == "grpc_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||

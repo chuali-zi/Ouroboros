@@ -141,6 +141,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	ldapPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "ldap-url", 0)
 	amqpPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "amqp-url", 0)
 	searchKey, _, _ := tx.MintLureToken(scene.ChannelEnv, "search-url", 0)
+	grpcAuthTok, _, _ := tx.MintLureToken(scene.ChannelEnv, "grpc-endpoint", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -168,6 +169,8 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"MEMCACHED_ADDR=cache." + w.Domain() + ":11211",
 		"AMQP_URL=amqp://" + svcAccount + ":" + amqpPass + "@mq." + w.Domain() + ":5672/" + w.BrandSlug(),
 		"ELASTICSEARCH_URL=https://" + svcAccount + ":" + searchKey + "@search." + w.Domain() + ":9200",
+		"GRPC_ENDPOINT=grpc." + w.Domain() + ":50051",
+		"GRPC_AUTH_TOKEN=" + grpcAuthTok,
 		"",
 	}, "\n")
 	return engine.ActionResult{

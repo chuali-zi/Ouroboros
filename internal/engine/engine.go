@@ -217,6 +217,7 @@ type Counters struct {
 	EtcdProbes             uint64 `json:"etcd_probes,omitempty"`
 	AMQPProbes             uint64 `json:"amqp_probes,omitempty"`
 	SearchProbes           uint64 `json:"search_probes,omitempty"`
+	GRPCProbes             uint64 `json:"grpc_probes,omitempty"`
 }
 
 type Event struct {
@@ -445,6 +446,7 @@ type Store struct {
 	totalEtcdProbes             uint64
 	totalAMQPProbes             uint64
 	totalSearchProbes           uint64
+	totalGRPCProbes             uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -900,6 +902,7 @@ type Tx struct {
 	etcdProbes         uint64
 	amqpProbes         uint64
 	searchProbes       uint64
+	grpcProbes         uint64
 	pending            []pendingSignal
 }
 
@@ -971,6 +974,11 @@ func (tx *Tx) MarkAMQPProbe() {
 // MarkSearchProbe records a synthetic Elasticsearch/OpenSearch cluster decoy interaction.
 func (tx *Tx) MarkSearchProbe() {
 	tx.searchProbes++
+}
+
+// MarkGRPCProbe records a gRPC / HTTP/2 wire-protocol decoy interaction.
+func (tx *Tx) MarkGRPCProbe() {
+	tx.grpcProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1617,6 +1625,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.EtcdProbes += tx.etcdProbes
 		s.total.AMQPProbes += tx.amqpProbes
 		s.total.SearchProbes += tx.searchProbes
+		s.total.GRPCProbes += tx.grpcProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
@@ -1626,6 +1635,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.totalEtcdProbes += tx.etcdProbes
 		s.totalAMQPProbes += tx.amqpProbes
 		s.totalSearchProbes += tx.searchProbes
+		s.totalGRPCProbes += tx.grpcProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++

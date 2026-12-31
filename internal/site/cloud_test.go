@@ -244,8 +244,8 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
@@ -281,6 +281,14 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	k8sESBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["elasticsearch_url"])
 	if err != nil {
 		t.Fatalf("decode elasticsearch_url: %v", err)
+	}
+	k8sGRPCEndpointBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["grpc_endpoint"])
+	if err != nil {
+		t.Fatalf("decode grpc_endpoint: %v", err)
+	}
+	k8sGRPCAuthBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["grpc_auth_token"])
+	if err != nil {
+		t.Fatalf("decode grpc_auth_token: %v", err)
 	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
@@ -320,13 +328,17 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected K8s elasticsearch_url %q (err=%v)", string(k8sESBytes), err)
 	}
 	kePass, _ := keURL.User.Password()
-	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok {
-		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q want=%q",
-			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, rawTok)
+	if string(k8sGRPCEndpointBytes) != "grpc.helios-ops.internal:50051" {
+		t.Fatalf("unexpected K8s grpc_endpoint %q", string(k8sGRPCEndpointBytes))
+	}
+	k8sGRPCTok := string(k8sGRPCAuthBytes)
+	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q want=%q",
+			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, rawTok)
 	}
 	slot := store.EpochWindow().Current
 	for label, pass := range map[string]string{
-		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass,
+		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass, "grpc": k8sGRPCTok,
 	} {
 		if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass); !ok || cl.Channel != scene.ChannelK8sAPI {
 			t.Fatalf("K8s %s password failed scene.VerifyAnyToken: cl=%+v ok=%v", label, cl, ok)
@@ -345,9 +357,134 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected GraphQL response: err=%v doc=%+v", err, gqlDoc)
 	}
 
+	// Worker C redeems K8s grpc_auth_token via Bearer on POST /api/v1/auth/exchange.
+	grpcExRec := doReq(s, "POST", "/api/v1/auth/exchange", "192.0.2.93", "grpc-k8s-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + k8sGRPCTok, "Content-Type": "application/json"}, `{}`)
+	if grpcExRec.Code != http.StatusOK {
+		t.Fatalf("auth/exchange with K8s grpc_auth_token: code=%d body=%s", grpcExRec.Code, grpcExRec.Body.String())
+	}
+
 	snap := store.Snapshot()
-	if snap.Total.Correlations < 1 {
-		t.Fatalf("expected correlation after cross-worker K8s token GraphQL redemption, got %+v", snap.Total)
+	if snap.Total.Correlations < 2 {
+		t.Fatalf("expected correlations>=2 after cross-worker K8s GraphQL and grpc_auth_token redemption, got %+v", snap.Total)
+	}
+}
+
+func TestK8sSecretsGRPCLuresCustomProfileOpSec(t *testing.T) {
+	customJSON := []byte(`{
+		"version": "kestrel-v1",
+		"product": "Kestrel Bank Ops",
+		"org": "Kestrel Financial",
+		"domain": "core.kestrel.internal",
+		"server_header": "envoy/1.30",
+		"token_prefix": "ksk",
+		"seed": 55123,
+		"deep_loop_depth": 4,
+		"cookie_name": "ks_sid",
+		"regions": ["us-east-1"],
+		"tiers": ["edge", "core"],
+		"services": [
+			{"slug": "ledger-api", "name": "Ledger API", "owner": "core", "port": 8443, "summary": "Ledger."},
+			{"slug": "vault-proxy", "name": "Vault Proxy", "owner": "sec", "port": 8200, "summary": "Vault."}
+		],
+		"lure_accounts": [{"username": "svc-kestrel-db", "role": "deployer", "scope": "read:services"}]
+	}`)
+	cw, err := scene.Compile(customJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cStore, err := engine.New(cw, engine.Defaults(), engine.Options{
+		InstanceSecret:   []byte("custom-k8s-grpc-secret-012345678"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cStore.Close()
+	cSite := New(cStore)
+
+	secRec1 := doReq(cSite, "GET", "/api/v1/namespaces/prod/secrets", "198.51.100.41", "kubectl/1.30", nil, "")
+	secRec2 := doReq(cSite, "GET", "/api/v1/namespaces/prod/secrets", "198.51.100.41", "kubectl/1.30", nil, "")
+	if secRec1.Code != http.StatusOK || secRec2.Code != http.StatusOK {
+		t.Fatalf("custom K8s secrets status=%d/%d", secRec1.Code, secRec2.Code)
+	}
+
+	forbidden := []string{"helios", "hl_sid", "hlia", "hlk", "ouroboros"}
+	lowerBody := strings.ToLower(secRec1.Body.String())
+	for _, bad := range forbidden {
+		if strings.Contains(lowerBody, bad) {
+			t.Fatalf("custom K8s secrets leaked %q in body: %s", bad, secRec1.Body.String())
+		}
+	}
+	for k, vals := range secRec1.Header() {
+		for _, v := range vals {
+			lv := strings.ToLower(k + ": " + v)
+			for _, bad := range forbidden {
+				if strings.Contains(lv, bad) {
+					t.Fatalf("custom K8s secrets leaked %q in header %s: %s", bad, k, v)
+				}
+			}
+		}
+	}
+
+	var secList1, secList2 struct {
+		Items []struct {
+			Data map[string]string `json:"data"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(secRec1.Body.Bytes(), &secList1); err != nil || len(secList1.Items) < 2 {
+		t.Fatalf("unmarshal custom SecretList 1: err=%v items=%d", err, len(secList1.Items))
+	}
+	if err := json.Unmarshal(secRec2.Body.Bytes(), &secList2); err != nil || len(secList2.Items) < 2 {
+		t.Fatalf("unmarshal custom SecretList 2: err=%v items=%d", err, len(secList2.Items))
+	}
+	for idx, item := range secList1.Items {
+		for k, b64val := range item.Data {
+			rawVal, err := base64.StdEncoding.DecodeString(b64val)
+			if err != nil {
+				t.Fatalf("custom K8s items[%d].data[%q] invalid base64: %v", idx, k, err)
+			}
+			lower := strings.ToLower(string(rawVal))
+			for _, bad := range forbidden {
+				if strings.Contains(lower, bad) {
+					t.Fatalf("custom K8s items[%d].data[%q] leaked %q after base64 decode: %s", idx, k, bad, string(rawVal))
+				}
+			}
+		}
+	}
+
+	epBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["grpc_endpoint"])
+	if err != nil || string(epBytes) != "grpc.core.kestrel.internal:50051" {
+		t.Fatalf("unexpected custom K8s grpc_endpoint=%q err=%v", string(epBytes), err)
+	}
+	tokBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["grpc_auth_token"])
+	if err != nil {
+		t.Fatalf("decode custom K8s grpc_auth_token: %v", err)
+	}
+	tokBytes2, err := base64.StdEncoding.DecodeString(secList2.Items[1].Data["grpc_auth_token"])
+	if err != nil {
+		t.Fatalf("decode custom K8s grpc_auth_token (repeat): %v", err)
+	}
+	rawTokBytes, err := base64.StdEncoding.DecodeString(secList1.Items[0].Data["token"])
+	if err != nil {
+		t.Fatalf("decode custom K8s items[0].data.token: %v", err)
+	}
+	customTok := string(tokBytes)
+	if !strings.HasPrefix(customTok, "ksk_") || customTok != string(rawTokBytes) || customTok != string(tokBytes2) {
+		t.Fatalf("unexpected custom K8s grpc_auth_token=%q raw=%q repeat=%q", customTok, string(rawTokBytes), string(tokBytes2))
+	}
+	if tv := cStore.VerifyToken(customTok); !tv.Valid || tv.ChannelID != scene.ChannelK8sAPI {
+		t.Fatalf("custom K8s grpc_auth_token failed VerifyToken: %+v", tv)
+	}
+
+	// Cross-worker redemption of custom K8s grpc_auth_token.
+	exRec := doReq(cSite, "POST", "/api/v1/auth/exchange", "203.0.113.94", "custom-grpc-k8s/1.0",
+		map[string]string{"Authorization": "Bearer " + customTok, "Content-Type": "application/json"}, `{}`)
+	if exRec.Code != http.StatusOK {
+		t.Fatalf("custom K8s grpc_auth_token cross-worker exchange failed: %d %s", exRec.Code, exRec.Body.String())
+	}
+	if snap := cStore.Snapshot(); snap.Total.Correlations < 1 {
+		t.Fatalf("expected custom K8s correlation >= 1, got %+v", snap.Total)
 	}
 }
 

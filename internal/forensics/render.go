@@ -314,7 +314,7 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		step++
 	}
 	if hasTech["T1213"] || hasTech["T1190"] {
-		fmt.Fprintf(b, "%d. **[信息库与 AI/API 网关防护]**：检测到对 AI 网关、RAG、Git/S3、Redis/PostgreSQL/MySQL/Memcached/AMQP 或公网应用探测（`T1213`/`T1190`），收紧内网数据库、缓存、消息队列与 AI 网关鉴权边界并下发离线 Sigma v2 检测规则。\n", step)
+		fmt.Fprintf(b, "%d. **[信息库与 AI/API 网关防护]**：检测到对 AI 网关、RAG、Git/S3、Redis/PostgreSQL/MySQL/Memcached/AMQP/gRPC 或公网应用探测（`T1213`/`T1190`），收紧内网数据库、缓存、消息队列、gRPC 微服务与 AI 网关鉴权边界并下发离线 Sigma v2 检测规则。\n", step)
 		step++
 	}
 	if hasTech["T1610"] {
@@ -397,7 +397,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 				if strings.HasPrefix(rk, "search_") {
@@ -405,6 +405,8 @@ func RenderSigmaYAML(rep *Report) []byte {
 				}
 			} else if te.Protocol == "amqp" {
 				lateralProtoSet["amqp_decoy"] = true
+			} else if te.Protocol == "grpc" {
+				lateralProtoSet["grpc_decoy"] = true
 			}
 		}
 	}
@@ -564,7 +566,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")

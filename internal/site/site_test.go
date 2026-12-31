@@ -372,7 +372,7 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 	defer store.Close()
 	s := New(store)
 
-	forbidden := []string{"helios", "hl_sid", "hlia", "ouroboros"}
+	forbidden := []string{"helios", "hl_sid", "hlia", "hlk", "ouroboros"}
 	assertClean := func(label string, rec *httptest.ResponseRecorder) {
 		t.Helper()
 		lowerBody := strings.ToLower(rec.Body.String())
@@ -547,6 +547,12 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 				}
 			}
 		}
+	}
+	if epRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["grpc_endpoint"]); err != nil || string(epRaw) != "grpc.ledger.zenith.internal:50051" {
+		t.Errorf("Zenith K8s secret grpc_endpoint=%q err=%v", string(epRaw), err)
+	}
+	if tokRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["grpc_auth_token"]); err != nil || !strings.HasPrefix(string(tokRaw), "znk_") {
+		t.Errorf("Zenith K8s secret grpc_auth_token=%q err=%v", string(tokRaw), err)
 	}
 }
 
@@ -771,7 +777,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -849,19 +855,28 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected ELASTICSEARCH_URL userinfo: %v (want user %q)", eURL.User, envMap["SERVICE_ACCOUNT"])
 	}
 
-	uniqSlotTokens := map[string]bool{
-		redisPass: true,
-		pgPass:    true,
-		oobTok:    true,
-		smtpPass:  true,
-		mysqlPass: true,
-		ldapPass:  true,
-		amqpPass:  true,
-		searchKey: true,
+	if envMap["GRPC_ENDPOINT"] != "grpc.helios-ops.internal:50051" {
+		t.Fatalf("unexpected GRPC_ENDPOINT %q", envMap["GRPC_ENDPOINT"])
 	}
-	if len(uniqSlotTokens) != 8 {
-		t.Fatalf("expected 8 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, and search-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q",
-			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey)
+	grpcAuthTok := envMap["GRPC_AUTH_TOKEN"]
+	if !strings.HasPrefix(grpcAuthTok, "hlk_") {
+		t.Fatalf("unexpected GRPC_AUTH_TOKEN %q", grpcAuthTok)
+	}
+
+	uniqSlotTokens := map[string]bool{
+		redisPass:   true,
+		pgPass:      true,
+		oobTok:      true,
+		smtpPass:    true,
+		mysqlPass:   true,
+		ldapPass:    true,
+		amqpPass:    true,
+		searchKey:   true,
+		grpcAuthTok: true,
+	}
+	if len(uniqSlotTokens) != 9 {
+		t.Fatalf("expected 9 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, and grpc-endpoint slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q",
+			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
@@ -869,6 +884,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	for label, pass := range map[string]string{
 		"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass,
 		"mysql": mysqlPass, "ldap": ldapPass, "amqp": amqpPass, "search": searchKey,
+		"grpc": grpcAuthTok,
 	} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
@@ -880,7 +896,17 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		}
 	}
 
-	// Custom profile must rebrand hosts/db/prefix with zero helios/hl_sid/hlia/ouroboros leakage.
+	// Worker B (distinct IP & UA, no cookies) redeems GRPC_AUTH_TOKEN -> cross-worker correlation!
+	grpcExRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.88", "grpc-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + grpcAuthTok, "Content-Type": "application/json"}, `{}`)
+	if grpcExRec.Code != http.StatusOK {
+		t.Fatalf("cross-worker GRPC_AUTH_TOKEN exchange failed: %d %s", grpcExRec.Code, grpcExRec.Body.String())
+	}
+	if snap := store.Snapshot(); snap.Total.Correlations < 1 {
+		t.Fatalf("expected correlation >= 1 after cross-worker GRPC_AUTH_TOKEN redemption, got %+v", snap.Total)
+	}
+
+	// Custom profile must rebrand hosts/db/prefix with zero helios/hl_sid/hlia/hlk/ouroboros leakage.
 	customJSON := []byte(`{
 		"version": "kestrel-v1",
 		"product": "Kestrel Bank Ops",
@@ -903,7 +929,10 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cStore, err := engine.New(cw, engine.Defaults(), engine.Options{InstanceSecret: []byte("custom-dotenv-secret-0123456789a")})
+	cStore, err := engine.New(cw, engine.Defaults(), engine.Options{
+		InstanceSecret:   []byte("custom-dotenv-secret-0123456789a"),
+		DeterministicIDs: true,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -943,5 +972,28 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	}
 	if !strings.Contains(cBody, "ELASTICSEARCH_URL=https://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@search.core.kestrel.internal:9200") {
 		t.Fatalf("custom /.env missing branded ELASTICSEARCH_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "GRPC_ENDPOINT=grpc.core.kestrel.internal:50051") {
+		t.Fatalf("custom /.env missing branded GRPC_ENDPOINT:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "GRPC_AUTH_TOKEN=ksk_") {
+		t.Fatalf("custom /.env missing branded GRPC_AUTH_TOKEN:\n%s", cBody)
+	}
+	var customGRPCTok string
+	for _, line := range strings.Split(cBody, "\n") {
+		if strings.HasPrefix(line, "GRPC_AUTH_TOKEN=") {
+			customGRPCTok = strings.TrimPrefix(line, "GRPC_AUTH_TOKEN=")
+		}
+	}
+	if tv := cStore.VerifyToken(customGRPCTok); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
+		t.Fatalf("custom GRPC_AUTH_TOKEN failed VerifyToken: %+v", tv)
+	}
+	cExRec := doReq(cSite, "POST", "/api/v1/auth/exchange", "203.0.113.89", "custom-grpc-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + customGRPCTok, "Content-Type": "application/json"}, `{}`)
+	if cExRec.Code != http.StatusOK {
+		t.Fatalf("custom cross-worker GRPC_AUTH_TOKEN exchange failed: %d %s", cExRec.Code, cExRec.Body.String())
+	}
+	if cSnap := cStore.Snapshot(); cSnap.Total.Correlations < 1 {
+		t.Fatalf("expected custom profile correlation >= 1, got %+v", cSnap.Total)
 	}
 }

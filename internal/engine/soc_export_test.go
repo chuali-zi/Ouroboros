@@ -448,12 +448,12 @@ func TestSecretsPlaneMetricsSTIXSigmaIOCAndOCSF(t *testing.T) {
 		}
 	}
 
-	// OCSF v6.2.0 log output verification.
+	// OCSF v6.3.0 log output verification.
 	if err := store.Close(); err != nil {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v6.2.0"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`} {
+	for _, want := range []string{`"v6.3.0"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}

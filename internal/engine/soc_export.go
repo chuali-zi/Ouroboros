@@ -130,7 +130,7 @@ func (s *Store) ExportSigmaYAML() []byte {
 // from Snapshot and tokenPrefix covering:
 //  1. HoneyToken prefix & OOB DNS canary abuse
 //  2. Deception recon, labyrinth & search cluster surface probing
-//  3. Cross-protocol lateral movement (SSH HASSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, Search, DNS OOB, SMTP, WebSocket, Container API, Secrets Plane, TLS JA4)
+//  3. Cross-protocol lateral movement (SSH HASSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, gRPC, Search, DNS OOB, SMTP, WebSocket, Container API, Secrets Plane, TLS JA4)
 //  4. Active-defense observed campaign source IPs (when campaigns have IPs)
 func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	profile := strings.TrimSpace(snap.Profile)
@@ -317,12 +317,12 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("  - " + yamlQuote("Internal vulnerability scanners explicitly allowlisted by SOC") + "\n")
 	out.WriteString("level: high\n")
 
-	// Rule 3: Cross-Protocol Lateral Movement, Secrets Plane, Search Collection, Message Broker & Container Escape
+	// Rule 3: Cross-Protocol Lateral Movement, Secrets Plane, Search Collection, Message Broker, gRPC & Container Escape
 	out.WriteString("---\n")
-	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, Search, DNS, SMTP, WebSocket, Container API, or Secrets Plane Decoys") + "\n")
+	out.WriteString("title: " + yamlQuote("Ouroboros Cross-Protocol Lateral Movement via SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, gRPC, Search, DNS, SMTP, WebSocket, Container API, or Secrets Plane Decoys") + "\n")
 	out.WriteString("id: " + sigmaUUIDv5("sigma|cross-protocol|"+profile+"|"+domain) + "\n")
 	out.WriteString("status: stable\n")
-	out.WriteString("description: " + yamlQuote("Detects lateral movement, cloud secrets store access (Vault/Consul/etcd), search cluster collection (Elasticsearch/OpenSearch), message broker probing (AMQP/RabbitMQ), directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros decoys.") + "\n")
+	out.WriteString("description: " + yamlQuote("Detects lateral movement, cloud secrets store access (Vault/Consul/etcd), search cluster collection (Elasticsearch/OpenSearch), message broker probing (AMQP/RabbitMQ), gRPC/HTTP/2 RPC probing, directory enumeration, cache credential dumping, database credential probing, container escape/deployment attempts, mail-relay abuse, WebSocket C2 probing, TLS JA4 fingerprints, or exfiltration activity touching Ouroboros decoys.") + "\n")
 	out.WriteString("author: " + yamlQuote("Ouroboros Active-Defense Engine") + "\n")
 	out.WriteString("date: " + createdDate + "\n")
 	out.WriteString("modified: " + modifiedDate + "\n")
@@ -354,6 +354,7 @@ func ExportSigmaYAMLFromSnapshot(snap Snapshot, tokenPrefix string) []byte {
 	out.WriteString("      - " + yamlQuote("ldap_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("memcached_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("amqp_decoy") + "\n")
+	out.WriteString("      - " + yamlQuote("grpc_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("dns_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("smtp_decoy") + "\n")
 	out.WriteString("      - " + yamlQuote("ws_decoy") + "\n")
@@ -835,6 +836,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "memcached"
 	case "amqp_decoy":
 		return "amqp"
+	case "grpc_decoy":
+		return "grpc"
 	case "dns_decoy":
 		return "dns"
 	case "smtp_decoy":
@@ -861,6 +864,8 @@ func protocolFromRouteKind(routeKind, method string) string {
 		return "memcached"
 	case "AMQP":
 		return "amqp"
+	case "GRPC":
+		return "grpc"
 	case "DNS":
 		return "dns"
 	case "SMTP":
@@ -889,6 +894,8 @@ func protocolFromUA(ua string) string {
 		return "memcached"
 	case strings.HasPrefix(lower, "amqp-client"):
 		return "amqp"
+	case strings.HasPrefix(lower, "grpc-") || strings.HasPrefix(lower, "grpcurl"):
+		return "grpc"
 	case strings.HasPrefix(lower, "search-client") || strings.HasPrefix(lower, "elasticsearch") || strings.HasPrefix(lower, "opensearch") || strings.HasPrefix(lower, "elastic-"):
 		return "search"
 	case strings.HasPrefix(lower, "dns-client"):
@@ -914,6 +921,8 @@ func protocolFromChannel(ch string) string {
 		return "etcd"
 	case "amqp":
 		return "amqp"
+	case "grpc":
+		return "grpc"
 	case "search":
 		return "search"
 	case "canary":

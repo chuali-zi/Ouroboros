@@ -223,6 +223,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	memcachedAddr := "cache." + w.Domain() + ":11211"
 	amqpURL := "amqp://" + svcAccount + ":" + rawTok + "@mq." + w.Domain() + ":5672/" + w.BrandSlug()
 	elasticsearchURL := "https://" + svcAccount + ":" + rawTok + "@search." + w.Domain() + ":9200"
+	grpcEndpoint := "grpc." + w.Domain() + ":50051"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -276,6 +277,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"memcached_addr":    b64(memcachedAddr),
 				"amqp_url":          b64(amqpURL),
 				"elasticsearch_url": b64(elasticsearchURL),
+				"grpc_endpoint":     b64(grpcEndpoint),
+				"grpc_auth_token":   b64(rawTok),
 			},
 		},
 	}

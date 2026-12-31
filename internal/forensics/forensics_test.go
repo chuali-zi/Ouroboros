@@ -752,6 +752,47 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			}),
 			wantTech: "T1530",
 		},
+		{
+			name: "T1213 via Native grpc_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"record_type": "event",
+				"event": map[string]any{
+					"at": t0, "campaign_id": "c21", "ip": "203.0.113.92", "user_agent": "grpc-client/grpcurl-1.9", "method": "GRPC", "path": "/grpc/rpc", "route_kind": "grpc_decoy", "status": 200,
+				},
+			}),
+			wantTech: "T1213",
+		},
+		{
+			name: "T1213 via OCSF 2004 grpc_decoy event",
+			line: mustMarshalLine(t, map[string]any{
+				"class_uid":    2004,
+				"category_uid": 2,
+				"type_uid":     200401,
+				"activity_id":  1,
+				"severity_id":  1,
+				"time":         t0.Add(12 * time.Second).UnixMilli(),
+				"message":      "GRPC /grpc/reflection -> 200 (grpc_decoy)",
+				"finding_info": map[string]any{
+					"uid":          "evt-c21-2",
+					"title":        "Ouroboros Decoy Event: grpc_decoy",
+					"types":        []string{"grpc_decoy"},
+					"created_time": t0.Add(12 * time.Second).UnixMilli(),
+				},
+				"src_endpoint": map[string]any{"ip": "203.0.113.93"},
+				"unmapped": map[string]any{
+					"record_type": "event",
+					"campaign_id": "c21",
+					"worker_id":   "w-grpc-ocsf",
+					"user_agent":  "grpc-client/grpc-go-1.68",
+					"rule":        "grpc_decoy",
+					"severity":    "info",
+					"path":        "/grpc/reflection",
+					"method":      "GRPC",
+					"status":      200,
+				},
+			}),
+			wantTech: "T1213",
+		},
 	}
 
 	allLines := make([]string, 0, len(tests))
@@ -831,13 +872,13 @@ func TestMITREAllTenTechniques(t *testing.T) {
 	if combined.Summary.MITRECount != 14 {
 		t.Errorf("MITRECount=%d, want 14", combined.Summary.MITRECount)
 	}
-	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached", "vault", "consul", "etcd", "amqp", "search"} {
+	for _, wantProto := range []string{"smtp", "mysql", "container_api", "ldap", "memcached", "vault", "consul", "etcd", "amqp", "grpc", "search"} {
 		if !slices.Contains(combined.Summary.Protocols, wantProto) {
 			t.Errorf("Summary.Protocols missing %s: %v", wantProto, combined.Summary.Protocols)
 		}
 	}
-	// Verify c10..c20 promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
-	var foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20 bool
+	// Verify c10..c21 promoted at least to L2 (isProbeEvent) and render in Sigma + Markdown.
+	var foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20, foundC21 bool
 	for _, camp := range combined.Campaigns {
 		switch camp.CampaignID {
 		case "c10":
@@ -895,19 +936,24 @@ func TestMITREAllTenTechniques(t *testing.T) {
 			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "search") || !slices.Contains(camp.MITRETechniques, "T1530") || slices.Contains(camp.MITRETechniques, "T1213") {
 				t.Errorf("unexpected c20 Search OCSF campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
 			}
+		case "c21":
+			foundC21 = true
+			if camp.RecommendedTier != "L2" || !slices.Contains(camp.Protocols, "grpc") || !slices.Contains(camp.MITRETechniques, "T1213") || slices.Contains(camp.MITRETechniques, "T1530") {
+				t.Errorf("unexpected c21 gRPC campaign report: tier=%s protos=%v mitre=%v", camp.RecommendedTier, camp.Protocols, camp.MITRETechniques)
+			}
 		}
 	}
-	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 || !foundC15 || !foundC16 || !foundC17 || !foundC18 || !foundC19 || !foundC20 {
-		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v c15=%v c16=%v c17=%v c18=%v c19=%v c20=%v", foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20)
+	if !foundC10 || !foundC11 || !foundC12 || !foundC13 || !foundC14 || !foundC15 || !foundC16 || !foundC17 || !foundC18 || !foundC19 || !foundC20 || !foundC21 {
+		t.Fatalf("combined report missing campaigns: c10=%v c11=%v c12=%v c13=%v c14=%v c15=%v c16=%v c17=%v c18=%v c19=%v c20=%v c21=%v", foundC10, foundC11, foundC12, foundC13, foundC14, foundC15, foundC16, foundC17, foundC18, foundC19, foundC20, foundC21)
 	}
 	sigmaYAML := string(RenderSigmaYAML(combined))
-	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, `"amqp_decoy"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`, `"search_query"`, `"search_cat_indices"`, "selection_search_decoy:", `"search_"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002", "attack.t1555.006", "attack.t1530"} {
+	for _, want := range []string{`"smtp_decoy"`, `"mysql_decoy"`, `"container_api_create"`, `"ldap_decoy"`, `"memcached_decoy"`, `"amqp_decoy"`, `"grpc_decoy"`, `"vault_secret_data"`, `"consul_kv"`, `"etcd_kv_range"`, `"search_query"`, `"search_cat_indices"`, "selection_search_decoy:", `"search_"`, "attack.t1071.003", "attack.execution", "attack.t1610", "attack.discovery", "attack.t1087.002", "attack.t1555.006", "attack.t1530"} {
 		if !strings.Contains(sigmaYAML, want) {
 			t.Errorf("RenderSigmaYAML missing %s:\n%s", want, sigmaYAML)
 		}
 	}
 	mdReport := string(RenderMarkdown(combined))
-	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固", "T1555.006", "Credentials from Password Stores: Cloud Secrets Management Stores", "云密钥库与控制面加固", "T1530", "Data from Cloud Storage", "云存储与搜索引擎集群加固", "AMQP"} {
+	for _, want := range []string{"T1071.003", "Application Layer Protocol: Mail Protocols", "T1610", "Deploy Container", "容器运行时与镜像仓库加固", "T1087.002", "Account Discovery: Domain Account", "目录服务与域账户枚举加固", "T1555.006", "Credentials from Password Stores: Cloud Secrets Management Stores", "云密钥库与控制面加固", "T1530", "Data from Cloud Storage", "云存储与搜索引擎集群加固", "AMQP", "gRPC"} {
 		if !strings.Contains(mdReport, want) {
 			t.Errorf("RenderMarkdown missing %q", want)
 		}
@@ -1769,5 +1815,172 @@ func TestSearchAndAMQPAttributionAndRegressionGuards(t *testing.T) {
 	}
 	if !slices.Contains(repSpoof.Summary.Protocols, "search") || slices.Contains(repSpoof.Summary.Protocols, "amqp") {
 		t.Errorf("spoofed UA hijacked search protocol: got %v", repSpoof.Summary.Protocols)
+	}
+}
+
+func TestGRPCAttributionAndSpoofUAGuard(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 9, 30, 0, 0, time.UTC)
+
+	// 1. gRPC attribution via route_kind, method, /grpc paths, UA fallback, and credential redemption (T1213 + T1078).
+	grpcCases := []struct {
+		name        string
+		event       map[string]any
+		wantT1078   bool
+		wantMinTier string
+	}{
+		{
+			name:        "grpc_route_kind",
+			event:       map[string]any{"at": t0, "campaign_id": "grpc-rk", "ip": "203.0.113.111", "route_kind": "grpc_decoy"},
+			wantMinTier: "L2",
+		},
+		{
+			name:        "grpc_method_only",
+			event:       map[string]any{"at": t0, "campaign_id": "grpc-method", "ip": "203.0.113.112", "method": "GRPC"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "grpc_path_root",
+			event:       map[string]any{"at": t0, "campaign_id": "grpc-path-root", "ip": "203.0.113.113", "path": "/grpc"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "grpc_path_sub_rpc",
+			event:       map[string]any{"at": t0, "campaign_id": "grpc-path-rpc", "ip": "203.0.113.114", "path": "/grpc/rpc"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "grpc_path_sub_reflection",
+			event:       map[string]any{"at": t0, "campaign_id": "grpc-path-refl", "ip": "203.0.113.115", "path": "/grpc/reflection"},
+			wantMinTier: "L1",
+		},
+		{
+			name:        "grpc_ua_only",
+			event:       map[string]any{"at": t0, "campaign_id": "grpc-ua", "ip": "203.0.113.116", "user_agent": "grpc-client/grpcurl-1.9"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "grpc_post_ua_fallback",
+			event: map[string]any{
+				"at": t0, "campaign_id": "grpc-post-ua", "ip": "203.0.113.117",
+				"method": "POST", "path": "/acme.auth.v1.TokenService/IssueSession", "user_agent": "grpc-client/grpc-go-1.68",
+			},
+			wantMinTier: "L1",
+		},
+		{
+			name: "grpc_credential_redemption",
+			event: map[string]any{
+				"at": t0, "campaign_id": "grpc-redeem", "ip": "203.0.113.118",
+				"user_agent": "grpc-client/worker-9", "method": "GRPC", "path": "/grpc/rpc",
+				"route_kind": "grpc_decoy", "honeytoken_id": "ht-grpc-001", "token_action": "redeemed",
+			},
+			wantT1078:   true,
+			wantMinTier: "L3",
+		},
+	}
+
+	for _, tc := range grpcCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "grpc") {
+			t.Errorf("%s: Protocols=%v, want \"grpc\"", tc.name, rep.Summary.Protocols)
+		}
+		var sawT1213, sawT1078, sawT1530 bool
+		for _, m := range rep.MITRE {
+			switch m.TechniqueID {
+			case "T1213":
+				sawT1213 = true
+			case "T1078":
+				sawT1078 = true
+			case "T1530":
+				sawT1530 = true
+			}
+		}
+		if !sawT1213 || sawT1530 {
+			t.Errorf("%s: MITRE=%+v, want T1213 without T1530", tc.name, rep.MITRE)
+		}
+		if tc.wantT1078 && !sawT1078 {
+			t.Errorf("%s: expected T1078 on credential redemption, got %+v", tc.name, rep.MITRE)
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		if !strings.Contains(sigma, `"grpc_decoy"`) {
+			t.Errorf("%s: RenderSigmaYAML missing \"grpc_decoy\":\n%s", tc.name, sigma)
+		}
+	}
+
+	// 2. Spoofed grpc-client/ UA MUST NOT hijack explicit protocols or trigger false-positive T1213.
+	spoofCases := []struct {
+		name      string
+		event     map[string]any
+		wantProto string
+		wantTech  string
+	}{
+		{
+			name: "spoof_grpc_ua_on_search",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-grpc-search", "ip": "203.0.113.120",
+				"user_agent": "grpc-client/spoof", "method": "POST", "path": "/audit-2026/_search", "route_kind": "search_query", "status": 200,
+			},
+			wantProto: "search",
+			wantTech:  "T1530",
+		},
+		{
+			name: "spoof_grpc_ua_on_vault",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-grpc-vault", "ip": "203.0.113.121",
+				"user_agent": "grpc-client/spoof", "method": "GET", "path": "/v1/secret/data/prod/db", "route_kind": "vault_secret_data", "status": 200,
+			},
+			wantProto: "vault",
+			wantTech:  "T1555.006",
+		},
+		{
+			name: "spoof_grpc_ua_on_http_recon",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-grpc-env", "ip": "203.0.113.122",
+				"user_agent": "grpc-client/spoof", "method": "GET", "path": "/.env", "route_kind": "recon_env", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "T1552.001",
+		},
+		{
+			name: "spoof_grpc_ua_on_plain_get",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-grpc-get", "ip": "203.0.113.123",
+				"user_agent": "grpc-client/spoof", "method": "GET", "path": "/healthz", "status": 200,
+			},
+			wantProto: "http",
+			wantTech:  "",
+		},
+	}
+
+	for _, tc := range spoofCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "grpc") {
+			t.Errorf("%s: Protocols=%v, want %q without \"grpc\"", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		var sawWant, sawT1213 bool
+		for _, m := range rep.MITRE {
+			if m.TechniqueID == tc.wantTech {
+				sawWant = true
+			}
+			if m.TechniqueID == "T1213" {
+				sawT1213 = true
+			}
+		}
+		if sawT1213 {
+			t.Errorf("%s: spoofed grpc-client/ UA falsely triggered T1213: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantTech != "" && !sawWant {
+			t.Errorf("%s: expected MITRE %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+		}
 	}
 }

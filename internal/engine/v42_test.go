@@ -466,8 +466,8 @@ func TestJA4AndWebSocketSessionTelemetryAndSOCExports(t *testing.T) {
 		if err := json.Unmarshal(sc.Bytes(), &f); err != nil {
 			t.Fatalf("unmarshal OCSF: %v", err)
 		}
-		if f.Metadata.Product.Version != "v6.2.0" {
-			t.Fatalf("OCSF product version=%q, want v6.2.0", f.Metadata.Product.Version)
+		if f.Metadata.Product.Version != "v6.3.0" {
+			t.Fatalf("OCSF product version=%q, want v6.3.0", f.Metadata.Product.Version)
 		}
 		if f.Unmapped["record_type"] == "event" && f.Unmapped["ja4"] == ja4A {
 			sawOCSFJA4 = true

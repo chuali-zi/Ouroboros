@@ -173,7 +173,7 @@ func TestRecordAMQPAndSearchProbesCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatalf("HTTP redemption of ChannelSearch token failed: err=%v cid=%s", err, httpRedeem.CampaignID)
 	}
 
-	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v6.2.0 output.
+	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v6.3.0 output.
 	snap := store.Snapshot()
 	if snap.Total.AMQPProbes != 2 || snap.Total.SearchProbes != 1 || snap.Total.Correlations < 3 {
 		t.Fatalf("unexpected totals: amqp=%d search=%d corr=%d", snap.Total.AMQPProbes, snap.Total.SearchProbes, snap.Total.Correlations)
@@ -280,7 +280,7 @@ func TestRecordAMQPAndSearchProbesCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v6.2.0"`, `"amqp_decoy"`, `"/amqp/publish"`, `"AMQP"`, `"search_query"`, `"/audit-2026/_search"`} {
+	for _, want := range []string{`"v6.3.0"`, `"amqp_decoy"`, `"/amqp/publish"`, `"AMQP"`, `"search_query"`, `"/audit-2026/_search"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}
