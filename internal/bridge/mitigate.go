@@ -515,7 +515,7 @@ func compileMitigationNginx(m compiledMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1024 + len(m.allAddrs)*32 + len(m.routes)*256 + len(m.tokenIDs)*40)
 
-	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Virtual Patch & Active Containment (nginx)\n")
+	b.WriteString("# Ouroboros v7.3.0 Zero-Refactor Virtual Patch & Active Containment (nginx)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s", m.source, m.runID)
 	if m.generatedAt != "" {
 		fmt.Fprintf(&b, " generated_at=%s", m.generatedAt)
@@ -599,7 +599,7 @@ func compileMitigationEnvoy(m compiledMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1536 + len(m.allAddrs)*96 + len(m.routes)*160 + len(m.tokenIDs)*96)
 
-	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Virtual Patch & Active Containment (envoy)\n")
+	b.WriteString("# Ouroboros v7.3.0 Zero-Refactor Virtual Patch & Active Containment (envoy)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s", m.source, m.runID)
 	if m.generatedAt != "" {
 		fmt.Fprintf(&b, " generated_at=%s", m.generatedAt)
@@ -736,7 +736,7 @@ func compileMitigationK8sNetPol(m compiledMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1024 + len(m.allAddrs)*48)
 
-	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Active Containment (k8s-netpol)\n")
+	b.WriteString("# Ouroboros v7.3.0 Zero-Refactor Active Containment (k8s-netpol)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s", m.source, m.runID)
 	if m.generatedAt != "" {
 		fmt.Fprintf(&b, " generated_at=%s", m.generatedAt)
@@ -842,7 +842,7 @@ func compileMitigationModSec(m compiledMitigationMeta) MitigationResult {
 	var b strings.Builder
 	b.Grow(1024 + (len(m.allAddrs)+len(m.routes)+len(m.tokenIDs))*180)
 
-	b.WriteString("# Ouroboros v7.2.0 Zero-Refactor Virtual Patch & Active Containment (modsec / OWASP CRS)\n")
+	b.WriteString("# Ouroboros v7.3.0 Zero-Refactor Virtual Patch & Active Containment (modsec / OWASP CRS)\n")
 	fmt.Fprintf(&b, "# source=%s run_id=%s", m.source, m.runID)
 	if m.generatedAt != "" {
 		fmt.Fprintf(&b, " generated_at=%s", m.generatedAt)

@@ -318,8 +318,8 @@ func TestCompileMitigationAllFourFormatsAndDeterminism(t *testing.T) {
 		}
 
 		body := string(resA.Body)
-		if !strings.HasPrefix(body, "# Ouroboros v7.2.0 Zero-Refactor ") {
-			t.Errorf("format %s missing v7.2.0 header prefix:\n%s", f.name, body)
+		if !strings.HasPrefix(body, "# Ouroboros v7.3.0 Zero-Refactor ") {
+			t.Errorf("format %s missing v7.3.0 header prefix:\n%s", f.name, body)
 		}
 		switch f.name {
 		case MitigationFormatNginx:

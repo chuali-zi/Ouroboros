@@ -1,10 +1,10 @@
-// Command ouroboros runs the Ouroboros v7.2.0 active-defense decoy server,
-// its isolated loopback-only observer console (with cluster control plane and
-// signed incident evidence bundle export), optional native TLS/JA4 listener,
-// optional async SIEM/SOAR telemetry exporter, optional HMAC verdict
-// federation & signed policy bundle distribution, pre-deployment doctor
-// auditor, offline campaign forensics analyzer, and standalone evidence
-// verifier.
+// Command ouroboros runs the Ouroboros v7.3.0 active-defense decoy server,
+// its isolated loopback-only observer console (with cluster control plane,
+// OASIS SARIF 2.1.0 active-defense export, and signed incident evidence bundle
+// export), optional native TLS/JA4 listener, optional async SIEM/SOAR telemetry
+// exporter, optional HMAC verdict federation & signed policy bundle
+// distribution, pre-deployment doctor auditor, offline campaign forensics
+// analyzer, and standalone evidence verifier.
 package main
 
 import (
@@ -45,6 +45,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
@@ -62,13 +63,13 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v7.2.0"
+const version = "v7.3.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-socks-listen ""] [-mongo-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""] [-siem-format ""] [-siem-url ""] [-siem-token-file ""] [-siem-index ""] [-evidence-key-file ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-socks-listen ""] [-mongo-listen ""] [-kafka-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""] [-siem-format ""] [-siem-url ""] [-siem-token-file ""] [-siem-index ""] [-evidence-key-file ""]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
-  ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json|cef|syslog|splunk-hec|ecs|bundle] [-campaign <id>] [-siem-index <idx>] [-evidence-key-file <file>] [-out <file|->]
+  ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json|sarif|cef|syslog|splunk-hec|ecs|bundle] [-campaign <id>] [-siem-index <idx>] [-evidence-key-file <file>] [-out <file|->]
   ouroboros verify-evidence -bundle <file.tar.gz> [-key-file <file>] [-require-signed] [-json]
   ouroboros demo [-out observation.html]
   ouroboros version
@@ -179,7 +180,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen, socksListen, mongoListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen, socksListen, mongoListen, kafkaListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile, canaryKeyFile string
 	var siemFormat, siemURL, siemTokenFile, siemIndex, evidenceKeyFile string
 	if cmd == "serve" {
@@ -202,6 +203,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&mqttListen, "mqtt-listen", "", "optional MQTT 3.1.1 / 3.1 IoT/OT broker wire-protocol decoy listen address (e.g. 0.0.0.0:1883, empty=off)")
 		flags.StringVar(&socksListen, "socks-listen", "", "optional SOCKS5 (RFC 1928/1929) internal proxy pivot decoy listen address (e.g. 0.0.0.0:1080, :1080, empty=off)")
 		flags.StringVar(&mongoListen, "mongo-listen", "", "optional MongoDB Wire Protocol (OP_MSG/OP_QUERY) decoy listen address (e.g. 0.0.0.0:27017, :27017, empty=off)")
+		flags.StringVar(&kafkaListen, "kafka-listen", "", "optional Apache Kafka binary wire protocol decoy listen address (e.g. 0.0.0.0:9092, :9092, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
 		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
 		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
@@ -1047,6 +1049,39 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var kafkaLn net.Listener
+	if kafkaListen != "" {
+		kafkaLn, err = server.Listen(kafkaListen)
+		if err != nil {
+			return fmt.Errorf("listen -kafka-listen: %w", err)
+		}
+		defer kafkaLn.Close()
+		kafkaCfg := kafkadecoy.DefaultConfig()
+		kafkaCfg.World = w
+		kafkaCfg.DelayMin = l.DelayMin
+		kafkaCfg.DelayMax = l.DelayMax
+		kafkaCfg.TokenChannel = scene.ChannelKafka
+		kafkaCfg.SigningKey = store.EpochWindow().Current.SigningKey
+		kafkaCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		kafkaCfg.MintToken = func(req kafkadecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelKafka
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		kafkaCfg.OnProbe = func(p kafkadecoy.Probe) {
+			_, _ = store.RecordKafkaProbe(toEngineKafkaProbe(p))
+		}
+		kafkaSrv := kafkadecoy.New(kafkaCfg)
+		ln := kafkaLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return kafkaSrv.Serve(runCtx, ln)
+		})
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	if tlsLn != nil {
 		tlsMode := "ephemeral self-signed"
@@ -1094,6 +1129,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if mongoLn != nil {
 		fmt.Fprintln(out, "MongoDB Decoy:", mongoLn.Addr().String())
+	}
+	if kafkaLn != nil {
+		fmt.Fprintln(out, "Kafka Decoy:", kafkaLn.Addr().String())
 	}
 	if fedHub != nil {
 		fedListenLabel := "off"
@@ -1700,6 +1738,50 @@ func toEngineMongoProbe(p mongodecoy.Probe) engine.MongoProbe {
 	}
 }
 
+func toEngineKafkaProbe(p kafkadecoy.Probe) engine.KafkaProbe {
+	var issued []engine.KafkaIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.KafkaIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.KafkaIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.KafkaProbe{
+		RemoteIP:        remoteIP,
+		ClientID:        p.ClientID,
+		ClientSoftware:  p.ClientSoftware,
+		AuthMechanism:   p.AuthMechanism,
+		Username:        p.Username,
+		AuthAttempted:   p.AuthAttempted,
+		AuthPayloadLen:  p.AuthPayloadLen,
+		WriteAttempted:  p.WriteAttempted,
+		APIKeys:         slices.Clone(p.APIKeys),
+		RequestCount:    p.RequestCount,
+		Topics:          slices.Clone(p.Topics),
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
 func browserTargetURL(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -1832,7 +1914,7 @@ func runDoctor(ctx context.Context, flags *flag.FlagSet, args []string, out io.W
 
 func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Writer) error {
 	inPath := flags.String("in", "", "input telemetry JSONL/OCSF file path or - for stdin (required)")
-	format := flags.String("format", "markdown", "output format: markdown, json, sigma, iocs-csv, timeline, timeline-json, cef, syslog, splunk-hec, ecs, or bundle")
+	format := flags.String("format", "markdown", "output format: markdown, json, sigma, iocs-csv, timeline, timeline-json, sarif, cef, syslog, splunk-hec, ecs, or bundle")
 	outPath := flags.String("out", "-", "output file path or - for stdout")
 	campaign := flags.String("campaign", "", "optional campaign ID filter")
 	siemIndex := flags.String("siem-index", "", "optional Splunk HEC index name (only valid with -format splunk-hec)")
@@ -1859,11 +1941,11 @@ func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Write
 	fmtName := strings.ToLower(strings.TrimSpace(*format))
 	isSIEMFormat := false
 	switch fmtName {
-	case "markdown", "json", "sigma", "iocs-csv", "timeline", "timeline-json", "bundle":
+	case "markdown", "json", "sigma", "iocs-csv", "timeline", "timeline-json", "sarif", "bundle":
 	case siem.FormatCEF, siem.FormatSyslog, siem.FormatSplunkHEC, siem.FormatECS:
 		isSIEMFormat = true
 	default:
-		return &exitError{code: 2, err: fmt.Errorf("invalid -format %q: must be markdown, json, sigma, iocs-csv, timeline, timeline-json, cef, syslog, splunk-hec, ecs, or bundle", *format)}
+		return &exitError{code: 2, err: fmt.Errorf("invalid -format %q: must be markdown, json, sigma, iocs-csv, timeline, timeline-json, sarif, cef, syslog, splunk-hec, ecs, or bundle", *format)}
 	}
 
 	campFilter := strings.TrimSpace(*campaign)
@@ -1967,6 +2049,15 @@ func runForensics(flags *flag.FlagSet, args []string, in io.Reader, out io.Write
 		rendered, err = forensics.RenderTimelineJSON(rep)
 		if err != nil {
 			return &exitError{code: 1, err: fmt.Errorf("forensics render timeline-json: %w", err)}
+		}
+	case "sarif":
+		tl := forensics.BuildTimeline(rep)
+		if campFilter != "" {
+			tl.Meta.CampaignFilter = campFilter
+		}
+		rendered, err = forensics.RenderSARIF(*rep, tl)
+		if err != nil {
+			return &exitError{code: 1, err: fmt.Errorf("forensics render sarif: %w", err)}
 		}
 	}
 
@@ -2495,7 +2586,7 @@ func inferLiveConfidenceTier(ev engine.Event, sigNames []string) string {
 func isLiveProbeRoute(rk string) bool {
 	switch strings.ToLower(rk) {
 	case "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy", "ldap_decoy",
-		"memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy",
+		"memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy",
 		"dns_decoy", "smtp_decoy", "ws_decoy", "recon_env", "recon_git", "labyrinth_git":
 		return true
 	}
@@ -2542,6 +2633,8 @@ func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
 		return "socks5"
 	case rk == "mongo_decoy" || m == "MONGODB" || lp == "/mongo" || strings.HasPrefix(lp, "/mongo/") || lp == "/mongodb" || strings.HasPrefix(lp, "/mongodb/"):
 		return "mongodb"
+	case rk == "kafka_decoy" || m == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
+		return "kafka"
 	case rk == "dns_decoy" || m == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || m == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2585,6 +2678,8 @@ func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
 		return "socks5"
 	case rk == "" && m == "" && strings.HasPrefix(ua, "mongo-client/"):
 		return "mongodb"
+	case rk == "" && m == "" && strings.HasPrefix(ua, "kafka-client/"):
+		return "kafka"
 	case m != "" || lp != "" || rk != "":
 		return "http"
 	default:
@@ -2658,9 +2753,9 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 	if rk == "labyrinth_git" || strings.HasPrefix(rk, "labyrinth_s3_") ||
 		rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" ||
 		rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" ||
-		rk == "mqtt_decoy" || rk == "mongo_decoy" || strings.HasPrefix(rk, "ai_gateway_") ||
+		rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || strings.HasPrefix(rk, "ai_gateway_") ||
 		m == "REDIS" || m == "POSTGRES" || m == "MYSQL" || m == "MEMCACHED" ||
-		m == "AMQP" || m == "GRPC" || m == "MQTT" || m == "MONGODB" ||
+		m == "AMQP" || m == "GRPC" || m == "MQTT" || m == "MONGODB" || m == "KAFKA" ||
 		lp == "/s3" || strings.HasPrefix(lp, "/s3/") ||
 		lp == "/mysql" || strings.HasPrefix(lp, "/mysql/") ||
 		lp == "/memcached" || strings.HasPrefix(lp, "/memcached/") ||
@@ -2669,12 +2764,14 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 		lp == "/mqtt" || strings.HasPrefix(lp, "/mqtt/") ||
 		lp == "/mongo" || strings.HasPrefix(lp, "/mongo/") ||
 		lp == "/mongodb" || strings.HasPrefix(lp, "/mongodb/") ||
+		lp == "/kafka" || strings.HasPrefix(lp, "/kafka/") ||
 		lp == "/v1/models" || lp == "/v1/chat/completions" || lp == "/v1/files" ||
 		lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/") ||
 		(proto == "amqp" && strings.HasPrefix(ua, "amqp-client/")) ||
 		(proto == "grpc" && strings.HasPrefix(ua, "grpc-client/")) ||
 		(proto == "mqtt" && strings.HasPrefix(ua, "mqtt-client/")) ||
-		(proto == "mongodb" && strings.HasPrefix(ua, "mongo-client/")) {
+		(proto == "mongodb" && strings.HasPrefix(ua, "mongo-client/")) ||
+		(proto == "kafka" && strings.HasPrefix(ua, "kafka-client/")) {
 		ids = append(ids, "T1213")
 	}
 	// 8. T1190 Exploit Public-Facing Application

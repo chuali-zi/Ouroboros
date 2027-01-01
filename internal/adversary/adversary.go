@@ -25,6 +25,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/engine"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
@@ -171,6 +172,7 @@ type gauntletStack struct {
 	mqttAddr      string
 	socksAddr     string
 	mongoAddr     string
+	kafkaAddr     string
 
 	decoyCancel context.CancelFunc
 	decoyDones  []chan error
@@ -348,7 +350,7 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	}
 	st.edgeURL = "http://" + st.edgeAddr
 
-	// 6. All 12 real loopback wire-protocol decoys bound to the same engine.Store.
+	// 6. All 13 real loopback wire-protocol decoys bound to the same engine.Store.
 	decoyCtx, decoyCancel := context.WithCancel(ctx)
 	st.decoyCancel = decoyCancel
 
@@ -683,6 +685,34 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	st.decoyDones = append(st.decoyDones, mongodone)
 	go func() { mongodone <- mongosrv.Serve(decoyCtx, mongoln) }()
 
+	// 6m. Apache Kafka binary wire protocol decoy
+	kafkaln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(fmt.Errorf("listen kafka decoy: %w", err))
+	}
+	st.kafkaAddr = kafkaln.Addr().String()
+	kafkacfg := kafkadecoy.DefaultConfig()
+	kafkacfg.World = world
+	kafkacfg.DelayMin = 0
+	kafkacfg.DelayMax = 0
+	kafkacfg.TokenChannel = scene.ChannelKafka
+	kafkacfg.SigningKey = store.EpochWindow().Current.SigningKey
+	kafkacfg.VerifyToken = verifyFn
+	kafkacfg.MintToken = func(req kafkadecoy.MintRequest) (string, string, bool) {
+		ch := req.Channel
+		if ch == 0 {
+			ch = scene.ChannelKafka
+		}
+		return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+	}
+	kafkacfg.OnProbe = func(p kafkadecoy.Probe) {
+		_, _ = store.RecordKafkaProbe(kafkaProbeToEngine(p))
+	}
+	kafkasrv := kafkadecoy.New(kafkacfg)
+	kafkadone := make(chan error, 1)
+	st.decoyDones = append(st.decoyDones, kafkadone)
+	go func() { kafkadone <- kafkasrv.Serve(decoyCtx, kafkaln) }()
+
 	return st, nil
 }
 
@@ -824,7 +854,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 }
 
 // Run executes the full 5-archetype autonomous adversary gauntlet against a
-// live local loopback stack (Site + Console + Edge Proxy + 12 Wire Decoys +
+// live local loopback stack (Site + Console + Edge Proxy + 13 Wire Decoys +
 // Mock Prod Origin) and performs offline forensics.Analyze verification over
 // the drained JSONL telemetry log.
 func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
@@ -1070,7 +1100,7 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	mitreCovered = sortedUniqueStrings(mitreCovered)
 
 	// Aggregate verified HoneyToken channels across all attack archetypes + store tokens.
-	channels := make([]string, 0, 29)
+	channels := make([]string, 0, 30)
 	for _, ar := range attackResults {
 		channels = append(channels, ar.ChannelsVerified...)
 	}
@@ -1124,6 +1154,9 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	}
 	if snap.Total.MongoProbes == 0 {
 		failures = append(failures, "store total mongo_probes=0")
+	}
+	if snap.Total.KafkaProbes == 0 {
+		failures = append(failures, "store total kafka_probes=0")
 	}
 	if snap.Total.AgentTrapProbes < 3 {
 		failures = append(failures, fmt.Sprintf("store total agent_trap_probes=%d < 3", snap.Total.AgentTrapProbes))
@@ -1660,6 +1693,50 @@ func mongoProbeToEngine(p mongodecoy.Probe) engine.MongoProbe {
 		CommandCount:    p.CommandCount,
 		Databases:       p.Databases,
 		Collections:     p.Collections,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func kafkaProbeToEngine(p kafkadecoy.Probe) engine.KafkaProbe {
+	var issued []engine.KafkaIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.KafkaIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.KafkaIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.KafkaProbe{
+		RemoteIP:        remoteIP,
+		ClientID:        p.ClientID,
+		ClientSoftware:  p.ClientSoftware,
+		AuthMechanism:   p.AuthMechanism,
+		Username:        p.Username,
+		AuthAttempted:   p.AuthAttempted,
+		AuthPayloadLen:  p.AuthPayloadLen,
+		WriteAttempted:  p.WriteAttempted,
+		APIKeys:         p.APIKeys,
+		RequestCount:    p.RequestCount,
+		Topics:          p.Topics,
 		TokenIssued:     p.TokenIssued,
 		IssuedTokens:    issued,
 		TokenRedeemed:   p.TokenRedeemed,

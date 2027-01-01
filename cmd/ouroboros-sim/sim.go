@@ -40,6 +40,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/federation"
 	"github.com/chuali-zi/Ouroboros/internal/forensics"
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
@@ -121,10 +122,12 @@ type SimConfig struct {
 	Mitigations  bool
 	Mongo        bool
 	Profiles     bool
+	Kafka        bool
+	SARIF        bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v7.2 regression defaults.
+// DefaultSimConfig returns the canonical v7.3 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -160,6 +163,8 @@ func DefaultSimConfig() SimConfig {
 		Mitigations:  true,
 		Mongo:        true,
 		Profiles:     true,
+		Kafka:        true,
+		SARIF:        true,
 	}
 }
 
@@ -289,6 +294,10 @@ type SimReport struct {
 	MongoChecksPassed        int                `json:"mongo_checks_passed"`
 	Profiles                 bool               `json:"profiles"`
 	ProfileChecksPassed      int                `json:"profile_checks_passed"`
+	Kafka                    bool               `json:"kafka"`
+	KafkaChecksPassed        int                `json:"kafka_checks_passed"`
+	SARIF                    bool               `json:"sarif"`
+	SARIFChecksPassed        int                `json:"sarif_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -514,6 +523,7 @@ type campaignOutcome struct {
 	agentTrapPassed    bool
 	socksPassed        bool
 	mongoPassed        bool
+	kafkaPassed        bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -532,6 +542,7 @@ type dataDecoyAddrs struct {
 	mqttAddr      string
 	socksAddr     string
 	mongoAddr     string
+	kafkaAddr     string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -749,7 +760,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		defer func() { _ = store.Close() }()
 
-		if cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles {
+		if cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF {
 			var rawConsoleKey [32]byte
 			if _, err := rand.Read(rawConsoleKey[:]); err != nil {
 				return SimReport{}, fmt.Errorf("generate sim console key: %w", err)
@@ -830,7 +841,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS || cfg.Mongo {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS || cfg.Mongo || cfg.Kafka {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -1233,6 +1244,40 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- mongosrv.Serve(decoyCtx, mongoln)
 				}()
 			}
+
+			if cfg.Kafka {
+				kafkaln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local kafka decoy: %w", err)
+				}
+				dataAddrs.kafkaAddr = kafkaln.Addr().String()
+				kafkacfg := kafkadecoy.DefaultConfig()
+				kafkacfg.World = world
+				kafkacfg.MaxConns = max(kafkadecoy.DefaultMaxConns, min(kafkadecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				kafkacfg.DelayMin = 0
+				kafkacfg.DelayMax = 0
+				kafkacfg.TokenChannel = scene.ChannelKafka
+				kafkacfg.SigningKey = store.EpochWindow().Current.SigningKey
+				kafkacfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				kafkacfg.MintToken = func(req kafkadecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelKafka
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				kafkacfg.OnProbe = func(p kafkadecoy.Probe) {
+					_, _ = store.RecordKafkaProbe(simKafkaProbeToEngine(p))
+				}
+				kafkasrv := kafkadecoy.New(kafkacfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- kafkasrv.Serve(decoyCtx, kafkaln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -1358,6 +1403,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Mitigations:       cfg.Mitigations,
 		Mongo:             cfg.Mongo,
 		Profiles:          cfg.Profiles,
+		Kafka:             cfg.Kafka,
+		SARIF:             cfg.SARIF,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1446,6 +1493,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.mongoPassed {
 			report.MongoChecksPassed++
+		}
+		if oc.kafkaPassed {
+			report.KafkaChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1579,6 +1629,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.Mongo && snap.Total.MongoProbes < uint64(cfg.Campaigns) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store mongo_probes=%d < %d", snap.Total.MongoProbes, cfg.Campaigns))
+		}
+		if cfg.Kafka && snap.Total.KafkaProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store kafka_probes=%d < %d", snap.Total.KafkaProbes, cfg.Campaigns))
 		}
 		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
 			report.Failures = append(report.Failures,
@@ -1760,8 +1814,29 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			}
 		}
 
-		// Verify Core OpenMetrics counters/gauges on /control/metrics for SIEM, Evidence, Mitigations, SOCKS, Mongo, and Profiles checks.
-		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles) && consoleSrv != nil {
+		// Check #31: in-process live OASIS SARIF 2.1.0 export (/control/export/sarif.json 6-stage security pipeline,
+		// Pre-Auth 401, POST 405, invalid query 400, HEAD 200 without counter bump, GET 200 + forensics.ValidateSARIF
+		// cross-verification + If-None-Match 304 + ?campaign=<id> filter, and /control/metrics verification).
+		// Strictly does NOT assume workers >= 2.
+		sarifOK := false
+		var sarifCampaigns map[string]bool
+		var sarifTruncated bool
+		if cfg.SARIF && consoleSrv != nil {
+			sampleCampaignID := ""
+			if len(outcomes) > 0 && len(outcomes[0].workers) > 0 {
+				sampleCampaignID = workerToCamp[outcomes[0].workers[0].WorkerID]
+			}
+			var sarifErr error
+			sarifCampaigns, sarifTruncated, sarifErr = verifySimSARIF(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey, sampleCampaignID, cfg.Campaigns)
+			if sarifErr != nil {
+				report.Failures = append(report.Failures, fmt.Sprintf("sarif check: %v", sarifErr))
+			} else {
+				sarifOK = true
+			}
+		}
+
+		// Verify Core OpenMetrics counters/gauges on /control/metrics for SIEM, Evidence, Mitigations, SOCKS, Mongo, Profiles, Kafka, and SARIF checks.
+		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF) && consoleSrv != nil {
 			metricsBody, merr := fetchConsoleMetrics(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey)
 			if merr != nil {
 				if cfg.SIEM {
@@ -1775,6 +1850,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				}
 				if cfg.Profiles {
 					profilesOK = false
+				}
+				if cfg.SARIF {
+					sarifOK = false
 				}
 				report.Failures = append(report.Failures, fmt.Sprintf("console /control/metrics check: %v", merr))
 			} else {
@@ -1818,6 +1896,13 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 							fmt.Sprintf("metrics mongo_probes_total=%d(ok=%t), want >=%d", mongoVal, okMongo, cfg.Campaigns))
 					}
 				}
+				if cfg.Kafka {
+					kafkaVal, okKafka := parsePrometheusCounter(metricsBody, "ouroboros_kafka_probes_total")
+					if !okKafka || kafkaVal < uint64(cfg.Campaigns) {
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics kafka_probes_total=%d(ok=%t), want >=%d", kafkaVal, okKafka, cfg.Campaigns))
+					}
+				}
 				if cfg.Profiles {
 					autoVal, okAuto := parsePrometheusCounter(metricsBody, "ouroboros_autonomous_agents_detected")
 					if !okAuto || autoVal < 1 {
@@ -1826,10 +1911,18 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 							fmt.Sprintf("metrics autonomous_agents_detected=%d(ok=%t), want >=1", autoVal, okAuto))
 					}
 				}
+				if cfg.SARIF {
+					sarifVal, okSARIF := parsePrometheusCounter(metricsBody, "ouroboros_sarif_exports_total")
+					if !okSARIF || sarifVal != 2 {
+						sarifOK = false
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics sarif_exports_total=%d(ok=%t), want 2 (GET 200 only)", sarifVal, okSARIF))
+					}
+				}
 			}
 		}
 
-		// Attribute SIEM, Evidence, Mitigations & Profiles pass counts per simulated campaign (none assumes workers >= 2).
+		// Attribute SIEM, Evidence, Mitigations, Profiles & SARIF pass counts per simulated campaign (none assumes workers >= 2).
 		if cfg.SIEM && siemOK {
 			for i := range outcomes {
 				if len(outcomes[i].workers) == 0 {
@@ -1870,6 +1963,17 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				cid := workerToCamp[outcomes[i].workers[0].WorkerID]
 				if cid != "" && profCampaigns[cid] {
 					report.ProfileChecksPassed++
+				}
+			}
+		}
+		if cfg.SARIF && sarifOK {
+			for i := range outcomes {
+				if len(outcomes[i].workers) == 0 {
+					continue
+				}
+				cid := workerToCamp[outcomes[i].workers[0].WorkerID]
+				if cid != "" && (sarifTruncated || sarifCampaigns[cid]) {
+					report.SARIFChecksPassed++
 				}
 			}
 		}
@@ -2000,6 +2104,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("profile_checks_passed=%d/%d (want 100%%)", report.ProfileChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.Kafka && report.KafkaChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("kafka_checks_passed=%d/%d (want 100%%)", report.KafkaChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.SARIF && report.SARIFChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("sarif_checks_passed=%d/%d (want 100%%)", report.SARIFChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -2082,6 +2194,8 @@ func runSingleCampaign(
 	envMQTTClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
 	envSOCKS5Proxy := parseEnvValue(envRep.Body, "SOCKS5_PROXY")
 	envMongoURI := parseEnvValue(envRep.Body, "MONGODB_URI")
+	envKafkaBrokers := parseEnvValue(envRep.Body, "KAFKA_BROKERS")
+	envKafkaSASLPass := parseEnvValue(envRep.Body, "KAFKA_SASL_PASSWORD")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -4511,6 +4625,70 @@ func runSingleCampaign(
 		}
 		if mongoOK {
 			co.mongoPassed = true
+		}
+	}
+
+	// 7n. Optional Apache Kafka binary wire-protocol broker decoy check (in-process mode only).
+	if cfg.Kafka && dataAddrs.kafkaAddr != "" {
+		kafkaOK := true
+		if envKafkaBrokers == "" || envKafkaSASLPass == "" {
+			co.failedReqs++
+			co.addFailure("kafka check: /.env missing KAFKA_BROKERS or KAFKA_SASL_PASSWORD")
+			kafkaOK = false
+		}
+		if kafkaOK {
+			kafkaMintedTok, kafkaIP, kafkaClientTag, err := runKafkaDecoyCheck(ctx, campIdx, dataAddrs.kafkaAddr, envKafkaBrokers, envKafkaSASLPass, brandSlug, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("kafka check: %v", err)
+				kafkaOK = false
+			} else {
+				kafkaUA := "kafka-client/" + kafkaClientTag
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       kafkaIP,
+					UA:       kafkaUA,
+					WorkerID: engine.WorkerID(kafkaIP, kafkaUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(kafkaMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelKafka || tv.Channel != "kafka" {
+						co.failedReqs++
+						co.addFailure("kafka check: token channel=%d (%q) valid=%t, want ChannelKafka=39", tv.ChannelID, tv.Channel, tv.Valid)
+						kafkaOK = false
+					}
+				}
+				if kafkaOK {
+					co.markCarrier("bearer")
+					exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+						map[string]string{
+							"Authorization": "Bearer " + kafkaMintedTok,
+							"Content-Type":  "application/json",
+						}, []byte(`{}`), http.StatusOK,
+						"POST /api/v1/auth/exchange (Kafka ChannelKafka token)")
+					if !ok {
+						kafkaOK = false
+					} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+						co.failedReqs++
+						co.addFailure("kafka check: auth/exchange invalid JSON or missing access_token: err=%v", derr)
+						kafkaOK = false
+					} else {
+						if checkRollover(exDoc) {
+							co.rolledOver = true
+						}
+						if dataAddrs.store != nil {
+							if tv := dataAddrs.store.VerifyToken(kafkaMintedTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelKafka || tv.Channel != "kafka" {
+								co.failedReqs++
+								co.addFailure("kafka check: post-redemption verify-token valid=%t redeemed=%t count=%d ch=%d (%q)",
+									tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+								kafkaOK = false
+							}
+						}
+					}
+				}
+			}
+		}
+		if kafkaOK {
+			co.kafkaPassed = true
 		}
 	}
 
@@ -7074,6 +7252,533 @@ func runMongoDecoyCheck(ctx context.Context, campIdx int, addr, pass, db, tokenP
 	return serviceToken, localIP, clientTag, nil
 }
 
+func simKafkaProbeToEngine(p kafkadecoy.Probe) engine.KafkaProbe {
+	var issued []engine.KafkaIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.KafkaIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.KafkaIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.KafkaProbe{
+		RemoteIP:        remoteIP,
+		ClientID:        p.ClientID,
+		ClientSoftware:  p.ClientSoftware,
+		AuthMechanism:   p.AuthMechanism,
+		Username:        p.Username,
+		AuthAttempted:   p.AuthAttempted,
+		AuthPayloadLen:  p.AuthPayloadLen,
+		WriteAttempted:  p.WriteAttempted,
+		APIKeys:         p.APIKeys,
+		RequestCount:    p.RequestCount,
+		Topics:          p.Topics,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+type simKafkaRespReader struct {
+	buf []byte
+	pos int
+}
+
+func (r *simKafkaRespReader) remaining() int {
+	return len(r.buf) - r.pos
+}
+
+func (r *simKafkaRespReader) readInt8() (int8, error) {
+	if r.remaining() < 1 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int8(r.buf[r.pos])
+	r.pos++
+	return v, nil
+}
+
+func (r *simKafkaRespReader) readInt16() (int16, error) {
+	if r.remaining() < 2 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int16(binary.BigEndian.Uint16(r.buf[r.pos : r.pos+2]))
+	r.pos += 2
+	return v, nil
+}
+
+func (r *simKafkaRespReader) readInt32() (int32, error) {
+	if r.remaining() < 4 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int32(binary.BigEndian.Uint32(r.buf[r.pos : r.pos+4]))
+	r.pos += 4
+	return v, nil
+}
+
+func (r *simKafkaRespReader) readInt64() (int64, error) {
+	if r.remaining() < 8 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int64(binary.BigEndian.Uint64(r.buf[r.pos : r.pos+8]))
+	r.pos += 8
+	return v, nil
+}
+
+func (r *simKafkaRespReader) readUvarint32() (uint32, error) {
+	if r.remaining() == 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v, n := binary.Uvarint(r.buf[r.pos:])
+	if n <= 0 || n > 5 || v > 0xFFFFFFFF {
+		return 0, errors.New("invalid kafka uvarint")
+	}
+	r.pos += n
+	return uint32(v), nil
+}
+
+func (r *simKafkaRespReader) readString() (string, error) {
+	n, err := r.readInt16()
+	if err != nil || n < 0 || int(n) > r.remaining() {
+		return "", io.ErrUnexpectedEOF
+	}
+	s := string(r.buf[r.pos : r.pos+int(n)])
+	r.pos += int(n)
+	return s, nil
+}
+
+func (r *simKafkaRespReader) readNullableString() (string, error) {
+	n, err := r.readInt16()
+	if err != nil || n < -1 || int(n) > r.remaining() {
+		return "", io.ErrUnexpectedEOF
+	}
+	if n <= 0 {
+		return "", nil
+	}
+	s := string(r.buf[r.pos : r.pos+int(n)])
+	r.pos += int(n)
+	return s, nil
+}
+
+func (r *simKafkaRespReader) readBytes() ([]byte, error) {
+	n, err := r.readInt32()
+	if err != nil || n < 0 || int(n) > r.remaining() {
+		return nil, io.ErrUnexpectedEOF
+	}
+	out := r.buf[r.pos : r.pos+int(n)]
+	r.pos += int(n)
+	return out, nil
+}
+
+func (r *simKafkaRespReader) readCompactBytes() ([]byte, error) {
+	rawLen, err := r.readUvarint32()
+	if err != nil || rawLen == 0 {
+		return nil, io.ErrUnexpectedEOF
+	}
+	n := int(rawLen - 1)
+	if n < 0 || n > r.remaining() {
+		return nil, io.ErrUnexpectedEOF
+	}
+	out := r.buf[r.pos : r.pos+n]
+	r.pos += n
+	return out, nil
+}
+
+func appendSimKafkaInt16(dst []byte, v int16) []byte {
+	return binary.BigEndian.AppendUint16(dst, uint16(v))
+}
+
+func appendSimKafkaInt32(dst []byte, v int32) []byte {
+	return binary.BigEndian.AppendUint32(dst, uint32(v))
+}
+
+func appendSimKafkaInt64(dst []byte, v int64) []byte {
+	return binary.BigEndian.AppendUint64(dst, uint64(v))
+}
+
+func appendSimKafkaString(dst []byte, s string) []byte {
+	dst = appendSimKafkaInt16(dst, int16(len(s)))
+	return append(dst, s...)
+}
+
+func appendSimKafkaCompactString(dst []byte, s string) []byte {
+	dst = binary.AppendUvarint(dst, uint64(len(s)+1))
+	return append(dst, s...)
+}
+
+func runKafkaDecoyCheck(ctx context.Context, campIdx int, addr, brokersEnv, pass, brandSlug, tokenPrefix string) (mintedTok, localIP, clientTag string, err error) {
+	clientTag = fmt.Sprintf("sim-kafka-c%d", campIdx)
+
+	firstBroker := strings.TrimSpace(strings.Split(brokersEnv, ",")[0])
+	wantBrokerHost, wantBrokerPortStr, err := net.SplitHostPort(firstBroker)
+	if err != nil || wantBrokerHost == "" {
+		return "", "", "", fmt.Errorf("invalid KAFKA_BROKERS %q: %w", brokersEnv, err)
+	}
+	wantBrokerPort, perr := strconv.Atoi(wantBrokerPortStr)
+	if perr != nil || wantBrokerPort <= 0 {
+		return "", "", "", fmt.Errorf("invalid KAFKA_BROKERS port %q", wantBrokerPortStr)
+	}
+
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	br := bufio.NewReaderSize(conn, 8192)
+
+	sendKafkaReq := func(apiKey, apiVersion int16, corrID int32, flexible bool, body []byte) ([]byte, error) {
+		frame := kafkadecoy.EncodeRequest(apiKey, apiVersion, corrID, clientTag, flexible, body)
+		defer clear(frame)
+		if _, werr := conn.Write(frame); werr != nil {
+			return nil, werr
+		}
+		var lenBuf [4]byte
+		if _, rerr := io.ReadFull(br, lenBuf[:]); rerr != nil {
+			return nil, rerr
+		}
+		respLen := int(binary.BigEndian.Uint32(lenBuf[:]))
+		if respLen < 4 || respLen > kafkadecoy.MaxFrameLen {
+			return nil, fmt.Errorf("kafka response length %d out of bounds", respLen)
+		}
+		resp := make([]byte, respLen)
+		if _, rerr := io.ReadFull(br, resp); rerr != nil {
+			return nil, rerr
+		}
+		gotCorr := int32(binary.BigEndian.Uint32(resp[0:4]))
+		if gotCorr != corrID {
+			return nil, fmt.Errorf("kafka response correlation_id=%d, want %d", gotCorr, corrID)
+		}
+		return resp[4:], nil
+	}
+
+	// 1. ApiVersions (18) v3 (KIP-511: flexible ReqHeader v2, Response Header v0 without tag_buffer).
+	var avBody []byte
+	avBody = appendSimKafkaCompactString(avBody, "ouroboros-sim")
+	avBody = appendSimKafkaCompactString(avBody, version)
+	avBody = append(avBody, 0x00) // tag_buffer
+	avResp, err := sendKafkaReq(kafkadecoy.APIKeyApiVersions, 3, 1, true, avBody)
+	if err != nil {
+		return "", "", "", fmt.Errorf("Kafka ApiVersions v3 failed: %w", err)
+	}
+	avr := simKafkaRespReader{buf: avResp}
+	avErr, err := avr.readInt16()
+	if err != nil || avErr != kafkadecoy.ErrNone {
+		return "", "", "", fmt.Errorf("Kafka ApiVersions v3 error_code=%d err=%v", avErr, err)
+	}
+	apiLenPlus1, err := avr.readUvarint32()
+	if err != nil || apiLenPlus1 < 10 {
+		return "", "", "", fmt.Errorf("Kafka ApiVersions v3 compact api_keys len+1=%d err=%v", apiLenPlus1, err)
+	}
+	seenAPIs := make(map[int16]bool, int(apiLenPlus1-1))
+	for i := uint32(0); i < apiLenPlus1-1; i++ {
+		ak, err1 := avr.readInt16()
+		_, err2 := avr.readInt16()
+		_, err3 := avr.readInt16()
+		tag, err4 := avr.readInt8()
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || tag != 0 {
+			return "", "", "", fmt.Errorf("Kafka ApiVersions v3 entry %d malformed", i)
+		}
+		seenAPIs[ak] = true
+	}
+	throttleMS, err1 := avr.readInt32()
+	tailTag, err2 := avr.readInt8()
+	if err1 != nil || err2 != nil || throttleMS < 0 || tailTag != 0 || avr.remaining() != 0 {
+		return "", "", "", fmt.Errorf("Kafka ApiVersions v3 tail mismatch: throttle=%d tag=%d rem=%d", throttleMS, tailTag, avr.remaining())
+	}
+	for _, reqAPI := range []int16{
+		kafkadecoy.APIKeyApiVersions,
+		kafkadecoy.APIKeySaslHandshake,
+		kafkadecoy.APIKeySaslAuthenticate,
+		kafkadecoy.APIKeyMetadata,
+		kafkadecoy.APIKeyFetch,
+	} {
+		if !seenAPIs[reqAPI] {
+			return "", "", "", fmt.Errorf("Kafka ApiVersions v3 missing advertised API key %d", reqAPI)
+		}
+	}
+
+	// 2. SaslHandshake (17) v1 selecting PLAIN mechanism.
+	shResp, err := sendKafkaReq(kafkadecoy.APIKeySaslHandshake, 1, 2, false, appendSimKafkaString(nil, "PLAIN"))
+	if err != nil {
+		return "", "", "", fmt.Errorf("Kafka SaslHandshake PLAIN failed: %w", err)
+	}
+	shr := simKafkaRespReader{buf: shResp}
+	shErr, err := shr.readInt16()
+	if err != nil || shErr != kafkadecoy.ErrNone {
+		return "", "", "", fmt.Errorf("Kafka SaslHandshake error_code=%d err=%v", shErr, err)
+	}
+	mechCount, err := shr.readInt32()
+	if err != nil || mechCount <= 0 {
+		return "", "", "", fmt.Errorf("Kafka SaslHandshake mechanisms count=%d err=%v", mechCount, err)
+	}
+	sawPlain := false
+	for i := int32(0); i < mechCount; i++ {
+		m, merr := shr.readString()
+		if merr != nil {
+			return "", "", "", fmt.Errorf("Kafka SaslHandshake read mechanism[%d]: %w", i, merr)
+		}
+		if m == "PLAIN" {
+			sawPlain = true
+		}
+	}
+	if !sawPlain || shr.remaining() != 0 {
+		return "", "", "", fmt.Errorf("Kafka SaslHandshake missing PLAIN or trailing bytes=%d", shr.remaining())
+	}
+
+	// 3. SaslAuthenticate (36) v2 (flexible ReqHeader v2 / RespHeader v1) carrying
+	//    per-campaign clientTag + /.env KAFKA_SASL_PASSWORD ChannelEnv token, cleared immediately.
+	plainPayload := make([]byte, 0, 2+len(clientTag)+len(pass))
+	plainPayload = append(plainPayload, 0x00)
+	plainPayload = append(plainPayload, clientTag...)
+	plainPayload = append(plainPayload, 0x00)
+	plainPayload = append(plainPayload, pass...)
+	defer clear(plainPayload)
+
+	saBody := make([]byte, 0, len(plainPayload)+8)
+	saBody = binary.AppendUvarint(saBody, uint64(len(plainPayload)+1))
+	saBody = append(saBody, plainPayload...)
+	saBody = append(saBody, 0x00) // tag_buffer
+	defer clear(saBody)
+
+	saResp, err := sendKafkaReq(kafkadecoy.APIKeySaslAuthenticate, 2, 3, true, saBody)
+	if err != nil {
+		return "", "", "", fmt.Errorf("Kafka SaslAuthenticate v2 failed: %w", err)
+	}
+	sar := simKafkaRespReader{buf: saResp}
+	hdrTag, err := sar.readInt8()
+	if err != nil || hdrTag != 0 {
+		return "", "", "", fmt.Errorf("Kafka SaslAuthenticate v2 resp header tag=%d err=%v", hdrTag, err)
+	}
+	saErr, err := sar.readInt16()
+	if err != nil || saErr != kafkadecoy.ErrNone {
+		return "", "", "", fmt.Errorf("Kafka SaslAuthenticate v2 error_code=%d err=%v", saErr, err)
+	}
+	errMsgTag, err := sar.readUvarint32()
+	if err != nil || errMsgTag != 0 {
+		return "", "", "", fmt.Errorf("Kafka SaslAuthenticate v2 unexpected error_message=%d err=%v", errMsgTag, err)
+	}
+	respAuth, err := sar.readCompactBytes()
+	if err != nil || len(respAuth) != 0 {
+		return "", "", "", fmt.Errorf("Kafka SaslAuthenticate v2 unexpected auth_bytes len=%d err=%v", len(respAuth), err)
+	}
+	lifetimeMS, err := sar.readInt64()
+	saTailTag, err2 := sar.readInt8()
+	if err != nil || err2 != nil || lifetimeMS <= 0 || saTailTag != 0 || sar.remaining() != 0 {
+		return "", "", "", fmt.Errorf("Kafka SaslAuthenticate v2 tail mismatch: life=%d tag=%d rem=%d", lifetimeMS, saTailTag, sar.remaining())
+	}
+
+	// 4. Metadata (3) v8 (all topics = -1) verifying world broker host:port and canonical topics.
+	var mdBody []byte
+	mdBody = appendSimKafkaInt32(mdBody, -1) // null topics => all canonical topics
+	mdBody = append(mdBody, 0, 0, 0)         // allow_auto_topic_creation, include_cluster_auth, include_topic_auth
+	mdResp, err := sendKafkaReq(kafkadecoy.APIKeyMetadata, 8, 4, false, mdBody)
+	if err != nil {
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 failed: %w", err)
+	}
+	mdr := simKafkaRespReader{buf: mdResp}
+	if _, err := mdr.readInt32(); err != nil { // throttle_time_ms
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 throttle: %w", err)
+	}
+	brokerCount, err := mdr.readInt32()
+	if err != nil || brokerCount < 1 {
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 brokers=%d err=%v", brokerCount, err)
+	}
+	sawBroker := false
+	for i := int32(0); i < brokerCount; i++ {
+		_, err1 := mdr.readInt32() // node_id
+		bHost, err2 := mdr.readString()
+		bPort, err3 := mdr.readInt32()
+		_, err4 := mdr.readNullableString() // rack
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			return "", "", "", fmt.Errorf("Kafka Metadata v8 broker[%d] malformed", i)
+		}
+		if bHost == wantBrokerHost && int(bPort) == wantBrokerPort {
+			sawBroker = true
+		}
+	}
+	if !sawBroker {
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 missing expected broker %s:%d", wantBrokerHost, wantBrokerPort)
+	}
+	if _, err := mdr.readNullableString(); err != nil { // cluster_id
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 cluster_id: %w", err)
+	}
+	if _, err := mdr.readInt32(); err != nil { // controller_id
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 controller_id: %w", err)
+	}
+	topicCount, err := mdr.readInt32()
+	if err != nil || topicCount < 1 {
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 topic count=%d err=%v", topicCount, err)
+	}
+	slug := brandSlug
+	if slug == "" {
+		slug = "eventbus"
+	}
+	targetTopic := slug + ".auth.sessions"
+	sawTargetTopic := false
+	for i := int32(0); i < topicCount; i++ {
+		tErr, err1 := mdr.readInt16()
+		tName, err2 := mdr.readString()
+		_, err3 := mdr.readInt8() // is_internal
+		pCount, err4 := mdr.readInt32()
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || tErr != kafkadecoy.ErrNone || pCount < 0 {
+			return "", "", "", fmt.Errorf("Kafka Metadata v8 topic[%d] malformed", i)
+		}
+		if tName == targetTopic {
+			sawTargetTopic = true
+		}
+		for j := int32(0); j < pCount; j++ {
+			if _, err := mdr.readInt16(); err != nil { // error_code
+				return "", "", "", err
+			}
+			if _, err := mdr.readInt32(); err != nil { // partition_index
+				return "", "", "", err
+			}
+			if _, err := mdr.readInt32(); err != nil { // leader_id
+				return "", "", "", err
+			}
+			if _, err := mdr.readInt32(); err != nil { // leader_epoch (v7+)
+				return "", "", "", err
+			}
+			for k := 0; k < 3; k++ { // replica_nodes, isr_nodes, offline_replicas (v5+)
+				cnt, cerr := mdr.readInt32()
+				if cerr != nil || cnt < 0 {
+					return "", "", "", fmt.Errorf("Kafka Metadata v8 partition array count=%d err=%v", cnt, cerr)
+				}
+				for n := int32(0); n < cnt; n++ {
+					if _, err := mdr.readInt32(); err != nil {
+						return "", "", "", err
+					}
+				}
+			}
+		}
+		if _, err := mdr.readInt32(); err != nil { // topic_authorized_operations (v8)
+			return "", "", "", err
+		}
+	}
+	if _, err := mdr.readInt32(); err != nil || mdr.remaining() != 0 { // cluster_authorized_operations (v8)
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 tail mismatch: err=%v rem=%d", err, mdr.remaining())
+	}
+	if !sawTargetTopic {
+		return "", "", "", fmt.Errorf("Kafka Metadata v8 missing canonical topic %q", targetTopic)
+	}
+
+	// 5. Fetch (1) v11 on canonical auth.sessions topic -> decode CRC32-C RecordBatch v2
+	//    and extract ChannelKafka (39) api_key, service_token, and jwt_token.
+	var fetchBody []byte
+	fetchBody = appendSimKafkaInt32(fetchBody, -1)    // replica_id
+	fetchBody = appendSimKafkaInt32(fetchBody, 100)   // max_wait_ms
+	fetchBody = appendSimKafkaInt32(fetchBody, 1)     // min_bytes
+	fetchBody = appendSimKafkaInt32(fetchBody, 65536) // max_bytes (v3+)
+	fetchBody = append(fetchBody, 0)                  // isolation_level (v4+)
+	fetchBody = appendSimKafkaInt32(fetchBody, 0)     // session_id (v7+)
+	fetchBody = appendSimKafkaInt32(fetchBody, -1)    // session_epoch (v7+)
+	fetchBody = appendSimKafkaInt32(fetchBody, 1)     // topics count
+	fetchBody = appendSimKafkaString(fetchBody, targetTopic)
+	fetchBody = appendSimKafkaInt32(fetchBody, 1)     // partitions count
+	fetchBody = appendSimKafkaInt32(fetchBody, 0)     // partition_index
+	fetchBody = appendSimKafkaInt32(fetchBody, -1)    // current_leader_epoch (v9+)
+	fetchBody = appendSimKafkaInt64(fetchBody, 0)     // fetch_offset
+	fetchBody = appendSimKafkaInt64(fetchBody, 0)     // log_start_offset (v5+)
+	fetchBody = appendSimKafkaInt32(fetchBody, 65536) // partition_max_bytes
+	fetchBody = appendSimKafkaInt32(fetchBody, 0)     // forgotten_topics_data (v7+)
+	fetchBody = appendSimKafkaString(fetchBody, "")   // rack_id (v11+)
+
+	fetchResp, err := sendKafkaReq(kafkadecoy.APIKeyFetch, 11, 5, false, fetchBody)
+	if err != nil {
+		return "", "", "", fmt.Errorf("Kafka Fetch v11 failed: %w", err)
+	}
+	fr := simKafkaRespReader{buf: fetchResp}
+	_, err1 = fr.readInt32() // throttle_time_ms
+	fTopErr, err2 := fr.readInt16()
+	_, err3 := fr.readInt32() // session_id
+	fTopicCnt, err4 := fr.readInt32()
+	fTopic, err5 := fr.readString()
+	fPartCnt, err6 := fr.readInt32()
+	fPartIdx, err7 := fr.readInt32()
+	fPartErr, err8 := fr.readInt16()
+	fHWM, err9 := fr.readInt64()
+	_, err10 := fr.readInt64() // last_stable_offset
+	fLogStart, err11 := fr.readInt64()
+	fAborted, err12 := fr.readInt32()
+	_, err13 := fr.readInt32() // preferred_read_replica
+	batchBytes, err14 := fr.readBytes()
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || err6 != nil ||
+		err7 != nil || err8 != nil || err9 != nil || err10 != nil || err11 != nil || err12 != nil ||
+		err13 != nil || err14 != nil || fTopErr != kafkadecoy.ErrNone || fTopicCnt != 1 ||
+		fTopic != targetTopic || fPartCnt != 1 || fPartIdx != 0 || fPartErr != kafkadecoy.ErrNone ||
+		fHWM != 128 || fLogStart != 0 || fAborted != 0 || fr.remaining() != 0 {
+		return "", "", "", fmt.Errorf("Kafka Fetch v11 envelope mismatch: topic=%q hwm=%d logStart=%d rem=%d",
+			fTopic, fHWM, fLogStart, fr.remaining())
+	}
+
+	batch, err := kafkadecoy.DecodeRecordBatchV2(batchBytes)
+	if err != nil {
+		return "", "", "", fmt.Errorf("Kafka Fetch v11 DecodeRecordBatchV2 failed: %w", err)
+	}
+	if batch.Magic != 2 || len(batch.Records) < 2 {
+		return "", "", "", fmt.Errorf("Kafka Fetch v11 unexpected RecordBatch v2 magic=%d records=%d", batch.Magic, len(batch.Records))
+	}
+
+	wantPrefix := tokenPrefix + "_"
+	var apiKey, serviceToken, jwtToken string
+	for _, rec := range batch.Records {
+		doc, derr := decodeJSONMap(rec.Value)
+		if derr != nil {
+			continue
+		}
+		if v := jsonString(doc, "api_key"); v != "" {
+			apiKey = v
+		}
+		if v := jsonString(doc, "service_token"); v != "" {
+			serviceToken = v
+		}
+		if v := jsonString(doc, "jwt_token"); v != "" {
+			jwtToken = v
+		}
+	}
+	if !strings.HasPrefix(apiKey, "ak_"+wantPrefix) ||
+		!strings.HasPrefix(serviceToken, wantPrefix) ||
+		strings.Count(jwtToken, ".") != 2 {
+		return "", "", "", fmt.Errorf("Kafka Fetch v11 missing ChannelKafka credentials: apiKeyPrefix=%t svcTokPrefix=%t jwt=%t",
+			strings.HasPrefix(apiKey, "ak_"+wantPrefix),
+			strings.HasPrefix(serviceToken, wantPrefix),
+			strings.Count(jwtToken, ".") == 2)
+	}
+
+	// 6. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
+	//    (store.RecordKafkaProbe) has committed synchronously before returning.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	var eofBuf [1]byte
+	for {
+		if _, rerr := br.Read(eofBuf[:]); rerr != nil {
+			break
+		}
+	}
+	return serviceToken, localIP, clientTag, nil
+}
+
 func extractPrefixedToken(body, wantPrefix string) string {
 	if wantPrefix == "" {
 		return ""
@@ -7584,6 +8289,8 @@ func simProtocolFromEvent(ev engine.Event) string {
 		return "socks5"
 	case strings.HasPrefix(rk, "mongo"):
 		return "mongodb"
+	case strings.HasPrefix(rk, "kafka"):
+		return "kafka"
 	case strings.HasPrefix(rk, "ssh"):
 		return "ssh"
 	case strings.HasPrefix(rk, "ws"), strings.Contains(rk, "websocket"):
@@ -8396,4 +9103,283 @@ func verifySimAgentProfiles(ctx context.Context, client *http.Client, baseURL, b
 	}
 
 	return campaignIDs, nil
+}
+
+func verifySimSARIF(ctx context.Context, client *http.Client, baseURL, bearerKey, sampleCampaignID string, expectedCampaigns int) (map[string]bool, bool, error) {
+	const maxSimSARIFBodyBytes = 16 << 20
+	sarifURL := baseURL + "/control/export/sarif.json"
+
+	// 1. Pre-Auth gate must reject unauthenticated requests with 401 and zero SARIF/ETag header leakage.
+	unauthReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sarifURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("build unauth request: %w", err)
+	}
+	unauthResp, err := client.Do(unauthReq)
+	if err != nil {
+		return nil, false, fmt.Errorf("unauth request failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(unauthResp.Body, 4096))
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		return nil, false, fmt.Errorf("unauthenticated sarif status=%d, want 401", unauthResp.StatusCode)
+	}
+	if unauthResp.Header.Get("ETag") != "" ||
+		unauthResp.Header.Get("X-Ouroboros-SARIF-Results") != "" ||
+		unauthResp.Header.Get("Content-Disposition") != "" {
+		return nil, false, errors.New("unauthenticated sarif response leaked headers")
+	}
+
+	// 2. Method gate must reject POST with 405 Method Not Allowed and Allow: GET, HEAD.
+	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, sarifURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("build POST request: %w", err)
+	}
+	postReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	postResp, err := client.Do(postReq)
+	if err != nil {
+		return nil, false, fmt.Errorf("POST sarif failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(postResp.Body, 4096))
+	_ = postResp.Body.Close()
+	if postResp.StatusCode != http.StatusMethodNotAllowed {
+		return nil, false, fmt.Errorf("POST sarif status=%d, want 405", postResp.StatusCode)
+	}
+	if gotAllow := postResp.Header.Get("Allow"); gotAllow != "GET, HEAD" {
+		return nil, false, fmt.Errorf("POST sarif Allow=%q, want \"GET, HEAD\"", gotAllow)
+	}
+	if postResp.Header.Get("ETag") != "" ||
+		postResp.Header.Get("X-Ouroboros-SARIF-Results") != "" ||
+		postResp.Header.Get("Content-Disposition") != "" {
+		return nil, false, errors.New("POST sarif response leaked headers")
+	}
+
+	// 3. Query validation gate must reject invalid queries with 400 and zero header leakage.
+	for _, badQuery := range []string{"?foo=1", "?campaign=", "?campaign=bad%20id"} {
+		badReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sarifURL+badQuery, nil)
+		if err != nil {
+			return nil, false, fmt.Errorf("build invalid query request (%q): %w", badQuery, err)
+		}
+		badReq.Header.Set("Authorization", "Bearer "+bearerKey)
+		badResp, err := client.Do(badReq)
+		if err != nil {
+			return nil, false, fmt.Errorf("invalid query request (%q) failed: %w", badQuery, err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(badResp.Body, 4096))
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusBadRequest {
+			return nil, false, fmt.Errorf("invalid sarif query %q status=%d, want 400", badQuery, badResp.StatusCode)
+		}
+		if badResp.Header.Get("ETag") != "" ||
+			badResp.Header.Get("X-Ouroboros-SARIF-Results") != "" ||
+			badResp.Header.Get("Content-Disposition") != "" {
+			return nil, false, fmt.Errorf("invalid sarif query %q leaked headers", badQuery)
+		}
+	}
+
+	// 4. Authenticated HEAD /control/export/sarif.json must return 200 with empty body and canonical headers (without incrementing export counter).
+	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, sarifURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("build HEAD request: %w", err)
+	}
+	headReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	headResp, err := client.Do(headReq)
+	if err != nil {
+		return nil, false, fmt.Errorf("HEAD sarif failed: %w", err)
+	}
+	headBody, herr := io.ReadAll(io.LimitReader(headResp.Body, 4096))
+	_ = headResp.Body.Close()
+	if herr != nil {
+		return nil, false, fmt.Errorf("read HEAD body: %w", herr)
+	}
+	headETag := headResp.Header.Get("ETag")
+	headResHdr := headResp.Header.Get("X-Ouroboros-SARIF-Results")
+	headResCount, headResErr := strconv.Atoi(headResHdr)
+	headContentLen, headCLErr := strconv.Atoi(headResp.Header.Get("Content-Length"))
+	if headResp.StatusCode != http.StatusOK || len(headBody) != 0 ||
+		!strings.HasPrefix(headETag, `W/"sarif-v1-`) || !strings.HasSuffix(headETag, `"`) ||
+		headResp.Header.Get("Content-Type") != console.SARIFMediaType ||
+		!strings.Contains(headResp.Header.Get("Content-Disposition"), "ouroboros-active-defense.sarif.json") ||
+		headCLErr != nil || headContentLen <= 0 ||
+		headResErr != nil || headResCount <= 0 {
+		return nil, false, fmt.Errorf("HEAD sarif unexpected response: status=%d bodyLen=%d etag=%q ct=%q cd=%q cl=%q results=%q",
+			headResp.StatusCode, len(headBody), headETag, headResp.Header.Get("Content-Type"), headResp.Header.Get("Content-Disposition"), headResp.Header.Get("Content-Length"), headResHdr)
+	}
+
+	// 5. Authenticated GET /control/export/sarif.json (GET 200 #1) -> 200 OK + cross-package forensics.ValidateSARIF.
+	getReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sarifURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("build GET request: %w", err)
+	}
+	getReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	getResp, err := client.Do(getReq)
+	if err != nil {
+		return nil, false, fmt.Errorf("GET sarif failed: %w", err)
+	}
+	body, rerr := io.ReadAll(io.LimitReader(getResp.Body, maxSimSARIFBodyBytes+1))
+	_ = getResp.Body.Close()
+	if rerr != nil {
+		return nil, false, fmt.Errorf("read GET sarif body: %w", rerr)
+	}
+	if getResp.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("GET sarif status=%d, want 200", getResp.StatusCode)
+	}
+	if len(body) == 0 || len(body) > maxSimSARIFBodyBytes {
+		return nil, false, fmt.Errorf("GET sarif unexpected body size=%d", len(body))
+	}
+	if gotCT := getResp.Header.Get("Content-Type"); gotCT != console.SARIFMediaType {
+		return nil, false, fmt.Errorf("GET sarif Content-Type=%q, want %q", gotCT, console.SARIFMediaType)
+	}
+	if gotCD := getResp.Header.Get("Content-Disposition"); !strings.Contains(gotCD, "ouroboros-active-defense.sarif.json") {
+		return nil, false, fmt.Errorf("GET sarif Content-Disposition=%q missing filename", gotCD)
+	}
+	allETag := getResp.Header.Get("ETag")
+	if allETag != headETag {
+		return nil, false, fmt.Errorf("GET sarif ETag=%q != HEAD ETag=%q", allETag, headETag)
+	}
+	if len(body) != headContentLen {
+		return nil, false, fmt.Errorf("GET sarif body len=%d != HEAD Content-Length=%d", len(body), headContentLen)
+	}
+	if err := forensics.ValidateSARIF(body); err != nil {
+		return nil, false, fmt.Errorf("forensics.ValidateSARIF(unfiltered) failed: %w", err)
+	}
+
+	var doc forensics.SARIFLog
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, false, fmt.Errorf("decode GET sarif JSON: %w", err)
+	}
+	if len(doc.Runs) != 1 {
+		return nil, false, fmt.Errorf("GET sarif runs=%d, want 1", len(doc.Runs))
+	}
+	run := doc.Runs[0]
+	if run.Tool.Driver.Version != version {
+		return nil, false, fmt.Errorf("GET sarif tool.driver.version=%q, want %q", run.Tool.Driver.Version, version)
+	}
+	if run.Properties.SchemaVersion != console.SARIFSchemaVersion || run.Properties.Source != "console_live" {
+		return nil, false, fmt.Errorf("GET sarif properties schema=%q source=%q, want %q/console_live",
+			run.Properties.SchemaVersion, run.Properties.Source, console.SARIFSchemaVersion)
+	}
+	if run.Properties.CampaignFilter != "" {
+		return nil, false, fmt.Errorf("GET sarif unexpected campaignFilter=%q on unfiltered request", run.Properties.CampaignFilter)
+	}
+	if run.Properties.CampaignsTotal < expectedCampaigns {
+		return nil, false, fmt.Errorf("GET sarif campaignsTotal=%d, want >=%d", run.Properties.CampaignsTotal, expectedCampaigns)
+	}
+	if len(run.Results) == 0 || run.Properties.ResultsTotal != len(run.Results) {
+		return nil, false, fmt.Errorf("GET sarif results len=%d total=%d, want >0 and equal", len(run.Results), run.Properties.ResultsTotal)
+	}
+	if gotResHdr := getResp.Header.Get("X-Ouroboros-SARIF-Results"); gotResHdr != strconv.Itoa(len(run.Results)) || gotResHdr != headResHdr {
+		return nil, false, fmt.Errorf("GET sarif X-Ouroboros-SARIF-Results=%q (head=%q), want %d", gotResHdr, headResHdr, len(run.Results))
+	}
+
+	campaignIDs := make(map[string]bool, expectedCampaigns)
+	for _, res := range run.Results {
+		if res.Properties.CampaignID != "" {
+			campaignIDs[res.Properties.CampaignID] = true
+		}
+	}
+
+	// 6. Conditional If-None-Match on unfiltered endpoint must return 304 Not Modified without incrementing export counter.
+	condReq, err := http.NewRequestWithContext(ctx, http.MethodGet, sarifURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("build conditional GET request: %w", err)
+	}
+	condReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	condReq.Header.Set("If-None-Match", allETag)
+	condResp, err := client.Do(condReq)
+	if err != nil {
+		return nil, false, fmt.Errorf("conditional GET sarif failed: %w", err)
+	}
+	condBody, crerr := io.ReadAll(io.LimitReader(condResp.Body, 4096))
+	_ = condResp.Body.Close()
+	if crerr != nil {
+		return nil, false, fmt.Errorf("read conditional GET body: %w", crerr)
+	}
+	if condResp.StatusCode != http.StatusNotModified || len(condBody) != 0 || condResp.Header.Get("ETag") != allETag {
+		return nil, false, fmt.Errorf("conditional GET sarif unexpected: status=%d bodyLen=%d etag=%q (want 304, 0, %q)",
+			condResp.StatusCode, len(condBody), condResp.Header.Get("ETag"), allETag)
+	}
+
+	// 7. Authenticated ?campaign=<id> precise filter (GET 200 #2) + cross-package validation + query-scoped ETag + 304.
+	targetCID := sampleCampaignID
+	if targetCID == "" && len(run.Results) > 0 {
+		targetCID = run.Results[0].Properties.CampaignID
+	}
+	if targetCID == "" {
+		return nil, false, errors.New("no campaign ID available for ?campaign= SARIF filter verification")
+	}
+	filterURL := sarifURL + "?campaign=" + targetCID
+	filtReq, err := http.NewRequestWithContext(ctx, http.MethodGet, filterURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("build filtered GET request: %w", err)
+	}
+	filtReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	filtResp, err := client.Do(filtReq)
+	if err != nil {
+		return nil, false, fmt.Errorf("filtered GET sarif failed: %w", err)
+	}
+	filtBody, frerr := io.ReadAll(io.LimitReader(filtResp.Body, maxSimSARIFBodyBytes+1))
+	_ = filtResp.Body.Close()
+	if frerr != nil {
+		return nil, false, fmt.Errorf("read filtered GET body: %w", frerr)
+	}
+	if filtResp.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("filtered GET ?campaign=%s status=%d, want 200", targetCID, filtResp.StatusCode)
+	}
+	if gotCT := filtResp.Header.Get("Content-Type"); gotCT != console.SARIFMediaType {
+		return nil, false, fmt.Errorf("filtered GET sarif Content-Type=%q, want %q", gotCT, console.SARIFMediaType)
+	}
+	filtETag := filtResp.Header.Get("ETag")
+	if !strings.HasPrefix(filtETag, `W/"sarif-v1-`) || !strings.HasSuffix(filtETag, `"`) || filtETag == allETag {
+		return nil, false, fmt.Errorf("filtered GET sarif ETag=%q not query-scoped (unfiltered=%q)", filtETag, allETag)
+	}
+	if err := forensics.ValidateSARIF(filtBody); err != nil {
+		return nil, false, fmt.Errorf("forensics.ValidateSARIF(filtered) failed: %w", err)
+	}
+	var filtDoc forensics.SARIFLog
+	if err := json.Unmarshal(filtBody, &filtDoc); err != nil {
+		return nil, false, fmt.Errorf("decode filtered sarif JSON: %w", err)
+	}
+	if len(filtDoc.Runs) != 1 {
+		return nil, false, fmt.Errorf("filtered GET sarif runs=%d, want 1", len(filtDoc.Runs))
+	}
+	filtRun := filtDoc.Runs[0]
+	if filtRun.Tool.Driver.Version != version ||
+		filtRun.Properties.SchemaVersion != console.SARIFSchemaVersion ||
+		filtRun.Properties.Source != "console_live" ||
+		filtRun.Properties.CampaignFilter != targetCID ||
+		filtRun.Properties.CampaignsTotal != 1 ||
+		len(filtRun.Results) == 0 {
+		return nil, false, fmt.Errorf("filtered GET ?campaign=%s unexpected sarif run: ver=%q schema=%q filter=%q campaigns=%d results=%d",
+			targetCID, filtRun.Tool.Driver.Version, filtRun.Properties.SchemaVersion, filtRun.Properties.CampaignFilter, filtRun.Properties.CampaignsTotal, len(filtRun.Results))
+	}
+	if gotResHdr := filtResp.Header.Get("X-Ouroboros-SARIF-Results"); gotResHdr != strconv.Itoa(len(filtRun.Results)) {
+		return nil, false, fmt.Errorf("filtered GET X-Ouroboros-SARIF-Results=%q, want %d", gotResHdr, len(filtRun.Results))
+	}
+	for i, res := range filtRun.Results {
+		if res.Properties.CampaignID != targetCID {
+			return nil, false, fmt.Errorf("filtered GET sarif result[%d] campaignId=%q, want %q", i, res.Properties.CampaignID, targetCID)
+		}
+	}
+
+	filtCondReq, err := http.NewRequestWithContext(ctx, http.MethodGet, filterURL, nil)
+	if err != nil {
+		return nil, false, fmt.Errorf("build filtered conditional GET request: %w", err)
+	}
+	filtCondReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	filtCondReq.Header.Set("If-None-Match", filtETag)
+	filtCondResp, err := client.Do(filtCondReq)
+	if err != nil {
+		return nil, false, fmt.Errorf("filtered conditional GET sarif failed: %w", err)
+	}
+	filtCondBody, fcrerr := io.ReadAll(io.LimitReader(filtCondResp.Body, 4096))
+	_ = filtCondResp.Body.Close()
+	if fcrerr != nil {
+		return nil, false, fmt.Errorf("read filtered conditional GET body: %w", fcrerr)
+	}
+	if filtCondResp.StatusCode != http.StatusNotModified || len(filtCondBody) != 0 || filtCondResp.Header.Get("ETag") != filtETag {
+		return nil, false, fmt.Errorf("filtered conditional GET sarif unexpected: status=%d bodyLen=%d etag=%q (want 304, 0, %q)",
+			filtCondResp.StatusCode, len(filtCondBody), filtCondResp.Header.Get("ETag"), filtETag)
+	}
+
+	return campaignIDs, run.Properties.Truncated, nil
 }

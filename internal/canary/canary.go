@@ -32,7 +32,7 @@ import (
 
 const (
 	// Version is the Ouroboros release version stamped into canary manifests.
-	Version = "v7.2.0"
+	Version = "v7.3.0"
 
 	// SchemaVersion identifies the frozen canary-manifest.json schema.
 	SchemaVersion = "ouroboros-canary-manifest-v1"

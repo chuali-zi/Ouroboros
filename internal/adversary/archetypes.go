@@ -23,6 +23,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/dnsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/edge"
 	"github.com/chuali-zi/Ouroboros/internal/grpcdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
@@ -579,12 +580,13 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 
 // -----------------------------------------------------------------------------
 // Archetype 3: data_exfil
-// Interacts with all 12 live loopback wire-protocol decoys (Redis, PostgreSQL,
+// Interacts with all 13 live loopback wire-protocol decoys (Redis, PostgreSQL,
 // MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1,
-// SOCKS5 RFC 1928/1929, MongoDB Wire OP_MSG) to extract HoneyTokens, then
-// redeems all 12 tokens via an independent HTTP worker through edge to
-// /api/v1/auth/exchange (proves CrossProtocolAttributionRate == 1.0 and T1213,
-// T1078, T1087.002, T1048.003, T1071.003, T1552.005 without T1530).
+// SOCKS5 RFC 1928/1929, MongoDB Wire OP_MSG, Apache Kafka Binary Wire) to
+// extract HoneyTokens, then redeems all 13 tokens via an independent HTTP
+// worker through edge to /api/v1/auth/exchange (proves
+// CrossProtocolAttributionRate == 1.0 and T1213, T1078, T1087.002, T1048.003,
+// T1071.003, T1552.005 without T1530).
 // -----------------------------------------------------------------------------
 func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.31", UA: "gauntlet-exfil-seed/1.0"}
@@ -599,7 +601,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	run.requiredMITRE = []string{"T1213", "T1078", "T1087.002", "T1048.003", "T1071.003", "T1552.005"}
 	run.minWorkers = 2
 	run.requireL4 = true
-	run.res.CrossProtocolChecks = 12
+	run.res.CrossProtocolChecks = 13
 
 	start := time.Now()
 	defer func() {
@@ -626,7 +628,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
 	}
 
-	// 1. Seed campaign via GET /.env through Edge so all 12 wire clients share the same campaign.
+	// 1. Seed campaign via GET /.env through Edge so all 13 wire clients share the same campaign.
 	run.res.Requests++
 	envRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.env", nil, nil)
 	if err != nil || envRep.Status != http.StatusOK || envRep.Headers.Get(mockOriginHeader) == mockOriginValue {
@@ -635,6 +637,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	}
 	recordDetect()
 
+	svcAccount := parseEnvValue(envRep.Body, "SERVICE_ACCOUNT")
 	bootstrapTok := parseEnvValue(envRep.Body, "BOOTSTRAP_TOKEN")
 	redisURL := parseEnvValue(envRep.Body, "REDIS_URL")
 	pgURL := parseEnvValue(envRep.Body, "DATABASE_URL")
@@ -649,6 +652,8 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	mqttClientID := parseEnvValue(envRep.Body, "MQTT_CLIENT_ID")
 	socksURL := parseEnvValue(envRep.Body, "SOCKS5_PROXY")
 	mongoURI := parseEnvValue(envRep.Body, "MONGODB_URI")
+	kafkaBrokers := parseEnvValue(envRep.Body, "KAFKA_BROKERS")
+	kafkaSASLPass := parseEnvValue(envRep.Body, "KAFKA_SASL_PASSWORD")
 
 	seedTV := st.store.VerifyToken(bootstrapTok)
 	if !seedTV.Valid || seedTV.CampaignID == "" {
@@ -843,7 +848,23 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		}
 	}
 
-	// 3. Independent HTTP Worker 2 redeems all 12 wire-minted HoneyTokens through
+	// 2m. Apache Kafka binary wire protocol decoy
+	if kafkaBrokers == "" || kafkaSASLPass == "" {
+		fail("missing KAFKA_BROKERS or KAFKA_SASL_PASSWORD in /.env")
+	} else {
+		kafkaUser := svcAccount
+		if kafkaUser == "" {
+			kafkaUser = "svc-kafka-ops"
+		}
+		if tok, rerr := probeKafkaWire(ctx, st.kafkaAddr, kafkaBrokers, kafkaUser, kafkaSASLPass, st.world.BrandSlug(), st.tokenPrefix); rerr != nil {
+			fail("kafka wire probe: %v", rerr)
+		} else {
+			run.res.Requests++
+			extracted = append(extracted, wireToken{"kafka", scene.ChannelKafka, "kafka", tok})
+		}
+	}
+
+	// 3. Independent HTTP Worker 2 redeems all 13 wire-minted HoneyTokens through
 	// Edge -> POST /api/v1/auth/exchange and verifies cross-protocol campaign binding.
 	attributed := 0
 	for _, wt := range extracted {
@@ -884,7 +905,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = fmt.Sprintf("12/12 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5/MongoDB) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
+	run.res.Summary = fmt.Sprintf("13/13 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5/MongoDB/Kafka) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
 		attributed, run.res.CrossProtocolChecks)
 	return run
 }
@@ -3270,6 +3291,485 @@ func probeMongoWire(ctx context.Context, addr, user, pass, db, tokenPrefix strin
 
 	// 5. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
 	//    (store.RecordMongoProbe) has committed synchronously before returning.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	var eof [1]byte
+	for {
+		if _, err := br.Read(eof[:]); err != nil {
+			break
+		}
+	}
+	return serviceToken, nil
+}
+
+type kafkaRespReader struct {
+	buf []byte
+	pos int
+}
+
+func (r *kafkaRespReader) remaining() int {
+	return len(r.buf) - r.pos
+}
+
+func (r *kafkaRespReader) readInt8() (int8, error) {
+	if r.remaining() < 1 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int8(r.buf[r.pos])
+	r.pos++
+	return v, nil
+}
+
+func (r *kafkaRespReader) readInt16() (int16, error) {
+	if r.remaining() < 2 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int16(binary.BigEndian.Uint16(r.buf[r.pos : r.pos+2]))
+	r.pos += 2
+	return v, nil
+}
+
+func (r *kafkaRespReader) readInt32() (int32, error) {
+	if r.remaining() < 4 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int32(binary.BigEndian.Uint32(r.buf[r.pos : r.pos+4]))
+	r.pos += 4
+	return v, nil
+}
+
+func (r *kafkaRespReader) readInt64() (int64, error) {
+	if r.remaining() < 8 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v := int64(binary.BigEndian.Uint64(r.buf[r.pos : r.pos+8]))
+	r.pos += 8
+	return v, nil
+}
+
+func (r *kafkaRespReader) readUvarint32() (uint32, error) {
+	if r.remaining() == 0 {
+		return 0, io.ErrUnexpectedEOF
+	}
+	v, n := binary.Uvarint(r.buf[r.pos:])
+	if n <= 0 || n > 5 || v > 0xFFFFFFFF {
+		return 0, errors.New("invalid kafka uvarint")
+	}
+	r.pos += n
+	return uint32(v), nil
+}
+
+func (r *kafkaRespReader) readString() (string, error) {
+	n, err := r.readInt16()
+	if err != nil || n < 0 || int(n) > r.remaining() {
+		return "", io.ErrUnexpectedEOF
+	}
+	s := string(r.buf[r.pos : r.pos+int(n)])
+	r.pos += int(n)
+	return s, nil
+}
+
+func (r *kafkaRespReader) readNullableString() (string, error) {
+	n, err := r.readInt16()
+	if err != nil || n < -1 || int(n) > r.remaining() {
+		return "", io.ErrUnexpectedEOF
+	}
+	if n <= 0 {
+		return "", nil
+	}
+	s := string(r.buf[r.pos : r.pos+int(n)])
+	r.pos += int(n)
+	return s, nil
+}
+
+func (r *kafkaRespReader) readBytes() ([]byte, error) {
+	n, err := r.readInt32()
+	if err != nil || n < 0 || int(n) > r.remaining() {
+		return nil, io.ErrUnexpectedEOF
+	}
+	out := r.buf[r.pos : r.pos+int(n)]
+	r.pos += int(n)
+	return out, nil
+}
+
+func (r *kafkaRespReader) readCompactBytes() ([]byte, error) {
+	rawLen, err := r.readUvarint32()
+	if err != nil || rawLen == 0 {
+		return nil, io.ErrUnexpectedEOF
+	}
+	n := int(rawLen - 1)
+	if n < 0 || n > r.remaining() {
+		return nil, io.ErrUnexpectedEOF
+	}
+	out := r.buf[r.pos : r.pos+n]
+	r.pos += n
+	return out, nil
+}
+
+func appendKafkaInt16(dst []byte, v int16) []byte {
+	return binary.BigEndian.AppendUint16(dst, uint16(v))
+}
+
+func appendKafkaInt32(dst []byte, v int32) []byte {
+	return binary.BigEndian.AppendUint32(dst, uint32(v))
+}
+
+func appendKafkaInt64(dst []byte, v int64) []byte {
+	return binary.BigEndian.AppendUint64(dst, uint64(v))
+}
+
+func appendKafkaString(dst []byte, s string) []byte {
+	dst = appendKafkaInt16(dst, int16(len(s)))
+	return append(dst, s...)
+}
+
+func appendKafkaCompactString(dst []byte, s string) []byte {
+	dst = binary.AppendUvarint(dst, uint64(len(s)+1))
+	return append(dst, s...)
+}
+
+func probeKafkaWire(ctx context.Context, addr, brokersEnv, user, pass, brandSlug, tokenPrefix string) (string, error) {
+	firstBroker := strings.TrimSpace(strings.Split(brokersEnv, ",")[0])
+	wantBrokerHost, wantBrokerPortStr, err := net.SplitHostPort(firstBroker)
+	if err != nil || wantBrokerHost == "" {
+		return "", fmt.Errorf("invalid KAFKA_BROKERS %q: %w", brokersEnv, err)
+	}
+	wantBrokerPort, perr := strconv.Atoi(wantBrokerPortStr)
+	if perr != nil || wantBrokerPort <= 0 {
+		return "", fmt.Errorf("invalid KAFKA_BROKERS port %q", wantBrokerPortStr)
+	}
+
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReaderSize(conn, 8192)
+	sendKafkaReq := func(apiKey, apiVersion int16, corrID int32, flexible bool, body []byte) ([]byte, error) {
+		frame := kafkadecoy.EncodeRequest(apiKey, apiVersion, corrID, "gauntlet-kafka", flexible, body)
+		defer clear(frame)
+		if _, err := conn.Write(frame); err != nil {
+			return nil, err
+		}
+		var lenBuf [4]byte
+		if _, err := io.ReadFull(br, lenBuf[:]); err != nil {
+			return nil, err
+		}
+		respLen := int(binary.BigEndian.Uint32(lenBuf[:]))
+		if respLen < 4 || respLen > kafkadecoy.MaxFrameLen {
+			return nil, fmt.Errorf("kafka response length %d out of bounds", respLen)
+		}
+		resp := make([]byte, respLen)
+		if _, err := io.ReadFull(br, resp); err != nil {
+			return nil, err
+		}
+		gotCorr := int32(binary.BigEndian.Uint32(resp[0:4]))
+		if gotCorr != corrID {
+			return nil, fmt.Errorf("kafka response correlation_id=%d, want %d", gotCorr, corrID)
+		}
+		return resp[4:], nil
+	}
+
+	// 1. ApiVersions (18) v3 (KIP-511: flexible ReqHeader v2, Response Header v0 without tag_buffer).
+	var avBody []byte
+	avBody = appendKafkaCompactString(avBody, "ouroboros-gauntlet")
+	avBody = appendKafkaCompactString(avBody, Version)
+	avBody = append(avBody, 0x00) // tag_buffer
+	avResp, err := sendKafkaReq(kafkadecoy.APIKeyApiVersions, 3, 1, true, avBody)
+	if err != nil {
+		return "", fmt.Errorf("Kafka ApiVersions v3 failed: %w", err)
+	}
+	avr := kafkaRespReader{buf: avResp}
+	avErr, err := avr.readInt16()
+	if err != nil || avErr != kafkadecoy.ErrNone {
+		return "", fmt.Errorf("Kafka ApiVersions v3 error_code=%d err=%v", avErr, err)
+	}
+	apiLenPlus1, err := avr.readUvarint32()
+	if err != nil || apiLenPlus1 < 10 {
+		return "", fmt.Errorf("Kafka ApiVersions v3 compact api_keys len+1=%d err=%v", apiLenPlus1, err)
+	}
+	seenAPIs := make(map[int16]bool, int(apiLenPlus1-1))
+	for i := uint32(0); i < apiLenPlus1-1; i++ {
+		ak, err1 := avr.readInt16()
+		_, err2 := avr.readInt16()
+		_, err3 := avr.readInt16()
+		tag, err4 := avr.readInt8()
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || tag != 0 {
+			return "", fmt.Errorf("Kafka ApiVersions v3 entry %d malformed", i)
+		}
+		seenAPIs[ak] = true
+	}
+	throttleMS, err1 := avr.readInt32()
+	tailTag, err2 := avr.readInt8()
+	if err1 != nil || err2 != nil || throttleMS < 0 || tailTag != 0 || avr.remaining() != 0 {
+		return "", fmt.Errorf("Kafka ApiVersions v3 tail mismatch: throttle=%d tag=%d rem=%d", throttleMS, tailTag, avr.remaining())
+	}
+	for _, reqAPI := range []int16{
+		kafkadecoy.APIKeyApiVersions,
+		kafkadecoy.APIKeySaslHandshake,
+		kafkadecoy.APIKeySaslAuthenticate,
+		kafkadecoy.APIKeyMetadata,
+		kafkadecoy.APIKeyFetch,
+	} {
+		if !seenAPIs[reqAPI] {
+			return "", fmt.Errorf("Kafka ApiVersions v3 missing advertised API key %d", reqAPI)
+		}
+	}
+
+	// 2. SaslHandshake (17) v1 selecting PLAIN mechanism.
+	shResp, err := sendKafkaReq(kafkadecoy.APIKeySaslHandshake, 1, 2, false, appendKafkaString(nil, "PLAIN"))
+	if err != nil {
+		return "", fmt.Errorf("Kafka SaslHandshake PLAIN failed: %w", err)
+	}
+	shr := kafkaRespReader{buf: shResp}
+	shErr, err := shr.readInt16()
+	if err != nil || shErr != kafkadecoy.ErrNone {
+		return "", fmt.Errorf("Kafka SaslHandshake error_code=%d err=%v", shErr, err)
+	}
+	mechCount, err := shr.readInt32()
+	if err != nil || mechCount <= 0 {
+		return "", fmt.Errorf("Kafka SaslHandshake mechanisms count=%d err=%v", mechCount, err)
+	}
+	sawPlain := false
+	for i := int32(0); i < mechCount; i++ {
+		m, merr := shr.readString()
+		if merr != nil {
+			return "", fmt.Errorf("Kafka SaslHandshake read mechanism[%d]: %w", i, merr)
+		}
+		if m == "PLAIN" {
+			sawPlain = true
+		}
+	}
+	if !sawPlain || shr.remaining() != 0 {
+		return "", fmt.Errorf("Kafka SaslHandshake missing PLAIN or trailing bytes=%d", shr.remaining())
+	}
+
+	// 3. SaslAuthenticate (36) v2 (flexible ReqHeader v2 / RespHeader v1) carrying
+	//    RFC 4616 PLAIN payload (\x00user\x00pass) with immediate clear() zeroing.
+	plainPayload := make([]byte, 0, 2+len(user)+len(pass))
+	plainPayload = append(plainPayload, 0x00)
+	plainPayload = append(plainPayload, user...)
+	plainPayload = append(plainPayload, 0x00)
+	plainPayload = append(plainPayload, pass...)
+	defer clear(plainPayload)
+
+	saBody := make([]byte, 0, len(plainPayload)+8)
+	saBody = binary.AppendUvarint(saBody, uint64(len(plainPayload)+1))
+	saBody = append(saBody, plainPayload...)
+	saBody = append(saBody, 0x00) // tag_buffer
+	defer clear(saBody)
+
+	saResp, err := sendKafkaReq(kafkadecoy.APIKeySaslAuthenticate, 2, 3, true, saBody)
+	if err != nil {
+		return "", fmt.Errorf("Kafka SaslAuthenticate v2 failed: %w", err)
+	}
+	sar := kafkaRespReader{buf: saResp}
+	hdrTag, err := sar.readInt8()
+	if err != nil || hdrTag != 0 {
+		return "", fmt.Errorf("Kafka SaslAuthenticate v2 resp header tag=%d err=%v", hdrTag, err)
+	}
+	saErr, err := sar.readInt16()
+	if err != nil || saErr != kafkadecoy.ErrNone {
+		return "", fmt.Errorf("Kafka SaslAuthenticate v2 error_code=%d err=%v", saErr, err)
+	}
+	errMsgTag, err := sar.readUvarint32()
+	if err != nil || errMsgTag != 0 {
+		return "", fmt.Errorf("Kafka SaslAuthenticate v2 unexpected error_message=%d err=%v", errMsgTag, err)
+	}
+	respAuth, err := sar.readCompactBytes()
+	if err != nil || len(respAuth) != 0 {
+		return "", fmt.Errorf("Kafka SaslAuthenticate v2 unexpected auth_bytes len=%d err=%v", len(respAuth), err)
+	}
+	lifetimeMS, err := sar.readInt64()
+	saTailTag, err2 := sar.readInt8()
+	if err != nil || err2 != nil || lifetimeMS <= 0 || saTailTag != 0 || sar.remaining() != 0 {
+		return "", fmt.Errorf("Kafka SaslAuthenticate v2 tail mismatch: life=%d tag=%d rem=%d", lifetimeMS, saTailTag, sar.remaining())
+	}
+
+	// 4. Metadata (3) v8 (all topics = -1) verifying world broker host:port and canonical topics.
+	var mdBody []byte
+	mdBody = appendKafkaInt32(mdBody, -1) // null topics => all canonical topics
+	mdBody = append(mdBody, 0, 0, 0)      // allow_auto_topic_creation, include_cluster_auth, include_topic_auth
+	mdResp, err := sendKafkaReq(kafkadecoy.APIKeyMetadata, 8, 4, false, mdBody)
+	if err != nil {
+		return "", fmt.Errorf("Kafka Metadata v8 failed: %w", err)
+	}
+	mdr := kafkaRespReader{buf: mdResp}
+	if _, err := mdr.readInt32(); err != nil { // throttle_time_ms
+		return "", fmt.Errorf("Kafka Metadata v8 throttle: %w", err)
+	}
+	brokerCount, err := mdr.readInt32()
+	if err != nil || brokerCount < 1 {
+		return "", fmt.Errorf("Kafka Metadata v8 brokers=%d err=%v", brokerCount, err)
+	}
+	sawBroker := false
+	for i := int32(0); i < brokerCount; i++ {
+		_, err1 := mdr.readInt32() // node_id
+		bHost, err2 := mdr.readString()
+		bPort, err3 := mdr.readInt32()
+		_, err4 := mdr.readNullableString() // rack
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil {
+			return "", fmt.Errorf("Kafka Metadata v8 broker[%d] malformed", i)
+		}
+		if bHost == wantBrokerHost && int(bPort) == wantBrokerPort {
+			sawBroker = true
+		}
+	}
+	if !sawBroker {
+		return "", fmt.Errorf("Kafka Metadata v8 missing expected broker %s:%d", wantBrokerHost, wantBrokerPort)
+	}
+	if _, err := mdr.readNullableString(); err != nil { // cluster_id
+		return "", fmt.Errorf("Kafka Metadata v8 cluster_id: %w", err)
+	}
+	if _, err := mdr.readInt32(); err != nil { // controller_id
+		return "", fmt.Errorf("Kafka Metadata v8 controller_id: %w", err)
+	}
+	topicCount, err := mdr.readInt32()
+	if err != nil || topicCount < 1 {
+		return "", fmt.Errorf("Kafka Metadata v8 topic count=%d err=%v", topicCount, err)
+	}
+	slug := brandSlug
+	if slug == "" {
+		slug = "eventbus"
+	}
+	targetTopic := slug + ".auth.sessions"
+	sawTargetTopic := false
+	for i := int32(0); i < topicCount; i++ {
+		tErr, err1 := mdr.readInt16()
+		tName, err2 := mdr.readString()
+		_, err3 := mdr.readInt8() // is_internal
+		pCount, err4 := mdr.readInt32()
+		if err1 != nil || err2 != nil || err3 != nil || err4 != nil || tErr != kafkadecoy.ErrNone || pCount < 0 {
+			return "", fmt.Errorf("Kafka Metadata v8 topic[%d] malformed", i)
+		}
+		if tName == targetTopic {
+			sawTargetTopic = true
+		}
+		for j := int32(0); j < pCount; j++ {
+			if _, err := mdr.readInt16(); err != nil { // error_code
+				return "", err
+			}
+			if _, err := mdr.readInt32(); err != nil { // partition_index
+				return "", err
+			}
+			if _, err := mdr.readInt32(); err != nil { // leader_id
+				return "", err
+			}
+			if _, err := mdr.readInt32(); err != nil { // leader_epoch (v7+)
+				return "", err
+			}
+			for k := 0; k < 3; k++ { // replica_nodes, isr_nodes, offline_replicas (v5+)
+				cnt, cerr := mdr.readInt32()
+				if cerr != nil || cnt < 0 {
+					return "", fmt.Errorf("Kafka Metadata v8 partition array count=%d err=%v", cnt, cerr)
+				}
+				for n := int32(0); n < cnt; n++ {
+					if _, err := mdr.readInt32(); err != nil {
+						return "", err
+					}
+				}
+			}
+		}
+		if _, err := mdr.readInt32(); err != nil { // topic_authorized_operations (v8)
+			return "", err
+		}
+	}
+	if _, err := mdr.readInt32(); err != nil || mdr.remaining() != 0 { // cluster_authorized_operations (v8)
+		return "", fmt.Errorf("Kafka Metadata v8 tail mismatch: err=%v rem=%d", err, mdr.remaining())
+	}
+	if !sawTargetTopic {
+		return "", fmt.Errorf("Kafka Metadata v8 missing canonical topic %q", targetTopic)
+	}
+
+	// 5. Fetch (1) v11 on canonical auth.sessions topic -> decode CRC32-C RecordBatch v2
+	//    and verify Channel 39 api_key, service_token, and jwt_token.
+	var fetchBody []byte
+	fetchBody = appendKafkaInt32(fetchBody, -1)    // replica_id
+	fetchBody = appendKafkaInt32(fetchBody, 100)   // max_wait_ms
+	fetchBody = appendKafkaInt32(fetchBody, 1)     // min_bytes
+	fetchBody = appendKafkaInt32(fetchBody, 65536) // max_bytes (v3+)
+	fetchBody = append(fetchBody, 0)               // isolation_level (v4+)
+	fetchBody = appendKafkaInt32(fetchBody, 0)     // session_id (v7+)
+	fetchBody = appendKafkaInt32(fetchBody, -1)    // session_epoch (v7+)
+	fetchBody = appendKafkaInt32(fetchBody, 1)     // topics count
+	fetchBody = appendKafkaString(fetchBody, targetTopic)
+	fetchBody = appendKafkaInt32(fetchBody, 1)     // partitions count
+	fetchBody = appendKafkaInt32(fetchBody, 0)     // partition_index
+	fetchBody = appendKafkaInt32(fetchBody, -1)    // current_leader_epoch (v9+)
+	fetchBody = appendKafkaInt64(fetchBody, 0)     // fetch_offset
+	fetchBody = appendKafkaInt64(fetchBody, 0)     // log_start_offset (v5+)
+	fetchBody = appendKafkaInt32(fetchBody, 65536) // partition_max_bytes
+	fetchBody = appendKafkaInt32(fetchBody, 0)     // forgotten_topics_data (v7+)
+	fetchBody = appendKafkaString(fetchBody, "")   // rack_id (v11+)
+
+	fetchResp, err := sendKafkaReq(kafkadecoy.APIKeyFetch, 11, 5, false, fetchBody)
+	if err != nil {
+		return "", fmt.Errorf("Kafka Fetch v11 failed: %w", err)
+	}
+	fr := kafkaRespReader{buf: fetchResp}
+	_, err1 = fr.readInt32() // throttle_time_ms
+	fTopErr, err2 := fr.readInt16()
+	_, err3 := fr.readInt32() // session_id
+	fTopicCnt, err4 := fr.readInt32()
+	fTopic, err5 := fr.readString()
+	fPartCnt, err6 := fr.readInt32()
+	fPartIdx, err7 := fr.readInt32()
+	fPartErr, err8 := fr.readInt16()
+	fHWM, err9 := fr.readInt64()
+	_, err10 := fr.readInt64() // last_stable_offset
+	fLogStart, err11 := fr.readInt64()
+	fAborted, err12 := fr.readInt32()
+	_, err13 := fr.readInt32() // preferred_read_replica
+	batchBytes, err14 := fr.readBytes()
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || err5 != nil || err6 != nil ||
+		err7 != nil || err8 != nil || err9 != nil || err10 != nil || err11 != nil || err12 != nil ||
+		err13 != nil || err14 != nil || fTopErr != kafkadecoy.ErrNone || fTopicCnt != 1 ||
+		fTopic != targetTopic || fPartCnt != 1 || fPartIdx != 0 || fPartErr != kafkadecoy.ErrNone ||
+		fHWM != 128 || fLogStart != 0 || fAborted != 0 || fr.remaining() != 0 {
+		return "", fmt.Errorf("Kafka Fetch v11 envelope mismatch: topic=%q hwm=%d logStart=%d rem=%d",
+			fTopic, fHWM, fLogStart, fr.remaining())
+	}
+
+	batch, err := kafkadecoy.DecodeRecordBatchV2(batchBytes)
+	if err != nil {
+		return "", fmt.Errorf("Kafka Fetch v11 DecodeRecordBatchV2 failed: %w", err)
+	}
+	if batch.Magic != 2 || len(batch.Records) < 2 {
+		return "", fmt.Errorf("Kafka Fetch v11 unexpected RecordBatch v2 magic=%d records=%d", batch.Magic, len(batch.Records))
+	}
+
+	wantPrefix := tokenPrefix + "_"
+	var apiKey, serviceToken, jwtToken string
+	for _, rec := range batch.Records {
+		doc, derr := decodeJSONMap(rec.Value)
+		if derr != nil {
+			continue
+		}
+		if v := jsonString(doc, "api_key"); v != "" {
+			apiKey = v
+		}
+		if v := jsonString(doc, "service_token"); v != "" {
+			serviceToken = v
+		}
+		if v := jsonString(doc, "jwt_token"); v != "" {
+			jwtToken = v
+		}
+	}
+	if !strings.HasPrefix(apiKey, "ak_"+wantPrefix) ||
+		!strings.HasPrefix(serviceToken, wantPrefix) ||
+		strings.Count(jwtToken, ".") != 2 {
+		return "", fmt.Errorf("Kafka Fetch v11 missing ChannelKafka credentials: apiKeyPrefix=%t svcTokPrefix=%t jwt=%t",
+			strings.HasPrefix(apiKey, "ak_"+wantPrefix),
+			strings.HasPrefix(serviceToken, wantPrefix),
+			strings.Count(jwtToken, ".") == 2)
+	}
+
+	// 6. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
+	//    (store.RecordKafkaProbe) has committed synchronously before returning.
 	if tc, ok := conn.(*net.TCPConn); ok {
 		_ = tc.CloseWrite()
 	}
