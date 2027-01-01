@@ -1,18 +1,18 @@
-# Ouroboros v7.2.0 MySQL v10 协议诱饵、Docker/OCI 容器逃逸诱捕面与部署安全自检手册
+# Ouroboros v7.3.0 MySQL v10 协议诱饵、Docker/OCI 容器逃逸诱捕面与部署安全自检手册
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [Kafka Broker 诱饵与 SARIF 2.1.0 导出手册](kafka-and-sarif-export.md) · [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [Fail-Open 边缘代理](edge-proxy.md) · [Bridge 与 Sim 指南](bridge.md) · [离线场景编译器](forge.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [技术创新总纲](innovations/README.md)
 
-本文档是 **Ouroboros v7.2.0**（始于 v5.0.0，在 v6.0.0 扩展 `ouroboros doctor` 支持可选第 8 项 `signed_bundle_audit`，在 v6.1.0/v6.3.0/v6.4.0/v7.0.0/v7.1.0 依次将 `DefaultExpectedMetricFamilies` 升至 `62`/`63`/`65`/`68`/`70`，在 **v7.2.0 将 `DefaultExpectedMetricFamilies` 升至 `72` 并同步 `Version = "v7.2.0"`**）三大核心能力的权威工程参考手册，所有常量、函数签名、结构体字段、线缆报文布局、HTTP 状态码、权限/SSRF 安全不变量与 CLI 参数均逐字核对自仓库 Go 1.22 零依赖源码（全仓 **37/37 有测试覆盖 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）**，零第三方 `require`，零 CGO，零 `os/exec`）：
+本文档是 **Ouroboros v7.3.0**（始于 v5.0.0，在 v6.0.0 扩展 `ouroboros doctor` 支持可选第 8 项 `signed_bundle_audit`，在 v6.1.0/v6.3.0/v6.4.0/v7.0.0/v7.1.0/v7.2.0 依次将 `DefaultExpectedMetricFamilies` 升至 `62`/`63`/`65`/`68`/`70`/`72`，在 **v7.3.0 将 `DefaultExpectedMetricFamilies` 升至 `74` 并同步 `Version = "v7.3.0"`**）三大核心能力的权威工程参考手册，所有常量、函数签名、结构体字段、线缆报文布局、HTTP 状态码、权限/SSRF 安全不变量与 CLI 参数均逐字核对自仓库 Go 1.22 零依赖源码（全仓 **38/38 有测试覆盖 Go 包（含 7 个 Layer-0 纯 stdlib 叶包）**，零第三方 `require`，零 CGO，零 `os/exec`）：
 
 1. **纯 Go MySQL Protocol v10 线缆诱饵（`internal/mysqldecoy/` + `internal/engine/mysql.go` + `-mysql-listen`）**：零 `internal/engine`/`regexp`/`os/exec` 依赖、`MaxPacketBytes = 32 KiB` 分配前长度校验并拒 `0xFFFFFF` 分片哨兵、`mysql_clear_password` + 20 字节确定性无 NUL salt + `ConnectAttrs._program_name` Worker 隔离、纯词法零正则 SQL 路由（11 类写操作 + 写 CTE + `INTO OUTFILE`/`DUMPFILE` 恒返 `1142 42000`）、8 张敏感诱饵表真实 Text ResultSet 签发 `ChannelMySQL = 24`（`"mysql"`）、`/.env` `MYSQL_URL` 与 K8s Secret `mysql_url` 跨协议投放、`FuzzMySQLWireProtocol` 及 2 项微基准；
 2. **Docker Engine & OCI Registry v2 容器逃逸诱捕面（`internal/site/container_decoy.go`）**：挂接于 `Site` C5 路由位（C4 `handleAIGateway` 后、C6 `handleSecretsPlane` / C7 `handleSearchDecoy` / C8 `handleAgentTrap` 与 D `CustomLures` 前），覆盖 8 条端点（含 `/v2` 与 `/v2/` 路径规整）、零真实容器、零 `os/exec`、零用户输入反射、`POST /containers/create`（`<= 32 KiB` JSON 对象）触发 `container_escape_attempt` + `AdvanceDepth` 立即晋升 `L3`/`L4` + `201 Created` + `ChannelContainerAPI = 25`（`"container_api"`）、MITRE ATT&CK **`T1610`**（`Deploy Container` / `Execution`）、`FuzzContainerAPIRequest` 与 `BenchmarkSiteContainerAPI`；
-3. **部署安全与 OpSec 自检审计引擎（`internal/doctor/` + `ouroboros doctor`）**：默认固定顺序 7 项离线与实时回环审计（`scenario_opsec`、`console_key_perms`、`federation_key_perms`、`tls_cert_audit`、`edge_policy_audit`、`bridge_bundle_preflight`、`live_console_probe`）+ 可选第 8 项 `signed_bundle_audit`（指定 `-bundle-file` 或 `-bundle-key-file` 时自动追加，验签 + 策略/场景解析 + `<24h` 轮换预警 + 密钥零回显）、纯数字回环 IP 防 SSRF/DNS Rebinding、默认核验 **72 族** OpenMetrics、`421 StrictAuthority` 探测、结构化文本与 `ouroboros-doctor-v1` JSON 报告、标准退出码 `0`/`1`/`2` 与 `BenchmarkDoctorRun`。
+3. **部署安全与 OpSec 自检审计引擎（`internal/doctor/` + `ouroboros doctor`）**：默认固定顺序 7 项离线与实时回环审计（`scenario_opsec`、`console_key_perms`、`federation_key_perms`、`tls_cert_audit`、`edge_policy_audit`、`bridge_bundle_preflight`、`live_console_probe`）+ 可选第 8 项 `signed_bundle_audit`（指定 `-bundle-file` 或 `-bundle-key-file` 时自动追加，验签 + 策略/场景解析 + `<24h` 轮换预警 + 密钥零回显）、纯数字回环 IP 防 SSRF/DNS Rebinding、默认核验 **74 族** OpenMetrics、`421 StrictAuthority` 探测、结构化文本与 `ouroboros-doctor-v1` JSON 报告、标准退出码 `0`/`1`/`2` 与 `BenchmarkDoctorRun`（**`1.81 ms/op`**）。
 
 ---
 
 ## 1. 端到端架构总览
 
-从 `/.env` (`MYSQL_URL`) 与 K8s Secret (`mysql_url`) 投放诱饵凭据，到 MySQL Protocol v10 TCP 诱捕面与 HTTP/TLS Docker Engine / OCI Registry v2 容器逃逸诱捕面，再汇入 `engine.Store`、**72 族 Core OpenMetrics（78 序列）**、**43 条 Prometheus 告警**、实时 4 格式 SIEM/SOAR 转发、签名事件取证包（`ouroboros-evidence-v1`）、零重构虚拟补丁与主动遏制规则编译（`GET|HEAD /control/mitigations`）、自主 AI 智能体画像（`GET|HEAD /control/agent-profiles`）与 **14 项 MITRE ATT&CK** 离线取证，并由 `ouroboros doctor` 在发布前与运行期闭环审计全套配置、密钥、证书、策略、签名分发包、产物与回环控制台：
+从 `/.env` (`MYSQL_URL`) 与 K8s Secret (`mysql_url`) 投放诱饵凭据，到 MySQL Protocol v10 TCP 诱捕面与 HTTP/TLS Docker Engine / OCI Registry v2 容器逃逸诱捕面，再汇入 `engine.Store`、**74 族 Core OpenMetrics（80 序列）**、**45 条 Prometheus 告警**、实时 4 格式 SIEM/SOAR 转发、OASIS SARIF 2.1.0 离线/在线标准互操作导出（`GET|HEAD /control/export/sarif.json`）、签名事件取证包（`ouroboros-evidence-v1`）、零重构虚拟补丁与主动遏制规则编译（`GET|HEAD /control/mitigations`）、自主 AI 智能体画像（`GET|HEAD /control/agent-profiles`）与 **14 项冻结 MITRE ATT&CK v15.1** 离线取证，并由 `ouroboros doctor` 在发布前与运行期闭环审计全套配置、密钥、证书、策略、签名分发包、产物与回环控制台：
 
 ```mermaid
 flowchart LR
@@ -37,15 +37,15 @@ flowchart LR
 
     subgraph Core["核心引擎、SOC 与观测 (internal/engine + console + forensics + siem)"]
         STORE["engine.Store (RecordMySQLProbe Worker隔离 + ContainerAPIProbes)"]
-        SOC["STIX (mysql-decoy / container-api-decoy) + OCSF v7.2.0 + SIEM(4格式) + Mitigations(4格式) + Agent Profiles + Forensics (14项 ATT&CK / 11格式含取证包)"]
-        OBS["Console UI v7.2 (21端点 + 自主AI画像 + 虚拟补丁抽屉 + 一键取证包 + SIEM状态 + Timeline + TAXII + 23协议卡 + 27协议图谱) + /control/metrics (72族/78序列)"]
+        SOC["STIX (mysql-decoy / container-api-decoy) + OCSF v7.3.0 + SIEM(4格式) + SARIF 2.1.0 + Mitigations(4格式) + Agent Profiles + Forensics (14项 ATT&CK / 12格式含 sarif 与取证包)"]
+        OBS["Console UI v7.3 (22端点 + #exportSARIF + 自主AI画像 + 虚拟补丁抽屉 + 一键取证包 + SIEM状态 + Timeline + TAXII + 24协议卡 + 28协议图谱) + /control/metrics (74族/80序列)"]
         STORE --> SOC
         STORE --> OBS
     end
 
-    subgraph Doctor["部署安全与 OpSec 自检 (internal/doctor + ouroboros doctor v7.2.0)"]
+    subgraph Doctor["部署安全与 OpSec 自检 (internal/doctor + ouroboros doctor v7.3.0)"]
         DOCOFF["离线 6 项 + 可选第 8 项 signed_bundle_audit (-bundle-file/-bundle-key-file, 剩余不足24h WARN)"]
-        DOCLIVE["实时第 7 项: live_console_probe (纯数字回环IP防SSRF + 72族校验 + 421 StrictAuthority)"]
+        DOCLIVE["实时第 7 项: live_console_probe (纯数字回环IP防SSRF + 74族校验 + 421 StrictAuthority)"]
         DOCOUT["FormatText / FormatJSON (ouroboros-doctor-v1, 退出码 0/1/2)"]
         DOCOFF --> DOCOUT
         DOCLIVE --> DOCOUT
@@ -56,7 +56,7 @@ flowchart LR
     MTBL -->|"VerifyToken / MintToken / OnProbe"| STORE
     DOCLI --> C5
     CCREATE --> STORE
-    DOCLIVE -.->|"Bearer 72族核验 + 伪造Host 421探测"| OBS
+    DOCLIVE -.->|"Bearer 74族核验 + 伪造Host 421探测"| OBS
 ```
 
 ---
@@ -124,10 +124,10 @@ flowchart LR
 
 ### 2.5 跨协议诱饵投放、CLI 接线、Fuzz 与微基准
 
-- **诱饵投放与 CLI**：`/.env`（`MYSQL_URL`）与 K8s Secret（`mysql_url`）；`ouroboros serve -mysql-listen 0.0.0.0:3306`；联动 `#54 ouroboros_mysql_probes_total`、`OuroborosMySQLDecoyProbed`、STIX `"mysql-decoy"`、MITRE `T1213` 与 Console UI `OUROBOROS v7.2`。
-- **Fuzz 与微基准（`v7.2.0`）**：
-  - **`FuzzMySQLWireProtocol`**（`internal/mysqldecoy/fuzz_test.go`，全仓 **44 个**原生 Go Fuzz 目标之一）；
-  - **`BenchmarkMySQLReadPacket-4`** 与 **`BenchmarkMySQLRoundTrip-4`**（**`75.51 µs/op`**，全仓 **28 包 / 75 项**微基准实测明细见 [量化性能基准报告](benchmarks.md)）。
+- **诱饵投放与 CLI**：`/.env`（`MYSQL_URL`）与 K8s Secret（`mysql_url`）；`ouroboros serve -mysql-listen 0.0.0.0:3306`；联动 `#54 ouroboros_mysql_probes_total`、`OuroborosMySQLDecoyProbed`、STIX `"mysql-decoy"`、MITRE `T1213` 与 Console UI `OUROBOROS v7.3`。
+- **Fuzz 与微基准（`v7.3.0`）**：
+  - **`FuzzMySQLWireProtocol`**（`internal/mysqldecoy/fuzz_test.go`，全仓 **46 个**原生 Go Fuzz 目标之一）；
+  - **`BenchmarkMySQLReadPacket-4`** 与 **`BenchmarkMySQLRoundTrip-4`**（**`75.51 µs/op`**，全仓 **29 包 / 77 项**微基准实测明细见 [量化性能基准报告](benchmarks.md)）。
 
 ---
 
@@ -152,8 +152,8 @@ flowchart LR
 
 ### 3.3 MITRE ATT&CK `T1610`、全链路 SOC 联动与 Fuzz/微基准
 
-- **全链路联动**：MITRE ATT&CK **`T1610`**（`Deploy Container`）、`ChannelContainerAPI = 25`、`#55 ouroboros_container_api_probes_total`、`OuroborosContainerAPIDecoyProbed`、STIX `"container-api-decoy"`、Sigma Rule 3、实时 4 格式 SIEM 转发与 Console UI `OUROBOROS v7.2`。
-- **Fuzz 与微基准（`v7.2.0`）**：
+- **全链路联动**：MITRE ATT&CK **`T1610`**（`Deploy Container`）、`ChannelContainerAPI = 25`、`#55 ouroboros_container_api_probes_total`、`OuroborosContainerAPIDecoyProbed`、STIX `"container-api-decoy"`、Sigma Rule 3、实时 4 格式 SIEM 转发与 Console UI `OUROBOROS v7.3`。
+- **Fuzz 与微基准（`v7.3.0`）**：
   - **`FuzzContainerAPIRequest`**（`internal/site/fuzz_test.go`）；
   - **`BenchmarkSiteContainerAPI-4`**（**`58.68 µs/op`**，最新真机实测明细见 [量化性能基准报告](benchmarks.md)）。
 
@@ -163,13 +163,13 @@ flowchart LR
 
 ### 4.1 架构契约、无环 DAG 与核心类型
 
-`internal/doctor`（全仓 **37/37 有测 Go 包**之一）用于在上线前 CI/CD 闸门、容器启动预检或现场运维排障时一次性审计场景 OpSec、密钥文件权限、TLS 证书、边缘策略、Bridge 产物、签名策略分发包与实时回环控制台：
+`internal/doctor`（全仓 **38/38 有测 Go 包**之一）用于在上线前 CI/CD 闸门、容器启动预检或现场运维排障时一次性审计场景 OpSec、密钥文件权限、TLS 证书、边缘策略、Bridge 产物、签名策略分发包与实时回环控制台：
 
-- **严格无环 Import DAG**：`internal/doctor` 仅导入 Go 1.22 标准库与 6 个既有内部包 `internal/{bridge,bundle,edge,federation,scene,tlsfp}`（**零 `cmd/`、`internal/engine`、`internal/console`、`internal/siem`、`internal/socksdecoy`、`internal/mongodecoy`、`os/exec` 或第三方库**）；
+- **严格无环 Import DAG**：`internal/doctor` 仅导入 Go 1.22 标准库与 6 个既有内部包 `internal/{bridge,bundle,edge,federation,scene,tlsfp}`（**零 `cmd/`、`internal/engine`、`internal/console`、`internal/siem`、`internal/socksdecoy`、`internal/mongodecoy`、`internal/kafkadecoy`、`os/exec` 或第三方库**）；
 - **冻结常量与导出签名（`internal/doctor/doctor.go`）**：
-  - `SchemaVersion = "ouroboros-doctor-v1"`、**`Version = "v7.2.0"`**；
+  - `SchemaVersion = "ouroboros-doctor-v1"`、**`Version = "v7.3.0"`**；
   - `SeverityPass = "pass"`、`SeverityWarn = "warn"`、`SeverityFail = "fail"`；
-  - **`DefaultExpectedMetricFamilies = 72`**、`DefaultProbeTimeout = 5 * time.Second`、`DefaultCertWarnWindow = 72 * time.Hour`、`DefaultBundleWarnWindow = 24 * time.Hour`；
+  - **`DefaultExpectedMetricFamilies = 74`**、`DefaultProbeTimeout = 5 * time.Second`、`DefaultCertWarnWindow = 72 * time.Hour`、`DefaultBundleWarnWindow = 24 * time.Hour`；
   - `Options` 支持 `BundleFile`、`BundleKeyFile`；`Run(ctx, opts) *Report`、`FormatText(rep)`、`FormatJSON(rep)`。
 
 ### 4.2 默认 7 项 + 可选第 8 项 `signed_bundle_audit` 检查规范
@@ -184,7 +184,7 @@ flowchart LR
 | 4 | `tls_cert_audit` | `-tls-cert <file>` + `-tls-key <file>` | 单边传参 → **`fail`**；`tlsfp.LoadCertFiles` + 解析 X.509 校验有效期与 5 词 OpSec；剩余 `<= 72h` → **`warn`**；否则 **`pass`** |
 | 5 | `edge_policy_audit` | `-plan <file\|dir>` | 调用 `edge.LoadPolicyFile` 验证 `defense-plan.json` 完整性、Schema、RE2 虚拟补丁正则与分流规则 |
 | 6 | `bridge_bundle_preflight` | `-dir <bundle-dir>` | 调用 `bridge.PreflightDir` 并注入 `edge.LoadPolicyBytes` 执行全部 **8 项**离线联检 |
-| 7 | `live_console_probe` | `-live-console <url>`（配 `-key-file`） | 纯数字回环 IP（`127.0.0.0/8` 或 `::1` 防 SSRF/DNS Rebinding）、禁重定向与代理、`5s` 超时；**Probe A** 核验 `/control/metrics` `200 OK`、零密钥回显与精确 **72 族**；**Probe B** 伪造 `Host: evil.example` 精确返 **`421`** |
+| 7 | `live_console_probe` | `-live-console <url>`（配 `-key-file`） | 纯数字回环 IP（`127.0.0.0/8` 或 `::1` 防 SSRF/DNS Rebinding）、禁重定向与代理、`5s` 超时；**Probe A** 核验 `/control/metrics` `200 OK`、零密钥回显与精确 **74 族**；**Probe B** 伪造 `Host: evil.example` 精确返 **`421`** |
 | 8 *(可选)* | `signed_bundle_audit` | `-bundle-file <file>` + `-bundle-key-file <file>` | 仅在指定任一字段时追加；仅指定其一 → **`fail`**；依次执行 `bundle.LoadKeyFile`（`0600`/拒符号链接/`defer clear(key)`）→ `bundle.ReadFile` → 7 步 `bundle.Verify` → `edge.LoadPolicyBytes` →（可选）`scene.Compile`；有效期剩余 **`< 24h`（`DefaultBundleWarnWindow`）** → **`warn`**（提醒轮换）；否则 **`pass`**；`Detail` 仅含安全元数据（`bundle_id`, `revision`, `key_id`, `issuer`, `virtual_patches`, `shadow_diverts`）且经 `redactSecret` 双重脱敏 |
 
 ### 4.3 `ouroboros doctor` CLI 用法、退出码与实测输出
@@ -201,7 +201,7 @@ ouroboros doctor \
   -bundle-file ./out/signed-bundle.json \
   -bundle-key-file ./bundle.key
 
-# 2. 叠加实时回环控制台 72 族 OpenMetrics 与 421 StrictAuthority 实网探测（输出 JSON 供 CI 解析）
+# 2. 叠加实时回环控制台 74 族 OpenMetrics 与 421 StrictAuthority 实网探测（输出 JSON 供 CI 解析）
 ouroboros doctor \
   -scenario config/presets/k8s-platform-ops.json \
   -key-file ./console.key \
@@ -216,11 +216,11 @@ ouroboros doctor \
 - 退出码 **`1`**：存在任意 1 项或以上 `fail` 检查（或标准输出写入失败）；
 - 退出码 **`2`**：CLI 参数非法、存在多余位置参数、或未指定任何一项检查目标参数（`-scenario` / `-key-file` / `-fed-key-file` / `-tls-cert` / `-tls-key` / `-plan` / `-dir` / `-bundle-file` / `-bundle-key-file` / `-live-console`）。
 
-**真实 CLI 执行输出示例（`v7.2.0`）**：
+**真实 CLI 执行输出示例（`v7.3.0`）**：
 
 ```text
 $ ouroboros doctor -scenario config/presets/k8s-platform-ops.json -key-file ./console.key
-Ouroboros Doctor v7.2.0 (ouroboros-doctor-v1) · PASS · pass=2 warn=0 fail=0 skip=5
+Ouroboros Doctor v7.3.0 (ouroboros-doctor-v1) · PASS · pass=2 warn=0 fail=0 skip=5
   [PASS] scenario_opsec: world=afe98c9b76b1180a domain=stratos-k8s.internal token_prefix=sk8s services=4 lures=3 opsec=clean
   [PASS] console_key_perms: mode=0600 key_bytes=64 charset=url-safe
   [SKIP] federation_key_perms: not configured
@@ -230,25 +230,26 @@ Ouroboros Doctor v7.2.0 (ouroboros-doctor-v1) · PASS · pass=2 warn=0 fail=0 sk
   [SKIP] live_console_probe: not configured
 ```
 
-- **微基准实测（`v7.2.0`）**：`BenchmarkDoctorRun-4`（完整执行默认全部 7 项检查，含磁盘 `Lstat`/X.509/Bridge 8 项预检与本地回环 Console **72 族**双探针）实测 **`1.88 ms/op`**（完整明细见 [量化性能基准报告](benchmarks.md)）。
+- **微基准实测（`v7.3.0`）**：`BenchmarkDoctorRun-4`（完整执行默认全部 7 项检查，含磁盘 `Lstat`/X.509/Bridge 8 项预检与本地回环 Console **74 族**双探针）实测 **`1.81 ms/op`**（完整明细见 [量化性能基准报告](benchmarks.md)）。
 
 ---
 
 ## 5. 相关文档
 
-- **v7.2.0 纯 Go MongoDB Wire Protocol (OP_MSG / OP_QUERY / OP_REPLY) 与 BSON 1.1 文档库线缆诱饵（`internal/mongodecoy`, 第 37 包, 零出站拨号 AST 静态证明, Channel 38 `ChannelMongo`）与确定性自主 AI 智能体行为指纹及自主度评分画像器（`internal/engine/profile.go` `ouroboros-agent-profile-v1` + `GET|HEAD /control/agent-profiles` + Console UI `OUROBOROS v7.2` 第 7 处严格 CSP 审计模块 `#agentProfilerPanel`）**详见 [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md)。
-- **v7.1.0 纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy`, 第 36 包, 零出站拨号 AST 静态证明, Channel 37 `ChannelSOCKS`）与零重构虚拟补丁/主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations` + Console UI `OUROBOROS v7.1` 第 6 处严格 CSP 审计模块 `#openMitigations`/`#mitigationDrawer`）**详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)。
+- **v7.3.0 纯 Go Apache Kafka 二进制线缆协议诱饵（`internal/kafkadecoy`, 第 38 包, 零出站连接 AST 静态证明, Channel 39 `ChannelKafka`）与 OASIS SARIF 2.1.0 主动防御标准互操作导出（`internal/forensics/sarif.go` 第 12 种离线格式 + 第 22 控制面端点 `GET|HEAD /control/export/sarif.json` + Console UI `OUROBOROS v7.3` 第 5 处严格 CSP 审计模块 `#exportSARIF`）**详见 [Kafka Broker 诱饵与 SARIF 2.1.0 导出手册](kafka-and-sarif-export.md)。
+- **v7.2.0 纯 Go MongoDB Wire Protocol (OP_MSG / OP_QUERY / OP_REPLY) 与 BSON 1.1 文档库线缆诱饵（`internal/mongodecoy`, 第 37 包, 零出站拨号 AST 静态证明, Channel 38 `ChannelMongo`）与确定性自主 AI 智能体行为指纹及自主度评分画像器（`internal/engine/profile.go` `ouroboros-agent-profile-v1` + `GET|HEAD /control/agent-profiles` + Console UI 第 7 处严格 CSP 审计模块 `#agentProfilerPanel`）**详见 [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md)。
+- **v7.1.0 纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy`, 第 36 包, 零出站拨号 AST 静态证明, Channel 37 `ChannelSOCKS`）与零重构虚拟补丁/主动遏制规则编译器（`internal/bridge/mitigate.go` + `ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations` + Console UI 第 6 处严格 CSP 审计模块 `#openMitigations`/`#mitigationDrawer`）**详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)。
 - **v7.0.0 纯 Go 多格式实时 SIEM/SOAR 导出器（`internal/siem`, 第 35 包, Layer-0 纯 stdlib 叶包）与密码学签名事件取证归档包（`ouroboros-evidence-v1`、`GET|HEAD /control/incident-bundle.tar.gz`、`ouroboros forensics -format bundle` 与 `ouroboros verify-evidence`）**详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)。
 - **v6.4.0 纯 Go MQTT 3.1.1 IoT/OT 线缆诱饵（`internal/mqttdecoy` + Channel 35）与 C8 AI Agent 认知陷阱 / A2A & LLMs 发现蜜罐面（`internal/site/agent_trap.go` + Channel 36）**详见 [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md)。
 - **v6.3.0 纯 Go gRPC / HTTP/2 (h2c) 诱饵（`internal/grpcdecoy` + Channel 34）与离线/在线杀伤链血缘时间线（`ouroboros-timeline-v1` + `GET /control/timeline`）**详见 [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md)。
 - **v6.2.0 离线 7 格式金丝雀诱饵资产生成器（`internal/canary` + Channel 33）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - **v6.1.0 AMQP 0-9-1 消息队列诱饵、合成 Search 集群诱饵与全栈观测升级**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
 - **v6.0.0 签名策略分发包（`internal/bundle`）、集群指挥面与 `signed_bundle_audit` 完整用法**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
-- 自主攻击智能体 5 原型 12 路解耦有线演练场与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- 自主攻击智能体 5 原型 **13 路**解耦有线演练场与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
 - Vault/Consul/etcd 云密钥控制面（C6）、Edge Per-IP 突发自动分流与 `ouroboros-bridge drift` 详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
-- 全仓 **28 包 75 项**微基准、`ouroboros-sim v7.2.0` **29 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
-- Redis RESP2/RESP3、PostgreSQL v3.0、ESMTP/SMTP、RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
+- 全仓 **29 包 77 项**微基准、`ouroboros-sim v7.3.0` **31 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- Kafka Broker、MongoDB Wire、Redis RESP2/RESP3、PostgreSQL v3.0、ESMTP/SMTP、RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
 - 原生 TLS JA4、RFC 6455 WebSocket、`GET /mcp` SSE 与 24/7 日志轮转详见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦网、合成 AI 网关/RAG 与 **14 项** MITRE ATT&CK / **11 格式**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
-- **72 族 Core（78 序列）+ 20 族 Edge（20 序列）= 92 族 OpenMetrics（98 序列）**、Console UI `OUROBOROS v7.2`、**43 条 Prometheus 告警（25+8+10）**与生产编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
-- 安全边界、`0600` 权限、SSRF 防护与 **44 个原生 Go `func Fuzz*`（跨 28 包）**清单详见 [SECURITY.md](../SECURITY.md)。
+- 多节点 HMAC 联邦网、合成 AI 网关/RAG 与 **14 项冻结 MITRE ATT&CK v15.1 / 12 格式（含 `sarif`）**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- **74 族 Core（80 序列）+ 20 族 Edge（20 序列）= 94 族 OpenMetrics（100 序列）**、Console UI `OUROBOROS v7.3`（**22 端点 / 7 处 CSP / 24 协议卡**）、**45 条 Prometheus 告警（26+9+10）**与生产编排详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 安全边界、`0600` 权限、SSRF 防护与 **46 个原生 Go `func Fuzz*`（跨 29 包）**清单详见 [SECURITY.md](../SECURITY.md)。
