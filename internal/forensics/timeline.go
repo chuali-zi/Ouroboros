@@ -1261,9 +1261,9 @@ func resolveKillChainPhase(mitreIDs []string, proto, routeKind, tokenAction, rul
 		return "exfiltration", "Exfiltration"
 	case proto == "smtp" || rk == "smtp_decoy":
 		return "command_and_control", "Command and Control"
-	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "mongodb" || proto == "kafka" || proto == "redis" || proto == "postgres" ||
+	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "mongodb" || proto == "kafka" || proto == "nats" || proto == "registry" || proto == "redis" || proto == "postgres" ||
 		proto == "mysql" || proto == "memcached" || proto == "ai_gateway" ||
-		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy":
+		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || strings.HasPrefix(rk, "registry_"):
 		return "collection", "Collection"
 	case proto == "ssh" || proto == "websocket" || proto == "socks5" || rk == "ssh_decoy" || rk == "ws_decoy" || rk == "socks_decoy":
 		return "lateral_movement", "Lateral Movement"
@@ -1448,6 +1448,8 @@ func inferChannelFromRecord(routeKind, path, proto string) string {
 		return "websocket"
 	case rk == "mysql_decoy" || proto == "mysql":
 		return "mysql"
+	case strings.HasPrefix(rk, "registry_"):
+		return "registry"
 	case strings.HasPrefix(rk, "container_api_") || proto == "container_api":
 		return "container_api"
 	case rk == "ldap_decoy" || proto == "ldap":
@@ -1476,6 +1478,10 @@ func inferChannelFromRecord(routeKind, path, proto string) string {
 		return "mongodb"
 	case rk == "kafka_decoy" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/") || proto == "kafka":
 		return "kafka"
+	case rk == "nats_decoy" || lp == "/nats" || strings.HasPrefix(lp, "/nats/") || proto == "nats":
+		return "nats"
+	case isRegistryPath(lp) || proto == "registry":
+		return "registry"
 	case strings.HasPrefix(rk, "agent_trap_") || isAgentTrapPath(lp) || proto == "agent_trap":
 		return "agent_trap"
 	case proto == "ssh":
@@ -1501,6 +1507,8 @@ func channelToProtocol(ch string) string {
 		return "search"
 	case "container_api":
 		return "container_api"
+	case "registry":
+		return "registry"
 	case "ldap":
 		return "ldap"
 	case "memcached":
@@ -1517,6 +1525,8 @@ func channelToProtocol(ch string) string {
 		return "mongodb"
 	case "kafka":
 		return "kafka"
+	case "nats":
+		return "nats"
 	case "agent_trap":
 		return "agent_trap"
 	case "mysql":

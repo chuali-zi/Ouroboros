@@ -333,6 +333,7 @@ var graphProtocolLabels = map[string]string{
 	"etcd":          "etcd v3",
 	"search":        "Search / ES",
 	"container_api": "Docker / OCI",
+	"registry":      "OCI Registry v2",
 	"ldap":          "LDAPv3",
 	"memcached":     "Memcached",
 	"amqp":          "AMQP / RabbitMQ",
@@ -341,6 +342,7 @@ var graphProtocolLabels = map[string]string{
 	"socks5":        "SOCKS5 Pivot",
 	"mongodb":       "MongoDB Wire",
 	"kafka":         "Kafka Broker",
+	"nats":          "NATS Messaging",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1625,10 +1627,99 @@ func isGraphAgentTrapPath(p string) bool {
 	return false
 }
 
+func isGraphHexLower(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isGraphRegistryPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	if p == "/v2" || p == "/v2/_catalog" {
+		return true
+	}
+	if !strings.HasPrefix(p, "/v2/") {
+		return false
+	}
+	rest := p[len("/v2/"):]
+	if strings.HasSuffix(rest, "/tags/list") {
+		repo := strings.TrimSuffix(rest, "/tags/list")
+		return isValidGraphRegistryRepoName(repo)
+	}
+	if idx := strings.LastIndex(rest, "/manifests/"); idx > 0 {
+		repo := rest[:idx]
+		ref := rest[idx+len("/manifests/"):]
+		return isValidGraphRegistryRepoName(repo) && isValidGraphRegistryRef(ref)
+	}
+	if idx := strings.LastIndex(rest, "/blobs/"); idx > 0 {
+		repo := rest[:idx]
+		digest := rest[idx+len("/blobs/"):]
+		return isValidGraphRegistryRepoName(repo) && isValidGraphRegistryDigest(digest)
+	}
+	return false
+}
+
+func isValidGraphRegistryRepoName(repo string) bool {
+	if len(repo) < 1 || len(repo) > 128 || strings.Contains(repo, "..") {
+		return false
+	}
+	segs := strings.Split(repo, "/")
+	if len(segs) < 1 || len(segs) > 4 {
+		return false
+	}
+	for _, seg := range segs {
+		if len(seg) == 0 {
+			return false
+		}
+		c0 := seg[0]
+		if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+			return false
+		}
+		for i := 1; i < len(seg); i++ {
+			c := seg[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isValidGraphRegistryRef(ref string) bool {
+	if isValidGraphRegistryDigest(ref) {
+		return true
+	}
+	if len(ref) < 1 || len(ref) > 128 || ref == "." || strings.Contains(ref, "..") {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidGraphRegistryDigest(d string) bool {
+	const prefix = "sha256:"
+	return strings.HasPrefix(d, prefix) && len(d) == len(prefix)+64 && isGraphHexLower(d[len(prefix):])
+}
+
 // normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path/user_agent into a canonical
-// protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search/Agent Trap checked before
-// AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ / socks5-client/ / mongo-client/ / kafka-client/
-// UA fallbacks checked only when rk == "" after explicit protocols to prevent spoofed UA hijacking).
+// protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search/Agent Trap/OCI Registry checked
+// before Container API/AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ / socks5-client/ /
+// mongo-client/ / kafka-client/ / nats-client/ UA fallbacks checked only when rk == "" after explicit protocols
+// to prevent spoofed UA hijacking).
 func normalizeGraphProtocol(ev engine.Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -1659,6 +1750,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "mongodb"
 	case rk == "kafka_decoy" || method == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
 		return "kafka"
+	case rk == "nats_decoy" || method == "NATS" || lp == "/nats" || strings.HasPrefix(lp, "/nats/"):
+		return "nats"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1675,8 +1768,13 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "search"
 	case strings.HasPrefix(rk, "agent_trap_") || isGraphAgentTrapPath(lp):
 		return "agent_trap"
-	case strings.HasPrefix(rk, "container_api_") ||
-		lp == "/_ping" ||
+	case strings.HasPrefix(rk, "registry_"):
+		return "registry"
+	case strings.HasPrefix(rk, "container_api_"):
+		return "container_api"
+	case isGraphRegistryPath(lp):
+		return "registry"
+	case lp == "/_ping" ||
 		lp == "/version" ||
 		lp == "/containers/json" ||
 		lp == "/containers/create" ||
@@ -1713,6 +1811,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "mongodb"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "kafka-client/"):
 		return "kafka"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "nats-client/"):
+		return "nats"
 	default:
 		return "http"
 	}
@@ -1730,6 +1830,8 @@ func channelToGraphProtocol(ch string) string {
 		return "search"
 	case "container_api":
 		return "container_api"
+	case "registry":
+		return "registry"
 	case "ldap":
 		return "ldap"
 	case "memcached":
@@ -1746,6 +1848,8 @@ func channelToGraphProtocol(ch string) string {
 		return "mongodb"
 	case "kafka":
 		return "kafka"
+	case "nats":
+		return "nats"
 	case "agent_trap":
 		return "agent_trap"
 	case "mysql":
@@ -1792,7 +1896,7 @@ func channelToGraphMITRE(ch string) string {
 	switch strings.ToLower(strings.TrimSpace(ch)) {
 	case "vault", "consul", "etcd":
 		return "T1555.006"
-	case "search":
+	case "search", "registry":
 		return "T1530"
 	case "container_api":
 		return "T1610"
@@ -1802,7 +1906,7 @@ func channelToGraphMITRE(ch string) string {
 		return "T1071.003"
 	case "dns":
 		return "T1048.003"
-	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "mqtt", "mongodb", "kafka", "ai_gateway", "object_store":
+	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "mqtt", "mongodb", "kafka", "nats", "ai_gateway", "object_store":
 		return "T1213"
 	case "cloud_meta":
 		return "T1552.005"
@@ -1918,7 +2022,7 @@ func matchGraphMITRE(routeKind, method, path, userAgent, tokAction, rule string,
 	if ind, ok := matchGraphT1555006(rk, paths); ok {
 		hits = append(hits, graphMITREHit{id: "T1555.006", indicator: ind})
 	}
-	// 14. T1530: Data from Cloud Storage (Search / Elasticsearch / OpenSearch)
+	// 14. T1530: Data from Cloud Storage (Search / Elasticsearch / OpenSearch / OCI Registry v2)
 	if ind, ok := matchGraphT1530(rk, paths); ok {
 		hits = append(hits, graphMITREHit{id: "T1530", indicator: ind})
 	}
@@ -2038,12 +2142,15 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 		rk == "mqtt_decoy" ||
 		rk == "mongo_decoy" ||
 		rk == "kafka_decoy" ||
+		rk == "nats_decoy" ||
+		strings.HasPrefix(rk, "registry_") ||
 		strings.HasPrefix(rk, "ai_gateway") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" || method == "NATS" {
 		return "method:" + method, true
 	}
+	isLegacyContainerAPI := strings.HasPrefix(rk, "container_api_")
 	for _, p := range paths {
 		if p == "/s3" || strings.HasPrefix(p, "/s3/") ||
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
@@ -2054,6 +2161,8 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 			p == "/mongo" || strings.HasPrefix(p, "/mongo/") ||
 			p == "/mongodb" || strings.HasPrefix(p, "/mongodb/") ||
 			p == "/kafka" || strings.HasPrefix(p, "/kafka/") ||
+			p == "/nats" || strings.HasPrefix(p, "/nats/") ||
+			(!isLegacyContainerAPI && isGraphRegistryPath(p)) ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
@@ -2072,6 +2181,9 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 		return "ua:" + ua, true
 	}
 	if proto == "kafka" && strings.HasPrefix(ua, "kafka-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "nats" && strings.HasPrefix(ua, "nats-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false
@@ -2129,6 +2241,9 @@ func matchGraphT1071003(rk, method string, paths []string) (string, bool) {
 }
 
 func matchGraphT1610(rk string, paths []string, summary string) (string, bool) {
+	if strings.HasPrefix(rk, "registry_") {
+		return "", false
+	}
 	if strings.HasPrefix(rk, "container_api_") {
 		return "route:" + rk, true
 	}
@@ -2140,8 +2255,7 @@ func matchGraphT1610(rk string, paths []string, summary string) (string, bool) {
 			p == "/containers/create" ||
 			p == "/containers/json" ||
 			p == "/images/json" ||
-			p == "/v2" ||
-			strings.HasPrefix(p, "/v2/") {
+			((p == "/v2" || strings.HasPrefix(p, "/v2/")) && !isGraphRegistryPath(p)) {
 			return "path:" + p, true
 		}
 	}
@@ -2178,11 +2292,15 @@ func matchGraphT1555006(rk string, paths []string) (string, bool) {
 }
 
 func matchGraphT1530(rk string, paths []string) (string, bool) {
-	if strings.HasPrefix(rk, "search_") {
+	if strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "registry_") {
 		return "route:" + rk, true
 	}
+	isLegacyContainerAPI := strings.HasPrefix(rk, "container_api_")
 	for _, p := range paths {
 		if isGraphSearchPath(p) {
+			return "path:" + p, true
+		}
+		if !isLegacyContainerAPI && isGraphRegistryPath(p) {
 			return "path:" + p, true
 		}
 	}

@@ -349,6 +349,14 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		fmt.Fprintf(b, "%d. **[Kafka Broker 与 SASL/ACL 认证加固]**：检测到 Apache Kafka Wire 协议代理枚举、主题消费/生产探测（`kafka` / `T1213`），禁止 Broker 端口（`:9092`）对非可信网段裸露、强制启用 SASL_SSL（SCRAM-SHA-256/512 或 mTLS）认证与按主题/消费组最小权限 ACL，并对兑现 `kafka` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
 		step++
 	}
+	if slices.Contains(rep.Summary.Protocols, "nats") {
+		fmt.Fprintf(b, "%d. **[NATS / JetStream 消息总线与 NKey/JWT 认证加固]**：检测到 NATS Messaging 协议主题订阅/发布与 JetStream 信息探测（`nats` / `T1213`），禁止客户端端口（`:4222`）对非可信网段裸露、强制启用 TLS 与 NKey/JWT 分账户隔离授权、限制通配符（`>`/`*`）订阅权限，并对兑现 `nats` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
+		step++
+	}
+	if slices.Contains(rep.Summary.Protocols, "registry") {
+		fmt.Fprintf(b, "%d. **[OCI Registry v2 镜像仓库与凭据边界加固]**：检测到 OCI Registry v2 目录枚举、标签/清单拉取与镜像层提取探测（`registry` / `T1530`/`T1213`），禁止镜像仓库 `/v2/_catalog` 匿名访问、强制启用 OAuth2/Token 鉴权与镜像签名校验（Cosign/Notary）、清除镜像层与配置环境变量中的敏感密钥，并对兑现 `registry` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
+		step++
+	}
 }
 
 // RenderSigmaYAML generates a deterministic offline multi-document Sigma v2 YAML
@@ -369,17 +377,31 @@ func RenderSigmaYAML(rep *Report) []byte {
 	ja4Set := make(map[string]bool)
 	ipSet := make(map[string]bool)
 	hasSearchDecoy := false
+	hasRegistryDecoy := false
 	hasAgentTrapDecoy := false
+	hasT1530 := false
 
 	for _, m := range norm.MITRE {
 		if m.TechniqueID == "T1530" {
-			hasSearchDecoy = true
+			hasT1530 = true
 		}
+	}
+	if slices.Contains(norm.Summary.Protocols, "search") {
+		hasSearchDecoy = true
+	}
+	if slices.Contains(norm.Summary.Protocols, "registry") {
+		hasRegistryDecoy = true
 	}
 
 	for _, c := range norm.Campaigns {
-		if slices.Contains(c.Protocols, "search") || slices.Contains(c.MITRETechniques, "T1530") {
+		if slices.Contains(c.Protocols, "search") {
 			hasSearchDecoy = true
+		}
+		if slices.Contains(c.Protocols, "registry") {
+			hasRegistryDecoy = true
+		}
+		if slices.Contains(c.MITRETechniques, "T1530") {
+			hasT1530 = true
 		}
 		if slices.Contains(c.Protocols, "agent_trap") {
 			hasAgentTrapDecoy = true
@@ -411,20 +433,28 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.JA4 != "" {
 				ja4Set[te.JA4] = true
 			}
-			if te.Protocol == "search" || isSearchPath(stripQueryLower(te.Path)) {
+			lp := stripQueryLower(te.Path)
+			rkLower := strings.ToLower(te.RouteKind)
+			if te.Protocol == "search" || isSearchPath(lp) {
 				hasSearchDecoy = true
 			}
-			if te.Protocol == "agent_trap" || isAgentTrapPath(stripQueryLower(te.Path)) {
+			if te.Protocol == "registry" || strings.HasPrefix(rkLower, "registry_") || (!strings.HasPrefix(rkLower, "container_api_") && isRegistryPath(lp)) {
+				hasRegistryDecoy = true
+			}
+			if te.Protocol == "agent_trap" || isAgentTrapPath(lp) {
 				hasAgentTrapDecoy = true
 			}
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
-				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "socks_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
+				rk := rkLower
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "socks_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "registry_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 				if strings.HasPrefix(rk, "search_") {
 					hasSearchDecoy = true
+				}
+				if strings.HasPrefix(rk, "registry_") {
+					hasRegistryDecoy = true
 				}
 				if strings.HasPrefix(rk, "agent_trap_") {
 					hasAgentTrapDecoy = true
@@ -441,8 +471,13 @@ func RenderSigmaYAML(rep *Report) []byte {
 				lateralProtoSet["mongo_decoy"] = true
 			} else if te.Protocol == "kafka" {
 				lateralProtoSet["kafka_decoy"] = true
+			} else if te.Protocol == "nats" {
+				lateralProtoSet["nats_decoy"] = true
 			}
 		}
+	}
+	if hasT1530 && !hasRegistryDecoy {
+		hasSearchDecoy = true
 	}
 	for _, ioc := range norm.IOCs {
 		switch ioc.Type {
@@ -588,13 +623,16 @@ func RenderSigmaYAML(rep *Report) []byte {
 	}
 
 	// Rule 3: Cross-Protocol Lateral Movement & Decoy Service Interaction.
-	if len(lateralProtos) > 0 || hasSearchDecoy || hasAgentTrapDecoy || len(hasshes) > 0 || len(ja4s) > 0 {
+	if len(lateralProtos) > 0 || hasSearchDecoy || hasRegistryDecoy || hasAgentTrapDecoy || len(hasshes) > 0 || len(ja4s) > 0 {
 		seed3 := "forensics|sigma|lateral|" + strings.Join(lateralProtos, ",") + "|" + strings.Join(hasshes, ",")
 		if len(ja4s) > 0 {
 			seed3 += "|" + strings.Join(ja4s, ",")
 		}
 		if hasSearchDecoy {
 			seed3 += "|search_decoy"
+		}
+		if hasRegistryDecoy {
+			seed3 += "|registry_decoy"
 		}
 		if hasAgentTrapDecoy {
 			seed3 += "|agent_trap_decoy"
@@ -603,7 +641,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, SOCKS5 proxy pivot probing, MongoDB Wire NoSQL database probing, Kafka Broker wire probing, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, SOCKS5 proxy pivot probing, MongoDB Wire NoSQL database probing, Kafka Broker wire probing, NATS Messaging wire probing, OCI Registry v2 image repository probing, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")
@@ -646,6 +684,11 @@ func RenderSigmaYAML(rep *Report) []byte {
 			out.WriteString("  selection_search_decoy:\n")
 			out.WriteString("    route_kind|startswith:\n")
 			out.WriteString("      - " + yamlQuote("search_") + "\n")
+		}
+		if hasRegistryDecoy {
+			out.WriteString("  selection_registry:\n")
+			out.WriteString("    route_kind|startswith:\n")
+			out.WriteString("      - " + yamlQuote("registry_") + "\n")
 		}
 		if hasAgentTrapDecoy {
 			out.WriteString("  selection_agent_trap:\n")

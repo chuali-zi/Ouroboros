@@ -3485,9 +3485,606 @@ func TestKafkaAttributionAndSpoofUAGuard(t *testing.T) {
 	}
 }
 
-func TestCanonical28ProtocolLabels(t *testing.T) {
-	if len(canonicalProtocolLabels) != 28 {
-		t.Fatalf("canonicalProtocolLabels len=%d, want 28", len(canonicalProtocolLabels))
+func TestNATSAndRegistryAttributionAntiSpoofAndLegacyCompat(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	sampleDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	// 1. NATS Messaging native attribution: T1213 (+T1078 on redeem), ZERO T1530/T1610,
+	//    nats_decoy probe promotes to L2, Sigma Rule 3 emits "nats_decoy", Markdown emits NATS/JetStream guidance.
+	natsForbiddenMITRE := []string{"T1530", "T1555.006", "T1021.004", "T1048.003", "T1071.003", "T1610", "T1087.002"}
+	natsCases := []struct {
+		name        string
+		event       map[string]any
+		wantMITRE   []string
+		wantMinTier string
+	}{
+		{
+			name: "nats_route_kind_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "nats-rk", "ip": "203.0.113.10",
+				"route_kind": "nats_decoy", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "nats_method_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "nats-method", "ip": "203.0.113.11",
+				"method": "NATS", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "nats_path_exact",
+			event: map[string]any{
+				"at": t0, "campaign_id": "nats-path-exact", "ip": "203.0.113.12",
+				"path": "/nats", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "nats_subpath_sub",
+			event: map[string]any{
+				"at": t0, "campaign_id": "nats-sub", "ip": "203.0.113.13",
+				"user_agent": "nats-client/nats.go-1.37", "method": "NATS", "path": "/nats/sub",
+				"route_kind": "nats_decoy", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "nats_pub_uppercase_query",
+			event: map[string]any{
+				"at": t0, "campaign_id": "nats-pub-upper", "ip": "203.0.113.14",
+				"path": "/NATS/PUB?subject=orders.acme.settlement", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "nats_ua_only_fallback",
+			event: map[string]any{
+				"at": t0, "campaign_id": "nats-ua-only", "ip": "203.0.113.15",
+				"user_agent": "nats-client/nats.py-2.9", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "nats_auth_credential_redemption",
+			event: map[string]any{
+				"at": t0, "campaign_id": "nats-redeem", "ip": "203.0.113.16",
+				"user_agent": "nats-client/nats.go-1.37", "method": "NATS", "path": "/nats/auth",
+				"route_kind": "nats_decoy", "honeytoken_id": "ht-nats-40", "token_action": "redeemed",
+				"signals": []string{"exploit_probe_captured", "honeytoken_redeemed"},
+			},
+			wantMITRE:   []string{"T1213", "T1078", "T1190"},
+			wantMinTier: "L3",
+		},
+	}
+
+	for _, tc := range natsCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "nats") {
+			t.Errorf("%s: Protocols=%v, want \"nats\"", tc.name, rep.Summary.Protocols)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		for _, wantID := range tc.wantMITRE {
+			if !gotMITRE[wantID] {
+				t.Errorf("%s: MITRE=%+v, missing expected %s", tc.name, rep.MITRE, wantID)
+			}
+		}
+		for _, badID := range natsForbiddenMITRE {
+			if gotMITRE[badID] {
+				t.Errorf("%s: MITRE=%+v MUST NOT falsely trigger %s", tc.name, rep.MITRE, badID)
+			}
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		for _, want := range []string{`"nats_decoy"`, "attack.t1213"} {
+			if !strings.Contains(sigma, want) {
+				t.Errorf("%s: RenderSigmaYAML missing %s:\n%s", tc.name, want, sigma)
+			}
+		}
+		if strings.Contains(sigma, "selection_search_decoy:") || strings.Contains(sigma, "selection_registry:") {
+			t.Errorf("%s: RenderSigmaYAML MUST NOT emit selection_search_decoy or selection_registry:\n%s", tc.name, sigma)
+		}
+		md := string(RenderMarkdown(rep))
+		for _, want := range []string{"NATS / JetStream 消息总线与 NKey/JWT 认证加固", "NKey/JWT", "nats"} {
+			if !strings.Contains(md, want) {
+				t.Errorf("%s: RenderMarkdown missing %q", tc.name, want)
+			}
+		}
+	}
+
+	// 2. OCSF 2004 NATS event attributes to nats, L2, and T1213 without T1530.
+	natsOCSFLine := mustMarshalLine(t, map[string]any{
+		"class_uid":    2004,
+		"category_uid": 2,
+		"type_uid":     200401,
+		"activity_id":  1,
+		"severity_id":  1,
+		"time":         t0.UnixMilli(),
+		"message":      "NATS /nats/sub -> 200 (nats_decoy)",
+		"finding_info": map[string]any{
+			"uid":          "evt-nats-ocsf-1",
+			"title":        "Ouroboros Decoy Event: nats_decoy",
+			"types":        []string{"nats_decoy"},
+			"created_time": t0.UnixMilli(),
+		},
+		"src_endpoint": map[string]any{"ip": "203.0.113.17"},
+		"unmapped": map[string]any{
+			"record_type": "event",
+			"campaign_id": "nats-ocsf",
+			"worker_id":   "w-nats-ocsf",
+			"user_agent":  "nats-client/nats.go-1.37",
+			"rule":        "nats_decoy",
+			"severity":    "info",
+			"path":        "/nats/sub",
+			"method":      "NATS",
+			"status":      200,
+		},
+	})
+	repNATSOCSF, err := Analyze(strings.NewReader(natsOCSFLine + "\n"))
+	if err != nil {
+		t.Fatalf("ocsf nats Analyze error: %v", err)
+	}
+	if !slices.Contains(repNATSOCSF.Summary.Protocols, "nats") || repNATSOCSF.Campaigns[0].RecommendedTier != "L2" {
+		t.Fatalf("unexpected OCSF nats result: protos=%v camps=%+v", repNATSOCSF.Summary.Protocols, repNATSOCSF.Campaigns)
+	}
+	if !slices.Contains(repNATSOCSF.Campaigns[0].MITRETechniques, "T1213") || slices.Contains(repNATSOCSF.Campaigns[0].MITRETechniques, "T1530") {
+		t.Errorf("OCSF nats MITRE=%v, want T1213 without T1530", repNATSOCSF.Campaigns[0].MITRETechniques)
+	}
+
+	// 3. Spoofed nats-client/ UA MUST NOT hijack explicit protocols or plain HTTP,
+	//    and MUST NOT trigger false-positive T1213 on non-T1213 protocols.
+	natsSpoofCases := []struct {
+		name       string
+		event      map[string]any
+		wantProto  string
+		wantTech   string
+		forbid1213 bool
+	}{
+		{
+			name: "spoof_nats_ua_on_search_with_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-search", "ip": "203.0.113.20",
+				"user_agent": "nats-client/spoof", "method": "POST", "path": "/audit-2026/_search", "route_kind": "search_query", "status": 200,
+			},
+			wantProto: "search", wantTech: "T1530", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_search_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-search-nork", "ip": "203.0.113.21",
+				"user_agent": "nats-client/spoof", "path": "/audit-2026/_search", "status": 200,
+			},
+			wantProto: "search", wantTech: "T1530", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_vault_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-vault", "ip": "203.0.113.22",
+				"user_agent": "nats-client/spoof", "path": "/v1/secret/data/prod/db", "status": 200,
+			},
+			wantProto: "vault", wantTech: "T1555.006", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_consul_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-consul", "ip": "203.0.113.23",
+				"user_agent": "nats-client/spoof", "path": "/v1/kv/prod/app", "status": 200,
+			},
+			wantProto: "consul", wantTech: "T1555.006", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_etcd_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-etcd", "ip": "203.0.113.24",
+				"user_agent": "nats-client/spoof", "path": "/v3/kv/range", "status": 200,
+			},
+			wantProto: "etcd", wantTech: "T1555.006", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_registry_no_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-registry", "ip": "203.0.113.25",
+				"user_agent": "nats-client/spoof", "path": "/v2/_catalog", "status": 200,
+			},
+			wantProto: "registry", wantTech: "T1530", forbid1213: false,
+		},
+		{
+			name: "spoof_nats_ua_on_agent_trap",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-agent", "ip": "203.0.113.26",
+				"user_agent": "nats-client/spoof", "method": "GET", "path": "/.well-known/agent.json", "route_kind": "agent_trap_card", "status": 200,
+			},
+			wantProto: "agent_trap", wantTech: "T1592", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_http_recon",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-env", "ip": "203.0.113.27",
+				"user_agent": "nats-client/spoof", "method": "GET", "path": "/.env", "route_kind": "recon_env", "status": 200,
+			},
+			wantProto: "http", wantTech: "T1552.001", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_plain_get",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-get", "ip": "203.0.113.28",
+				"user_agent": "nats-client/spoof", "method": "GET", "path": "/healthz", "status": 200,
+			},
+			wantProto: "http", wantTech: "", forbid1213: true,
+		},
+		{
+			name: "spoof_nats_ua_on_plain_post",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-nats-post", "ip": "203.0.113.29",
+				"user_agent": "nats-client/spoof", "method": "POST", "path": "/api/v1/health", "status": 200,
+			},
+			wantProto: "http", wantTech: "", forbid1213: true,
+		},
+		{
+			name: "non_nats_prefix_path",
+			event: map[string]any{
+				"at": t0, "campaign_id": "non-nats-prefix", "ip": "203.0.113.30",
+				"method": "GET", "path": "/nats-status", "status": 200,
+			},
+			wantProto: "http", wantTech: "", forbid1213: true,
+		},
+	}
+
+	for _, tc := range natsSpoofCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "nats") {
+			t.Errorf("%s: Protocols=%v, want %q without \"nats\"", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		if tc.forbid1213 && gotMITRE["T1213"] {
+			t.Errorf("%s: spoofed nats-client/ UA falsely triggered T1213: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantTech != "" && !gotMITRE[tc.wantTech] {
+			t.Errorf("%s: expected MITRE %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+		}
+		if strings.Contains(string(RenderMarkdown(rep)), "NATS / JetStream 消息总线与 NKey/JWT 认证加固") {
+			t.Errorf("%s: RenderMarkdown unexpectedly emitted NATS containment guidance", tc.name)
+		}
+		if strings.Contains(string(RenderSigmaYAML(rep)), `"nats_decoy"`) {
+			t.Errorf("%s: RenderSigmaYAML unexpectedly emitted \"nats_decoy\"", tc.name)
+		}
+	}
+
+	// 4. OCI Registry v2 (C9): all 5 canonical routes (both route_kind and path-only)
+	//    MUST resolve to "registry", map to T1530 + T1213 with ZERO T1610, emit
+	//    selection_registry (WITHOUT selection_search_decoy), and emit OCI Registry guidance.
+	registryCases := []struct {
+		name        string
+		event       map[string]any
+		wantMinTier string
+		wantT1078   bool
+	}{
+		{
+			name: "registry_base_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-base-rk", "ip": "198.51.100.140",
+				"method": "GET", "path": "/v2", "route_kind": "registry_base", "status": 200,
+			},
+			wantMinTier: "L2",
+		},
+		{
+			name: "registry_base_path_only_slash",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-base-path", "ip": "198.51.100.141",
+				"method": "GET", "path": "/v2/", "status": 200,
+			},
+			wantMinTier: "L1",
+		},
+		{
+			name: "registry_catalog_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-cat-rk", "ip": "198.51.100.142",
+				"method": "GET", "path": "/v2/_catalog", "route_kind": "registry_catalog", "status": 200,
+			},
+			wantMinTier: "L2",
+		},
+		{
+			name: "registry_catalog_path_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-cat-path", "ip": "198.51.100.143",
+				"method": "GET", "path": "/v2/_catalog?n=100", "status": 200,
+			},
+			wantMinTier: "L1",
+		},
+		{
+			name: "registry_tags_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-tags-rk", "ip": "198.51.100.144",
+				"method": "GET", "path": "/v2/acme/auth-service/tags/list", "route_kind": "registry_tags", "status": 200,
+			},
+			wantMinTier: "L2",
+		},
+		{
+			name: "registry_tags_path_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-tags-path", "ip": "198.51.100.145",
+				"method": "GET", "path": "/v2/acme/auth-service/tags/list", "status": 200,
+			},
+			wantMinTier: "L1",
+		},
+		{
+			name: "registry_manifest_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-manifest-rk", "ip": "198.51.100.146",
+				"method": "GET", "path": "/v2/acme/auth-service/manifests/latest", "route_kind": "registry_manifest", "status": 200,
+			},
+			wantMinTier: "L2",
+		},
+		{
+			name: "registry_manifest_digest_path_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-manifest-digest", "ip": "198.51.100.147",
+				"method": "GET", "path": "/v2/acme/auth-service/manifests/" + sampleDigest, "status": 200,
+			},
+			wantMinTier: "L1",
+		},
+		{
+			name: "registry_blob_config_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-blob-cfg", "ip": "198.51.100.148",
+				"method": "GET", "path": "/v2/acme/auth-service/blobs/" + sampleDigest, "route_kind": "registry_blob_config", "status": 200,
+			},
+			wantMinTier: "L2",
+		},
+		{
+			name: "registry_blob_layer_rk_with_redeem",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-blob-layer", "ip": "198.51.100.149",
+				"method": "GET", "path": "/v2/acme/auth-service/blobs/" + sampleDigest,
+				"route_kind": "registry_blob_layer", "honeytoken_id": "ht-reg-41", "token_action": "redeemed", "status": 200,
+			},
+			wantMinTier: "L3",
+			wantT1078:   true,
+		},
+		{
+			name: "registry_blob_path_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-blob-path", "ip": "198.51.100.150",
+				"method": "GET", "path": "/v2/acme/auth-service/blobs/" + sampleDigest, "status": 200,
+			},
+			wantMinTier: "L1",
+		},
+		{
+			name: "registry_invalid_digest_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "reg-bad-digest", "ip": "198.51.100.151",
+				"method": "GET", "path": "/v2/acme/auth-service/blobs/not-a-digest", "route_kind": "registry_invalid_digest", "status": 404,
+			},
+			wantMinTier: "L2",
+		},
+	}
+
+	for _, tc := range registryCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "registry") ||
+			slices.Contains(rep.Summary.Protocols, "container_api") ||
+			slices.Contains(rep.Summary.Protocols, "search") {
+			t.Errorf("%s: Protocols=%v, want \"registry\" without \"container_api\"/\"search\"", tc.name, rep.Summary.Protocols)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		if !gotMITRE["T1530"] || !gotMITRE["T1213"] {
+			t.Errorf("%s: MITRE=%+v, want BOTH T1530 and T1213", tc.name, rep.MITRE)
+		}
+		if gotMITRE["T1610"] {
+			t.Errorf("%s: registry event MUST NOT trigger T1610: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantT1078 && !gotMITRE["T1078"] {
+			t.Errorf("%s: expected T1078 on token redemption, got %+v", tc.name, rep.MITRE)
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		for _, want := range []string{"selection_registry:", `"registry_"`, "attack.t1530", "attack.t1213"} {
+			if !strings.Contains(sigma, want) {
+				t.Errorf("%s: RenderSigmaYAML missing %s:\n%s", tc.name, want, sigma)
+			}
+		}
+		if strings.Contains(sigma, "selection_search_decoy:") {
+			t.Errorf("%s: pure registry event MUST NOT emit selection_search_decoy:\n%s", tc.name, sigma)
+		}
+		md := string(RenderMarkdown(rep))
+		if !strings.Contains(md, "OCI Registry v2 镜像仓库与凭据边界加固") {
+			t.Errorf("%s: RenderMarkdown missing OCI Registry v2 containment guidance", tc.name)
+		}
+	}
+
+	// 5. Legacy container_api_registry_* and /v2/_search compatibility guards (5-step order):
+	//    - container_api_registry_* MUST remain "container_api" + T1610 with ZERO T1530/T1213;
+	//    - /v2/_search (empty rk) MUST remain "container_api" + T1610 with ZERO T1530/T1213;
+	//    - /registry/v2/_catalog custom_lure MUST remain "http" with ZERO T1530/T1213/T1610.
+	legacyAndGuardCases := []struct {
+		name      string
+		event     map[string]any
+		wantProto string
+		wantT1610 bool
+	}{
+		{
+			name: "legacy_container_api_registry_v2",
+			event: map[string]any{
+				"at": t0, "campaign_id": "leg-v2", "ip": "198.51.100.160",
+				"method": "GET", "path": "/v2", "route_kind": "container_api_registry_v2", "status": 200,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "legacy_container_api_registry_catalog",
+			event: map[string]any{
+				"at": t0, "campaign_id": "leg-cat", "ip": "198.51.100.161",
+				"method": "GET", "path": "/v2/_catalog", "route_kind": "container_api_registry_catalog", "status": 200,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "legacy_container_api_registry_tags",
+			event: map[string]any{
+				"at": t0, "campaign_id": "leg-tags", "ip": "198.51.100.162",
+				"method": "GET", "path": "/v2/acme/auth-service/tags/list", "route_kind": "container_api_registry_tags", "status": 200,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "docker_engine_containers_create",
+			event: map[string]any{
+				"at": t0, "campaign_id": "docker-create", "ip": "198.51.100.163",
+				"method": "POST", "path": "/containers/create", "route_kind": "container_api_create", "status": 201,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "path_only_v2_search_stays_container_api_zero_t1530",
+			event: map[string]any{
+				"at": t0, "campaign_id": "v2-search", "ip": "198.51.100.164",
+				"method": "GET", "path": "/v2/_search", "status": 400,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "path_only_v2_empty_repo_tags_list",
+			event: map[string]any{
+				"at": t0, "campaign_id": "v2-empty-tags", "ip": "198.51.100.165",
+				"method": "GET", "path": "/v2/tags/list", "status": 400,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "path_only_v2_bad_digest_blob",
+			event: map[string]any{
+				"at": t0, "campaign_id": "v2-bad-digest", "ip": "198.51.100.166",
+				"method": "GET", "path": "/v2/acme/auth-service/blobs/not-a-digest", "status": 404,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "path_only_v2_traversal_manifest",
+			event: map[string]any{
+				"at": t0, "campaign_id": "v2-trav-manifest", "ip": "198.51.100.167",
+				"method": "GET", "path": "/v2/acme/auth-service/manifests/../../etc/passwd", "status": 400,
+			},
+			wantProto: "container_api", wantT1610: true,
+		},
+		{
+			name: "custom_lure_registry_prefix_unintercepted",
+			event: map[string]any{
+				"at": t0, "campaign_id": "custom-reg-lure", "ip": "198.51.100.168",
+				"method": "GET", "path": "/registry/v2/_catalog", "route_kind": "custom_lure", "status": 200,
+			},
+			wantProto: "http", wantT1610: false,
+		},
+	}
+
+	for _, tc := range legacyAndGuardCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "registry") {
+			t.Errorf("%s: Protocols=%v, want %q without \"registry\"", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		if gotMITRE["T1530"] || gotMITRE["T1213"] {
+			t.Errorf("%s: MUST NOT trigger T1530 or T1213: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantT1610 && !gotMITRE["T1610"] {
+			t.Errorf("%s: expected T1610, got %+v", tc.name, rep.MITRE)
+		}
+		if !tc.wantT1610 && gotMITRE["T1610"] {
+			t.Errorf("%s: unexpectedly triggered T1610: %+v", tc.name, rep.MITRE)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		if strings.Contains(sigma, "selection_registry:") || strings.Contains(sigma, "selection_search_decoy:") {
+			t.Errorf("%s: RenderSigmaYAML must not emit selection_registry or selection_search_decoy:\n%s", tc.name, sigma)
+		}
+	}
+
+	// 6. ParseRecords preserves both NATS (L2, T1213, no T1530) and Registry OCSF (L2, T1530+T1213, no T1610).
+	regOCSFLine := mustMarshalLine(t, map[string]any{
+		"class_uid":    2004,
+		"category_uid": 2,
+		"type_uid":     200401,
+		"activity_id":  1,
+		"severity_id":  1,
+		"time":         t0.UnixMilli(),
+		"message":      "GET /v2/acme/auth-service/blobs/" + sampleDigest + " -> 200 (registry_blob_layer)",
+		"finding_info": map[string]any{
+			"uid":          "evt-reg-ocsf-1",
+			"title":        "Ouroboros Decoy Event: registry_blob_layer",
+			"types":        []string{"registry_blob_layer"},
+			"created_time": t0.UnixMilli(),
+		},
+		"src_endpoint": map[string]any{"ip": "198.51.100.169"},
+		"unmapped": map[string]any{
+			"record_type": "event",
+			"campaign_id": "reg-ocsf",
+			"worker_id":   "w-reg-ocsf",
+			"rule":        "registry_blob_layer",
+			"severity":    "info",
+			"path":        "/v2/acme/auth-service/blobs/" + sampleDigest,
+			"method":      "GET",
+			"status":      200,
+		},
+	})
+	var parsedRecs []TelemetryRecord
+	n, errs, err := ParseRecords(strings.NewReader(natsOCSFLine+"\n"+regOCSFLine+"\n"), func(r TelemetryRecord) error {
+		parsedRecs = append(parsedRecs, r)
+		return nil
+	})
+	if err != nil || n != 2 || errs != 0 || len(parsedRecs) != 2 {
+		t.Fatalf("ParseRecords nats+registry: n=%d errs=%d err=%v recs=%+v", n, errs, err, parsedRecs)
+	}
+	if parsedRecs[0].Protocol != "nats" || parsedRecs[0].ConfidenceTier != "L2" ||
+		!slices.Contains(parsedRecs[0].MITREIDs, "T1213") || slices.Contains(parsedRecs[0].MITREIDs, "T1530") {
+		t.Errorf("ParseRecords nats mismatch: %+v", parsedRecs[0])
+	}
+	if parsedRecs[1].Protocol != "registry" || parsedRecs[1].ConfidenceTier != "L2" ||
+		!slices.Contains(parsedRecs[1].MITREIDs, "T1530") || !slices.Contains(parsedRecs[1].MITREIDs, "T1213") || slices.Contains(parsedRecs[1].MITREIDs, "T1610") {
+		t.Errorf("ParseRecords registry mismatch: %+v", parsedRecs[1])
+	}
+}
+
+func TestCanonical30ProtocolLabels(t *testing.T) {
+	if len(canonicalProtocolLabels) != 30 {
+		t.Fatalf("canonicalProtocolLabels len=%d, want 30", len(canonicalProtocolLabels))
 	}
 	if len(mitreCatalog) != 14 {
 		t.Fatalf("mitreCatalog len=%d, want 14 (frozen zero-breaking MITRE catalog)", len(mitreCatalog))
@@ -3512,6 +4109,18 @@ func TestCanonical28ProtocolLabels(t *testing.T) {
 	}
 	if got := ProtocolLabel("KAFKA"); got != "Kafka Broker" {
 		t.Errorf("ProtocolLabel(KAFKA)=%q, want \"Kafka Broker\"", got)
+	}
+	if got := ProtocolLabel("nats"); got != "NATS Messaging" {
+		t.Errorf("ProtocolLabel(nats)=%q, want \"NATS Messaging\"", got)
+	}
+	if got := ProtocolLabel("NATS"); got != "NATS Messaging" {
+		t.Errorf("ProtocolLabel(NATS)=%q, want \"NATS Messaging\"", got)
+	}
+	if got := ProtocolLabel("registry"); got != "OCI Registry v2" {
+		t.Errorf("ProtocolLabel(registry)=%q, want \"OCI Registry v2\"", got)
+	}
+	if got := ProtocolLabel("REGISTRY"); got != "OCI Registry v2" {
+		t.Errorf("ProtocolLabel(REGISTRY)=%q, want \"OCI Registry v2\"", got)
 	}
 	if got := ProtocolLabel("agent_trap"); got != "AI Agent Trap" {
 		t.Errorf("ProtocolLabel(agent_trap)=%q, want \"AI Agent Trap\"", got)

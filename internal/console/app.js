@@ -86,10 +86,12 @@ function summary() {
  const socksProbes = t.socks_probes || 0;
  const mongoProbes = t.mongo_probes || 0;
  const kafkaProbes = t.kafka_probes || 0;
+ const natsProbes = t.nats_probes || 0;
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
  const containerAPIProbes = t.container_api_probes || 0;
+ const registryProbes = t.registry_probes || 0;
  const vaultProbes = t.vault_probes || 0;
  const consulProbes = t.consul_probes || 0;
  const etcdProbes = t.etcd_probes || 0;
@@ -99,7 +101,7 @@ function summary() {
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes - kafkaProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes - kafkaProbes - natsProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - registryProbes - secretsPlaneProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -110,7 +112,8 @@ function summary() {
   ["HTTP / Labyrinth", num(httpProbes), "REST · MCP · GraphQL · Git/S3 迷宫", ""],
   ["云密钥面 (Vault/Consul/etcd)", num(secretsPlaneProbes), "Vault " + num(vaultProbes) + " · Consul " + num(consulProbes) + " · etcd " + num(etcdProbes), ""],
   ["Search / ES 集群诱饵", num(searchProbes), "Elasticsearch / OpenSearch · ChannelSearch", ""],
-  ["Docker / OCI 容器 API", num(containerAPIProbes), "容器逃逸诱捕 · Registry v2 · ChannelContainerAPI", ""],
+  ["Docker / OCI 容器 API", num(containerAPIProbes), "容器逃逸诱捕 · Docker Engine · ChannelContainerAPI", ""],
+  ["OCI 镜像仓库 v2 诱饵", num(registryProbes), "Manifest/Blob SHA-256 自洽 · .tar.gz · ChannelRegistry", ""],
   ["WebSocket 双向诱饵", num(wsSessions), "RFC 6455 握手 · ChannelWebSocket 诱捕", ""],
   ["TLS JA4 指纹", num(tlsFingerprints), "ClientHello 零阻塞被动指纹识别", ""],
   ["AI Gateway / RAG", num(aiGatewayProbes), "认知摩擦膨胀 " + num(frictionInflated) + " tok", ""],
@@ -127,6 +130,7 @@ function summary() {
   ["SOCKS5 内网代理诱饵", num(socksProbes), "RFC 1928/1929 出口代理诱捕 · ChannelSOCKS", ""],
   ["MongoDB 线缆诱饵", num(mongoProbes), "OP_MSG/OP_QUERY 文档库诱捕 · ChannelMongo", ""],
   ["Kafka Broker 线缆诱饵", num(kafkaProbes), "RecordBatch v2 · SASL/Fetch/Produce · ChannelKafka", ""],
+  ["NATS 消息总线诱饵", num(natsProbes), "JetStream · SUB/PUB/HPUB 零扇出 · ChannelNATS", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
@@ -220,18 +224,18 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/SOCKS5/MongoDB/Kafka/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/OCI Registry/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/SOCKS5/MongoDB/Kafka/NATS/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
 function events() {
  const filter = by("category").value, scope = by("scope").value;
  const group = {
-  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || (e.route_kind || "").startsWith("agent_trap_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "mcp_sse_stream" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure" || e.route_kind === "ws_decoy",
+  lure: e => (e.route_kind || "").startsWith("recon_") || (e.route_kind || "").startsWith("labyrinth_") || (e.route_kind || "").startsWith("cloud_meta_") || (e.route_kind || "").startsWith("k8s_") || (e.route_kind || "").startsWith("ai_gateway") || (e.route_kind || "").startsWith("agent_trap_") || (e.route_kind || "").startsWith("registry_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || e.route_kind === "mcp_initialize" || e.route_kind === "mcp_tools_list" || e.route_kind === "mcp_sse_stream" || e.route_kind === "graphql_introspection" || e.route_kind === "custom_lure" || e.route_kind === "ws_decoy",
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "socks_decoy" || e.route_kind === "mongo_decoy" || e.route_kind === "kafka_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("registry_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "socks_decoy" || e.route_kind === "mongo_decoy" || e.route_kind === "kafka_decoy" || e.route_kind === "nats_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -310,10 +314,10 @@ function rules() {
   ["防守执行 / 滞留 / 中断", num(t.defender_exec_us || 0) + " µs / " + num(t.stall_ms || 0) + " ms / " + num(t.client_aborts || 0)],
   ["AI 网关诱捕 / 摩擦膨胀", num(t.ai_gateway_probes || 0) + " 次 / " + num(t.friction_tokens_inflated || 0) + " tok"],
   ["WebSocket 会话 / TLS JA4", num(t.websocket_sessions || 0) + " / " + num(t.tls_fingerprints || 0)],
-  ["MySQL v10 / Docker OCI", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0)],
+  ["MySQL v10 / Docker OCI / OCI Registry", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0) + " / " + num(t.registry_probes || 0)],
   ["LDAPv3 / Memcached", num(t.ldap_probes || 0) + " / " + num(t.memcached_probes || 0)],
   ["AMQP / Search / gRPC", num(t.amqp_probes || 0) + " / " + num(t.search_probes || 0) + " / " + num(t.grpc_probes || 0)],
-  ["MQTT / SOCKS5 / MongoDB / Kafka / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.socks_probes || 0) + " / " + num(t.mongo_probes || 0) + " / " + num(t.kafka_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
+  ["MQTT / SOCKS5 / MongoDB / Kafka / NATS / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.socks_probes || 0) + " / " + num(t.mongo_probes || 0) + " / " + num(t.kafka_probes || 0) + " / " + num(t.nats_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
   ["云密钥面 (Vault / Consul / etcd)", num(t.vault_probes || 0) + " / " + num(t.consul_probes || 0) + " / " + num(t.etcd_probes || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
@@ -339,7 +343,7 @@ function rules() {
   ["TAXII 2.1 威胁情报服务端", "GET /control/taxii2/ (OASIS TAXII 2.1 只读)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (74 族 / 80 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (76 族 / 82 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
   ["杀伤链与血缘时间线", "GET /control/timeline (ouroboros-timeline-v1 · ETag 304)"],
   ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
@@ -912,9 +916,9 @@ const AG_KIND_NAMES = {
 };
 const AG_PROTO_LABELS = {
  vault: "HashiCorp Vault", consul: "HashiCorp Consul", etcd: "etcd v3",
- search: "Search / ES", container_api: "Docker / OCI", ldap: "LDAPv3",
+ search: "Search / ES", container_api: "Docker / OCI", registry: "OCI Registry v2", ldap: "LDAPv3",
  memcached: "Memcached", amqp: "AMQP / RabbitMQ", grpc: "gRPC / HTTP/2",
- mqtt: "MQTT 3.1.1 IoT", socks5: "SOCKS5 Pivot", mongodb: "MongoDB Wire", kafka: "Kafka Broker", agent_trap: "AI Agent Trap",
+ mqtt: "MQTT 3.1.1 IoT", socks5: "SOCKS5 Pivot", mongodb: "MongoDB Wire", kafka: "Kafka Broker", nats: "NATS Messaging", agent_trap: "AI Agent Trap",
  mysql: "MySQL v10", postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
  dns: "DNS OOB", ssh: "SSH / HASSH", graphql: "GraphQL",
  mcp: "MCP JSON-RPC", websocket: "WebSocket", ai_gateway: "AI Gateway",
@@ -1078,6 +1082,46 @@ function agIsAgentTrapPath(lp) {
   p === "/ai-plugin.json" || p === "/openapi-internal.json";
 }
 
+function agIsValidRegistryDigest(d) {
+ return /^sha256:[0-9a-f]{64}$/.test(d);
+}
+
+function agIsValidRegistryRepoName(repo) {
+ if (!repo || repo.length > 128 || repo.includes("..")) return false;
+ const segs = repo.split("/");
+ if (segs.length < 1 || segs.length > 4) return false;
+ for (const seg of segs) {
+  if (!seg || !/^[a-z0-9][a-z0-9._-]*$/.test(seg)) return false;
+ }
+ return true;
+}
+
+function agIsValidRegistryRef(ref) {
+ if (agIsValidRegistryDigest(ref)) return true;
+ if (!ref || ref.length > 128 || ref === "." || ref.includes("..")) return false;
+ return /^[A-Za-z0-9._-]+$/.test(ref);
+}
+
+function agIsRegistryPath(lp) {
+ let p = lp;
+ if (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1);
+ if (p === "/v2" || p === "/v2/_catalog") return true;
+ if (!p.startsWith("/v2/")) return false;
+ const rest = p.slice(4);
+ if (rest.endsWith("/tags/list")) {
+  return agIsValidRegistryRepoName(rest.slice(0, rest.length - "/tags/list".length));
+ }
+ const mIdx = rest.lastIndexOf("/manifests/");
+ if (mIdx > 0) {
+  return agIsValidRegistryRepoName(rest.slice(0, mIdx)) && agIsValidRegistryRef(rest.slice(mIdx + "/manifests/".length));
+ }
+ const bIdx = rest.lastIndexOf("/blobs/");
+ if (bIdx > 0) {
+  return agIsValidRegistryRepoName(rest.slice(0, bIdx)) && agIsValidRegistryDigest(rest.slice(bIdx + "/blobs/".length));
+ }
+ return false;
+}
+
 function agNormalizeProtocol(ev) {
  const rk = String(ev.route_kind || "").toLowerCase();
  const m = String(ev.method || "").toUpperCase();
@@ -1095,6 +1139,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "socks_decoy" || m === "SOCKS5" || lp === "/socks5" || lp.startsWith("/socks5/")) return "socks5";
  if (rk === "mongo_decoy" || m === "MONGODB" || lp === "/mongo" || lp.startsWith("/mongo/") || lp === "/mongodb" || lp.startsWith("/mongodb/")) return "mongodb";
  if (rk === "kafka_decoy" || m === "KAFKA" || lp === "/kafka" || lp.startsWith("/kafka/")) return "kafka";
+ if (rk === "nats_decoy" || m === "NATS" || lp === "/nats" || lp.startsWith("/nats/")) return "nats";
  if (rk === "dns_decoy" || m === "DNS" || lp === "/dns" || lp.startsWith("/dns/")) return "dns";
  if (rk === "smtp_decoy" || m === "SMTP" || lp === "/smtp" || lp.startsWith("/smtp/")) return "smtp";
  if (rk === "ws_decoy" || rk === "ws_upgrade_required" || m === "WEBSOCKET" || lp === "/ws" || lp.endsWith("/ws")) return "websocket";
@@ -1103,7 +1148,10 @@ function agNormalizeProtocol(ev) {
  if (rk.startsWith("etcd_") || agIsEtcdPath(lp)) return "etcd";
  if (rk.startsWith("search_") || agIsSearchPath(lp)) return "search";
  if (rk.startsWith("agent_trap_") || agIsAgentTrapPath(lp)) return "agent_trap";
- if (rk.startsWith("container_api_") || lp === "/_ping" || lp === "/version" || lp === "/containers/json" ||
+ if (rk.startsWith("registry_")) return "registry";
+ if (rk.startsWith("container_api_")) return "container_api";
+ if (agIsRegistryPath(lp)) return "registry";
+ if (lp === "/_ping" || lp === "/version" || lp === "/containers/json" ||
   lp === "/containers/create" || lp.startsWith("/containers/") || lp === "/images/json" || lp.startsWith("/images/") ||
   lp === "/v2" || lp.startsWith("/v2/")) return "container_api";
  if (rk.startsWith("ai_gateway") || lp === "/v1/models" || lp === "/v1/chat/completions" ||
@@ -1118,6 +1166,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "" && m === "" && ua.startsWith("socks5-client/")) return "socks5";
  if (rk === "" && m === "" && ua.startsWith("mongo-client/")) return "mongodb";
  if (rk === "" && m === "" && ua.startsWith("kafka-client/")) return "kafka";
+ if (rk === "" && m === "" && ua.startsWith("nats-client/")) return "nats";
  return "http";
 }
 
@@ -1134,12 +1183,12 @@ function agChannelToProtocol(ch) {
 function agChannelToMITRE(ch) {
  const c = String(ch || "").toLowerCase();
  if (c === "vault" || c === "consul" || c === "etcd") return "T1555.006";
- if (c === "search") return "T1530";
+ if (c === "search" || c === "registry") return "T1530";
  if (c === "container_api") return "T1610";
  if (c === "ldap") return "T1087.002";
  if (c === "smtp") return "T1071.003";
  if (c === "dns") return "T1048.003";
- if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "grpc" || c === "mqtt" || c === "mongodb" || c === "kafka" || c === "ai_gateway" || c === "object_store") return "T1213";
+ if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "grpc" || c === "mqtt" || c === "mongodb" || c === "kafka" || c === "nats" || c === "ai_gateway" || c === "object_store") return "T1213";
  if (c === "cloud_meta") return "T1552.005";
  if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate" || c === "canary") return "T1552.001";
  if (c === "openapi" || c === "mcp_jsonrpc" || c === "agent_trap") return "T1592";
@@ -1152,6 +1201,7 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
  const ua = String(uaRaw || "").trim().toLowerCase();
  const ta = String(tokActionRaw || "").toLowerCase();
  const proto = agNormalizeProtocol({route_kind: rkRaw, method: methodRaw, path: pathRaw, user_agent: uaRaw});
+ const isLegacyContainerAPI = rk.startsWith("container_api_");
  const paths = [];
  if (pathRaw) paths.push(agStripQueryLower(pathRaw));
  for (const ep of (extraPaths || [])) { if (ep) paths.push(agStripQueryLower(ep)); }
@@ -1177,16 +1227,18 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
  if (rk === "ssh_decoy" || m === "SSH" || paths.some(p => p === "/ssh" || p.startsWith("/ssh/"))) hits.push("T1021.004");
  if (rk === "dns_decoy" || m === "DNS" || paths.some(p => p === "/dns" || p.startsWith("/dns/"))) hits.push("T1048.003");
  if (rk === "labyrinth_git" || rk.startsWith("labyrinth_s3_") || rk === "redis_decoy" || rk === "pg_decoy" || rk === "mysql_decoy" ||
-  rk === "memcached_decoy" || rk === "amqp_decoy" || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk === "kafka_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP", "GRPC", "MQTT", "MONGODB", "KAFKA"].includes(m) ||
+  rk === "memcached_decoy" || rk === "amqp_decoy" || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk === "kafka_decoy" || rk === "nats_decoy" || rk.startsWith("registry_") || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP", "GRPC", "MQTT", "MONGODB", "KAFKA", "NATS"].includes(m) ||
   paths.some(p => p === "/s3" || p.startsWith("/s3/") || p === "/mysql" || p.startsWith("/mysql/") || p === "/memcached" || p.startsWith("/memcached/") ||
    p === "/amqp" || p.startsWith("/amqp/") || p === "/grpc" || p.startsWith("/grpc/") || p === "/mqtt" || p.startsWith("/mqtt/") ||
    p === "/mongo" || p.startsWith("/mongo/") || p === "/mongodb" || p.startsWith("/mongodb/") || p === "/kafka" || p.startsWith("/kafka/") ||
+   p === "/nats" || p.startsWith("/nats/") || (!isLegacyContainerAPI && agIsRegistryPath(p)) ||
    p === "/v1/models" || p === "/v1/chat/completions" || p === "/v1/files" || p === "/api/v1/rag" || p.startsWith("/api/v1/rag/")) ||
   (proto === "amqp" && ua.startsWith("amqp-client/")) ||
   (proto === "grpc" && ua.startsWith("grpc-client/")) ||
   (proto === "mqtt" && ua.startsWith("mqtt-client/")) ||
   (proto === "mongodb" && ua.startsWith("mongo-client/")) ||
-  (proto === "kafka" && ua.startsWith("kafka-client/"))) {
+  (proto === "kafka" && ua.startsWith("kafka-client/")) ||
+  (proto === "nats" && ua.startsWith("nats-client/"))) {
   hits.push("T1213");
  }
  if (hasRule("exploit_probe_captured") || rk === "mcp_probe" || rk === "graphql_probe" || rk.startsWith("catch_all") || rk === "decoy_actuator" || ta === "invalid") {
@@ -1199,8 +1251,8 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
   hits.push("T1592");
  }
  if (rk === "smtp_decoy" || m === "SMTP" || paths.some(p => p === "/smtp" || p.startsWith("/smtp/"))) hits.push("T1071.003");
- if (rk.startsWith("container_api_") || String(summaryRaw || "").toLowerCase().includes("container_escape_attempt") ||
-  paths.some(p => p === "container_escape_attempt" || p === "/containers/create" || p === "/containers/json" || p === "/images/json" || p === "/v2" || p.startsWith("/v2/"))) {
+ if (!rk.startsWith("registry_") && (rk.startsWith("container_api_") || String(summaryRaw || "").toLowerCase().includes("container_escape_attempt") ||
+  paths.some(p => p === "container_escape_attempt" || p === "/containers/create" || p === "/containers/json" || p === "/images/json" || ((p === "/v2" || p.startsWith("/v2/")) && !agIsRegistryPath(p))))) {
   hits.push("T1610");
  }
  if (rk === "ldap_decoy" || m === "LDAP" || paths.some(p => p === "/ldap" || p.startsWith("/ldap/"))) hits.push("T1087.002");
@@ -1208,7 +1260,7 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
   paths.some(p => agIsVaultPath(p) || agIsConsulPath(p) || agIsEtcdPath(p))) {
   hits.push("T1555.006");
  }
- if (rk.startsWith("search_") || paths.some(p => agIsSearchPath(p))) {
+ if (rk.startsWith("search_") || rk.startsWith("registry_") || paths.some(p => agIsSearchPath(p) || (!isLegacyContainerAPI && agIsRegistryPath(p)))) {
   hits.push("T1530");
  }
  return hits;
@@ -2670,7 +2722,7 @@ function tlResolvePhase(mitreIDs, proto, rkRaw, tokAction) {
  }
  if (proto === "dns" || rk === "dns_decoy") return {phase: "exfiltration", tactic: "Exfiltration"};
  if (proto === "smtp" || rk === "smtp_decoy") return {phase: "command_and_control", tactic: "Command and Control"};
- if (["grpc", "amqp", "mqtt", "mongodb", "kafka", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk === "kafka_decoy") {
+ if (["grpc", "amqp", "mqtt", "mongodb", "kafka", "nats", "registry", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk === "kafka_decoy" || rk === "nats_decoy" || rk.startsWith("registry_")) {
   return {phase: "collection", tactic: "Collection"};
  }
  if (proto === "ssh" || proto === "websocket" || proto === "socks5" || rk === "ssh_decoy" || rk === "ws_decoy" || rk === "socks_decoy") {
@@ -2704,11 +2756,15 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
  if (rk.startsWith("k8s_")) return "k8s_api";
  if (rk.startsWith("labyrinth_s3_") || proto === "s3") return "object_store";
  if (rk.startsWith("ai_gateway") || proto === "ai_gateway") return "ai_gateway";
+ if (rk.startsWith("registry_")) return "registry";
+ if (rk.startsWith("container_api_") || proto === "container_api") return "container_api";
  if (rk === "grpc_decoy" || proto === "grpc") return "grpc";
  if (rk === "mqtt_decoy" || proto === "mqtt") return "mqtt";
  if (rk === "socks_decoy" || lp === "/socks5" || lp.startsWith("/socks5/") || proto === "socks5") return "socks5";
  if (rk === "mongo_decoy" || lp === "/mongo" || lp.startsWith("/mongo/") || lp === "/mongodb" || lp.startsWith("/mongodb/") || proto === "mongodb") return "mongodb";
  if (rk === "kafka_decoy" || lp === "/kafka" || lp.startsWith("/kafka/") || proto === "kafka") return "kafka";
+ if (rk === "nats_decoy" || lp === "/nats" || lp.startsWith("/nats/") || proto === "nats") return "nats";
+ if (agIsRegistryPath(lp) || proto === "registry") return "registry";
  if (rk.startsWith("agent_trap_") || agIsAgentTrapPath(lp) || proto === "agent_trap") return "agent_trap";
  if (proto && proto !== "http") return proto;
  return "";
@@ -2717,9 +2773,9 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
 function tlIsProbeRoute(rkRaw) {
  const rk = String(rkRaw || "").toLowerCase();
  return ["mcp_probe", "graphql_probe", "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy",
-  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy", "dns_decoy", "smtp_decoy",
+  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy", "nats_decoy", "dns_decoy", "smtp_decoy",
   "ws_decoy", "ws_upgrade_required"].includes(rk) ||
-  rk.startsWith("catch_all") || rk.startsWith("decoy_") || rk.startsWith("container_api_") ||
+  rk.startsWith("catch_all") || rk.startsWith("decoy_") || rk.startsWith("registry_") || rk.startsWith("container_api_") ||
   rk.startsWith("vault_") || rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("search_") ||
   rk.startsWith("agent_trap_");
 }
@@ -3819,8 +3875,8 @@ const AP_STAGE_LABELS = {
  active_probing: "主动探测",
  reconnaissance: "侦察阶段"
 };
-const AP_CLOUD_PROTOS = new Set(["vault", "consul", "etcd", "container_api", "s3"]);
-const AP_WIRE_PROTOS = new Set(["ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "dns", "smtp", "websocket", "search", "mongodb", "kafka"]);
+const AP_CLOUD_PROTOS = new Set(["vault", "consul", "etcd", "container_api", "registry", "s3"]);
+const AP_WIRE_PROTOS = new Set(["ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "dns", "smtp", "websocket", "search", "mongodb", "kafka", "nats"]);
 
 let apCtrl = null;
 let apData = null;
@@ -3875,8 +3931,9 @@ function apIsCloudEvent(ev) {
  const rk = String(ev.route_kind || "").toLowerCase();
  const lp = agStripQueryLower(ev.path);
  if (rk.startsWith("cloud_meta_") || rk.startsWith("k8s_") || rk.startsWith("vault_") ||
-  rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("container_api_") ||
+  rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("registry_") || rk.startsWith("container_api_") ||
   rk.startsWith("labyrinth_s3_")) return true;
+ if (agIsRegistryPath(lp)) return true;
  if (lp === "/latest/meta-data" || lp.startsWith("/latest/meta-data/") || lp === "/latest/api/token") return true;
  if (lp === "/api/v1/namespaces" || lp.startsWith("/api/v1/namespaces/") || lp === "/apis" || lp.startsWith("/apis/")) return true;
  if (lp === "/socks5/imds" || lp === "/s3" || lp.startsWith("/s3/")) return true;
@@ -4180,7 +4237,7 @@ function buildAgentProfilesFromSnapshotJS(snap) {
 
  return {
   schema_version: AP_SCHEMA_VERSION,
-  version: "v7.3.0",
+  version: "v8.0.0",
   generated_at: snap?.at || "",
   summary: {
    total_campaigns: profiles.length,

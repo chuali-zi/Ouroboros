@@ -440,7 +440,7 @@ var mitreByID = func() map[string]mitreSpec {
 	return m
 }()
 
-// canonicalProtocolLabels defines the 28 canonical Ouroboros protocol IDs and
+// canonicalProtocolLabels defines the 30 canonical Ouroboros protocol IDs and
 // their human-readable display labels (aligned with console Attack Graph & Timeline).
 var canonicalProtocolLabels = map[string]string{
 	"vault":         "HashiCorp Vault",
@@ -448,6 +448,7 @@ var canonicalProtocolLabels = map[string]string{
 	"etcd":          "etcd v3",
 	"search":        "Search / ES",
 	"container_api": "Docker / OCI",
+	"registry":      "OCI Registry v2",
 	"ldap":          "LDAPv3",
 	"memcached":     "Memcached",
 	"amqp":          "AMQP / RabbitMQ",
@@ -456,6 +457,7 @@ var canonicalProtocolLabels = map[string]string{
 	"socks5":        "SOCKS5 Pivot",
 	"mongodb":       "MongoDB Wire",
 	"kafka":         "Kafka Broker",
+	"nats":          "NATS Messaging",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1968,12 +1970,15 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 		rk == "mqtt_decoy" ||
 		rk == "mongo_decoy" ||
 		rk == "kafka_decoy" ||
+		rk == "nats_decoy" ||
+		strings.HasPrefix(rk, "registry_") ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" || method == "NATS" {
 		return "method:" + method, true
 	}
+	isLegacyContainerAPI := strings.HasPrefix(rk, "container_api_")
 	for _, p := range paths {
 		if p == "/s3" || strings.HasPrefix(p, "/s3/") ||
 			p == "/mysql" || strings.HasPrefix(p, "/mysql/") ||
@@ -1984,6 +1989,8 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 			p == "/mongo" || strings.HasPrefix(p, "/mongo/") ||
 			p == "/mongodb" || strings.HasPrefix(p, "/mongodb/") ||
 			p == "/kafka" || strings.HasPrefix(p, "/kafka/") ||
+			p == "/nats" || strings.HasPrefix(p, "/nats/") ||
+			(!isLegacyContainerAPI && isRegistryPath(p)) ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
@@ -2002,6 +2009,9 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 		return "ua:" + ua, true
 	}
 	if proto == "kafka" && strings.HasPrefix(ua, "kafka-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "nats" && strings.HasPrefix(ua, "nats-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false
@@ -2059,6 +2069,9 @@ func matchT1071003(rk, method string, paths []string) (string, bool) {
 }
 
 func matchT1610(rk string, paths []string, summary string) (string, bool) {
+	if strings.HasPrefix(rk, "registry_") {
+		return "", false
+	}
 	if strings.HasPrefix(rk, "container_api_") {
 		return "route:" + rk, true
 	}
@@ -2070,8 +2083,7 @@ func matchT1610(rk string, paths []string, summary string) (string, bool) {
 			p == "/containers/create" ||
 			p == "/containers/json" ||
 			p == "/images/json" ||
-			p == "/v2" ||
-			strings.HasPrefix(p, "/v2/") {
+			((p == "/v2" || strings.HasPrefix(p, "/v2/")) && !isRegistryPath(p)) {
 			return "path:" + p, true
 		}
 	}
@@ -2108,15 +2120,94 @@ func matchT1555006(rk string, paths []string) (string, bool) {
 }
 
 func matchT1530(rk string, paths []string) (string, bool) {
-	if strings.HasPrefix(rk, "search_") {
+	if strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "registry_") {
 		return "route:" + rk, true
 	}
+	isLegacyContainerAPI := strings.HasPrefix(rk, "container_api_")
 	for _, p := range paths {
 		if isSearchPath(p) {
 			return "path:" + p, true
 		}
+		if !isLegacyContainerAPI && isRegistryPath(p) {
+			return "path:" + p, true
+		}
 	}
 	return "", false
+}
+
+func isRegistryPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	if p == "/v2" || p == "/v2/_catalog" {
+		return true
+	}
+	if !strings.HasPrefix(p, "/v2/") {
+		return false
+	}
+	rest := p[len("/v2/"):]
+	if strings.HasSuffix(rest, "/tags/list") {
+		repo := strings.TrimSuffix(rest, "/tags/list")
+		return isValidRegistryRepoName(repo)
+	}
+	if idx := strings.LastIndex(rest, "/manifests/"); idx > 0 {
+		repo := rest[:idx]
+		ref := rest[idx+len("/manifests/"):]
+		return isValidRegistryRepoName(repo) && isValidRegistryRef(ref)
+	}
+	if idx := strings.LastIndex(rest, "/blobs/"); idx > 0 {
+		repo := rest[:idx]
+		digest := rest[idx+len("/blobs/"):]
+		return isValidRegistryRepoName(repo) && isValidRegistryDigest(digest)
+	}
+	return false
+}
+
+func isValidRegistryRepoName(repo string) bool {
+	if len(repo) < 1 || len(repo) > 128 || strings.Contains(repo, "..") {
+		return false
+	}
+	segs := strings.Split(repo, "/")
+	if len(segs) < 1 || len(segs) > 4 {
+		return false
+	}
+	for _, seg := range segs {
+		if len(seg) == 0 {
+			return false
+		}
+		c0 := seg[0]
+		if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+			return false
+		}
+		for i := 1; i < len(seg); i++ {
+			c := seg[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isValidRegistryRef(ref string) bool {
+	if isValidRegistryDigest(ref) {
+		return true
+	}
+	if len(ref) < 1 || len(ref) > 128 || ref == "." || strings.Contains(ref, "..") {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidRegistryDigest(d string) bool {
+	const prefix = "sha256:"
+	return strings.HasPrefix(d, prefix) && len(d) == len(prefix)+64 && isHexLower(d[len(prefix):])
 }
 
 func isAgentTrapPath(p string) bool {
@@ -2251,6 +2342,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "mongodb"
 	case rk == "kafka_decoy" || rec.method == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
 		return "kafka"
+	case rk == "nats_decoy" || rec.method == "NATS" || lp == "/nats" || strings.HasPrefix(lp, "/nats/"):
+		return "nats"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2267,8 +2360,13 @@ func inferProtocol(rec normalizedRecord) string {
 		return "search"
 	case strings.HasPrefix(rk, "agent_trap_") || isAgentTrapPath(lp):
 		return "agent_trap"
-	case strings.HasPrefix(rk, "container_api_") ||
-		lp == "/_ping" ||
+	case strings.HasPrefix(rk, "registry_"):
+		return "registry"
+	case strings.HasPrefix(rk, "container_api_"):
+		return "container_api"
+	case isRegistryPath(lp):
+		return "registry"
+	case lp == "/_ping" ||
 		lp == "/version" ||
 		lp == "/containers/json" ||
 		lp == "/containers/create" ||
@@ -2305,6 +2403,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "mongodb"
 	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "kafka-client/"):
 		return "kafka"
+	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "nats-client/"):
+		return "nats"
 	case rec.method != "" || lp != "" || rk != "" || rec.rule != "":
 		return "http"
 	default:
@@ -2326,6 +2426,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "socks_decoy" ||
 		rk == "mongo_decoy" ||
 		rk == "kafka_decoy" ||
+		rk == "nats_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||
@@ -2334,6 +2435,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		strings.HasPrefix(rk, "catch_all") ||
 		strings.HasPrefix(rk, "ai_gateway_") ||
 		strings.HasPrefix(rk, "container_api_") ||
+		strings.HasPrefix(rk, "registry_") ||
 		strings.HasPrefix(rk, "vault_") ||
 		strings.HasPrefix(rk, "consul_") ||
 		strings.HasPrefix(rk, "etcd_") ||

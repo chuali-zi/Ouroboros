@@ -1,4 +1,4 @@
-# Kubernetes Services for Ouroboros v7.3.0.
+# Kubernetes Services for Ouroboros v8.0.0.
 # Security invariant: loopback control/admin ports (8081 Console, 8001 Edge Admin)
 # are NEVER exposed through Kubernetes Services.
 
@@ -11,7 +11,7 @@ metadata:
     app.kubernetes.io/name: ouroboros-edge
     app.kubernetes.io/component: edge
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v7.3.0
+    app.kubernetes.io/version: v8.0.0
 spec:
   type: ClusterIP
   selector:
@@ -32,7 +32,7 @@ metadata:
     app.kubernetes.io/name: ouroboros
     app.kubernetes.io/component: decoy
     app.kubernetes.io/part-of: ouroboros
-    app.kubernetes.io/version: v7.3.0
+    app.kubernetes.io/version: v8.0.0
 spec:
   type: ClusterIP
   selector:

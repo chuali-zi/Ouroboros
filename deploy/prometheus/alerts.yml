@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v7.3.0.
-# Every metric name and label strictly matches the frozen v7.3.0 OpenMetrics contract (74 Core + 20 Edge = 94 families / 45 alerts).
+# Prometheus alerting rules for Ouroboros v8.0.0.
+# Every metric name and label strictly matches the frozen v8.0.0 OpenMetrics contract (76 Core + 20 Edge = 96 families / 47 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -243,6 +243,26 @@ groups:
         annotations:
           summary: "Ouroboros Apache Kafka broker wire-protocol decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} Kafka wire-protocol decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX kafka-decoy labels, or Sigma T1213 rules for broker topic enumeration, event-stream exfiltration, and credential replay."
+
+      - alert: OuroborosNATSDecoyProbed
+        expr: increase(ouroboros_nats_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros NATS messaging wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} NATS wire-protocol decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX nats-decoy labels, or Sigma T1213 rules for subject subscription, message-bus exfiltration, and credential replay."
+
+      - alert: OuroborosRegistryDecoyProbed
+        expr: increase(ouroboros_registry_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros OCI Registry v2 decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} OCI Registry v2 decoy probe(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX registry-decoy labels, or Sigma T1530/T1213 rules for repository catalog enumeration, image manifest/layer pulling, and credential replay."
 
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0

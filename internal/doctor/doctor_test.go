@@ -909,8 +909,8 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := writeTestFile(t, dir, "console.key", []byte(testConsoleKey+"\n"), 0o600)
 
-	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 74 metric families (with & without trailing slash).
-	if Version != "v7.3.0" || DefaultExpectedMetricFamilies != 74 {
+	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 76 metric families (with & without trailing slash).
+	if Version != "v8.0.0" || DefaultExpectedMetricFamilies != 76 {
 		t.Fatalf("unexpected doctor version/families: version=%q families=%d", Version, DefaultExpectedMetricFamilies)
 	}
 	baseURL, _, stop := startMockConsole(t, mockConsoleOpts{
@@ -989,10 +989,10 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 		t.Fatalf("console without StrictAuthority should fail expecting 421: %+v", c)
 	}
 
-	// 5. Wrong metric family count (legacy 72 instead of 74) -> FAIL.
+	// 5. Wrong metric family count (legacy 74 instead of 76) -> FAIL.
 	wrongCountURL, _, stopWrongCount := startMockConsole(t, mockConsoleOpts{
 		strictAuthority: true,
-		families:        72,
+		families:        74,
 	})
 	defer stopWrongCount()
 	rep = Run(context.Background(), Options{
@@ -1000,19 +1000,19 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 		LiveConsoleURL: wrongCountURL,
 	})
 	c = findCheck(t, rep, "live_console_probe")
-	if c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "72") || !strings.Contains(c.Detail, "74") {
-		t.Fatalf("72-family console should fail when expecting 74: %+v", c)
+	if c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "74") || !strings.Contains(c.Detail, "76") {
+		t.Fatalf("74-family console should fail when expecting 76: %+v", c)
 	}
 
 	// 6. Custom ExpectedMetricFamilies override -> PASS.
 	rep = Run(context.Background(), Options{
 		ConsoleKeyFile:         keyPath,
 		LiveConsoleURL:         wrongCountURL,
-		ExpectedMetricFamilies: 72,
+		ExpectedMetricFamilies: 74,
 	})
 	c = findCheck(t, rep, "live_console_probe")
 	if c.Severity != SeverityPass || !c.Passed {
-		t.Fatalf("custom ExpectedMetricFamilies=72 should pass: %+v", c)
+		t.Fatalf("custom ExpectedMetricFamilies=74 should pass: %+v", c)
 	}
 
 	// 7. Key leak in metrics response body -> FAIL & zero echo.

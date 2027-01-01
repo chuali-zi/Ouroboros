@@ -144,7 +144,7 @@ func TestEvidenceBundleDeterminismAndWireFormat(t *testing.T) {
 	if !bytes.Equal(arc1, arc2) {
 		t.Fatal("signed BuildOfflineEvidenceBundle is not byte-for-byte deterministic")
 	}
-	if man1.BundleID != man2.BundleID || man1.GeneratedAt != "2026-12-31T03:30:45Z" || man1.Version != "v7.3.0" {
+	if man1.BundleID != man2.BundleID || man1.GeneratedAt != "2026-12-31T03:30:45Z" || man1.Version != "v8.0.0" {
 		t.Fatalf("unexpected manifest metadata: %+v", man1)
 	}
 
@@ -550,10 +550,10 @@ func TestEvidenceBundleTamperDetection(t *testing.T) {
 		cases := map[string]func([]byte) []byte{
 			"trailing_garbage": func(b []byte) []byte { return append(append([]byte(nil), b...), []byte("{\"extra\":1}\n")...) },
 			"unknown_field": func(b []byte) []byte {
-				return bytes.Replace(b, []byte(`"version": "v7.3.0",`), []byte(`"version": "v7.3.0", "rogue": 1,`), 1)
+				return bytes.Replace(b, []byte(`"version": "v8.0.0",`), []byte(`"version": "v8.0.0", "rogue": 1,`), 1)
 			},
 			"unsupported_version": func(b []byte) []byte {
-				return bytes.Replace(b, []byte(`"version": "v7.3.0",`), []byte(`"version": "v7.2.0",`), 1)
+				return bytes.Replace(b, []byte(`"version": "v8.0.0",`), []byte(`"version": "v7.3.0",`), 1)
 			},
 			"duplicate_field": func(b []byte) []byte {
 				return bytes.Replace(b, []byte(`"signed": false,`), []byte(`"signed": false, "signed": false,`), 1)

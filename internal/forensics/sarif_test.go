@@ -740,3 +740,102 @@ func TestForensicsLayer0PureStdlibAST(t *testing.T) {
 		t.Fatalf("expected >= 6 non-test Go files in internal/forensics, scanned %d", nonTestCount)
 	}
 }
+
+func TestSARIFv80NATSAndRegistryClassification(t *testing.T) {
+	if SARIFProductVersion != "v8.0.0" || SARIFSemanticVersion != "8.0.0" {
+		t.Fatalf("unexpected SARIF versions: product=%q semver=%q", SARIFProductVersion, SARIFSemanticVersion)
+	}
+
+	t0 := time.Date(2026, 12, 31, 17, 0, 0, 0, time.UTC)
+	sampleDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	lines := []string{
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         1,
+				"at":          t0.Format(time.RFC3339Nano),
+				"campaign_id": "camp-nats-wire",
+				"worker_id":   "w-nats-1",
+				"ip":          "203.0.113.210",
+				"user_agent":  "nats-client/nats.go-1.37",
+				"method":      "NATS",
+				"path":        "/nats/sub",
+				"route_kind":  "nats_decoy",
+				"depth":       1,
+				"status":      200,
+				"bytes":       512,
+			},
+		}),
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         2,
+				"at":          t0.Add(time.Second).Format(time.RFC3339Nano),
+				"campaign_id": "camp-reg-cloud",
+				"worker_id":   "w-reg-1",
+				"ip":          "198.51.100.211",
+				"user_agent":  "docker/26.1.4",
+				"method":      "GET",
+				"path":        "/v2/acme/auth-service/blobs/" + sampleDigest,
+				"route_kind":  "registry_blob_layer",
+				"depth":       1,
+				"status":      200,
+				"bytes":       768,
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	tl := BuildTimeline(rep)
+	raw, err := RenderSARIF(*rep, tl)
+	if err != nil {
+		t.Fatalf("RenderSARIF: %v", err)
+	}
+	if err := ValidateSARIF(raw); err != nil {
+		t.Fatalf("ValidateSARIF: %v", err)
+	}
+
+	var doc SARIFLog
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("Unmarshal SARIFLog: %v", err)
+	}
+	run := doc.Runs[0]
+	if run.Tool.Driver.Version != "v8.0.0" || run.Tool.Driver.SemanticVersion != "8.0.0" {
+		t.Fatalf("driver version=%q semver=%q, want v8.0.0 / 8.0.0", run.Tool.Driver.Version, run.Tool.Driver.SemanticVersion)
+	}
+	if len(run.Taxonomies[0].Taxa) != 14 {
+		t.Fatalf("taxa len=%d, want 14 (frozen MITRE catalog)", len(run.Taxonomies[0].Taxa))
+	}
+
+	var natsRes, regRes *SARIFResult
+	for i := range run.Results {
+		r := &run.Results[i]
+		if r.Properties.CampaignID == "camp-nats-wire" {
+			natsRes = r
+		}
+		if r.Properties.CampaignID == "camp-reg-cloud" {
+			regRes = r
+		}
+	}
+	if natsRes == nil || regRes == nil {
+		t.Fatalf("missing expected findings: nats=%v reg=%v", natsRes != nil, regRes != nil)
+	}
+	if natsRes.Properties.Protocol != "nats" || natsRes.Properties.Archetype != "data_exfil_wire_scanner" ||
+		natsRes.Properties.KillChainPhase != "collection" ||
+		natsRes.Locations[0].PhysicalLocation.ArtifactLocation.URI != "decoy/nats/sub" ||
+		!slices.Contains(natsRes.Properties.MITRETechniques, "T1213") || slices.Contains(natsRes.Properties.MITRETechniques, "T1530") {
+		t.Errorf("unexpected NATS SARIF result: %+v", natsRes)
+	}
+	if regRes.Properties.Protocol != "registry" || regRes.Properties.Archetype != "cloud_lateral_mover" ||
+		regRes.Properties.KillChainPhase != "collection" ||
+		!strings.HasPrefix(regRes.Locations[0].PhysicalLocation.ArtifactLocation.URI, "decoy/registry/v2/acme/auth-service/blobs/") ||
+		!slices.Contains(regRes.Properties.MITRETechniques, "T1530") ||
+		!slices.Contains(regRes.Properties.MITRETechniques, "T1213") ||
+		slices.Contains(regRes.Properties.MITRETechniques, "T1610") {
+		t.Errorf("unexpected Registry SARIF result: %+v", regRes)
+	}
+}

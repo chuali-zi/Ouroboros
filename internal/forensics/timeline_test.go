@@ -2144,3 +2144,399 @@ func TestBuildTimelineKafkaPhaseAndLineage(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTimelineNATSAndRegistryLineage(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 16, 30, 0, 0, time.UTC)
+	sampleDigest := "sha256:abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
+
+	lines := []string{
+		// Step 1: HTTP /.env mints ht-env-nats via w-recon (t0)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-lineage",
+				"worker_id":     "w-recon",
+				"ip":            "198.51.100.180",
+				"user_agent":    "curl/8.7.1",
+				"method":        "GET",
+				"path":          "/.env",
+				"honeytoken_id": "ht-env-nats",
+				"token_action":  "issued",
+				"route_kind":    "recon_env",
+				"depth":         0,
+				"status":        200,
+				"bytes":         512,
+				"signals":       []string{"recon_lure_hit", "honeytoken_issued"},
+			},
+		}),
+		// Step 2: NATS /nats/auth redeems ht-env-nats via w-nats at t0+120ms (T1213 + T1078, zero T1530, collection)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(120 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-lineage",
+				"worker_id":     "w-nats",
+				"ip":            "203.0.113.181",
+				"user_agent":    "nats-client/nats.go-1.37",
+				"method":        "NATS",
+				"path":          "/nats/auth",
+				"honeytoken_id": "ht-env-nats",
+				"token_action":  "redeemed",
+				"route_kind":    "nats_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         256,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 3: NATS /nats/sub mints Channel 40 ht-nats-40 via w-nats at t0+240ms
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(240 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-lineage",
+				"worker_id":     "w-nats",
+				"ip":            "203.0.113.181",
+				"user_agent":    "nats-client/nats.go-1.37",
+				"method":        "NATS",
+				"path":          "/nats/sub",
+				"honeytoken_id": "ht-nats-40",
+				"token_action":  "issued",
+				"route_kind":    "nats_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         640,
+			},
+		}),
+		// Step 4: OCI Registry v2 /v2/_catalog mints Channel 41 ht-reg-41 via w-reg at t0+360ms (T1530 + T1213, zero T1610, collection)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           4,
+				"at":            t0.Add(360 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-lineage",
+				"worker_id":     "w-reg",
+				"ip":            "203.0.113.182",
+				"user_agent":    "docker/26.1.4",
+				"method":        "GET",
+				"path":          "/v2/_catalog",
+				"honeytoken_id": "ht-reg-41",
+				"token_action":  "issued",
+				"route_kind":    "registry_catalog",
+				"depth":         1,
+				"status":        200,
+				"bytes":         420,
+			},
+		}),
+		// Step 5: OCI Registry v2 /v2/acme/auth-service/blobs/<digest> probe via w-reg at t0+480ms
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         5,
+				"at":          t0.Add(480 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id": "camp-v80-lineage",
+				"worker_id":   "w-reg",
+				"ip":          "203.0.113.182",
+				"user_agent":  "docker/26.1.4",
+				"method":      "GET",
+				"path":        "/v2/acme/auth-service/blobs/" + sampleDigest,
+				"route_kind":  "registry_blob_layer",
+				"depth":       1,
+				"status":      200,
+				"bytes":       768,
+			},
+		}),
+		// Step 6: HTTP /api/v1/auth/exchange redeems ht-nats-40 via w-pivot-1 at t0+640ms (nats -> http)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           6,
+				"at":            t0.Add(640 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-lineage",
+				"worker_id":     "w-pivot-1",
+				"ip":            "203.0.113.183",
+				"user_agent":    "curl/8.7.1",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-nats-40",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         2,
+				"status":        200,
+				"bytes":         320,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 7: HTTP /api/v1/auth/exchange redeems ht-reg-41 via w-pivot-2 at t0+860ms (registry -> http)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           7,
+				"at":            t0.Add(860 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-lineage",
+				"worker_id":     "w-pivot-2",
+				"ip":            "203.0.113.184",
+				"user_agent":    "curl/8.7.1",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-reg-41",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         2,
+				"status":        200,
+				"bytes":         320,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 8: Standalone orphan correlation signal for Channel 40 (nats -> http without mint event)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           8,
+				"at":            t0.Add(950 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-orphan-nats",
+				"worker_id":     "w-http-orphan-nats",
+				"ip":            "203.0.113.185",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-orphan-nats (HTTP) 兑现诱饵凭据 ht-nats-orphan（渠道 nats）",
+				"honeytoken_id": "ht-nats-orphan",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-nats-origin", "action": "honeytoken_issued", "object": "ht-nats-orphan"},
+					{"step": 1, "worker_id": "w-http-orphan-nats", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+		// Step 9: Standalone orphan correlation signal for Channel 41 (registry -> http without mint event)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           9,
+				"at":            t0.Add(1050 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v80-orphan-reg",
+				"worker_id":     "w-http-orphan-reg",
+				"ip":            "203.0.113.186",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-orphan-reg (HTTP) 兑现诱饵凭据 ht-reg-orphan（渠道 registry）",
+				"honeytoken_id": "ht-reg-orphan",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-reg-origin", "action": "honeytoken_issued", "object": "ht-reg-orphan"},
+					{"step": 1, "worker_id": "w-http-orphan-reg", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	tl := BuildTimeline(rep)
+
+	if len(tl.Events) != 9 {
+		t.Fatalf("EventCount=%d, want 9", len(tl.Events))
+	}
+
+	// 1. Verify NATS events (T1213, zero T1530, collection) and Registry events (T1530+T1213, zero T1610, collection).
+	evNatsAuth := tl.Events[1]
+	if evNatsAuth.Protocol != "nats" || evNatsAuth.Phase != "collection" || evNatsAuth.Tactic != "Collection" ||
+		evNatsAuth.Action != "redeem" || !evNatsAuth.CrossWorker || !evNatsAuth.CrossProtocol {
+		t.Errorf("Events[1] (nats auth) mismatch: %+v", evNatsAuth)
+	}
+	if !slices.Contains(evNatsAuth.MITREIDs, "T1213") || !slices.Contains(evNatsAuth.MITREIDs, "T1078") || slices.Contains(evNatsAuth.MITREIDs, "T1530") {
+		t.Errorf("Events[1] MITREIDs=%v, want T1213+T1078 without T1530", evNatsAuth.MITREIDs)
+	}
+
+	evNatsSub := tl.Events[2]
+	if evNatsSub.Protocol != "nats" || evNatsSub.Phase != "collection" || evNatsSub.Tactic != "Collection" ||
+		evNatsSub.Action != "mint" || evNatsSub.TokenChannel != "nats" {
+		t.Errorf("Events[2] (nats sub) mismatch: %+v", evNatsSub)
+	}
+	if !slices.Contains(evNatsSub.MITREIDs, "T1213") || slices.Contains(evNatsSub.MITREIDs, "T1530") {
+		t.Errorf("Events[2] MITREIDs=%v, want T1213 without T1530", evNatsSub.MITREIDs)
+	}
+
+	evRegCat := tl.Events[3]
+	if evRegCat.Protocol != "registry" || evRegCat.Phase != "collection" || evRegCat.Tactic != "Collection" ||
+		evRegCat.Action != "mint" || evRegCat.TokenChannel != "registry" {
+		t.Errorf("Events[3] (registry catalog) mismatch: %+v", evRegCat)
+	}
+	if !slices.Contains(evRegCat.MITREIDs, "T1530") || !slices.Contains(evRegCat.MITREIDs, "T1213") || slices.Contains(evRegCat.MITREIDs, "T1610") {
+		t.Errorf("Events[3] MITREIDs=%v, want T1530+T1213 without T1610", evRegCat.MITREIDs)
+	}
+
+	evRegBlob := tl.Events[4]
+	if evRegBlob.Protocol != "registry" || evRegBlob.Phase != "collection" || evRegBlob.Tactic != "Collection" ||
+		evRegBlob.Action != "probe" {
+		t.Errorf("Events[4] (registry blob) mismatch: %+v", evRegBlob)
+	}
+	if !slices.Contains(evRegBlob.MITREIDs, "T1530") || !slices.Contains(evRegBlob.MITREIDs, "T1213") || slices.Contains(evRegBlob.MITREIDs, "T1610") {
+		t.Errorf("Events[4] MITREIDs=%v, want T1530+T1213 without T1610", evRegBlob.MITREIDs)
+	}
+
+	// 2. Direct unit verification of resolveKillChainPhase, inferChannelFromRecord, and channelToProtocol.
+	phaseCases := []struct {
+		name       string
+		mitreIDs   []string
+		proto      string
+		routeKind  string
+		tokAction  string
+		rule       string
+		wantPhase  string
+		wantTactic string
+	}{
+		{"nats_mitre", []string{"T1213", "T1078"}, "nats", "nats_decoy", "redeemed", "", "collection", "Collection"},
+		{"nats_fallback_proto", nil, "nats", "", "issued", "", "collection", "Collection"},
+		{"nats_fallback_rk", nil, "", "nats_decoy", "", "", "collection", "Collection"},
+		{"registry_mitre", []string{"T1530", "T1213"}, "registry", "registry_manifest", "", "", "collection", "Collection"},
+		{"registry_fallback_proto", nil, "registry", "", "issued", "", "collection", "Collection"},
+		{"registry_fallback_rk", nil, "", "registry_blob_layer", "", "", "collection", "Collection"},
+		{"legacy_container_api_registry_stays_execution", nil, "container_api", "container_api_registry_catalog", "", "", "execution", "Execution"},
+	}
+	for _, tc := range phaseCases {
+		gotPhase, gotTactic := resolveKillChainPhase(tc.mitreIDs, tc.proto, tc.routeKind, tc.tokAction, tc.rule)
+		if gotPhase != tc.wantPhase || gotTactic != tc.wantTactic {
+			t.Errorf("%s: resolveKillChainPhase=%s/%s, want %s/%s", tc.name, gotPhase, gotTactic, tc.wantPhase, tc.wantTactic)
+		}
+	}
+
+	for _, c := range []struct {
+		rk, path, proto, want string
+	}{
+		{"nats_decoy", "", "", "nats"},
+		{"", "/nats", "", "nats"},
+		{"", "/nats/sub", "", "nats"},
+		{"", "/nats/pub", "", "nats"},
+		{"", "/nats/auth", "", "nats"},
+		{"", "", "nats", "nats"},
+		{"registry_base", "/v2", "", "registry"},
+		{"registry_catalog", "/v2/_catalog", "", "registry"},
+		{"registry_tags", "/v2/acme/auth-service/tags/list", "", "registry"},
+		{"registry_manifest", "/v2/acme/auth-service/manifests/latest", "", "registry"},
+		{"registry_blob_layer", "/v2/acme/auth-service/blobs/" + sampleDigest, "", "registry"},
+		{"", "/v2", "", "registry"},
+		{"", "/v2/_catalog", "", "registry"},
+		{"", "/v2/acme/auth-service/tags/list", "", "registry"},
+		{"", "/v2/acme/auth-service/manifests/latest", "", "registry"},
+		{"", "/v2/acme/auth-service/blobs/" + sampleDigest, "", "registry"},
+		{"", "", "registry", "registry"},
+		{"container_api_registry_catalog", "/v2/_catalog", "container_api", "container_api"},
+		{"", "/v2/_search", "container_api", "container_api"},
+	} {
+		if got := inferChannelFromRecord(c.rk, c.path, c.proto); got != c.want {
+			t.Errorf("inferChannelFromRecord(%q, %q, %q)=%q, want %q", c.rk, c.path, c.proto, got, c.want)
+		}
+	}
+	if got := channelToProtocol("nats"); got != "nats" {
+		t.Errorf("channelToProtocol(\"nats\")=%q, want \"nats\"", got)
+	}
+	if got := channelToProtocol("registry"); got != "registry" {
+		t.Errorf("channelToProtocol(\"registry\")=%q, want \"registry\"", got)
+	}
+
+	// 3. Verify PhaseSummary canonical order and collection aggregation covering both nats and registry.
+	phaseByID := make(map[string]PhaseSummaryEntry, len(tl.PhaseSummary))
+	prevIdx := -1
+	for _, ps := range tl.PhaseSummary {
+		phaseByID[ps.Phase] = ps
+		idx := killChainPhaseIndex[ps.Phase]
+		if idx <= prevIdx {
+			t.Errorf("PhaseSummary out of canonical order at %s", ps.Phase)
+		}
+		prevIdx = idx
+	}
+	if ps, ok := phaseByID["collection"]; !ok || ps.EventCount != 4 || ps.DurationMS != 360 ||
+		!slices.Contains(ps.Protocols, "nats") || !slices.Contains(ps.Protocols, "registry") ||
+		!slices.Contains(ps.MITREIDs, "T1213") || !slices.Contains(ps.MITREIDs, "T1530") || slices.Contains(ps.MITREIDs, "T1610") {
+		t.Errorf("collection phase summary mismatch: %+v", ps)
+	}
+
+	// 4. Verify cross-protocol TokenLineages: env->nats, nats->http, registry->http, and both orphan lineages.
+	linByID := make(map[string]TokenLineage, len(tl.TokenLineages))
+	for _, lin := range tl.TokenLineages {
+		linByID[lin.TokenID] = lin
+	}
+
+	if l, ok := linByID["ht-env-nats"]; !ok || l.Channel != "env" || l.MintedProtocol != "http" || l.RedeemedProtocol != "nats" ||
+		l.RelayMS != 120 || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-env-nats lineage mismatch: %+v", l)
+	}
+	if l, ok := linByID["ht-nats-40"]; !ok || l.Channel != "nats" || l.MintedBy != "w-nats" || l.MintedProtocol != "nats" ||
+		l.RedeemedBy != "w-pivot-1" || l.RedeemedProtocol != "http" || l.RelayMS != 400 || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-nats-40 lineage mismatch: %+v", l)
+	}
+	if l, ok := linByID["ht-reg-41"]; !ok || l.Channel != "registry" || l.MintedBy != "w-reg" || l.MintedProtocol != "registry" ||
+		l.RedeemedBy != "w-pivot-2" || l.RedeemedProtocol != "http" || l.RelayMS != 500 || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-reg-41 lineage mismatch: %+v", l)
+	}
+	if l, ok := linByID["ht-nats-orphan"]; !ok || l.Channel != "nats" || l.MintedBy != "w-nats-origin" || l.MintedProtocol != "nats" ||
+		l.RedeemedBy != "w-http-orphan-nats" || l.RedeemedProtocol != "http" || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-nats-orphan lineage mismatch: %+v", l)
+	}
+	if l, ok := linByID["ht-reg-orphan"]; !ok || l.Channel != "registry" || l.MintedBy != "w-reg-origin" || l.MintedProtocol != "registry" ||
+		l.RedeemedBy != "w-http-orphan-reg" || l.RedeemedProtocol != "http" || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-reg-orphan lineage mismatch: %+v", l)
+	}
+
+	// 5. Verify JSON, Markdown rendering, and JSON-deserialized Report fallback.
+	rawJSON, err := RenderTimelineJSON(rep)
+	if err != nil {
+		t.Fatalf("RenderTimelineJSON failed: %v", err)
+	}
+	if strings.Contains(string(rawJSON), ": null") {
+		t.Fatalf("RenderTimelineJSON emitted null:\n%s", string(rawJSON))
+	}
+	for _, want := range []string{`"nats"`, `"registry"`, `"collection"`, `"ht-nats-40"`, `"ht-reg-41"`, `"T1213"`, `"T1530"`, `"T1078"`} {
+		if !strings.Contains(string(rawJSON), want) {
+			t.Errorf("RenderTimelineJSON missing %s", want)
+		}
+	}
+
+	md := RenderTimelineMarkdown(rep)
+	for _, want := range []string{"w-nats@nats", "w-reg@registry", "w-pivot-1@http", "w-pivot-2@http", "ht-nats-40", "ht-reg-41", "collection"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("RenderTimelineMarkdown missing %q", want)
+		}
+	}
+	var expectedPipes int
+	for _, line := range strings.Split(md, "\n") {
+		if !strings.HasPrefix(line, "| ") {
+			expectedPipes = 0
+			continue
+		}
+		pipes := countUnescapedPipes(line)
+		if expectedPipes == 0 {
+			expectedPipes = pipes
+		} else if pipes != expectedPipes {
+			t.Errorf("broken Markdown table row (got %d unescaped pipes, want %d): %s", pipes, expectedPipes, line)
+		}
+	}
+
+	var roundTripped Report
+	if err := json.Unmarshal(RenderJSON(rep), &roundTripped); err != nil {
+		t.Fatalf("Unmarshal Report JSON failed: %v", err)
+	}
+	tlFB := BuildTimeline(&roundTripped)
+	fbByID := make(map[string]TokenLineage, len(tlFB.TokenLineages))
+	for _, lin := range tlFB.TokenLineages {
+		fbByID[lin.TokenID] = lin
+	}
+	if fb := fbByID["ht-nats-40"]; fb.Channel != "nats" || fb.MintedProtocol != "nats" || fb.RedeemedProtocol != "http" || !fb.CrossProtocol {
+		t.Errorf("fallback ht-nats-40 mismatch: %+v", fb)
+	}
+	if fb := fbByID["ht-reg-41"]; fb.Channel != "registry" || fb.MintedProtocol != "registry" || fb.RedeemedProtocol != "http" || !fb.CrossProtocol {
+		t.Errorf("fallback ht-reg-41 mismatch: %+v", fb)
+	}
+	for _, ev := range tlFB.Events {
+		if (ev.Protocol == "nats" || ev.Protocol == "registry") && (ev.Phase != "collection" || ev.Tactic != "Collection") {
+			t.Errorf("fallback %s event phase mismatch: %+v", ev.Protocol, ev)
+		}
+	}
+}

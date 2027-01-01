@@ -183,7 +183,7 @@ func TestConsoleImportDAGAndZeroForbiddenImportsAST(t *testing.T) {
 	fset := token.NewFileSet()
 	checked := 0
 	forbiddenImports := []string{
-		"kafkadecoy", "forensics", "bridge", "socksdecoy", "siem",
+		"kafkadecoy", "natsdecoy", "forensics", "bridge", "socksdecoy", "siem",
 		"bundle", "federation", "canary", "regexp", "os/" + "exec",
 	}
 	for _, entry := range entries {
@@ -797,5 +797,93 @@ func TestSARIFRedactionPathSafetyTruncationAndARTEXCalibration(t *testing.T) {
 	}
 	if !artexAuto || scanAuto {
 		t.Fatalf("ARTEX replay OURO-003 calibration mismatch: artexAuto=%v scanAuto=%v", artexAuto, scanAuto)
+	}
+}
+
+func TestSARIFv80NATSAndRegistryClassification(t *testing.T) {
+	if SARIFProductVersion != "v8.0.0" || SARIFSemanticVersion != "8.0.0" {
+		t.Fatalf("unexpected SARIF versions: product=%q semver=%q, want v8.0.0 / 8.0.0", SARIFProductVersion, SARIFSemanticVersion)
+	}
+
+	t0 := time.Date(2026, 12, 31, 17, 0, 0, 0, time.UTC)
+	sampleDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+	snap := engine.Snapshot{
+		At:      t0.Add(2 * time.Second),
+		Started: t0.Add(-time.Minute),
+		Active: []engine.CampaignSummary{
+			{ID: "camp-nats-wire", Start: t0, Last: t0, State: "active", WorkerCount: 1, Probes: 1},
+			{ID: "camp-reg-cloud", Start: t0, Last: t0.Add(time.Second), State: "active", WorkerCount: 1, Probes: 1},
+			{ID: "camp-legacy-v2", Start: t0, Last: t0.Add(2 * time.Second), State: "active", WorkerCount: 1, Probes: 1},
+		},
+		Events: []engine.Event{
+			{
+				Seq: 1, At: t0, CampaignID: "camp-nats-wire", WorkerID: "w-nats-1", IP: "203.0.113.210",
+				UserAgent: "nats-client/nats.go-1.37", Method: "NATS", Path: "/nats/sub", RouteKind: "nats_decoy",
+				Depth: 1, Status: 200, Bytes: 512,
+			},
+			{
+				Seq: 2, At: t0.Add(time.Second), CampaignID: "camp-reg-cloud", WorkerID: "w-reg-1", IP: "198.51.100.211",
+				UserAgent: "docker/26.1.4", Method: "GET", Path: "/v2/acme/auth-service/blobs/" + sampleDigest, RouteKind: "registry_blob_layer",
+				Depth: 1, Status: 200, Bytes: 768,
+			},
+			{
+				Seq: 3, At: t0.Add(2 * time.Second), CampaignID: "camp-legacy-v2", WorkerID: "w-leg-1", IP: "192.0.2.212",
+				UserAgent: "docker/26.1.4", Method: "GET", Path: "/v2/_catalog", RouteKind: "container_api_registry_catalog",
+				Depth: 1, Status: 200, Bytes: 256,
+			},
+		},
+	}
+
+	raw, count, err := RenderSARIFFromSnapshot(snap, "")
+	if err != nil {
+		t.Fatalf("RenderSARIFFromSnapshot: %v", err)
+	}
+	if count < 3 {
+		t.Fatalf("expected >= 3 SARIF findings, got %d", count)
+	}
+	doc := validateConsoleSARIFStrict(t, raw)
+	run := doc.Runs[0]
+	if run.Tool.Driver.Version != "v8.0.0" || run.Tool.Driver.SemanticVersion != "8.0.0" {
+		t.Fatalf("driver version=%q semver=%q, want v8.0.0 / 8.0.0", run.Tool.Driver.Version, run.Tool.Driver.SemanticVersion)
+	}
+	if len(run.Taxonomies[0].Taxa) != 14 {
+		t.Fatalf("taxa len=%d, want 14 (frozen MITRE catalog)", len(run.Taxonomies[0].Taxa))
+	}
+
+	var natsRes, regRes, legRes *SARIFResult
+	for i := range run.Results {
+		r := &run.Results[i]
+		switch r.Properties.CampaignID {
+		case "camp-nats-wire":
+			natsRes = r
+		case "camp-reg-cloud":
+			regRes = r
+		case "camp-legacy-v2":
+			legRes = r
+		}
+	}
+	if natsRes == nil || regRes == nil || legRes == nil {
+		t.Fatalf("missing expected findings: nats=%v reg=%v leg=%v", natsRes != nil, regRes != nil, legRes != nil)
+	}
+	if natsRes.Properties.Protocol != "nats" || natsRes.Properties.Archetype != "data_exfil_wire_scanner" ||
+		natsRes.Properties.KillChainPhase != "collection" ||
+		natsRes.Locations[0].PhysicalLocation.ArtifactLocation.URI != "decoy/nats/sub" ||
+		!slices.Contains(natsRes.Properties.MITRETechniques, "T1213") || slices.Contains(natsRes.Properties.MITRETechniques, "T1530") {
+		t.Errorf("unexpected NATS SARIF result: %+v", natsRes)
+	}
+	if regRes.Properties.Protocol != "registry" || regRes.Properties.Archetype != "cloud_lateral_mover" ||
+		regRes.Properties.KillChainPhase != "collection" ||
+		!strings.HasPrefix(regRes.Locations[0].PhysicalLocation.ArtifactLocation.URI, "decoy/registry/v2/acme/auth-service/blobs/") ||
+		!slices.Contains(regRes.Properties.MITRETechniques, "T1530") ||
+		!slices.Contains(regRes.Properties.MITRETechniques, "T1213") ||
+		slices.Contains(regRes.Properties.MITRETechniques, "T1610") {
+		t.Errorf("unexpected Registry SARIF result: %+v", regRes)
+	}
+	if legRes.Properties.Protocol != "container_api" ||
+		!slices.Contains(legRes.Properties.MITRETechniques, "T1610") ||
+		slices.Contains(legRes.Properties.MITRETechniques, "T1530") ||
+		slices.Contains(legRes.Properties.MITRETechniques, "T1213") {
+		t.Errorf("legacy container_api_registry_catalog regressed: %+v", legRes)
 	}
 }
