@@ -357,6 +357,10 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		fmt.Fprintf(b, "%d. **[OCI Registry v2 镜像仓库与凭据边界加固]**：检测到 OCI Registry v2 目录枚举、标签/清单拉取与镜像层提取探测（`registry` / `T1530`/`T1213`），禁止镜像仓库 `/v2/_catalog` 匿名访问、强制启用 OAuth2/Token 鉴权与镜像签名校验（Cosign/Notary）、清除镜像层与配置环境变量中的敏感密钥，并对兑现 `registry` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
 		step++
 	}
+	if slices.Contains(rep.Summary.Protocols, "modbus") {
+		fmt.Fprintf(b, "%d. **[Modbus-TCP ICS/OT 工控 PLC 网络分段与写保护加固]**：检测到 Modbus-TCP 工控协议线圈/寄存器读取、PLC 设备指纹识别或未授权写入探测（`modbus` / `T1213`/`T1592`/`T1190`），禁止工控端口（`:502`）跨 IT/OT 边界裸露、在工控防火墙启用白名单与只读策略并阻断非授权写功能码（`0x05`/`0x06`/`0x0F`/`0x10`），并对兑现 `modbus` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
+		step++
+	}
 }
 
 // RenderSigmaYAML generates a deterministic offline multi-document Sigma v2 YAML
@@ -447,7 +451,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := rkLower
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "socks_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "registry_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "socks_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || rk == "modbus_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "registry_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 				if strings.HasPrefix(rk, "search_") {
@@ -473,6 +477,8 @@ func RenderSigmaYAML(rep *Report) []byte {
 				lateralProtoSet["kafka_decoy"] = true
 			} else if te.Protocol == "nats" {
 				lateralProtoSet["nats_decoy"] = true
+			} else if te.Protocol == "modbus" {
+				lateralProtoSet["modbus_decoy"] = true
 			}
 		}
 	}
@@ -641,7 +647,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, SOCKS5 proxy pivot probing, MongoDB Wire NoSQL database probing, Kafka Broker wire probing, NATS Messaging wire probing, OCI Registry v2 image repository probing, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, SOCKS5 proxy pivot probing, MongoDB Wire NoSQL database probing, Kafka Broker wire probing, NATS Messaging wire probing, Modbus-TCP ICS/OT PLC probing, OCI Registry v2 image repository probing, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")

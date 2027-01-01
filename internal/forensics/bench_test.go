@@ -129,3 +129,32 @@ func BenchmarkForensicsRenderSARIF(b *testing.B) {
 	}
 	_ = sink
 }
+
+func BenchmarkForensicsRenderAttackNavigator(b *testing.B) {
+	corpus := buildBenchCorpus(16)
+	rep, err := Analyze(bytes.NewReader(corpus))
+	if err != nil {
+		b.Fatalf("Analyze: %v", err)
+	}
+	warmup, err := RenderAttackNavigator(rep, "")
+	if err != nil {
+		b.Fatalf("warmup RenderAttackNavigator: %v", err)
+	}
+	if err := ValidateAttackNavigator(warmup); err != nil {
+		b.Fatalf("warmup ValidateAttackNavigator: %v", err)
+	}
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(warmup)))
+	b.ResetTimer()
+
+	var sink []byte
+	for i := 0; i < b.N; i++ {
+		raw, err := RenderAttackNavigator(rep, "")
+		if err != nil {
+			b.Fatal(err)
+		}
+		sink = raw
+	}
+	_ = sink
+}

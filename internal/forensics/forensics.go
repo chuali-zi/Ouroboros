@@ -440,7 +440,7 @@ var mitreByID = func() map[string]mitreSpec {
 	return m
 }()
 
-// canonicalProtocolLabels defines the 30 canonical Ouroboros protocol IDs and
+// canonicalProtocolLabels defines the 31 canonical Ouroboros protocol IDs and
 // their human-readable display labels (aligned with console Attack Graph & Timeline).
 var canonicalProtocolLabels = map[string]string{
 	"vault":         "HashiCorp Vault",
@@ -458,6 +458,7 @@ var canonicalProtocolLabels = map[string]string{
 	"mongodb":       "MongoDB Wire",
 	"kafka":         "Kafka Broker",
 	"nats":          "NATS Messaging",
+	"modbus":        "Modbus-TCP ICS/OT",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1826,7 +1827,7 @@ func matchMITRE(rec normalizedRecord) []mitreHit {
 		hits = append(hits, mitreHit{id: "T1213", indicator: ind})
 	}
 	// 8. T1190: Exploit Public-Facing Application
-	if ind, ok := matchT1190(rk, tokAction, hasRule); ok {
+	if ind, ok := matchT1190(rk, tokAction, paths, hasRule); ok {
 		hits = append(hits, mitreHit{id: "T1190", indicator: ind})
 	}
 	// 9. T1592: Gather Victim Host Information
@@ -1971,11 +1972,12 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 		rk == "mongo_decoy" ||
 		rk == "kafka_decoy" ||
 		rk == "nats_decoy" ||
+		rk == "modbus_decoy" ||
 		strings.HasPrefix(rk, "registry_") ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" || method == "NATS" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" || method == "NATS" || method == "MODBUS" {
 		return "method:" + method, true
 	}
 	isLegacyContainerAPI := strings.HasPrefix(rk, "container_api_")
@@ -1990,6 +1992,7 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 			p == "/mongodb" || strings.HasPrefix(p, "/mongodb/") ||
 			p == "/kafka" || strings.HasPrefix(p, "/kafka/") ||
 			p == "/nats" || strings.HasPrefix(p, "/nats/") ||
+			p == "/modbus" || strings.HasPrefix(p, "/modbus/") ||
 			(!isLegacyContainerAPI && isRegistryPath(p)) ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
@@ -2014,10 +2017,13 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 	if proto == "nats" && strings.HasPrefix(ua, "nats-client/") {
 		return "ua:" + ua, true
 	}
+	if proto == "modbus" && strings.HasPrefix(ua, "modbus-client/") {
+		return "ua:" + ua, true
+	}
 	return "", false
 }
 
-func matchT1190(rk, tokAction string, hasRule func(...string) (string, bool)) (string, bool) {
+func matchT1190(rk, tokAction string, paths []string, hasRule func(...string) (string, bool)) (string, bool) {
 	if r, ok := hasRule("exploit_probe_captured"); ok {
 		return "rule:" + r, true
 	}
@@ -2026,6 +2032,11 @@ func matchT1190(rk, tokAction string, hasRule func(...string) (string, bool)) (s
 	}
 	if tokAction == "invalid" {
 		return "token_action:invalid", true
+	}
+	for _, p := range paths {
+		if p == "/modbus/write" || strings.HasPrefix(p, "/modbus/write/") {
+			return "path:" + p, true
+		}
 	}
 	return "", false
 }
@@ -2040,12 +2051,13 @@ func matchT1592(rk string, paths []string) (string, bool) {
 	}
 	for _, p := range paths {
 		switch p {
-		case "/openapi.json", "/swagger.json", "/mcp", "/graphql", "/v1/models":
+		case "/openapi.json", "/swagger.json", "/mcp", "/graphql", "/v1/models", "/modbus/device-id":
 			return "path:" + p, true
 		}
 		if strings.HasPrefix(p, "/mcp/") ||
 			strings.HasPrefix(p, "/api/v1/services") ||
 			strings.HasPrefix(p, "/api/v1/nodes/") ||
+			strings.HasPrefix(p, "/modbus/device-id/") ||
 			isAgentTrapPath(p) {
 			return "path:" + p, true
 		}
@@ -2344,6 +2356,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "kafka"
 	case rk == "nats_decoy" || rec.method == "NATS" || lp == "/nats" || strings.HasPrefix(lp, "/nats/"):
 		return "nats"
+	case rk == "modbus_decoy" || rec.method == "MODBUS" || lp == "/modbus" || strings.HasPrefix(lp, "/modbus/"):
+		return "modbus"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2405,6 +2419,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "kafka"
 	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "nats-client/"):
 		return "nats"
+	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "modbus-client/"):
+		return "modbus"
 	case rec.method != "" || lp != "" || rk != "" || rec.rule != "":
 		return "http"
 	default:
@@ -2427,6 +2443,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "mongo_decoy" ||
 		rk == "kafka_decoy" ||
 		rk == "nats_decoy" ||
+		rk == "modbus_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||

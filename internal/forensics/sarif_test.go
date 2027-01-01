@@ -736,13 +736,13 @@ func TestForensicsLayer0PureStdlibAST(t *testing.T) {
 		}
 	}
 
-	if nonTestCount < 6 {
-		t.Fatalf("expected >= 6 non-test Go files in internal/forensics, scanned %d", nonTestCount)
+	if nonTestCount < 7 {
+		t.Fatalf("expected >= 7 non-test Go files in internal/forensics, scanned %d", nonTestCount)
 	}
 }
 
 func TestSARIFv80NATSAndRegistryClassification(t *testing.T) {
-	if SARIFProductVersion != "v8.0.0" || SARIFSemanticVersion != "8.0.0" {
+	if SARIFProductVersion != "v8.1.0" || SARIFSemanticVersion != "8.1.0" {
 		t.Fatalf("unexpected SARIF versions: product=%q semver=%q", SARIFProductVersion, SARIFSemanticVersion)
 	}
 
@@ -804,8 +804,8 @@ func TestSARIFv80NATSAndRegistryClassification(t *testing.T) {
 		t.Fatalf("Unmarshal SARIFLog: %v", err)
 	}
 	run := doc.Runs[0]
-	if run.Tool.Driver.Version != "v8.0.0" || run.Tool.Driver.SemanticVersion != "8.0.0" {
-		t.Fatalf("driver version=%q semver=%q, want v8.0.0 / 8.0.0", run.Tool.Driver.Version, run.Tool.Driver.SemanticVersion)
+	if run.Tool.Driver.Version != "v8.1.0" || run.Tool.Driver.SemanticVersion != "8.1.0" {
+		t.Fatalf("driver version=%q semver=%q, want v8.1.0 / 8.1.0", run.Tool.Driver.Version, run.Tool.Driver.SemanticVersion)
 	}
 	if len(run.Taxonomies[0].Taxa) != 14 {
 		t.Fatalf("taxa len=%d, want 14 (frozen MITRE catalog)", len(run.Taxonomies[0].Taxa))
@@ -837,5 +837,116 @@ func TestSARIFv80NATSAndRegistryClassification(t *testing.T) {
 		!slices.Contains(regRes.Properties.MITRETechniques, "T1213") ||
 		slices.Contains(regRes.Properties.MITRETechniques, "T1610") {
 		t.Errorf("unexpected Registry SARIF result: %+v", regRes)
+	}
+}
+
+func TestSARIFv81ModbusClassification(t *testing.T) {
+	t0 := time.Date(2027, 1, 1, 3, 0, 0, 0, time.UTC)
+
+	lines := []string{
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         1,
+				"at":          t0.Format(time.RFC3339Nano),
+				"campaign_id": "camp-modbus-id",
+				"worker_id":   "w-modbus-1",
+				"ip":          "203.0.113.220",
+				"user_agent":  "modbus-client/unit-1",
+				"method":      "MODBUS",
+				"path":        "/modbus/device-id",
+				"route_kind":  "modbus_decoy",
+				"depth":       1,
+				"status":      200,
+				"bytes":       384,
+			},
+		}),
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(time.Second).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-modbus-write",
+				"worker_id":     "w-modbus-2",
+				"ip":            "198.51.100.221",
+				"user_agent":    "modbus-client/unit-1",
+				"method":        "MODBUS",
+				"path":          "/modbus/write",
+				"route_kind":    "modbus_decoy",
+				"honeytoken_id": "ht-modbus-42",
+				"token_action":  "redeemed",
+				"depth":         2,
+				"status":        200,
+				"bytes":         512,
+				"signals":       []string{"exploit_probe_captured", "honeytoken_redeemed"},
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze: %v", err)
+	}
+	tl := BuildTimeline(rep)
+	raw, err := RenderSARIF(*rep, tl)
+	if err != nil {
+		t.Fatalf("RenderSARIF: %v", err)
+	}
+	if err := ValidateSARIF(raw); err != nil {
+		t.Fatalf("ValidateSARIF: %v", err)
+	}
+
+	var doc SARIFLog
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatalf("Unmarshal SARIFLog: %v", err)
+	}
+	run := doc.Runs[0]
+	if run.Tool.Driver.Version != "v8.1.0" || run.Tool.Driver.SemanticVersion != "8.1.0" {
+		t.Fatalf("driver version=%q semver=%q, want v8.1.0 / 8.1.0", run.Tool.Driver.Version, run.Tool.Driver.SemanticVersion)
+	}
+	if len(run.Taxonomies[0].Taxa) != 14 {
+		t.Fatalf("taxa len=%d, want 14", len(run.Taxonomies[0].Taxa))
+	}
+
+	var idRes, writeRes *SARIFResult
+	for i := range run.Results {
+		r := &run.Results[i]
+		if r.Properties.CampaignID == "camp-modbus-id" && idRes == nil {
+			idRes = r
+		}
+		if r.Properties.CampaignID == "camp-modbus-write" && r.RuleID == "OURO-006" {
+			writeRes = r
+		}
+	}
+	if idRes == nil || writeRes == nil {
+		t.Fatalf("missing expected Modbus SARIF findings: id=%v write=%v results=%+v", idRes != nil, writeRes != nil, run.Results)
+	}
+
+	forbidden := []string{"T1530", "T1610", "T1021.004", "T1048.003", "T1071.003", "T1087.002", "T1555.006"}
+	if idRes.Properties.Protocol != "modbus" || idRes.Properties.Archetype != "data_exfil_wire_scanner" ||
+		idRes.Properties.KillChainPhase != "collection" ||
+		idRes.Locations[0].PhysicalLocation.ArtifactLocation.URI != "decoy/modbus/device-id" ||
+		!slices.Contains(idRes.Properties.MITRETechniques, "T1213") ||
+		!slices.Contains(idRes.Properties.MITRETechniques, "T1592") {
+		t.Errorf("unexpected Modbus device-id SARIF result: %+v", idRes)
+	}
+	for _, bad := range forbidden {
+		if slices.Contains(idRes.Properties.MITRETechniques, bad) {
+			t.Errorf("Modbus device-id SARIF result must not include %s: %v", bad, idRes.Properties.MITRETechniques)
+		}
+	}
+
+	if writeRes.Properties.Protocol != "modbus" || writeRes.Properties.Archetype != "data_exfil_wire_scanner" ||
+		writeRes.Properties.KillChainPhase != "collection" ||
+		writeRes.Locations[0].PhysicalLocation.ArtifactLocation.URI != "decoy/modbus/write" ||
+		!slices.Contains(writeRes.Properties.MITRETechniques, "T1213") ||
+		!slices.Contains(writeRes.Properties.MITRETechniques, "T1190") ||
+		!slices.Contains(writeRes.Properties.MITRETechniques, "T1078") {
+		t.Errorf("unexpected Modbus write SARIF result: %+v", writeRes)
+	}
+	for _, bad := range forbidden {
+		if slices.Contains(writeRes.Properties.MITRETechniques, bad) {
+			t.Errorf("Modbus write SARIF result must not include %s: %v", bad, writeRes.Properties.MITRETechniques)
+		}
 	}
 }

@@ -239,3 +239,62 @@ func FuzzForensicsSARIFRenderAndValidate(f *testing.F) {
 		}
 	})
 }
+
+func FuzzForensicsAttackNavigatorRenderAndValidate(f *testing.F) {
+	f.Add([]byte(""))
+	f.Add([]byte(`{"record_type":"event","event":{"seq":1,"at":"2027-01-01T02:00:00Z","campaign_id":"c-modbus","worker_id":"w-plc-1","ip":"198.51.100.50","user_agent":"modbus-client/unit-1","method":"MODBUS","path":"/modbus/device-id","route_kind":"modbus_decoy","honeytoken_id":"ht-m42","token_action":"issued","depth":1,"status":200,"bytes":384}}` + "\n"))
+	f.Add([]byte(`{"record_type":"event","event":{"seq":1,"at":"2027-01-01T02:00:00Z","campaign_id":"c-ot","worker_id":"w-plc-1","ip":"198.51.100.51","user_agent":"modbus-client/unit-1","method":"MODBUS","path":"/modbus/read","route_kind":"modbus_decoy","honeytoken_id":"ht-m42","token_action":"issued","depth":1,"status":200,"bytes":512}}` + "\n" +
+		`{"record_type":"event","event":{"seq":2,"at":"2027-01-01T02:00:01Z","campaign_id":"c-ot","worker_id":"w-plc-2","ip":"203.0.113.52","user_agent":"modbus-client/unit-1","method":"MODBUS","path":"/modbus/write","route_kind":"modbus_decoy","honeytoken_id":"ht-m42","token_action":"redeemed","depth":2,"status":200,"bytes":640,"signals":["exploit_probe_captured","honeytoken_redeemed","multi_worker_correlation"]}}` + "\n"))
+	f.Add([]byte(`{"record_type":"event","event":{"campaign_id":"../bad\x00\r\n","worker_id":"w\x1b","ip":"203.0.113.99","user_agent":"modbus-client/password=LeakMe123","method":"MODBUS","path":"/modbus/write?token=TopSecret999&api_key=RawKey","route_kind":"modbus_decoy","honeytoken_id":"ht-bad","token_action":"invalid","depth":3}}` + "\n"))
+	f.Add([]byte(`{"class_uid":2004,"category_uid":2,"type_uid":200401,"activity_id":1,"severity_id":4,"time":1798772400000,"message":"MODBUS /modbus/write -> 200","finding_info":{"uid":"evt-c-ocsf-1","title":"Ouroboros Decoy Event: modbus_decoy","types":["modbus_decoy"],"created_time":1798772400000},"src_endpoint":{"ip":"203.0.113.55"},"unmapped":{"record_type":"event","campaign_id":"c-ocsf","worker_id":"w-ocsf","rule":"modbus_decoy","method":"MODBUS","path":"/modbus/write","depth":1,"status":200}}` + "\n"))
+	if seedRep, err := Analyze(strings.NewReader(`{"record_type":"event","event":{"seq":1,"at":"2027-01-01T02:00:00Z","campaign_id":"seed-nav","worker_id":"w1","ip":"198.51.100.1","method":"MODBUS","path":"/modbus/device-id","route_kind":"modbus_decoy","status":200}}` + "\n")); err == nil && seedRep != nil {
+		if seedNav, err := RenderAttackNavigator(seedRep, ""); err == nil {
+			f.Add(seedNav)
+		}
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 2<<20 {
+			return
+		}
+
+		// 1. Direct fuzzing of ValidateAttackNavigator on arbitrary untrusted bytes (must never panic).
+		_ = ValidateAttackNavigator(data)
+
+		// 2. Full Analyze -> RenderAttackNavigator -> ValidateAttackNavigator round-trip invariants.
+		rep, err := Analyze(bytes.NewReader(data))
+		if err != nil || rep == nil {
+			return
+		}
+
+		filters := []string{""}
+		if len(rep.Campaigns) > 0 {
+			filters = append(filters, rep.Campaigns[0].CampaignID)
+		}
+		for _, flt := range filters {
+			nav1, err := RenderAttackNavigator(rep, flt)
+			if err != nil {
+				t.Fatalf("RenderAttackNavigator(%q) failed: %v", flt, err)
+			}
+			nav2, err := RenderAttackNavigator(rep, flt)
+			if err != nil {
+				t.Fatalf("RenderAttackNavigator(%q, 2) failed: %v", flt, err)
+			}
+			if !bytes.Equal(nav1, nav2) {
+				t.Fatalf("RenderAttackNavigator(%q) is not byte-for-byte deterministic", flt)
+			}
+			if !bytes.HasSuffix(nav1, []byte("\n")) {
+				t.Fatalf("RenderAttackNavigator(%q) missing trailing LF", flt)
+			}
+			if bytes.IndexByte(nav1, 0) >= 0 {
+				t.Fatalf("RenderAttackNavigator(%q) emitted NUL byte", flt)
+			}
+			if bytes.Contains(nav1, []byte(`\u0026`)) {
+				t.Fatalf("RenderAttackNavigator(%q) unexpectedly HTML-escaped '&'", flt)
+			}
+			if err := ValidateAttackNavigator(nav1); err != nil {
+				t.Fatalf("ValidateAttackNavigator rejected RenderAttackNavigator(%q) output: %v", flt, err)
+			}
+		}
+	})
+}

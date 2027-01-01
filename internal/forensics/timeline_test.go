@@ -2540,3 +2540,189 @@ func TestBuildTimelineNATSAndRegistryLineage(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineModbusv81KillChainAndChannelLineage(t *testing.T) {
+	t0 := time.Date(2027, 1, 1, 2, 45, 0, 0, time.UTC)
+
+	lines := []string{
+		// Step 1: HTTP /.env mints env token ht-env-mb via w-recon
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v81-modbus",
+				"worker_id":     "w-recon",
+				"ip":            "198.51.100.190",
+				"user_agent":    "curl/8.7.1",
+				"method":        "GET",
+				"path":          "/.env",
+				"honeytoken_id": "ht-env-mb",
+				"token_action":  "issued",
+				"route_kind":    "recon_env",
+				"depth":         0,
+				"status":        200,
+				"bytes":         512,
+				"signals":       []string{"recon_lure_hit"},
+			},
+		}),
+		// Step 2: Modbus /modbus/device-id mints Channel 42 ht-modbus-42 via w-plc (T1213 + T1592 -> collection)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(150 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v81-modbus",
+				"worker_id":     "w-plc",
+				"ip":            "203.0.113.191",
+				"user_agent":    "modbus-client/unit-1",
+				"method":        "MODBUS",
+				"path":          "/modbus/device-id",
+				"honeytoken_id": "ht-modbus-42",
+				"token_action":  "issued",
+				"route_kind":    "modbus_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         320,
+			},
+		}),
+		// Step 3: Modbus /modbus/write redeems ht-env-mb via w-plc (T1213 + T1190 + T1078 -> collection)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(300 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v81-modbus",
+				"worker_id":     "w-plc",
+				"ip":            "203.0.113.191",
+				"user_agent":    "modbus-client/unit-1",
+				"method":        "MODBUS",
+				"path":          "/modbus/write",
+				"honeytoken_id": "ht-env-mb",
+				"token_action":  "redeemed",
+				"route_kind":    "modbus_decoy",
+				"depth":         2,
+				"status":        200,
+				"bytes":         480,
+				"signals":       []string{"exploit_probe_captured", "honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 4: HTTP /api/v1/auth/exchange redeems ht-modbus-42 via w-pivot (modbus -> http)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           4,
+				"at":            t0.Add(550 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v81-modbus",
+				"worker_id":     "w-pivot",
+				"ip":            "203.0.113.192",
+				"user_agent":    "curl/8.7.1",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-modbus-42",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         3,
+				"status":        200,
+				"bytes":         320,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 5: Standalone orphan correlation signal for Channel 42 (modbus -> http without mint event)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           5,
+				"at":            t0.Add(700 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v81-orphan-modbus",
+				"worker_id":     "w-http-orphan-mb",
+				"ip":            "203.0.113.193",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-orphan-mb (HTTP) 兑现诱饵凭据 ht-modbus-orphan（渠道 modbus）",
+				"honeytoken_id": "ht-modbus-orphan",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-modbus-origin", "action": "honeytoken_issued", "object": "ht-modbus-orphan"},
+					{"step": 1, "worker_id": "w-http-orphan-mb", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	tl := BuildTimeline(rep)
+
+	if len(tl.Events) != 5 {
+		t.Fatalf("EventCount=%d, want 5", len(tl.Events))
+	}
+
+	evDevID := tl.Events[1]
+	if evDevID.Protocol != "modbus" || evDevID.Phase != "collection" || evDevID.Tactic != "Collection" ||
+		evDevID.Action != "mint" || evDevID.TokenChannel != "modbus" {
+		t.Errorf("Events[1] (modbus device-id) mismatch: %+v", evDevID)
+	}
+	if !slices.Contains(evDevID.MITREIDs, "T1213") || !slices.Contains(evDevID.MITREIDs, "T1592") || slices.Contains(evDevID.MITREIDs, "T1190") {
+		t.Errorf("Events[1] MITREIDs=%v, want T1213+T1592 without T1190", evDevID.MITREIDs)
+	}
+
+	evWrite := tl.Events[2]
+	if evWrite.Protocol != "modbus" || evWrite.Phase != "collection" || evWrite.Tactic != "Collection" ||
+		evWrite.Action != "redeem" || !evWrite.CrossWorker || !evWrite.CrossProtocol {
+		t.Errorf("Events[2] (modbus write) mismatch: %+v", evWrite)
+	}
+	if !slices.Contains(evWrite.MITREIDs, "T1213") || !slices.Contains(evWrite.MITREIDs, "T1190") || !slices.Contains(evWrite.MITREIDs, "T1078") {
+		t.Errorf("Events[2] MITREIDs=%v, want T1213+T1190+T1078", evWrite.MITREIDs)
+	}
+
+	// Direct unit verification of resolveKillChainPhase, inferChannelFromRecord, and channelToProtocol.
+	for _, tc := range []struct {
+		name, proto, rk, tokAction, wantPhase, wantTactic string
+		mitreIDs                                          []string
+	}{
+		{"modbus_mitre_read", "modbus", "modbus_decoy", "", "collection", "Collection", []string{"T1213"}},
+		{"modbus_mitre_write", "modbus", "modbus_decoy", "redeemed", "collection", "Collection", []string{"T1213", "T1190", "T1078"}},
+		{"modbus_fallback_proto", "modbus", "", "issued", "collection", "Collection", nil},
+		{"modbus_fallback_rk", "", "modbus_decoy", "", "collection", "Collection", nil},
+	} {
+		gotP, gotT := resolveKillChainPhase(tc.mitreIDs, tc.proto, tc.rk, tc.tokAction, "")
+		if gotP != tc.wantPhase || gotT != tc.wantTactic {
+			t.Errorf("%s: resolveKillChainPhase=%s/%s, want %s/%s", tc.name, gotP, gotT, tc.wantPhase, tc.wantTactic)
+		}
+	}
+	for _, c := range []struct{ rk, path, proto, want string }{
+		{"modbus_decoy", "", "", "modbus"},
+		{"", "/modbus", "", "modbus"},
+		{"", "/modbus/read", "", "modbus"},
+		{"", "/modbus/device-id", "", "modbus"},
+		{"", "/modbus/write", "", "modbus"},
+		{"", "", "modbus", "modbus"},
+	} {
+		if got := inferChannelFromRecord(c.rk, c.path, c.proto); got != c.want {
+			t.Errorf("inferChannelFromRecord(%q, %q, %q)=%q, want %q", c.rk, c.path, c.proto, got, c.want)
+		}
+	}
+	if got := channelToProtocol("modbus"); got != "modbus" {
+		t.Errorf("channelToProtocol(\"modbus\")=%q, want \"modbus\"", got)
+	}
+
+	linByID := make(map[string]TokenLineage, len(tl.TokenLineages))
+	for _, lin := range tl.TokenLineages {
+		linByID[lin.TokenID] = lin
+	}
+	if l, ok := linByID["ht-env-mb"]; !ok || l.Channel != "env" || l.MintedProtocol != "http" || l.RedeemedProtocol != "modbus" ||
+		l.RelayMS != 300 || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-env-mb lineage mismatch: %+v", l)
+	}
+	if l, ok := linByID["ht-modbus-42"]; !ok || l.Channel != "modbus" || l.MintedBy != "w-plc" || l.MintedProtocol != "modbus" ||
+		l.RedeemedBy != "w-pivot" || l.RedeemedProtocol != "http" || l.RelayMS != 400 || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-modbus-42 lineage mismatch: %+v", l)
+	}
+	if l, ok := linByID["ht-modbus-orphan"]; !ok || l.Channel != "modbus" || l.MintedBy != "w-modbus-origin" || l.MintedProtocol != "modbus" ||
+		l.RedeemedBy != "w-http-orphan-mb" || l.RedeemedProtocol != "http" || !l.CrossWorker || !l.CrossProtocol {
+		t.Fatalf("ht-modbus-orphan lineage mismatch: %+v", l)
+	}
+}

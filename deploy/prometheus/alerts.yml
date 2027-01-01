@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v8.0.0.
-# Every metric name and label strictly matches the frozen v8.0.0 OpenMetrics contract (76 Core + 20 Edge = 96 families / 47 alerts).
+# Prometheus alerting rules for Ouroboros v8.1.0.
+# Every metric name and label strictly matches the frozen v8.1.0 OpenMetrics contract (78 Core + 20 Edge = 98 families / 49 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -264,6 +264,16 @@ groups:
           summary: "Ouroboros OCI Registry v2 decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} OCI Registry v2 decoy probe(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX registry-decoy labels, or Sigma T1530/T1213 rules for repository catalog enumeration, image manifest/layer pulling, and credential replay."
 
+      - alert: OuroborosModbusDecoyProbed
+        expr: increase(ouroboros_modbus_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros Modbus-TCP ICS/OT wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} Modbus-TCP ICS/OT wire-protocol decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX modbus-decoy labels, or Sigma T1213/T1592/T1190 rules for PLC coil/register enumeration, device-ID reconnaissance, write tampering, and credential replay."
+
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0
         for: 0m
@@ -375,6 +385,16 @@ groups:
         annotations:
           summary: "Ouroboros OASIS SARIF 2.1.0 active-defense report exported"
           description: "Ouroboros exported {{ $value | printf \"%.0f\" }} OASIS SARIF 2.1.0 report(s) via /control/export/sarif.json in the last 5m; verify operator authorization and inspect X-Ouroboros-SARIF-Results before ingesting into GitHub Code Scanning, DefectDojo, or downstream AppSec/SOAR pipelines."
+
+      - alert: OuroborosNavigatorExported
+        expr: increase(ouroboros_navigator_exports_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: info
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros MITRE ATT&CK Navigator v4.5 layer exported"
+          description: "Ouroboros exported {{ $value | printf \"%.0f\" }} MITRE ATT&CK Navigator v4.5 coverage layer(s) via /control/export/attack-navigator.json in the last 5m; verify operator authorization and inspect X-Ouroboros-Navigator-Techniques before loading into ATT&CK Navigator or downstream threat-intel pipelines."
 
   - name: ouroboros_edge_health
     rules:

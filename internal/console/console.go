@@ -77,6 +77,7 @@ type Console struct {
 	mitigationLimiter       fixedWindowLimiter
 	profilesLimiter         fixedWindowLimiter
 	sarifLimiter            fixedWindowLimiter
+	navigatorLimiter        fixedWindowLimiter
 	clusterProvider         atomic.Pointer[ClusterProvider]
 	siemProvider            atomic.Pointer[SIEMStatsProvider]
 	evidenceBundlesExported atomic.Uint64
@@ -112,6 +113,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	c.mitigationLimiter.configure(defaultMitigationRateLimit, defaultMitigationRateWindow)
 	c.profilesLimiter.configure(defaultAgentProfilesRateLimit, defaultAgentProfilesRateWindow)
 	c.sarifLimiter.configure(defaultSARIFRateLimit, defaultSARIFRateWindow)
+	c.navigatorLimiter.configure(defaultAttackNavigatorRateLimit, defaultAttackNavigatorRateWindow)
 	return c, nil
 }
 
@@ -324,6 +326,11 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Path == "/control/export/sarif.json" {
 		c.handleSARIFExport(w, r)
+		return
+	}
+
+	if r.URL.Path == "/control/export/attack-navigator.json" {
+		c.handleAttackNavigatorExport(w, r)
 		return
 	}
 

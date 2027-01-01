@@ -105,8 +105,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 	if strings.Contains(body, testKey) || strings.Contains(body, "@@") || !strings.Contains(body, "ARTEX-01") || !strings.Contains(body, "SCAN-02") {
 		t.Fatal("static shell missing replay data or contains template/key leakage")
 	}
-	if !strings.Contains(body, "OUROBOROS v8.0") || strings.Contains(body, "OUROBOROS v7.3") || strings.Contains(body, "OUROBOROS v7.2") || strings.Contains(body, "OUROBOROS v7.1") || strings.Contains(body, "OUROBOROS v7.0") || strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
-		t.Fatal("static shell missing OUROBOROS v8.0 or retains stale v7.x/v6.x version")
+	if !strings.Contains(body, "OUROBOROS v8.1") || strings.Contains(body, "OUROBOROS v8.0") || strings.Contains(body, "OUROBOROS v7.3") || strings.Contains(body, "OUROBOROS v7.2") || strings.Contains(body, "OUROBOROS v7.1") || strings.Contains(body, "OUROBOROS v7.0") || strings.Contains(body, "OUROBOROS v6.4") || strings.Contains(body, "OUROBOROS v6.3") {
+		t.Fatal("static shell missing OUROBOROS v8.1 or retains stale v8.0/v7.x/v6.x version")
 	}
 	pageText := string(page)
 	pageLower := strings.ToLower(pageText)
@@ -150,6 +150,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`下载取证包 (.tar.gz)`,
 		`id="exportSARIF"`,
 		`导出 SARIF 2.1.0`,
+		`id="exportNavigator"`,
+		`导出 ATT&amp;CK Navigator`,
 		`id="openMitigations"`,
 		`id="mitigationDrawer"`,
 		`id="mitigationFormat"`,
@@ -171,11 +173,11 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`id="apStatus"`,
 		`id="apSummaryGrid"`,
 		`id="apList"`,
-		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v8.0</title>",
-		"<span>OUROBOROS v8.0 · 主动防御循环蜜罐只读观测台</span>",
+		"<title>衔尾蛇 · 主动防御观测台 · OUROBOROS v8.1</title>",
+		"<span>OUROBOROS v8.1 · 主动防御循环蜜罐只读观测台</span>",
 	} {
 		if !strings.Contains(pageText, mustPage) {
-			t.Fatalf("page.html missing expected v8.0 marker %q", mustPage)
+			t.Fatalf("page.html missing expected v8.1 marker %q", mustPage)
 		}
 	}
 	styleText := string(style)
@@ -186,7 +188,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		}
 	}
 	scriptText := string(script)
-	if strings.Contains(scriptText, "74 族 / 80 序列") || strings.Contains(scriptText, "72 族 / 78 序列") || strings.Contains(scriptText, "70 族 / 76 序列") || strings.Contains(scriptText, "68 族 / 74 序列") || strings.Contains(scriptText, "65 族 / 71 序列") || strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
+	if strings.Contains(scriptText, "76 族 / 82 序列") || strings.Contains(scriptText, "74 族 / 80 序列") || strings.Contains(scriptText, "72 族 / 78 序列") || strings.Contains(scriptText, "70 族 / 76 序列") || strings.Contains(scriptText, "68 族 / 74 序列") || strings.Contains(scriptText, "65 族 / 71 序列") || strings.Contains(scriptText, "63 族 / 69 序列") || strings.Contains(scriptText, "62 族 / 68 序列") || strings.Contains(scriptText, "60 族 / 66 序列") {
 		t.Fatal("app.js still contains stale OpenMetrics family/series count")
 	}
 	if strings.Contains(scriptText, "json.schemastore.org") {
@@ -200,20 +202,24 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"/control/taxii2/",
 		"/control/incident-bundle.tar.gz",
 		"/control/export/sarif.json",
+		"/control/export/attack-navigator.json",
 		"/control/mitigations",
 		"/control/agent-profiles",
 		"ouroboros-evidence-v1",
 		"ouroboros-sarif-v1",
+		"ouroboros-attack-navigator-v1",
 		"ouroboros-agent-profile-v1",
 		"X-Ouroboros-Evidence-SHA256",
 		"X-Ouroboros-Evidence-Signed",
 		"X-Ouroboros-Evidence-Bundle-ID",
 		"X-Ouroboros-SARIF-Results",
+		"X-Ouroboros-Navigator-Techniques",
 		"X-Ouroboros-Mitigation-Format",
 		"X-Ouroboros-Mitigation-Rules",
 		"X-Ouroboros-Autonomous-Agents",
 		"exportEvidence",
 		"exportSARIF",
+		"exportNavigator",
 		"openMitigations",
 		"mitigationDrawer",
 		"mitigationFormat",
@@ -279,6 +285,9 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"NATS 消息总线诱饵",
 		"nats_probes",
 		"nats_decoy",
+		"Modbus-TCP 工控诱饵",
+		"modbus_probes",
+		"modbus_decoy",
 		"OCI 镜像仓库 v2 诱饵",
 		"registry_probes",
 		"registry_",
@@ -288,7 +297,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"Search / ES 集群诱饵",
 		"search_probes",
 		"search_",
-		"- amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes - kafkaProbes - natsProbes",
+		"- amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes - kafkaProbes - natsProbes - modbusProbes",
 		"- containerAPIProbes - registryProbes - secretsPlaneProbes",
 		"Docker / OCI 容器 API",
 		"container_api_probes",
@@ -309,8 +318,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"ws_decoy",
 		"AI Gateway / RAG",
 		"联邦裁决同步",
-		"76 族 / 82 序列",
-		`version: "v8.0.0"`,
+		"78 族 / 84 序列",
+		`version: "v8.1.0"`,
 		"T1530",
 		"AG_SEARCH_RESERVED",
 		"agIsSearchPath",
@@ -323,13 +332,17 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		"mongo-client/",
 		"kafka-client/",
 		"nats-client/",
+		"modbus-client/",
 		"/socks5/imds",
+		"/modbus/device-id",
+		"/modbus/write",
 		`grpc: "gRPC / HTTP/2"`,
 		`mqtt: "MQTT 3.1.1 IoT"`,
 		`socks5: "SOCKS5 Pivot"`,
 		`mongodb: "MongoDB Wire"`,
 		`kafka: "Kafka Broker"`,
 		`nats: "NATS Messaging"`,
+		`modbus: "Modbus-TCP ICS/OT"`,
 		`registry: "OCI Registry v2"`,
 		`agent_trap: "AI Agent Trap"`,
 		`c === "grpc"`,
@@ -337,6 +350,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`c === "mongodb"`,
 		`c === "kafka"`,
 		`c === "nats"`,
+		`c === "modbus"`,
 		`c === "registry"`,
 		`c === "agent_trap"`,
 		"v.federated",
@@ -345,10 +359,10 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		`by("metricsPre").textContent`,
 	} {
 		if !strings.Contains(scriptText, mustHave) {
-			t.Fatalf("app.js missing expected v8.0 feature marker %q", mustHave)
+			t.Fatalf("app.js missing expected v8.1 feature marker %q", mustHave)
 		}
 	}
-	// Verify protoCards defines exactly 26 cards in v8.0.
+	// Verify protoCards defines exactly 27 cards in v8.1.
 	pcStart := strings.Index(scriptText, "const protoCards = [")
 	pcEnd := -1
 	if pcStart >= 0 {
@@ -358,8 +372,8 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		t.Fatal("app.js missing protoCards array")
 	}
 	protoCardCount := strings.Count(scriptText[pcStart:pcStart+pcEnd], "\n  [")
-	if protoCardCount != 26 {
-		t.Fatalf("app.js protoCards count=%d, want 26", protoCardCount)
+	if protoCardCount != 27 {
+		t.Fatalf("app.js protoCards count=%d, want 27", protoCardCount)
 	}
 	assertNoJSInlineHandler := func(modName, block string) {
 		t.Helper()
@@ -454,7 +468,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 			t.Fatalf("app.js Timeline module missing safe DOM primitive %q", mustDOM)
 		}
 	}
-	// Verify the Evidence & SIEM module (5th CSP-audited section, hosting #exportSARIF) strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
+	// Verify the Evidence & SIEM module (5th CSP-audited section, hosting #exportSARIF and #exportNavigator) strictly obeys zero-innerHTML / zero-.style. / zero-inline-handler invariants.
 	const evStart = "// === BEGIN EVIDENCE & SIEM MODULE ==="
 	const evEnd = "// === END EVIDENCE & SIEM MODULE ==="
 	evSIdx := strings.Index(scriptText, evStart)
@@ -469,7 +483,7 @@ func TestConsoleAuthCSPAndBoundaries(t *testing.T) {
 		}
 	}
 	assertNoJSInlineHandler("Evidence & SIEM module", evBlock)
-	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener", "URL.createObjectURL", "response.blob()", "exportSARIF", "exportSARIFReport", "/control/export/sarif.json", "X-Ouroboros-SARIF-Results"} {
+	for _, mustDOM := range []string{"createElement", "textContent", "replaceChildren", "addEventListener", "URL.createObjectURL", "response.blob()", "exportSARIF", "exportSARIFReport", "/control/export/sarif.json", "X-Ouroboros-SARIF-Results", "exportNavigator", "exportAttackNavigator", "/control/export/attack-navigator.json", "X-Ouroboros-Navigator-Techniques"} {
 		if !strings.Contains(evBlock, mustDOM) {
 			t.Fatalf("app.js Evidence & SIEM module missing safe DOM/download primitive %q", mustDOM)
 		}
@@ -904,6 +918,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		{"ouroboros_sarif_exports_total", "counter"},
 		{"ouroboros_nats_probes_total", "counter"},
 		{"ouroboros_registry_probes_total", "counter"},
+		{"ouroboros_modbus_probes_total", "counter"},
+		{"ouroboros_navigator_exports_total", "counter"},
 	}
 
 	parseMetrics := func(t *testing.T, body string) map[string]string {
@@ -916,9 +932,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 		lines := strings.Split(strings.TrimSuffix(body, "\n"), "\n")
 		var gotHelps, gotTypes []string
-		helpText := make(map[string]string, 76)
+		helpText := make(map[string]string, 78)
 		samples := make(map[string]string)
-		sampleOrder := make([]string, 0, 82)
+		sampleOrder := make([]string, 0, 84)
 		for _, line := range lines {
 			switch {
 			case strings.HasPrefix(line, "# HELP "):
@@ -943,10 +959,10 @@ func TestControlMetricsEndpoint(t *testing.T) {
 				sampleOrder = append(sampleOrder, fields[0])
 			}
 		}
-		if len(gotHelps) != 76 || len(gotTypes) != 76 || len(sampleOrder) != 82 {
-			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 76/76/82)", len(gotHelps), len(gotTypes), len(sampleOrder))
+		if len(gotHelps) != 78 || len(gotTypes) != 78 || len(sampleOrder) != 84 {
+			t.Fatalf("counts mismatch: helps=%d types=%d samples=%d (want 78/78/84)", len(gotHelps), len(gotTypes), len(sampleOrder))
 		}
-		for _, tok := range []string{"OCI Registry", "gRPC", "MQTT", "SOCKS5", "MongoDB", "Kafka", "NATS", "Agent Trap"} {
+		for _, tok := range []string{"OCI Registry", "gRPC", "MQTT", "SOCKS5", "MongoDB", "Kafka", "NATS", "Modbus-TCP", "Agent Trap"} {
 			if !strings.Contains(helpText["ouroboros_requests_total"], tok) || !strings.Contains(helpText["ouroboros_probes_total"], tok) {
 				t.Fatalf("expected %q in HELP comments: req=%q probes=%q", tok, helpText["ouroboros_requests_total"], helpText["ouroboros_probes_total"])
 			}
@@ -990,6 +1006,12 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		if want := "Total OCI Container Registry v2 distribution decoy probes recorded."; helpText["ouroboros_registry_probes_total"] != want {
 			t.Fatalf("ouroboros_registry_probes_total HELP=%q, want %q", helpText["ouroboros_registry_probes_total"], want)
 		}
+		if want := "Total Modbus-TCP ICS/OT PLC wire-protocol decoy probes recorded."; helpText["ouroboros_modbus_probes_total"] != want {
+			t.Fatalf("ouroboros_modbus_probes_total HELP=%q, want %q", helpText["ouroboros_modbus_probes_total"], want)
+		}
+		if want := "Total MITRE ATT&CK Navigator Layer v4.5 coverage layers exported via the observer console."; helpText["ouroboros_navigator_exports_total"] != want {
+			t.Fatalf("ouroboros_navigator_exports_total HELP=%q, want %q", helpText["ouroboros_navigator_exports_total"], want)
+		}
 		for i, wf := range wantFamilies {
 			if gotHelps[i] != wf.name {
 				t.Errorf("HELP[%d]=%q, want %q", i, gotHelps[i], wf.name)
@@ -1030,9 +1052,9 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s0[`ouroboros_meter_avg_adcr`] != "0.00" {
 		t.Fatalf("initial avg_adcr=%q, want 0.00", s0[`ouroboros_meter_avg_adcr`])
 	}
-	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" || s0[`ouroboros_mqtt_probes_total`] != "0" || s0[`ouroboros_socks_probes_total`] != "0" || s0[`ouroboros_mongo_probes_total`] != "0" || s0[`ouroboros_kafka_probes_total`] != "0" || s0[`ouroboros_nats_probes_total`] != "0" || s0[`ouroboros_registry_probes_total`] != "0" || s0[`ouroboros_agent_trap_probes_total`] != "0" {
-		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s mongo=%s kafka=%s nats=%s registry=%s agent_trap=%s",
-			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`], s0[`ouroboros_mqtt_probes_total`], s0[`ouroboros_socks_probes_total`], s0[`ouroboros_mongo_probes_total`], s0[`ouroboros_kafka_probes_total`], s0[`ouroboros_nats_probes_total`], s0[`ouroboros_registry_probes_total`], s0[`ouroboros_agent_trap_probes_total`])
+	if s0[`ouroboros_redis_probes_total`] != "0" || s0[`ouroboros_pg_probes_total`] != "0" || s0[`ouroboros_dns_probes_total`] != "0" || s0[`ouroboros_smtp_probes_total`] != "0" || s0[`ouroboros_mysql_probes_total`] != "0" || s0[`ouroboros_ldap_probes_total`] != "0" || s0[`ouroboros_memcached_probes_total`] != "0" || s0[`ouroboros_vault_probes_total`] != "0" || s0[`ouroboros_consul_probes_total`] != "0" || s0[`ouroboros_etcd_probes_total`] != "0" || s0[`ouroboros_amqp_probes_total`] != "0" || s0[`ouroboros_search_probes_total`] != "0" || s0[`ouroboros_grpc_probes_total`] != "0" || s0[`ouroboros_mqtt_probes_total`] != "0" || s0[`ouroboros_socks_probes_total`] != "0" || s0[`ouroboros_mongo_probes_total`] != "0" || s0[`ouroboros_kafka_probes_total`] != "0" || s0[`ouroboros_nats_probes_total`] != "0" || s0[`ouroboros_registry_probes_total`] != "0" || s0[`ouroboros_modbus_probes_total`] != "0" || s0[`ouroboros_agent_trap_probes_total`] != "0" {
+		t.Fatalf("expected initial decoy probes at 0, got redis=%s pg=%s dns=%s smtp=%s mysql=%s ldap=%s memcached=%s vault=%s consul=%s etcd=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s mongo=%s kafka=%s nats=%s registry=%s modbus=%s agent_trap=%s",
+			s0[`ouroboros_redis_probes_total`], s0[`ouroboros_pg_probes_total`], s0[`ouroboros_dns_probes_total`], s0[`ouroboros_smtp_probes_total`], s0[`ouroboros_mysql_probes_total`], s0[`ouroboros_ldap_probes_total`], s0[`ouroboros_memcached_probes_total`], s0[`ouroboros_vault_probes_total`], s0[`ouroboros_consul_probes_total`], s0[`ouroboros_etcd_probes_total`], s0[`ouroboros_amqp_probes_total`], s0[`ouroboros_search_probes_total`], s0[`ouroboros_grpc_probes_total`], s0[`ouroboros_mqtt_probes_total`], s0[`ouroboros_socks_probes_total`], s0[`ouroboros_mongo_probes_total`], s0[`ouroboros_kafka_probes_total`], s0[`ouroboros_nats_probes_total`], s0[`ouroboros_registry_probes_total`], s0[`ouroboros_modbus_probes_total`], s0[`ouroboros_agent_trap_probes_total`])
 	}
 	if s0[`ouroboros_ai_gateway_probes_total`] != "0" ||
 		s0[`ouroboros_container_api_probes_total`] != "0" ||
@@ -1047,12 +1069,13 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s0[`ouroboros_evidence_bundles_exported_total`] != "0" ||
 		s0[`ouroboros_mitigation_exports_total`] != "0" ||
 		s0[`ouroboros_autonomous_agents_detected`] != "0" ||
-		s0[`ouroboros_sarif_exports_total`] != "0" {
-		t.Fatalf("expected initial v4.0..v8.0 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s siemDel=%s siemDrop=%s evid=%s mitig=%s autoAgents=%s sarif=%s",
+		s0[`ouroboros_sarif_exports_total`] != "0" ||
+		s0[`ouroboros_navigator_exports_total`] != "0" {
+		t.Fatalf("expected initial v4.0..v8.1 metrics at 0, got ai=%s container=%s friction=%s fedIn=%s fedAct=%s tls=%s ws=%s rot=%s siemDel=%s siemDrop=%s evid=%s mitig=%s autoAgents=%s sarif=%s nav=%s",
 			s0[`ouroboros_ai_gateway_probes_total`], s0[`ouroboros_container_api_probes_total`], s0[`ouroboros_friction_tokens_inflated_total`],
 			s0[`ouroboros_federation_verdicts_ingested_total`], s0[`ouroboros_federation_verdicts_active`],
 			s0[`ouroboros_tls_fingerprints_total`], s0[`ouroboros_websocket_sessions_total`], s0[`ouroboros_sink_log_rotations_total`],
-			s0[`ouroboros_siem_events_delivered_total`], s0[`ouroboros_siem_events_dropped_total`], s0[`ouroboros_evidence_bundles_exported_total`], s0[`ouroboros_mitigation_exports_total`], s0[`ouroboros_autonomous_agents_detected`], s0[`ouroboros_sarif_exports_total`])
+			s0[`ouroboros_siem_events_delivered_total`], s0[`ouroboros_siem_events_dropped_total`], s0[`ouroboros_evidence_bundles_exported_total`], s0[`ouroboros_mitigation_exports_total`], s0[`ouroboros_autonomous_agents_detected`], s0[`ouroboros_sarif_exports_total`], s0[`ouroboros_navigator_exports_total`])
 	}
 	if s0[`ouroboros_epoch_enabled`] != "0" || s0[`ouroboros_epoch_current_index`] != "0" || s0[`ouroboros_epoch_grace_slots`] != "0" {
 		t.Fatalf("expected disabled epoch metrics at 0, got enabled=%s idx=%s grace=%s",
@@ -1064,7 +1087,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 
-	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + OCI Registry + Vault/Consul/etcd + Search + gRPC + MQTT + SOCKS5 + MongoDB + Kafka + NATS + Agent Trap + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
+	// 3. Generate live HTTP + TLS JA4 + WebSocket + Container API + OCI Registry + Vault/Consul/etcd + Search + gRPC + MQTT + SOCKS5 + MongoDB + Kafka + NATS + Modbus-TCP + Agent Trap + cross-worker + AI Gateway + Federation + SSH + Redis + PG + MySQL + LDAP + Memcached + AMQP + DNS + SMTP + stall telemetry, then verify metrics & zero PII/secret leaks.
 	const testJA4 = "t13d1516h2_8daaf6152771_e5627efa2ab1"
 	var rawTok string
 	out1, err := s.Execute(engine.RequestMeta{IP: "198.51.100.88", UserAgent: "SecretAgentUA/9.9", Method: "GET", Path: "/.env", JA4: testJA4}, func(tx *engine.Tx) engine.ActionResult {
@@ -1389,6 +1412,24 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	_, err = s.RecordModbusProbe(engine.ModbusProbe{
+		RemoteIP:       "192.0.2.55",
+		UnitIDs:        []uint8{1},
+		FunctionCodes:  []string{"READ_DEVICE_ID", "READ_HOLDING_REGISTERS", "WRITE_MULTIPLE_REGISTERS"},
+		CommandCount:   3,
+		ReadTargets:    []string{"hr:400+48"},
+		WriteTargets:   []string{"wregs:400+24"},
+		DeviceIDProbed: true,
+		WriteAttempted: true,
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		BytesWritten:   260,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s.RecordStall(out1.CampaignID, 50, true)
 
 	// Verify HEAD /control/export/sarif.json does NOT increment ouroboros_sarif_exports_total,
@@ -1406,14 +1447,29 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		t.Fatalf("GET 304 /control/export/sarif.json code=%d", recNotMod.Code)
 	}
 
+	// Verify HEAD /control/export/attack-navigator.json does NOT increment ouroboros_navigator_exports_total,
+	// GET 200 increments it once, and subsequent 304 does NOT increment it.
+	if recNavHead := doGet(c, http.MethodHead, "/control/export/attack-navigator.json", auth); recNavHead.Code != http.StatusOK {
+		t.Fatalf("HEAD /control/export/attack-navigator.json code=%d", recNavHead.Code)
+	}
+	recNav := doGet(c, http.MethodGet, "/control/export/attack-navigator.json", auth)
+	if recNav.Code != http.StatusOK {
+		t.Fatalf("GET /control/export/attack-navigator.json code=%d", recNav.Code)
+	}
+	authNav304 := auth.Clone()
+	authNav304.Set("If-None-Match", recNav.Header().Get("ETag"))
+	if recNavNotMod := doGet(c, http.MethodGet, "/control/export/attack-navigator.json", authNav304); recNavNotMod.Code != http.StatusNotModified {
+		t.Fatalf("GET 304 /control/export/attack-navigator.json code=%d", recNavNotMod.Code)
+	}
+
 	r1 := doGet(c, "GET", "/control/metrics", auth)
 	if r1.Code != 200 {
 		t.Fatalf("second scrape code=%d", r1.Code)
 	}
 	body1 := r1.Body.String()
-	// Ensure zero high-cardinality or sensitive values (including JA4, gRPC, MQTT, SOCKS5, MongoDB, Kafka & NATS metadata) leak into metrics output.
+	// Ensure zero high-cardinality or sensitive values (including JA4, gRPC, MQTT, SOCKS5, MongoDB, Kafka, NATS & Modbus metadata) leak into metrics output.
 	for _, forbidden := range []string{
-		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.50", "192.0.2.51", "192.0.2.52", "192.0.2.53", "192.0.2.54", "192.0.2.99",
+		testKey, testJA4, "198.51.100.88", "203.0.113.77", "192.0.2.41", "192.0.2.42", "192.0.2.43", "192.0.2.44", "192.0.2.45", "192.0.2.46", "192.0.2.47", "192.0.2.48", "192.0.2.49", "192.0.2.50", "192.0.2.51", "192.0.2.52", "192.0.2.53", "192.0.2.54", "192.0.2.55", "192.0.2.99",
 		"SecretAgentUA", "WorkerTwoUA", "PrivateRedisClient", "PrivatePGUser", "PrivatePsqlApp",
 		"PrivateSmtpRelay", "PrivateSmtpUser", "PrivateMySQLUser", "PrivateMySQLApp",
 		"PrivateLDAPBindDN", "PrivateMemcachedTag", "PrivateAMQPConn", "PrivateAMQPClient", "PrivateAMQPUser",
@@ -1427,7 +1483,7 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		}
 	}
 	s1 := parseMetrics(t, body1)
-	if s1["ouroboros_requests_total"] != "17" || s1["ouroboros_ssh_probes_total"] != "1" ||
+	if s1["ouroboros_requests_total"] != "18" || s1["ouroboros_ssh_probes_total"] != "1" ||
 		s1["ouroboros_redis_probes_total"] != "1" || s1["ouroboros_pg_probes_total"] != "1" ||
 		s1["ouroboros_mysql_probes_total"] != "1" ||
 		s1["ouroboros_ldap_probes_total"] != "1" || s1["ouroboros_memcached_probes_total"] != "1" ||
@@ -1439,6 +1495,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s1["ouroboros_sarif_exports_total"] != "1" ||
 		s1["ouroboros_nats_probes_total"] != "1" ||
 		s1["ouroboros_registry_probes_total"] != "1" ||
+		s1["ouroboros_modbus_probes_total"] != "1" ||
+		s1["ouroboros_navigator_exports_total"] != "1" ||
 		s1["ouroboros_agent_trap_probes_total"] != "1" ||
 		s1["ouroboros_vault_probes_total"] != "1" || s1["ouroboros_consul_probes_total"] != "1" || s1["ouroboros_etcd_probes_total"] != "1" ||
 		s1["ouroboros_dns_probes_total"] != "1" || s1["ouroboros_smtp_probes_total"] != "1" ||
@@ -1446,15 +1504,15 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s1["ouroboros_container_api_probes_total"] != "1" ||
 		s1["ouroboros_tls_fingerprints_total"] != "2" || s1["ouroboros_websocket_sessions_total"] != "1" ||
 		s1["ouroboros_federation_verdicts_ingested_total"] != "1" || s1["ouroboros_federation_verdicts_active"] != "1" ||
-		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "17" ||
-		s1["ouroboros_correlations_total"] != "15" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
+		s1["ouroboros_campaigns_active"] != "1" || s1["ouroboros_workers_active"] != "18" ||
+		s1["ouroboros_correlations_total"] != "16" || s1["ouroboros_meter_tarpit_ms_total"] != "100" ||
 		s1["ouroboros_meter_client_aborts_total"] != "1" {
-		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s mongo=%s kafka=%s sarif=%s nats=%s registry=%s agent_trap=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
+		t.Fatalf("unexpected live metric values: req=%s ssh=%s redis=%s pg=%s mysql=%s ldap=%s mc=%s amqp=%s search=%s grpc=%s mqtt=%s socks=%s mongo=%s kafka=%s sarif=%s nats=%s registry=%s modbus=%s nav=%s agent_trap=%s vault=%s consul=%s etcd=%s dns=%s smtp=%s ai=%s container=%s tls=%s ws=%s fedIn=%s fedAct=%s camp=%s wk=%s corr=%s stall=%s aborts=%s",
 			s1["ouroboros_requests_total"], s1["ouroboros_ssh_probes_total"],
 			s1["ouroboros_redis_probes_total"], s1["ouroboros_pg_probes_total"], s1["ouroboros_mysql_probes_total"],
 			s1["ouroboros_ldap_probes_total"], s1["ouroboros_memcached_probes_total"],
 			s1["ouroboros_amqp_probes_total"], s1["ouroboros_search_probes_total"], s1["ouroboros_grpc_probes_total"],
-			s1["ouroboros_mqtt_probes_total"], s1["ouroboros_socks_probes_total"], s1["ouroboros_mongo_probes_total"], s1["ouroboros_kafka_probes_total"], s1["ouroboros_sarif_exports_total"], s1["ouroboros_nats_probes_total"], s1["ouroboros_registry_probes_total"], s1["ouroboros_agent_trap_probes_total"],
+			s1["ouroboros_mqtt_probes_total"], s1["ouroboros_socks_probes_total"], s1["ouroboros_mongo_probes_total"], s1["ouroboros_kafka_probes_total"], s1["ouroboros_sarif_exports_total"], s1["ouroboros_nats_probes_total"], s1["ouroboros_registry_probes_total"], s1["ouroboros_modbus_probes_total"], s1["ouroboros_navigator_exports_total"], s1["ouroboros_agent_trap_probes_total"],
 			s1["ouroboros_vault_probes_total"], s1["ouroboros_consul_probes_total"], s1["ouroboros_etcd_probes_total"],
 			s1["ouroboros_dns_probes_total"], s1["ouroboros_smtp_probes_total"],
 			s1["ouroboros_ai_gateway_probes_total"], s1["ouroboros_container_api_probes_total"], s1["ouroboros_tls_fingerprints_total"], s1["ouroboros_websocket_sessions_total"],
@@ -1469,8 +1527,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 	if s1["ouroboros_friction_tokens_inflated_total"] == "0" {
 		t.Fatal("expected positive ouroboros_friction_tokens_inflated_total")
 	}
-	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "15" ||
-		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "15" {
+	if s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`] != "16" ||
+		s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`] != "16" {
 		t.Fatalf("unexpected signal counters: corr=%s probe=%s",
 			s1[`ouroboros_signals_total{rule="multi_worker_correlation"}`],
 			s1[`ouroboros_signals_total{rule="exploit_probe_captured"}`])
@@ -1508,6 +1566,8 @@ func TestControlMetricsEndpoint(t *testing.T) {
 		s2["ouroboros_sarif_exports_total"] != s1["ouroboros_sarif_exports_total"] ||
 		s2["ouroboros_nats_probes_total"] != s1["ouroboros_nats_probes_total"] ||
 		s2["ouroboros_registry_probes_total"] != s1["ouroboros_registry_probes_total"] ||
+		s2["ouroboros_modbus_probes_total"] != s1["ouroboros_modbus_probes_total"] ||
+		s2["ouroboros_navigator_exports_total"] != s1["ouroboros_navigator_exports_total"] ||
 		s2["ouroboros_agent_trap_probes_total"] != s1["ouroboros_agent_trap_probes_total"] ||
 		s2["ouroboros_vault_probes_total"] != s1["ouroboros_vault_probes_total"] ||
 		s2["ouroboros_consul_probes_total"] != s1["ouroboros_consul_probes_total"] ||
@@ -1562,10 +1622,12 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalKafkaProbes:            101,
 		TotalNATSProbes:             103,
 		TotalRegistryProbes:         107,
+		TotalModbusProbes:           109,
+		TotalNavigatorExports:       113,
 		AutonomousAgentsDetected:    4,
 		LogRotations:                31,
-	}, "v8.0.0\"\\\n\r"))
-	wantInfo := `ouroboros_info{version="v8.0.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
+	}, "v8.1.0\"\\\n\r"))
+	wantInfo := `ouroboros_info{version="v8.1.0\"\\\n",profile="prof\"a\\b\ncd",scenario_version="1.0"} 1`
 	if !strings.Contains(rendered, wantInfo) {
 		t.Fatalf("label escaping mismatch:\nwant substring: %s\ngot:\n%s", wantInfo, rendered)
 	}
@@ -1611,8 +1673,10 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(rendered, "ouroboros_kafka_probes_total 101\n") ||
 		!strings.Contains(rendered, "ouroboros_sarif_exports_total 0\n") ||
 		!strings.Contains(rendered, "ouroboros_nats_probes_total 103\n") ||
-		!strings.Contains(rendered, "ouroboros_registry_probes_total 107\n") {
-		t.Fatalf("enabled epoch/data/v8.0 decoy metrics mismatch:\n%s", rendered)
+		!strings.Contains(rendered, "ouroboros_registry_probes_total 107\n") ||
+		!strings.Contains(rendered, "ouroboros_modbus_probes_total 109\n") ||
+		!strings.Contains(rendered, "ouroboros_navigator_exports_total 113\n") {
+		t.Fatalf("enabled epoch/data/v8.1 decoy metrics mismatch:\n%s", rendered)
 	}
 
 	renderedExtras := string(renderMetricsWithExtras(engine.MetricsSnapshot{
@@ -1623,8 +1687,10 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		TotalKafkaProbes:         18,
 		TotalNATSProbes:          22,
 		TotalRegistryProbes:      25,
+		TotalModbusProbes:        27,
+		TotalNavigatorExports:    33,
 		AutonomousAgentsDetected: -3,
-	}, "v8.0.0", consoleMetrics{
+	}, "v8.1.0", consoleMetrics{
 		SIEMDelivered:           101,
 		SIEMDropped:             7,
 		EvidenceBundlesExported: 5,
@@ -1641,13 +1707,15 @@ func TestMetricsLabelEscapingAndConcurrency(t *testing.T) {
 		!strings.Contains(renderedExtras, "ouroboros_kafka_probes_total 18\n") ||
 		!strings.Contains(renderedExtras, "ouroboros_sarif_exports_total 21\n") ||
 		!strings.Contains(renderedExtras, "ouroboros_nats_probes_total 22\n") ||
-		!strings.Contains(renderedExtras, "ouroboros_registry_probes_total 25\n") {
+		!strings.Contains(renderedExtras, "ouroboros_registry_probes_total 25\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_modbus_probes_total 27\n") ||
+		!strings.Contains(renderedExtras, "ouroboros_navigator_exports_total 33\n") {
 		t.Fatalf("renderMetricsWithExtras mismatch:\n%s", renderedExtras)
 	}
 
 	// Verify NaN and +Inf are clamped to 0.00.
 	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v8.0.0"))
+		out := string(renderMetrics(engine.MetricsSnapshot{AvgEstADCR: bad}, "v8.1.0"))
 		if !strings.Contains(out, "ouroboros_meter_avg_adcr 0.00\n") {
 			t.Fatalf("non-finite avg_adcr (%v) not clamped to 0.00", bad)
 		}
@@ -3962,8 +4030,8 @@ func TestAttackGraphMQTTAgentTrapAndSpoofGuards(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
 
 	// 1. Canonical 28 protocols + 14 MITRE ATT&CK catalog invariants.
-	if len(graphProtocolLabels) != 30 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 30", len(graphProtocolLabels))
+	if len(graphProtocolLabels) != 31 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 31", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -5020,8 +5088,8 @@ func TestSIEMStatsProviderMetricsAndClusterETag(t *testing.T) {
 }
 
 func TestMitigationsEndpointPipelineFormatsETagAndSecurity(t *testing.T) {
-	if EvidenceProductVersion != "v8.0.0" {
-		t.Fatalf("EvidenceProductVersion=%q, want v8.0.0", EvidenceProductVersion)
+	if EvidenceProductVersion != "v8.1.0" {
+		t.Fatalf("EvidenceProductVersion=%q, want v8.1.0", EvidenceProductVersion)
 	}
 
 	c, s, now := newTestConsole(t)
@@ -5627,8 +5695,8 @@ func TestAttackGraphAndTimelineSOCKS5LateralFloorAndSpoofGuards(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 18, 0, 0, 0, time.UTC)
 
 	// 1. Canonical 28 protocols + 14 frozen MITRE ATT&CK catalog + channelToGraphMITRE("socks5") == "".
-	if len(graphProtocolLabels) != 30 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 30", len(graphProtocolLabels))
+	if len(graphProtocolLabels) != 31 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 31", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -5940,14 +6008,14 @@ func TestAgentProfilesEndpointPipelineETagAndSecurity(t *testing.T) {
 	nilConsole.SetAgentProfilesRateLimit(10, time.Second)
 	c.SetAgentProfilesRateLimit(0, 0)
 
-	// Verify all 4 mitigation compilers emit v8.0.0 header comments.
+	// Verify all 4 mitigation compilers emit v8.1.0 header comments.
 	for _, fmtName := range []string{MitigationFormatNginx, MitigationFormatEnvoy, MitigationFormatK8sNetPol, MitigationFormatModSec} {
 		rec := doGet(c, http.MethodGet, "/control/mitigations?format="+fmtName, auth)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("GET /control/mitigations?format=%s: code=%d", fmtName, rec.Code)
 		}
-		if !strings.Contains(rec.Body.String(), "# Ouroboros v8.0.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v7.3.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v7.2.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v7.1.0 ") {
-			t.Fatalf("mitigation format %s missing v8.0.0 header:\n%s", fmtName, rec.Body.String())
+		if !strings.Contains(rec.Body.String(), "# Ouroboros v8.1.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v8.0.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v7.3.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v7.2.0 ") || strings.Contains(rec.Body.String(), "# Ouroboros v7.1.0 ") {
+			t.Fatalf("mitigation format %s missing v8.1.0 header:\n%s", fmtName, rec.Body.String())
 		}
 	}
 
@@ -6185,7 +6253,7 @@ func TestAgentProfilesEndpointPipelineETagAndSecurity(t *testing.T) {
 	if err := json.Unmarshal(recGet.Body.Bytes(), &report); err != nil {
 		t.Fatalf("unmarshal agent profiles JSON failed: %v", err)
 	}
-	if report.SchemaVersion != engine.AgentProfileSchemaVersion || report.Version != "v8.0.0" {
+	if report.SchemaVersion != engine.AgentProfileSchemaVersion || report.Version != "v8.1.0" {
 		t.Fatalf("unexpected schema/version: %q / %q", report.SchemaVersion, report.Version)
 	}
 	if report.Summary.TotalCampaigns != 2 || report.Summary.AutonomousAgents != 1 || len(report.Profiles) != 2 {
@@ -6309,8 +6377,8 @@ func TestMongoDBAttackGraphTimelineMITREAndAntiSpoof(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 20, 0, 0, 0, time.UTC)
 
 	// 1. Canonical 28 protocols + 14 frozen MITRE ATT&CK catalog + channelToGraphMITRE("mongodb") == "T1213".
-	if len(graphProtocolLabels) != 30 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 30", len(graphProtocolLabels))
+	if len(graphProtocolLabels) != 31 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 31", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -6611,8 +6679,8 @@ func TestKafkaAttackGraphTimelineMITREAndAntiSpoof(t *testing.T) {
 	t0 := time.Date(2026, 12, 31, 22, 0, 0, 0, time.UTC)
 
 	// 1. Canonical 28 protocols + 14 frozen MITRE ATT&CK catalog + channelToGraphMITRE("kafka") == "T1213".
-	if len(graphProtocolLabels) != 30 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 30", len(graphProtocolLabels))
+	if len(graphProtocolLabels) != 31 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 31", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -6909,8 +6977,8 @@ func TestNATSAndRegistryGraphTimelineMITREAndLegacyCompat(t *testing.T) {
 	sampleDigest := "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
 	// 1. Canonical 30 protocols + 14 frozen MITRE ATT&CK catalog + channel mappings.
-	if len(graphProtocolLabels) != 30 {
-		t.Fatalf("len(graphProtocolLabels)=%d, want 30", len(graphProtocolLabels))
+	if len(graphProtocolLabels) != 31 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 31", len(graphProtocolLabels))
 	}
 	if len(graphMITRECatalog) != 14 {
 		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
@@ -7414,5 +7482,311 @@ func TestNATSAndRegistryGraphTimelineMITREAndLegacyCompat(t *testing.T) {
 	if !foundNATSLineage || !foundRegLineage {
 		t.Fatalf("expected cross-worker cross-protocol lineage for ChannelNATS (%s=%v) and ChannelRegistry (%s=%v), got %+v",
 			natsTokID, foundNATSLineage, regTokID, foundRegLineage, tl.TokenLineages)
+	}
+}
+
+func TestModbusGraphTimelineMITREAndAntiSpoof(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 23, 30, 0, 0, time.UTC)
+	forbidden := []string{"mitre:T1530", "mitre:T1610", "mitre:T1021.004", "mitre:T1048.003", "mitre:T1071.003", "mitre:T1087.002", "mitre:T1555.006"}
+
+	// 1. Canonical 31 protocols + 14 frozen MITRE ATT&CK catalog + Modbus channel mappings.
+	if len(graphProtocolLabels) != 31 {
+		t.Fatalf("len(graphProtocolLabels)=%d, want 31", len(graphProtocolLabels))
+	}
+	if len(graphMITRECatalog) != 14 {
+		t.Fatalf("len(graphMITRECatalog)=%d, want 14", len(graphMITRECatalog))
+	}
+	if got := graphProtocolLabels["modbus"]; got != "Modbus-TCP ICS/OT" {
+		t.Fatalf("graphProtocolLabels[modbus]=%q, want Modbus-TCP ICS/OT", got)
+	}
+	if got := channelToGraphProtocol("modbus"); got != "modbus" {
+		t.Fatalf("channelToGraphProtocol(modbus)=%q, want modbus", got)
+	}
+	if got := channelToGraphMITRE("modbus"); got != "T1213" {
+		t.Fatalf("channelToGraphMITRE(modbus)=%q, want T1213", got)
+	}
+	if !isTimelineProbeRoute("modbus_decoy") {
+		t.Fatal("expected isTimelineProbeRoute(modbus_decoy)=true")
+	}
+
+	// 2. Explicit Modbus signals map accurately to T1213 / T1592 / T1190 / T1078 and never trigger the 7 forbidden techniques.
+	for _, tc := range []struct {
+		name      string
+		ev        engine.Event
+		wantMITRE []string
+		denyMITRE []string
+	}{
+		{
+			name: "modbus_read_only",
+			ev: engine.Event{
+				Seq: 1, At: t0, CampaignID: "c-mb-1", WorkerID: "w1", IP: "198.51.100.140",
+				Method: "MODBUS", Path: "/modbus/read", RouteKind: "modbus_decoy", UserAgent: "modbus-client/unit-1",
+			},
+			wantMITRE: []string{"mitre:T1213"},
+			denyMITRE: []string{"mitre:T1592", "mitre:T1190", "mitre:T1078"},
+		},
+		{
+			name: "modbus_device_id",
+			ev: engine.Event{
+				Seq: 2, At: t0, CampaignID: "c-mb-2", WorkerID: "w1", IP: "198.51.100.141",
+				Method: "MODBUS", Path: "/modbus/device-id", RouteKind: "modbus_decoy", UserAgent: "modbus-client/unit-1",
+			},
+			wantMITRE: []string{"mitre:T1213", "mitre:T1592"},
+			denyMITRE: []string{"mitre:T1190", "mitre:T1078"},
+		},
+		{
+			name: "modbus_write_redeemed",
+			ev: engine.Event{
+				Seq: 3, At: t0, CampaignID: "c-mb-3", WorkerID: "w1", IP: "198.51.100.142",
+				Method: "MODBUS", Path: "/modbus/write", RouteKind: "modbus_decoy", UserAgent: "modbus-client/unit-1",
+				TokenAction: "redeemed", HoneyTokenID: "ht-mb-1",
+				Signals: []string{engine.SignalExploitProbeCaptured, engine.SignalHoneyTokenRedeemed},
+			},
+			wantMITRE: []string{"mitre:T1213", "mitre:T1190", "mitre:T1078"},
+			denyMITRE: []string{"mitre:T1592"},
+		},
+		{
+			name: "modbus_path_root",
+			ev: engine.Event{
+				Seq: 4, At: t0, CampaignID: "c-mb-4", WorkerID: "w1", IP: "198.51.100.143",
+				Method: "GET", Path: "/modbus",
+			},
+			wantMITRE: []string{"mitre:T1213"},
+		},
+		{
+			name: "modbus_ua_fallback_empty_rk_and_method",
+			ev: engine.Event{
+				Seq: 5, At: t0, CampaignID: "c-mb-5", WorkerID: "w1", IP: "198.51.100.144",
+				UserAgent: "modbus-client/unit-7",
+			},
+			wantMITRE: []string{"mitre:T1213"},
+		},
+	} {
+		g := BuildAttackGraphFromSnapshot(engine.Snapshot{
+			At:     t0,
+			Active: []engine.CampaignSummary{{ID: tc.ev.CampaignID, State: "active", WorkerCount: 1}},
+			Events: []engine.Event{tc.ev},
+		}, AttackGraphOptions{})
+		ids := make(map[string]bool, len(g.Nodes))
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids["protocol:modbus"] {
+			t.Errorf("%s: missing protocol:modbus in %v", tc.name, ids)
+		}
+		for _, want := range tc.wantMITRE {
+			if !ids[want] {
+				t.Errorf("%s: missing %s in %v", tc.name, want, ids)
+			}
+		}
+		for _, deny := range tc.denyMITRE {
+			if ids[deny] {
+				t.Errorf("%s: unexpectedly triggered %s in %v", tc.name, deny, ids)
+			}
+		}
+		for _, bad := range forbidden {
+			if ids[bad] {
+				t.Errorf("%s: Modbus must NEVER trigger %s (got %v)", tc.name, bad, ids)
+			}
+		}
+	}
+
+	// 3. Anti-spoof UA guard: spoofed "modbus-client/spoof" UA MUST NOT hijack explicit protocols or HTTP methods, nor trigger T1213.
+	for _, tc := range []struct {
+		name      string
+		ev        engine.Event
+		wantProto string
+		allow1213 bool
+	}{
+		{
+			name:      "spoof_search",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-mspoof", WorkerID: "w1", IP: "203.0.113.240", UserAgent: "modbus-client/spoof", Path: "/audit-2026/_search"},
+			wantProto: "protocol:search",
+		},
+		{
+			name:      "spoof_vault",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-mspoof", WorkerID: "w1", IP: "203.0.113.241", UserAgent: "modbus-client/spoof", Path: "/v1/secret/data/prod/db"},
+			wantProto: "protocol:vault",
+		},
+		{
+			name:      "spoof_consul",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-mspoof", WorkerID: "w1", IP: "203.0.113.242", UserAgent: "modbus-client/spoof", Path: "/v1/kv/prod/app"},
+			wantProto: "protocol:consul",
+		},
+		{
+			name:      "spoof_etcd",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-mspoof", WorkerID: "w1", IP: "203.0.113.243", UserAgent: "modbus-client/spoof", Path: "/v3/kv/range"},
+			wantProto: "protocol:etcd",
+		},
+		{
+			name:      "spoof_http_get",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-mspoof", WorkerID: "w1", IP: "203.0.113.244", UserAgent: "modbus-client/spoof", Method: "GET", Path: "/healthz"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "spoof_http_post",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-mspoof", WorkerID: "w1", IP: "203.0.113.245", UserAgent: "modbus-client/spoof", Method: "POST", Path: "/api/v1/health"},
+			wantProto: "protocol:http",
+		},
+		{
+			name:      "non_modbus_prefix_path",
+			ev:        engine.Event{Seq: 1, At: t0, CampaignID: "c-mspoof", WorkerID: "w1", IP: "203.0.113.246", Method: "GET", Path: "/modbus-status"},
+			wantProto: "protocol:http",
+		},
+	} {
+		g := BuildAttackGraphFromSnapshot(engine.Snapshot{
+			At:     t0,
+			Active: []engine.CampaignSummary{{ID: "c-mspoof", State: "active", WorkerCount: 1}},
+			Events: []engine.Event{tc.ev},
+		}, AttackGraphOptions{})
+		ids := make(map[string]bool, len(g.Nodes))
+		for _, n := range g.Nodes {
+			ids[n.ID] = true
+		}
+		if !ids[tc.wantProto] || ids["protocol:modbus"] {
+			t.Errorf("%s: spoofed modbus-client/ UA hijacked protocol: got %v, want %s without protocol:modbus", tc.name, ids, tc.wantProto)
+		}
+		if !tc.allow1213 && ids["mitre:T1213"] {
+			t.Errorf("%s: spoofed modbus-client/ UA triggered mitre:T1213: %v", tc.name, ids)
+		}
+	}
+
+	// 4. Ring-wrap channel projection for ChannelModbus.
+	wrapMB := BuildAttackGraphFromSnapshot(engine.Snapshot{
+		At: t0,
+		Active: []engine.CampaignSummary{
+			{
+				ID:    "c-mb-wrap",
+				State: "active",
+				Workers: []engine.WorkerSummary{
+					{ID: "w1", IP: "203.0.113.247", Requests: 1},
+					{ID: "w2", IP: "203.0.113.248", Requests: 1, CorrelatedVia: "ht-mb-wrap"},
+				},
+				Tokens: []engine.TokenSummary{
+					{TokenID: "ht-mb-wrap", Channel: "modbus", Depth: 1, OriginWorkerID: "w1", LastRedeemer: "w2", RedeemedCount: 1, IssuedAt: t0},
+				},
+			},
+		},
+	}, AttackGraphOptions{})
+	wrapMBIDs := make(map[string]bool, len(wrapMB.Nodes))
+	for _, n := range wrapMB.Nodes {
+		wrapMBIDs[n.ID] = true
+	}
+	for _, want := range []string{"protocol:modbus", "channel:modbus", "mitre:T1213", "mitre:T1078"} {
+		if !wrapMBIDs[want] {
+			t.Fatalf("modbus ring-wrap missing %s: %v", want, wrapMBIDs)
+		}
+	}
+	for _, bad := range forbidden {
+		if wrapMBIDs[bad] {
+			t.Fatalf("modbus ring-wrap unexpectedly triggered %s: %v", bad, wrapMBIDs)
+		}
+	}
+
+	// 5. Timeline phase fallbacks & inferTimelineChannel.
+	for _, tc := range []struct{ proto, rk string }{
+		{"modbus", ""},
+		{"", "modbus_decoy"},
+	} {
+		if ph, tac := resolveTimelinePhase(nil, tc.proto, tc.rk, "", ""); ph != "collection" || tac != "Collection" {
+			t.Fatalf("resolveTimelinePhase(proto=%q, rk=%q)=(%q,%q), want collection / Collection", tc.proto, tc.rk, ph, tac)
+		}
+	}
+	if ch := inferTimelineChannel("modbus_decoy", "/modbus/write", "modbus"); ch != "modbus" {
+		t.Fatalf("inferTimelineChannel(modbus)=%q, want modbus", ch)
+	}
+
+	// 6. End-to-End Store.RecordModbusProbe + HTTP Ch42 redemption -> BuildTimelineFromSnapshot.
+	_, s, now := newTestConsole(t)
+	var envRawTok string
+	outEnv, err := s.Execute(engine.RequestMeta{
+		IP:        "198.51.100.205",
+		UserAgent: "ot-recon/1.0",
+		Method:    "GET",
+		Path:      "/.env",
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.MarkReconLure("/.env")
+		envRawTok, _, _ = tx.MintLureToken(scene.ChannelEnv, "modbus", 0)
+		return engine.ActionResult{Status: 200, RouteKind: "recon_env", Body: []byte("MODBUS_PLC_ENDPOINT=plc.helios-ops.internal:502\n")}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claims, fmtName, lag, ok := scene.VerifyAnyTokenWindow(s.EpochWindow(), envRawTok)
+	if !ok {
+		t.Fatal("failed to verify envRawTok")
+	}
+	*now = now.Add(300 * time.Millisecond)
+	mbRawTok, mbTokID, ok := s.MintDataDecoyToken(outEnv.CampaignID, "203.0.113.206", scene.ChannelModbus, 1)
+	if !ok {
+		t.Fatal("failed to mint ChannelModbus token")
+	}
+	_, err = s.RecordModbusProbe(engine.ModbusProbe{
+		RemoteIP:       "203.0.113.206",
+		UnitIDs:        []uint8{1},
+		FunctionCodes:  []string{"READ_HOLDING_REGISTERS", "WRITE_MULTIPLE_REGISTERS"},
+		CommandCount:   2,
+		ReadTargets:    []string{"hr:400+48"},
+		WriteTargets:   []string{"wregs:400+24"},
+		WriteAttempted: true,
+		TokenIssued:    mbTokID,
+		IssuedTokens:   []engine.ModbusIssuedToken{{TokenID: mbTokID, Channel: scene.ChannelModbus, Depth: 1}},
+		TokenRedeemed:  true,
+		TokenFormat:    fmtName,
+		TokenEpochLag:  lag,
+		RedeemedClaims: claims,
+		BytesWritten:   240,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	*now = now.Add(300 * time.Millisecond)
+	_, err = s.Execute(engine.RequestMeta{
+		IP:             "192.0.2.207",
+		UserAgent:      "ot-pivot/1.0",
+		Method:         "POST",
+		Path:           "/api/v1/auth/exchange",
+		PresentedToken: mbRawTok,
+	}, func(tx *engine.Tx) engine.ActionResult {
+		tx.AdvanceDepth("auth_exchange", "plc-maint")
+		return engine.ActionResult{Status: 200, RouteKind: "auth_exchange", Body: []byte(`{"ok":true}`)}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tl := BuildTimelineFromSnapshot(s.Snapshot(), TimelineOptions{CampaignID: outEnv.CampaignID})
+	var foundModbus bool
+	for _, ev := range tl.Events {
+		if ev.Protocol == "modbus" {
+			foundModbus = true
+			if ev.Phase != "collection" || ev.Tactic != "Collection" {
+				t.Fatalf("Modbus timeline phase=(%q,%q), want collection / Collection (mitre=%v)", ev.Phase, ev.Tactic, ev.MITREIDs)
+			}
+			mitreJoined := strings.Join(ev.MITREIDs, ",")
+			for _, want := range []string{"T1213", "T1190", "T1078"} {
+				if !strings.Contains(mitreJoined, want) {
+					t.Errorf("Modbus timeline MITREIDs=%v missing %s", ev.MITREIDs, want)
+				}
+			}
+			for _, bad := range []string{"T1530", "T1610", "T1021.004", "T1048.003", "T1071.003", "T1087.002", "T1555.006"} {
+				if strings.Contains(mitreJoined, bad) {
+					t.Errorf("Modbus timeline MITREIDs=%v unexpectedly contains %s", ev.MITREIDs, bad)
+				}
+			}
+		}
+	}
+	if !foundModbus {
+		t.Fatalf("timeline missing modbus event: %+v", tl.Events)
+	}
+
+	var foundModbusLineage bool
+	for _, lin := range tl.TokenLineages {
+		if lin.TokenID == mbTokID && lin.Channel == "modbus" && lin.CrossWorker && lin.CrossProtocol {
+			foundModbusLineage = true
+		}
+	}
+	if !foundModbusLineage {
+		t.Fatalf("expected cross-worker cross-protocol lineage for ChannelModbus token %s, got %+v", mbTokID, tl.TokenLineages)
 	}
 }

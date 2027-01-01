@@ -343,6 +343,7 @@ var graphProtocolLabels = map[string]string{
 	"mongodb":       "MongoDB Wire",
 	"kafka":         "Kafka Broker",
 	"nats":          "NATS Messaging",
+	"modbus":        "Modbus-TCP ICS/OT",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1718,8 +1719,8 @@ func isValidGraphRegistryDigest(d string) bool {
 // normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path/user_agent into a canonical
 // protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search/Agent Trap/OCI Registry checked
 // before Container API/AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ / socks5-client/ /
-// mongo-client/ / kafka-client/ / nats-client/ UA fallbacks checked only when rk == "" after explicit protocols
-// to prevent spoofed UA hijacking).
+// mongo-client/ / kafka-client/ / nats-client/ / modbus-client/ UA fallbacks checked only when rk == "" after
+// explicit protocols to prevent spoofed UA hijacking).
 func normalizeGraphProtocol(ev engine.Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -1752,6 +1753,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "kafka"
 	case rk == "nats_decoy" || method == "NATS" || lp == "/nats" || strings.HasPrefix(lp, "/nats/"):
 		return "nats"
+	case rk == "modbus_decoy" || method == "MODBUS" || lp == "/modbus" || strings.HasPrefix(lp, "/modbus/"):
+		return "modbus"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1813,6 +1816,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "kafka"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "nats-client/"):
 		return "nats"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "modbus-client/"):
+		return "modbus"
 	default:
 		return "http"
 	}
@@ -1850,6 +1855,8 @@ func channelToGraphProtocol(ch string) string {
 		return "kafka"
 	case "nats":
 		return "nats"
+	case "modbus":
+		return "modbus"
 	case "agent_trap":
 		return "agent_trap"
 	case "mysql":
@@ -1906,7 +1913,7 @@ func channelToGraphMITRE(ch string) string {
 		return "T1071.003"
 	case "dns":
 		return "T1048.003"
-	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "mqtt", "mongodb", "kafka", "nats", "ai_gateway", "object_store":
+	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "mqtt", "mongodb", "kafka", "nats", "modbus", "ai_gateway", "object_store":
 		return "T1213"
 	case "cloud_meta":
 		return "T1552.005"
@@ -1999,7 +2006,7 @@ func matchGraphMITRE(routeKind, method, path, userAgent, tokAction, rule string,
 		hits = append(hits, graphMITREHit{id: "T1213", indicator: ind})
 	}
 	// 8. T1190: Exploit Public-Facing Application
-	if ind, ok := matchGraphT1190(rk, ta, hasRule); ok {
+	if ind, ok := matchGraphT1190(rk, ta, paths, hasRule); ok {
 		hits = append(hits, graphMITREHit{id: "T1190", indicator: ind})
 	}
 	// 9. T1592: Gather Victim Host Information
@@ -2143,11 +2150,12 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 		rk == "mongo_decoy" ||
 		rk == "kafka_decoy" ||
 		rk == "nats_decoy" ||
+		rk == "modbus_decoy" ||
 		strings.HasPrefix(rk, "registry_") ||
 		strings.HasPrefix(rk, "ai_gateway") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" || method == "NATS" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" || method == "NATS" || method == "MODBUS" {
 		return "method:" + method, true
 	}
 	isLegacyContainerAPI := strings.HasPrefix(rk, "container_api_")
@@ -2162,6 +2170,7 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 			p == "/mongodb" || strings.HasPrefix(p, "/mongodb/") ||
 			p == "/kafka" || strings.HasPrefix(p, "/kafka/") ||
 			p == "/nats" || strings.HasPrefix(p, "/nats/") ||
+			p == "/modbus" || strings.HasPrefix(p, "/modbus/") ||
 			(!isLegacyContainerAPI && isGraphRegistryPath(p)) ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
@@ -2186,10 +2195,13 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 	if proto == "nats" && strings.HasPrefix(ua, "nats-client/") {
 		return "ua:" + ua, true
 	}
+	if proto == "modbus" && strings.HasPrefix(ua, "modbus-client/") {
+		return "ua:" + ua, true
+	}
 	return "", false
 }
 
-func matchGraphT1190(rk, tokAction string, hasRule func(...string) (string, bool)) (string, bool) {
+func matchGraphT1190(rk, tokAction string, paths []string, hasRule func(...string) (string, bool)) (string, bool) {
 	if r, ok := hasRule("exploit_probe_captured"); ok {
 		return "rule:" + r, true
 	}
@@ -2198,6 +2210,11 @@ func matchGraphT1190(rk, tokAction string, hasRule func(...string) (string, bool
 	}
 	if tokAction == "invalid" {
 		return "token_action:invalid", true
+	}
+	for _, p := range paths {
+		if p == "/modbus/write" || strings.HasPrefix(p, "/modbus/write/") {
+			return "path:" + p, true
+		}
 	}
 	return "", false
 }
@@ -2212,12 +2229,13 @@ func matchGraphT1592(rk string, paths []string) (string, bool) {
 	}
 	for _, p := range paths {
 		switch p {
-		case "/openapi.json", "/swagger.json", "/mcp", "/graphql", "/v1/models":
+		case "/openapi.json", "/swagger.json", "/mcp", "/graphql", "/v1/models", "/modbus/device-id":
 			return "path:" + p, true
 		}
 		if strings.HasPrefix(p, "/mcp/") ||
 			strings.HasPrefix(p, "/api/v1/services") ||
 			strings.HasPrefix(p, "/api/v1/nodes/") ||
+			strings.HasPrefix(p, "/modbus/device-id/") ||
 			isGraphAgentTrapPath(p) {
 			return "path:" + p, true
 		}

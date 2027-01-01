@@ -129,7 +129,7 @@ func appendIntMetric(buf []byte, name, help, typ string, val int64) []byte {
 	return buf
 }
 
-// renderMetrics renders the frozen 76 metric families (82 fixed time series)
+// renderMetrics renders the frozen 78 metric families (84 fixed time series)
 // in Prometheus 0.0.4 text exposition format with strictly low-cardinality labels.
 // It delegates to renderMetricsWithExtras with zeroed console-local extras for
 // backward compatibility.
@@ -154,7 +154,7 @@ func renderMetricsWithExtras(m engine.MetricsSnapshot, build string, extras cons
 	buf = appendIntMetric(buf, "ouroboros_start_time_seconds", "Unix timestamp when the Ouroboros engine started.", "gauge", m.Started.Unix())
 
 	// 3. ouroboros_requests_total
-	buf = appendUintMetric(buf, "ouroboros_requests_total", "Total decoy requests processed across HTTP, WebSocket, Container API, OCI Registry, Vault, Consul, etcd, Search, gRPC, MQTT, SOCKS5, MongoDB, Kafka, NATS, Agent Trap, SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, DNS, and SMTP surfaces.", "counter", m.Total.Requests)
+	buf = appendUintMetric(buf, "ouroboros_requests_total", "Total decoy requests processed across HTTP, WebSocket, Container API, OCI Registry, Vault, Consul, etcd, Search, gRPC, MQTT, SOCKS5, MongoDB, Kafka, NATS, Modbus-TCP, Agent Trap, SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, DNS, and SMTP surfaces.", "counter", m.Total.Requests)
 
 	// 4. ouroboros_outbound_bytes_total
 	buf = appendUintMetric(buf, "ouroboros_outbound_bytes_total", "Total synthetic response bytes delivered to adversaries.", "counter", m.Total.Bytes)
@@ -205,7 +205,7 @@ func renderMetricsWithExtras(m engine.MetricsSnapshot, build string, extras cons
 	buf = appendUintMetric(buf, "ouroboros_cycles_total", "Total full causal-depth cyclic rollovers completed.", "counter", m.Total.Cycles)
 
 	// 20. ouroboros_probes_total
-	buf = appendUintMetric(buf, "ouroboros_probes_total", "Total exploit, encoding, credential, Container API, OCI Registry, Vault, Consul, etcd, Search, gRPC, MQTT, SOCKS5, MongoDB, Kafka, NATS, Agent Trap, SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, DNS, and SMTP probes captured.", "counter", m.Total.Probes)
+	buf = appendUintMetric(buf, "ouroboros_probes_total", "Total exploit, encoding, credential, Container API, OCI Registry, Vault, Consul, etcd, Search, gRPC, MQTT, SOCKS5, MongoDB, Kafka, NATS, Modbus-TCP, Agent Trap, SSH, Redis, PostgreSQL, MySQL, LDAP, Memcached, AMQP, DNS, and SMTP probes captured.", "counter", m.Total.Probes)
 
 	// 21. ouroboros_lure_hits_total
 	buf = appendUintMetric(buf, "ouroboros_lure_hits_total", "Total hits against reconnaissance lure endpoints.", "counter", m.Total.LureHits)
@@ -396,6 +396,12 @@ func renderMetricsWithExtras(m engine.MetricsSnapshot, build string, extras cons
 
 	// 76. ouroboros_registry_probes_total
 	buf = appendUintMetric(buf, "ouroboros_registry_probes_total", "Total OCI Container Registry v2 distribution decoy probes recorded.", "counter", m.TotalRegistryProbes)
+
+	// 77. ouroboros_modbus_probes_total
+	buf = appendUintMetric(buf, "ouroboros_modbus_probes_total", "Total Modbus-TCP ICS/OT PLC wire-protocol decoy probes recorded.", "counter", m.TotalModbusProbes)
+
+	// 78. ouroboros_navigator_exports_total
+	buf = appendUintMetric(buf, "ouroboros_navigator_exports_total", "Total MITRE ATT&CK Navigator Layer v4.5 coverage layers exported via the observer console.", "counter", m.TotalNavigatorExports)
 
 	return buf
 }

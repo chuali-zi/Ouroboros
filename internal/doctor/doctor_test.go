@@ -279,6 +279,12 @@ func buildMockMetricsPayload(families int) string {
 	var b strings.Builder
 	for i := 1; i <= families; i++ {
 		name := fmt.Sprintf("ouroboros_mock_metric_%02d_total", i)
+		switch i {
+		case 77:
+			name = "ouroboros_modbus_probes_total"
+		case 78:
+			name = "ouroboros_navigator_exports_total"
+		}
 		fmt.Fprintf(&b, "# HELP %s Synthetic doctor probe metric family %d.\n", name, i)
 		fmt.Fprintf(&b, "# TYPE %s counter\n", name)
 		fmt.Fprintf(&b, "%s %d\n", name, i)
@@ -909,9 +915,13 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 	dir := t.TempDir()
 	keyPath := writeTestFile(t, dir, "console.key", []byte(testConsoleKey+"\n"), 0o600)
 
-	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 76 metric families (with & without trailing slash).
-	if Version != "v8.0.0" || DefaultExpectedMetricFamilies != 76 {
+	// 1. Happy path: 127.0.0.1 loopback + StrictAuthority (421) + 78 metric families (with & without trailing slash).
+	if Version != "v8.1.0" || DefaultExpectedMetricFamilies != 78 {
 		t.Fatalf("unexpected doctor version/families: version=%q families=%d", Version, DefaultExpectedMetricFamilies)
+	}
+	mockPayload := buildMockMetricsPayload(DefaultExpectedMetricFamilies)
+	if !strings.Contains(mockPayload, "ouroboros_modbus_probes_total") || !strings.Contains(mockPayload, "ouroboros_navigator_exports_total") {
+		t.Fatalf("mock 78-family metrics payload missing #77/#78 canonical families")
 	}
 	baseURL, _, stop := startMockConsole(t, mockConsoleOpts{
 		strictAuthority: true,
@@ -925,8 +935,8 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 			LiveConsoleURL: u,
 		})
 		c := findCheck(t, rep, "live_console_probe")
-		if c.Severity != SeverityPass || !c.Passed || rep.PassCount != 2 || rep.FailCount != 0 {
-			t.Fatalf("live console probe (%s) should pass: check=%+v rep=%+v", u, c, rep)
+		if c.Severity != SeverityPass || !c.Passed || !strings.Contains(c.Detail, "families=78/78") || rep.PassCount != 2 || rep.FailCount != 0 {
+			t.Fatalf("live console probe (%s) should pass with 78/78 families: check=%+v rep=%+v", u, c, rep)
 		}
 		assertNoSecretLeak(t, rep, testConsoleKey)
 	}
@@ -989,10 +999,10 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 		t.Fatalf("console without StrictAuthority should fail expecting 421: %+v", c)
 	}
 
-	// 5. Wrong metric family count (legacy 74 instead of 76) -> FAIL.
+	// 5. Wrong metric family count (legacy 76 instead of 78) -> FAIL.
 	wrongCountURL, _, stopWrongCount := startMockConsole(t, mockConsoleOpts{
 		strictAuthority: true,
-		families:        74,
+		families:        76,
 	})
 	defer stopWrongCount()
 	rep = Run(context.Background(), Options{
@@ -1000,19 +1010,19 @@ func TestLiveConsoleProbeAndSSRFDefense(t *testing.T) {
 		LiveConsoleURL: wrongCountURL,
 	})
 	c = findCheck(t, rep, "live_console_probe")
-	if c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "74") || !strings.Contains(c.Detail, "76") {
-		t.Fatalf("74-family console should fail when expecting 76: %+v", c)
+	if c.Severity != SeverityFail || c.Passed || !strings.Contains(c.Detail, "76") || !strings.Contains(c.Detail, "78") {
+		t.Fatalf("76-family console should fail when expecting 78: %+v", c)
 	}
 
 	// 6. Custom ExpectedMetricFamilies override -> PASS.
 	rep = Run(context.Background(), Options{
 		ConsoleKeyFile:         keyPath,
 		LiveConsoleURL:         wrongCountURL,
-		ExpectedMetricFamilies: 74,
+		ExpectedMetricFamilies: 76,
 	})
 	c = findCheck(t, rep, "live_console_probe")
 	if c.Severity != SeverityPass || !c.Passed {
-		t.Fatalf("custom ExpectedMetricFamilies=74 should pass: %+v", c)
+		t.Fatalf("custom ExpectedMetricFamilies=76 should pass: %+v", c)
 	}
 
 	// 7. Key leak in metrics response body -> FAIL & zero echo.

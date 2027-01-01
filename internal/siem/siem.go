@@ -27,7 +27,7 @@ import (
 
 const (
 	// Version identifies the Ouroboros release version emitted by the SIEM exporter.
-	Version = "v8.0.0"
+	Version = "v8.1.0"
 
 	// FormatNone disables SIEM export.
 	FormatNone = ""
@@ -122,7 +122,7 @@ type FormatOptions struct {
 	Index      string // optional Splunk HEC index
 	Source     string // default "ouroboros"
 	SourceType string // default "ouroboros:telemetry"
-	ProductVer string // default Version ("v8.0.0")
+	ProductVer string // default Version ("v8.1.0")
 }
 
 // Config configures an asynchronous fail-open SIEM Dispatcher.

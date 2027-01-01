@@ -24,9 +24,9 @@ const (
 	// SARIFMediaType is the HTTP media type for OASIS SARIF 2.1.0 JSON documents.
 	SARIFMediaType = "application/sarif+json; charset=utf-8"
 	// SARIFProductVersion identifies the Ouroboros release version recorded in SARIF tool.driver.
-	SARIFProductVersion = "v8.0.0"
+	SARIFProductVersion = "v8.1.0"
 	// SARIFSemanticVersion is the SemVer 2.0.0 tool version recorded in SARIF tool.driver.
-	SARIFSemanticVersion = "8.0.0"
+	SARIFSemanticVersion = "8.1.0"
 	// SARIFSchemaVersion identifies the Ouroboros SARIF run property bag schema.
 	SARIFSchemaVersion = "ouroboros-sarif-v1"
 	// MaxSARIFResults caps the maximum number of SARIF results emitted per run.
@@ -948,7 +948,7 @@ func assessOfflineAgentProfile(camp CampaignReport, tlEvents []KillChainEvent) o
 		switch p {
 		case "vault", "consul", "etcd", "container_api", "registry", "s3":
 			hasCloud = true
-		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "mongodb", "kafka", "nats", "dns", "smtp", "websocket", "search":
+		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "mongodb", "kafka", "nats", "modbus", "dns", "smtp", "websocket", "search":
 			hasWire = true
 		}
 	}

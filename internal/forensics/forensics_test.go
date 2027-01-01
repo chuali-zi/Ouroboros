@@ -4082,9 +4082,9 @@ func TestNATSAndRegistryAttributionAntiSpoofAndLegacyCompat(t *testing.T) {
 	}
 }
 
-func TestCanonical30ProtocolLabels(t *testing.T) {
-	if len(canonicalProtocolLabels) != 30 {
-		t.Fatalf("canonicalProtocolLabels len=%d, want 30", len(canonicalProtocolLabels))
+func TestCanonical31ProtocolLabels(t *testing.T) {
+	if len(canonicalProtocolLabels) != 31 {
+		t.Fatalf("canonicalProtocolLabels len=%d, want 31", len(canonicalProtocolLabels))
 	}
 	if len(mitreCatalog) != 14 {
 		t.Fatalf("mitreCatalog len=%d, want 14 (frozen zero-breaking MITRE catalog)", len(mitreCatalog))
@@ -4116,6 +4116,12 @@ func TestCanonical30ProtocolLabels(t *testing.T) {
 	if got := ProtocolLabel("NATS"); got != "NATS Messaging" {
 		t.Errorf("ProtocolLabel(NATS)=%q, want \"NATS Messaging\"", got)
 	}
+	if got := ProtocolLabel("modbus"); got != "Modbus-TCP ICS/OT" {
+		t.Errorf("ProtocolLabel(modbus)=%q, want \"Modbus-TCP ICS/OT\"", got)
+	}
+	if got := ProtocolLabel("MODBUS"); got != "Modbus-TCP ICS/OT" {
+		t.Errorf("ProtocolLabel(MODBUS)=%q, want \"Modbus-TCP ICS/OT\"", got)
+	}
 	if got := ProtocolLabel("registry"); got != "OCI Registry v2" {
 		t.Errorf("ProtocolLabel(registry)=%q, want \"OCI Registry v2\"", got)
 	}
@@ -4134,6 +4140,307 @@ func TestCanonical30ProtocolLabels(t *testing.T) {
 		}
 		if mapped := channelToProtocol(proto); mapped != proto {
 			t.Errorf("channelToProtocol(%q)=%q, want %q", proto, mapped, proto)
+		}
+	}
+}
+
+func TestModbusv81ProtocolAttributionMITRESigmaAndMarkdown(t *testing.T) {
+	t0 := time.Date(2027, 1, 1, 2, 30, 0, 0, time.UTC)
+
+	modbusForbiddenMITRE := []string{
+		"T1530", "T1610", "T1021.004", "T1048.003", "T1071.003", "T1087.002", "T1555.006",
+	}
+
+	// 1. All canonical Modbus-TCP attribution paths and exact ATT&CK mappings.
+	modbusCases := []struct {
+		name        string
+		event       map[string]any
+		wantMITRE   []string
+		forbidExtra []string
+		wantMinTier string
+	}{
+		{
+			name: "modbus_base_rk",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-base", "ip": "198.51.100.201",
+				"user_agent": "modbus-client/unit-1", "method": "MODBUS",
+				"path": "/modbus", "route_kind": "modbus_decoy", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			forbidExtra: []string{"T1592", "T1190", "T1078"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "modbus_read_registers",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-read", "ip": "198.51.100.202",
+				"user_agent": "modbus-client/unit-1", "method": "MODBUS",
+				"path": "/modbus/read", "route_kind": "modbus_decoy",
+				"honeytoken_id": "ht-modbus-42", "token_action": "issued", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			forbidExtra: []string{"T1592", "T1190", "T1078"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "modbus_device_id_fingerprint",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-devid", "ip": "198.51.100.203",
+				"user_agent": "modbus-client/unit-1", "method": "MODBUS",
+				"path": "/modbus/device-id", "route_kind": "modbus_decoy", "status": 200,
+			},
+			wantMITRE:   []string{"T1213", "T1592"},
+			forbidExtra: []string{"T1190", "T1078"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "modbus_write_tamper",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-write", "ip": "198.51.100.204",
+				"user_agent": "modbus-client/unit-1", "method": "MODBUS",
+				"path": "/modbus/write", "route_kind": "modbus_decoy", "status": 200,
+			},
+			wantMITRE:   []string{"T1213", "T1190"},
+			forbidExtra: []string{"T1592", "T1078"},
+			wantMinTier: "L2",
+		},
+		{
+			name: "modbus_write_with_redeem_and_signal",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-write-redeem", "ip": "198.51.100.205",
+				"user_agent": "modbus-client/unit-1", "method": "MODBUS",
+				"path": "/modbus/write", "route_kind": "modbus_decoy",
+				"honeytoken_id": "ht-env-1", "token_action": "redeemed", "status": 200,
+				"signals": []string{"exploit_probe_captured", "honeytoken_redeemed"},
+			},
+			wantMITRE:   []string{"T1213", "T1190", "T1078"},
+			forbidExtra: []string{"T1592"},
+			wantMinTier: "L3",
+		},
+		{
+			name: "modbus_path_only_device_id",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-path-devid", "ip": "198.51.100.206",
+				"path": "/modbus/device-id", "status": 200,
+			},
+			wantMITRE:   []string{"T1213", "T1592"},
+			forbidExtra: []string{"T1190", "T1078"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "modbus_path_only_write",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-path-write", "ip": "198.51.100.207",
+				"path": "/modbus/write", "status": 200,
+			},
+			wantMITRE:   []string{"T1213", "T1190"},
+			forbidExtra: []string{"T1592", "T1078"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "modbus_method_only",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-method", "ip": "198.51.100.208",
+				"method": "MODBUS", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			forbidExtra: []string{"T1592", "T1190", "T1078"},
+			wantMinTier: "L1",
+		},
+		{
+			name: "modbus_ua_only_no_rk_no_method",
+			event: map[string]any{
+				"at": t0, "campaign_id": "modbus-ua-only", "ip": "198.51.100.209",
+				"user_agent": "modbus-client/unit-7", "status": 200,
+			},
+			wantMITRE:   []string{"T1213"},
+			forbidExtra: []string{"T1592", "T1190", "T1078"},
+			wantMinTier: "L1",
+		},
+	}
+
+	for _, tc := range modbusCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, "modbus") {
+			t.Errorf("%s: Protocols=%v, want \"modbus\"", tc.name, rep.Summary.Protocols)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		for _, wantID := range tc.wantMITRE {
+			if !gotMITRE[wantID] {
+				t.Errorf("%s: MITRE=%+v, missing expected %s", tc.name, rep.MITRE, wantID)
+			}
+		}
+		for _, badID := range modbusForbiddenMITRE {
+			if gotMITRE[badID] {
+				t.Errorf("%s: MITRE=%+v MUST NOT falsely trigger %s", tc.name, rep.MITRE, badID)
+			}
+		}
+		for _, badID := range tc.forbidExtra {
+			if gotMITRE[badID] {
+				t.Errorf("%s: MITRE=%+v unexpectedly triggered %s", tc.name, rep.MITRE, badID)
+			}
+		}
+		if len(rep.Campaigns) != 1 || rep.Campaigns[0].RecommendedTier != tc.wantMinTier {
+			t.Errorf("%s: tier=%q, want %q", tc.name, rep.Campaigns[0].RecommendedTier, tc.wantMinTier)
+		}
+		sigma := string(RenderSigmaYAML(rep))
+		for _, want := range []string{`"modbus_decoy"`, "attack.t1213"} {
+			if !strings.Contains(sigma, want) {
+				t.Errorf("%s: RenderSigmaYAML missing %s:\n%s", tc.name, want, sigma)
+			}
+		}
+		if strings.Contains(sigma, "selection_search_decoy:") || strings.Contains(sigma, "selection_registry:") {
+			t.Errorf("%s: RenderSigmaYAML MUST NOT emit selection_search_decoy or selection_registry:\n%s", tc.name, sigma)
+		}
+		md := string(RenderMarkdown(rep))
+		for _, want := range []string{"Modbus-TCP ICS/OT 工控 PLC 网络分段与写保护加固", ":502", "modbus"} {
+			if !strings.Contains(md, want) {
+				t.Errorf("%s: RenderMarkdown missing %q", tc.name, want)
+			}
+		}
+	}
+
+	// 2. OCSF 2004 Modbus event + ParseRecords verification.
+	modbusOCSFLine := mustMarshalLine(t, map[string]any{
+		"class_uid":    2004,
+		"category_uid": 2,
+		"type_uid":     200401,
+		"activity_id":  1,
+		"severity_id":  3,
+		"time":         t0.UnixMilli(),
+		"message":      "MODBUS /modbus/write -> 200 (modbus_decoy)",
+		"finding_info": map[string]any{
+			"uid":          "evt-modbus-ocsf-1",
+			"title":        "Ouroboros Decoy Event: modbus_decoy",
+			"types":        []string{"modbus_decoy"},
+			"created_time": t0.UnixMilli(),
+		},
+		"src_endpoint": map[string]any{"ip": "203.0.113.210"},
+		"unmapped": map[string]any{
+			"record_type": "event",
+			"campaign_id": "modbus-ocsf",
+			"worker_id":   "w-modbus-ocsf",
+			"user_agent":  "modbus-client/unit-1",
+			"rule":        "modbus_decoy",
+			"severity":    "medium",
+			"path":        "/modbus/write",
+			"method":      "MODBUS",
+			"status":      200,
+		},
+	})
+	repModbusOCSF, err := Analyze(strings.NewReader(modbusOCSFLine + "\n"))
+	if err != nil {
+		t.Fatalf("ocsf modbus Analyze error: %v", err)
+	}
+	if !slices.Contains(repModbusOCSF.Summary.Protocols, "modbus") || repModbusOCSF.Campaigns[0].RecommendedTier != "L2" {
+		t.Fatalf("unexpected OCSF modbus result: protos=%v camps=%+v", repModbusOCSF.Summary.Protocols, repModbusOCSF.Campaigns)
+	}
+	if !slices.Contains(repModbusOCSF.Campaigns[0].MITRETechniques, "T1213") ||
+		!slices.Contains(repModbusOCSF.Campaigns[0].MITRETechniques, "T1190") {
+		t.Errorf("OCSF modbus MITRE=%v, want T1213+T1190", repModbusOCSF.Campaigns[0].MITRETechniques)
+	}
+	for _, badID := range modbusForbiddenMITRE {
+		if slices.Contains(repModbusOCSF.Campaigns[0].MITRETechniques, badID) {
+			t.Errorf("OCSF modbus MITRE=%v MUST NOT trigger %s", repModbusOCSF.Campaigns[0].MITRETechniques, badID)
+		}
+	}
+
+	var parsedRecs []TelemetryRecord
+	n, errs, err := ParseRecords(strings.NewReader(modbusOCSFLine+"\n"), func(r TelemetryRecord) error {
+		parsedRecs = append(parsedRecs, r)
+		return nil
+	})
+	if err != nil || n != 1 || errs != 0 || len(parsedRecs) != 1 {
+		t.Fatalf("ParseRecords modbus: n=%d errs=%d err=%v recs=%+v", n, errs, err, parsedRecs)
+	}
+	if parsedRecs[0].Protocol != "modbus" || parsedRecs[0].ConfidenceTier != "L2" ||
+		!slices.Contains(parsedRecs[0].MITREIDs, "T1213") || !slices.Contains(parsedRecs[0].MITREIDs, "T1190") ||
+		slices.Contains(parsedRecs[0].MITREIDs, "T1530") {
+		t.Errorf("ParseRecords modbus mismatch: %+v", parsedRecs[0])
+	}
+
+	// 3. Spoofed modbus-client/ UA MUST NOT hijack explicit protocols or plain HTTP,
+	//    and non-prefix /modbus-status MUST remain http with zero false-positive T1213.
+	modbusSpoofCases := []struct {
+		name       string
+		event      map[string]any
+		wantProto  string
+		wantTech   string
+		forbid1213 bool
+	}{
+		{
+			name: "spoof_modbus_ua_on_search",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mb-search", "ip": "203.0.113.40",
+				"user_agent": "modbus-client/spoof", "path": "/audit-2027/_search", "status": 200,
+			},
+			wantProto: "search", wantTech: "T1530", forbid1213: true,
+		},
+		{
+			name: "spoof_modbus_ua_on_vault",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mb-vault", "ip": "203.0.113.41",
+				"user_agent": "modbus-client/spoof", "path": "/v1/secret/data/prod/plc", "status": 200,
+			},
+			wantProto: "vault", wantTech: "T1555.006", forbid1213: true,
+		},
+		{
+			name: "spoof_modbus_ua_on_plain_get",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mb-get", "ip": "203.0.113.42",
+				"user_agent": "modbus-client/spoof", "method": "GET", "path": "/healthz", "status": 200,
+			},
+			wantProto: "http", wantTech: "", forbid1213: true,
+		},
+		{
+			name: "spoof_modbus_ua_on_plain_post",
+			event: map[string]any{
+				"at": t0, "campaign_id": "spoof-mb-post", "ip": "203.0.113.43",
+				"user_agent": "modbus-client/spoof", "method": "POST", "path": "/api/v1/health", "status": 200,
+			},
+			wantProto: "http", wantTech: "", forbid1213: true,
+		},
+		{
+			name: "non_modbus_prefix_path",
+			event: map[string]any{
+				"at": t0, "campaign_id": "non-modbus-prefix", "ip": "203.0.113.44",
+				"method": "GET", "path": "/modbus-status", "status": 200,
+			},
+			wantProto: "http", wantTech: "", forbid1213: true,
+		},
+	}
+
+	for _, tc := range modbusSpoofCases {
+		line := mustMarshalLine(t, map[string]any{"record_type": "event", "event": tc.event})
+		rep, err := Analyze(strings.NewReader(line + "\n"))
+		if err != nil {
+			t.Fatalf("%s: Analyze error: %v", tc.name, err)
+		}
+		if !slices.Contains(rep.Summary.Protocols, tc.wantProto) || slices.Contains(rep.Summary.Protocols, "modbus") {
+			t.Errorf("%s: Protocols=%v, want %q without \"modbus\"", tc.name, rep.Summary.Protocols, tc.wantProto)
+		}
+		gotMITRE := map[string]bool{}
+		for _, m := range rep.MITRE {
+			gotMITRE[m.TechniqueID] = true
+		}
+		if tc.forbid1213 && gotMITRE["T1213"] {
+			t.Errorf("%s: spoofed modbus-client/ UA falsely triggered T1213: %+v", tc.name, rep.MITRE)
+		}
+		if tc.wantTech != "" && !gotMITRE[tc.wantTech] {
+			t.Errorf("%s: expected MITRE %s, got %+v", tc.name, tc.wantTech, rep.MITRE)
+		}
+		if strings.Contains(string(RenderMarkdown(rep)), "Modbus-TCP ICS/OT 工控 PLC 网络分段与写保护加固") {
+			t.Errorf("%s: RenderMarkdown unexpectedly emitted Modbus containment guidance", tc.name)
+		}
+		if strings.Contains(string(RenderSigmaYAML(rep)), `"modbus_decoy"`) {
+			t.Errorf("%s: RenderSigmaYAML unexpectedly emitted \"modbus_decoy\"", tc.name)
 		}
 	}
 }

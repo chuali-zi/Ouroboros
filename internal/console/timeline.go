@@ -1203,9 +1203,9 @@ func resolveTimelinePhase(mitreIDs []string, proto, routeKind, tokenAction, rule
 		return "exfiltration", "Exfiltration"
 	case proto == "smtp" || rk == "smtp_decoy":
 		return "command_and_control", "Command and Control"
-	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "mongodb" || proto == "kafka" || proto == "nats" || proto == "registry" || proto == "redis" || proto == "postgres" ||
+	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "mongodb" || proto == "kafka" || proto == "nats" || proto == "modbus" || proto == "registry" || proto == "redis" || proto == "postgres" ||
 		proto == "mysql" || proto == "memcached" || proto == "ai_gateway" ||
-		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || strings.HasPrefix(rk, "registry_"):
+		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || rk == "modbus_decoy" || strings.HasPrefix(rk, "registry_"):
 		return "collection", "Collection"
 	case proto == "ssh" || proto == "websocket" || proto == "socks5" || rk == "ssh_decoy" || rk == "ws_decoy" || rk == "socks_decoy":
 		return "lateral_movement", "Lateral Movement"
@@ -1230,7 +1230,7 @@ func isTimelineProbeRoute(rk string) bool {
 	rk = strings.ToLower(strings.TrimSpace(rk))
 	switch rk {
 	case "mcp_probe", "graphql_probe", "ssh_decoy", "redis_decoy", "pg_decoy",
-		"mysql_decoy", "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy", "nats_decoy",
+		"mysql_decoy", "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy", "nats_decoy", "modbus_decoy",
 		"dns_decoy", "smtp_decoy", "ws_decoy", "ws_upgrade_required":
 		return true
 	}
@@ -1420,6 +1420,8 @@ func inferTimelineChannel(routeKind, path, proto string) string {
 		return "kafka"
 	case rk == "nats_decoy" || lp == "/nats" || strings.HasPrefix(lp, "/nats/") || proto == "nats":
 		return "nats"
+	case rk == "modbus_decoy" || lp == "/modbus" || strings.HasPrefix(lp, "/modbus/") || proto == "modbus":
+		return "modbus"
 	case isGraphRegistryPath(lp) || proto == "registry":
 		return "registry"
 	case strings.HasPrefix(rk, "agent_trap_") || isGraphAgentTrapPath(lp) || proto == "agent_trap":

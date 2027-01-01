@@ -1261,9 +1261,9 @@ func resolveKillChainPhase(mitreIDs []string, proto, routeKind, tokenAction, rul
 		return "exfiltration", "Exfiltration"
 	case proto == "smtp" || rk == "smtp_decoy":
 		return "command_and_control", "Command and Control"
-	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "mongodb" || proto == "kafka" || proto == "nats" || proto == "registry" || proto == "redis" || proto == "postgres" ||
+	case proto == "grpc" || proto == "amqp" || proto == "mqtt" || proto == "mongodb" || proto == "kafka" || proto == "nats" || proto == "modbus" || proto == "registry" || proto == "redis" || proto == "postgres" ||
 		proto == "mysql" || proto == "memcached" || proto == "ai_gateway" ||
-		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || strings.HasPrefix(rk, "registry_"):
+		proto == "search" || proto == "s3" || proto == "git" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" || rk == "modbus_decoy" || strings.HasPrefix(rk, "registry_"):
 		return "collection", "Collection"
 	case proto == "ssh" || proto == "websocket" || proto == "socks5" || rk == "ssh_decoy" || rk == "ws_decoy" || rk == "socks_decoy":
 		return "lateral_movement", "Lateral Movement"
@@ -1480,6 +1480,8 @@ func inferChannelFromRecord(routeKind, path, proto string) string {
 		return "kafka"
 	case rk == "nats_decoy" || lp == "/nats" || strings.HasPrefix(lp, "/nats/") || proto == "nats":
 		return "nats"
+	case rk == "modbus_decoy" || lp == "/modbus" || strings.HasPrefix(lp, "/modbus/") || proto == "modbus":
+		return "modbus"
 	case isRegistryPath(lp) || proto == "registry":
 		return "registry"
 	case strings.HasPrefix(rk, "agent_trap_") || isAgentTrapPath(lp) || proto == "agent_trap":
@@ -1527,6 +1529,8 @@ func channelToProtocol(ch string) string {
 		return "kafka"
 	case "nats":
 		return "nats"
+	case "modbus":
+		return "modbus"
 	case "agent_trap":
 		return "agent_trap"
 	case "mysql":
