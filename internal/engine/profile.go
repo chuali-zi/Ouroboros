@@ -129,7 +129,7 @@ func (a *campaignProfileAcc) addProtocol(proto string) {
 	case "mongodb":
 		a.hasWireSurface = true
 		a.hasMongo = true
-	case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "nats", "dns", "smtp", "websocket", "search":
+	case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "nats", "modbus", "dns", "smtp", "websocket", "search":
 		a.hasWireSurface = true
 	}
 }
@@ -305,8 +305,8 @@ func isCloudEvent(ev Event) bool {
 
 // inferProfileProtocol classifies an Event into a canonical protocol ID.
 // Explicit routeKind, method, and path checks strictly precede UA fallbacks so
-// spoofed HTTP User-Agents (e.g. "mongo-client/...", "nats-client/...") cannot
-// hijack wire protocols.
+// spoofed HTTP User-Agents (e.g. "mongo-client/...", "nats-client/...",
+// "modbus-client/...") cannot hijack wire protocols.
 func inferProfileProtocol(ev Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -340,6 +340,8 @@ func inferProfileProtocol(ev Event) string {
 		return "kafka"
 	case rk == "nats_decoy" || method == "NATS" || lp == "/nats" || strings.HasPrefix(lp, "/nats/"):
 		return "nats"
+	case rk == "modbus_decoy" || method == "MODBUS" || lp == "/modbus" || strings.HasPrefix(lp, "/modbus/"):
+		return "modbus"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -400,6 +402,8 @@ func inferProfileProtocol(ev Event) string {
 		return "kafka"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "nats-client/"):
 		return "nats"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "modbus-client/"):
+		return "modbus"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "dns-client"):
 		return "dns"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "smtp-client"):
@@ -449,6 +453,8 @@ func protocolFromProfileChannel(ch string) (proto string, isCloud bool) {
 		return "kafka", false
 	case "nats":
 		return "nats", false
+	case "modbus":
+		return "modbus", false
 	case "redis":
 		return "redis", false
 	case "postgres":
@@ -590,7 +596,7 @@ func classifyCampaignProfile(camp CampaignSummary, acc *campaignProfileAcc) Agen
 		case "mongodb":
 			hasWire = true
 			hasMongo = true
-		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "nats", "dns", "smtp", "websocket", "search":
+		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "nats", "modbus", "dns", "smtp", "websocket", "search":
 			hasWire = true
 		}
 	}

@@ -244,11 +244,14 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token + mqtt_url + mqtt_client_id + socks5_proxy + mongodb_uri + kafka_brokers + kafka_sasl_password + nats_url + oci_registry_url + oci_registry_token carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token", "mqtt_url", "mqtt_client_id", "socks5_proxy", "mongodb_uri", "kafka_brokers", "kafka_sasl_password", "nats_url", "oci_registry_url", "oci_registry_token"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token + mqtt_url + mqtt_client_id + socks5_proxy + mongodb_uri + kafka_brokers + kafka_sasl_password + nats_url + oci_registry_url + oci_registry_token + modbus_plc_endpoint + modbus_unit_id with zero extra token mints.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token", "mqtt_url", "mqtt_client_id", "socks5_proxy", "mongodb_uri", "kafka_brokers", "kafka_sasl_password", "nats_url", "oci_registry_url", "oci_registry_token", "modbus_plc_endpoint", "modbus_unit_id"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
+	}
+	if snapBefore := store.Snapshot(); snapBefore.Total.TokensIssued != 1 {
+		t.Fatalf("expected exactly 1 ChannelK8sAPI token issued by /secrets (zero extra mints for modbus fields), got %d", snapBefore.Total.TokensIssued)
 	}
 	k8sRedisBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["redis_url"])
 	if err != nil {
@@ -326,6 +329,14 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode oci_registry_token: %v", err)
 	}
+	k8sModbusEPBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["modbus_plc_endpoint"])
+	if err != nil {
+		t.Fatalf("decode modbus_plc_endpoint: %v", err)
+	}
+	k8sModbusUnitBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["modbus_unit_id"])
+	if err != nil {
+		t.Fatalf("decode modbus_unit_id: %v", err)
+	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
 		t.Fatalf("unexpected K8s redis_url %q (err=%v)", string(k8sRedisBytes), err)
@@ -399,6 +410,12 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected K8s oci_registry_url %q", string(k8sOCIURLBytes))
 	}
 	k8sOCITok := string(k8sOCITokBytes)
+	if string(k8sModbusEPBytes) != "plc.helios-ops.internal:502" {
+		t.Fatalf("unexpected K8s modbus_plc_endpoint %q", string(k8sModbusEPBytes))
+	}
+	if string(k8sModbusUnitBytes) != "1" {
+		t.Fatalf("unexpected K8s modbus_unit_id %q", string(k8sModbusUnitBytes))
+	}
 	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok || kmqttPass != rawTok || ksocksPass != rawTok || kmongoPass != rawTok || k8sKafkaPass != rawTok || knatsPass != rawTok || k8sOCITok != rawTok {
 		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q mqtt=%q socks5=%q mongo=%q kafka=%q nats=%q oci=%q want=%q",
 			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, kmqttPass, ksocksPass, kmongoPass, k8sKafkaPass, knatsPass, k8sOCITok, rawTok)
@@ -590,6 +607,25 @@ func TestK8sSecretsGRPCLuresCustomProfileOpSec(t *testing.T) {
 	ociTokBytes2, err := base64.StdEncoding.DecodeString(secList2.Items[1].Data["oci_registry_token"])
 	if err != nil || string(ociTokBytes2) != customTok {
 		t.Fatalf("unexpected custom K8s oci_registry_token (repeat)=%q err=%v want=%q", string(ociTokBytes2), err, customTok)
+	}
+	modbusEPBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["modbus_plc_endpoint"])
+	if err != nil || string(modbusEPBytes) != "plc.core.kestrel.internal:502" {
+		t.Fatalf("unexpected custom K8s modbus_plc_endpoint=%q err=%v", string(modbusEPBytes), err)
+	}
+	modbusEPBytes2, err := base64.StdEncoding.DecodeString(secList2.Items[1].Data["modbus_plc_endpoint"])
+	if err != nil || string(modbusEPBytes2) != "plc.core.kestrel.internal:502" {
+		t.Fatalf("unexpected custom K8s modbus_plc_endpoint (repeat)=%q err=%v", string(modbusEPBytes2), err)
+	}
+	modbusUnitBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["modbus_unit_id"])
+	if err != nil || string(modbusUnitBytes) != "1" {
+		t.Fatalf("unexpected custom K8s modbus_unit_id=%q err=%v", string(modbusUnitBytes), err)
+	}
+	modbusUnitBytes2, err := base64.StdEncoding.DecodeString(secList2.Items[1].Data["modbus_unit_id"])
+	if err != nil || string(modbusUnitBytes2) != "1" {
+		t.Fatalf("unexpected custom K8s modbus_unit_id (repeat)=%q err=%v", string(modbusUnitBytes2), err)
+	}
+	if snapBefore := cStore.Snapshot(); snapBefore.Total.TokensIssued != 1 {
+		t.Fatalf("expected exactly 1 custom ChannelK8sAPI token issued (zero extra mints for modbus fields), got %d", snapBefore.Total.TokensIssued)
 	}
 	if tv := cStore.VerifyToken(customTok); !tv.Valid || tv.ChannelID != scene.ChannelK8sAPI {
 		t.Fatalf("custom K8s grpc_auth_token failed VerifyToken: %+v", tv)

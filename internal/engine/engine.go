@@ -226,6 +226,8 @@ type Counters struct {
 	KafkaProbes            uint64 `json:"kafka_probes,omitempty"`
 	NATSProbes             uint64 `json:"nats_probes,omitempty"`
 	RegistryProbes         uint64 `json:"registry_probes,omitempty"`
+	ModbusProbes           uint64 `json:"modbus_probes,omitempty"`
+	NavigatorExports       uint64 `json:"navigator_exports,omitempty"`
 }
 
 type Event struct {
@@ -415,15 +417,16 @@ type Store struct {
 	sinksStatus SinkStatus
 	verdictHub  verdictHub
 
-	logWritten     atomic.Uint64
-	logDropped     atomic.Uint64
-	logRotations   atomic.Uint64
-	webhookSent    atomic.Uint64
-	webhookErrors  atomic.Uint64
-	webhookDropped atomic.Uint64
-	verdictDropped atomic.Uint64
-	dataTokenSeq   atomic.Uint32
-	closeOnce      sync.Once
+	logWritten       atomic.Uint64
+	logDropped       atomic.Uint64
+	logRotations     atomic.Uint64
+	webhookSent      atomic.Uint64
+	webhookErrors    atomic.Uint64
+	webhookDropped   atomic.Uint64
+	verdictDropped   atomic.Uint64
+	navigatorExports atomic.Uint64
+	dataTokenSeq     atomic.Uint32
+	closeOnce        sync.Once
 
 	mu                          sync.Mutex
 	idNonce                     uint64
@@ -463,6 +466,7 @@ type Store struct {
 	totalKafkaProbes            uint64
 	totalNATSProbes             uint64
 	totalRegistryProbes         uint64
+	totalModbusProbes           uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -927,6 +931,7 @@ type Tx struct {
 	kafkaProbes        uint64
 	natsProbes         uint64
 	registryProbes     uint64
+	modbusProbes       uint64
 	pending            []pendingSignal
 }
 
@@ -1038,6 +1043,11 @@ func (tx *Tx) MarkNATSProbe() {
 // MarkRegistryProbe records a synthetic OCI Registry v2 HTTP decoy interaction.
 func (tx *Tx) MarkRegistryProbe() {
 	tx.registryProbes++
+}
+
+// MarkModbusProbe records a Modbus-TCP ICS/OT wire-protocol decoy interaction.
+func (tx *Tx) MarkModbusProbe() {
+	tx.modbusProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1712,6 +1722,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.KafkaProbes += tx.kafkaProbes
 		s.total.NATSProbes += tx.natsProbes
 		s.total.RegistryProbes += tx.registryProbes
+		s.total.ModbusProbes += tx.modbusProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
@@ -1729,6 +1740,7 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.totalKafkaProbes += tx.kafkaProbes
 		s.totalNATSProbes += tx.natsProbes
 		s.totalRegistryProbes += tx.registryProbes
+		s.totalModbusProbes += tx.modbusProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++
@@ -1794,6 +1806,7 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 	ws := s.webhookSent.Load()
 	we := s.webhookErrors.Load()
 	wd := s.webhookDropped.Load()
+	ne := s.navigatorExports.Load()
 
 	revision := fmt.Sprintf("snap-v2-%x-%x-%x-%x-%x-%x-%x-%x-%x-%x-%x",
 		s.started.UnixNano(), s.seq, s.marks.seq, s.total.Campaigns, s.total.Expired, s.total.Evicted, ws, we+wd, ld, lr, s.fedSeq)
@@ -1809,6 +1822,7 @@ func (s *Store) SnapshotSince(previous string) (Snapshot, string, bool) {
 	tot.WebhookSent = ws
 	tot.WebhookErrors = we
 	tot.WebhookDropped = wd
+	tot.NavigatorExports = ne
 	tot.FedVerdictsActive = uint64(len(s.fedVerdicts))
 
 	n := min(s.seq, uint64(len(s.events)))

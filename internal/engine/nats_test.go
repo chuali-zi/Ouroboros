@@ -222,7 +222,7 @@ func TestRecordNATSProbeAndRegistryCrossProtocolL4SSEAndSOC(t *testing.T) {
 		}
 	}
 
-	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v8.0.0 output.
+	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v8.1.0 output.
 	snap := store.Snapshot()
 	if snap.Total.NATSProbes != 2 || snap.Total.RegistryProbes != 2 || snap.Total.Correlations < 3 || snap.Total.Pivots < 1 {
 		t.Fatalf("unexpected totals: nats=%d registry=%d corr=%d pivots=%d",
@@ -398,7 +398,7 @@ func TestRecordNATSProbeAndRegistryCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v8.0.0"`, `"nats_decoy"`, `"/nats/sub"`, `"NATS"`, `"registry_blob_layer"`} {
+	for _, want := range []string{`"v8.1.0"`, `"nats_decoy"`, `"/nats/sub"`, `"NATS"`, `"registry_blob_layer"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}
@@ -821,8 +821,8 @@ func TestNATSAndRegistryProfilerSurfacesAntiSpoofingAndLegacyCompat(t *testing.T
 	}
 
 	rep := ClassifyAgentProfiles(snap, "")
-	if rep.Version != "v8.0.0" {
-		t.Fatalf("AgentProfileReport.Version=%q, want v8.0.0", rep.Version)
+	if rep.Version != "v8.1.0" {
+		t.Fatalf("AgentProfileReport.Version=%q, want v8.1.0", rep.Version)
 	}
 	byID := make(map[string]AgentProfile, len(rep.Profiles))
 	for _, p := range rep.Profiles {
@@ -922,7 +922,7 @@ func TestSTIXNATSAndRegistryLabelsFromTokenChannelAndMethodOnly(t *testing.T) {
 		Profile: "default",
 		Domain:  "helios-ops.internal",
 		Product: "Helios",
-		Version: "v8.0.0",
+		Version: "v8.1.0",
 		Started: now,
 		At:      now,
 		Active: []CampaignSummary{

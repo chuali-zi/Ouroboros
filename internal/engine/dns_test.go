@@ -162,7 +162,7 @@ func TestRecordDNSProbeCrossProtocolL4SSEAndChannelDNSRedemption(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v8.0.0"`, `"dns_decoy"`, `"/dns/canary"`} {
+	for _, want := range []string{`"v8.1.0"`, `"dns_decoy"`, `"/dns/canary"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}

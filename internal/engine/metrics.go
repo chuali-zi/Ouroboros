@@ -68,6 +68,8 @@ type MetricsSnapshot struct {
 	TotalKafkaProbes            uint64
 	TotalNATSProbes             uint64
 	TotalRegistryProbes         uint64
+	TotalModbusProbes           uint64
+	TotalNavigatorExports       uint64
 	AutonomousAgentsDetected    int
 	LogRotations                uint64
 	SignalsByRule               map[string]uint64
@@ -82,6 +84,16 @@ type MetricsSnapshot struct {
 	EpochGraceSlots             int
 }
 
+// RecordNavigatorExport atomically increments the MITRE ATT&CK Navigator Layer
+// v4.5 export counter without acquiring any mutex, preserving the 3-level lock
+// invariant. Calling on a nil Store safely returns 0.
+func (s *Store) RecordNavigatorExport() uint64 {
+	if s == nil {
+		return 0
+	}
+	return s.navigatorExports.Add(1)
+}
+
 func (s *Store) recordSignalLocked(sig Signal) Signal {
 	sig = s.appendSignalLocked(sig)
 	if s.signalsByRule == nil {
@@ -93,8 +105,8 @@ func (s *Store) recordSignalLocked(sig Signal) Signal {
 
 // MetricsSnapshot collects all strictly monotonic counters and live gauges for
 // Prometheus/OpenMetrics exposition while preserving the 3-level lock invariant:
-// EpochWindow, verdictHub.mu, and atomic sink/verdict counters are read outside
-// Store.mu, and Campaign.serial is never acquired.
+// EpochWindow, verdictHub.mu, and atomic sink/verdict/export counters are read
+// outside Store.mu, and Campaign.serial is never acquired.
 func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	// 1. Lock-free EpochWindow read outside Store.mu.
 	ew := s.EpochWindow()
@@ -108,6 +120,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	ws := s.webhookSent.Load()
 	we := s.webhookErrors.Load()
 	wd := s.webhookDropped.Load()
+	ne := s.navigatorExports.Load()
 
 	// 3. Single Store.mu critical section; never acquires Campaign.serial or verdictHub.mu.
 	s.mu.Lock()
@@ -121,6 +134,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	tot.WebhookSent = ws
 	tot.WebhookErrors = we
 	tot.WebhookDropped = wd
+	tot.NavigatorExports = ne
 	tot.FedVerdictsActive = uint64(activeFedVerdicts)
 
 	eventsTotal := s.seq
@@ -179,6 +193,7 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalKafka := s.totalKafkaProbes
 	totalNATS := s.totalNATSProbes
 	totalRegistry := s.totalRegistryProbes
+	totalModbus := s.totalModbusProbes
 	autonomousAgents := s.countActiveAutonomousLocked()
 	started := s.started
 	s.mu.Unlock()
@@ -230,6 +245,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 		TotalKafkaProbes:            totalKafka,
 		TotalNATSProbes:             totalNATS,
 		TotalRegistryProbes:         totalRegistry,
+		TotalModbusProbes:           totalModbus,
+		TotalNavigatorExports:       ne,
 		AutonomousAgentsDetected:    autonomousAgents,
 		LogRotations:                lr,
 		SignalsByRule:               sigCopy,

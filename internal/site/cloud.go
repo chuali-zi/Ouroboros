@@ -231,6 +231,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	kafkaBrokers := "kafka." + w.Domain() + ":9092"
 	natsURL := "nats://" + svcAccount + ":" + rawTok + "@nats." + w.Domain() + ":4222"
 	ociRegistryURL := "https://registry." + w.Domain()
+	modbusPLCEndpoint := "plc." + w.Domain() + ":502"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -295,6 +296,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"nats_url":            b64(natsURL),
 				"oci_registry_url":    b64(ociRegistryURL),
 				"oci_registry_token":  b64(rawTok),
+				"modbus_plc_endpoint": b64(modbusPLCEndpoint),
+				"modbus_unit_id":      b64("1"),
 			},
 		},
 	}

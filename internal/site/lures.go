@@ -183,6 +183,8 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"KAFKA_BROKERS=kafka." + w.Domain() + ":9092",
 		"KAFKA_SASL_PASSWORD=" + kafkaPass,
 		"NATS_URL=nats://" + svcAccount + ":" + natsPass + "@nats." + w.Domain() + ":4222",
+		"MODBUS_PLC_ENDPOINT=plc." + w.Domain() + ":502",
+		"MODBUS_UNIT_ID=1",
 		"",
 	}, "\n")
 	return engine.ActionResult{

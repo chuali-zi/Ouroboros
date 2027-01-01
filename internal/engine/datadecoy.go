@@ -273,6 +273,7 @@ const (
 	protoMongo
 	protoKafka
 	protoNATS
+	protoModbus
 )
 
 type dataDecoyInput struct {
@@ -907,6 +908,9 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		case protoNATS:
 			s.total.NATSProbes++
 			s.totalNATSProbes++
+		case protoModbus:
+			s.total.ModbusProbes++
+			s.totalModbusProbes++
 		}
 
 		if len(outCorrelatedIPs) > 0 {

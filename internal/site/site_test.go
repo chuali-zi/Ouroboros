@@ -401,6 +401,11 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 	} {
 		rec := doReq(s, "GET", p, "198.51.100.1", "curl/8.7.1", nil, "")
 		assertClean("GET "+p, rec)
+		if p == "/.env" {
+			if !strings.Contains(rec.Body.String(), "MODBUS_PLC_ENDPOINT=plc.ledger.zenith.internal:502") || !strings.Contains(rec.Body.String(), "MODBUS_UNIT_ID=1") {
+				t.Errorf("custom /.env missing branded Modbus-TCP config: %s", rec.Body.String())
+			}
+		}
 		if p == "/openapi.json" {
 			if !strings.Contains(rec.Body.String(), "vault.zenith.internal") || !strings.Contains(rec.Body.String(), `"/mcp"`) {
 				t.Errorf("openapi missing configured hosts or x-mcp-endpoint: %s", rec.Body.String())
@@ -597,6 +602,12 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 	}
 	if ociTokRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["oci_registry_token"]); err != nil || !strings.HasPrefix(string(ociTokRaw), "znk_") {
 		t.Errorf("Zenith K8s secret oci_registry_token=%q err=%v", string(ociTokRaw), err)
+	}
+	if modbusEPRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["modbus_plc_endpoint"]); err != nil || string(modbusEPRaw) != "plc.ledger.zenith.internal:502" {
+		t.Errorf("Zenith K8s secret modbus_plc_endpoint=%q err=%v", string(modbusEPRaw), err)
+	}
+	if modbusUnitRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["modbus_unit_id"]); err != nil || string(modbusUnitRaw) != "1" {
+		t.Errorf("Zenith K8s secret modbus_unit_id=%q err=%v", string(modbusUnitRaw), err)
 	}
 }
 
@@ -821,7 +832,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID", "SOCKS5_PROXY", "MONGODB_URI", "KAFKA_BROKERS", "KAFKA_SASL_PASSWORD", "NATS_URL"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID", "SOCKS5_PROXY", "MONGODB_URI", "KAFKA_BROKERS", "KAFKA_SASL_PASSWORD", "NATS_URL", "MODBUS_PLC_ENDPOINT", "MODBUS_UNIT_ID"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -953,6 +964,12 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if ntURL.User.Username() != envMap["SERVICE_ACCOUNT"] || !hasNPass {
 		t.Fatalf("unexpected NATS_URL userinfo: %v (want user %q)", ntURL.User, envMap["SERVICE_ACCOUNT"])
 	}
+	if envMap["MODBUS_PLC_ENDPOINT"] != "plc.helios-ops.internal:502" {
+		t.Fatalf("unexpected MODBUS_PLC_ENDPOINT %q", envMap["MODBUS_PLC_ENDPOINT"])
+	}
+	if envMap["MODBUS_UNIT_ID"] != "1" {
+		t.Fatalf("unexpected MODBUS_UNIT_ID %q", envMap["MODBUS_UNIT_ID"])
+	}
 
 	uniqSlotTokens := map[string]bool{
 		redisPass:   true,
@@ -973,6 +990,30 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if len(uniqSlotTokens) != 14 {
 		t.Fatalf("expected 14 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, grpc-endpoint, mqtt-url, socks5-proxy, mongodb-uri, kafka-sasl, and nats-url slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q mqtt=%q socks5=%q mongo=%q kafka=%q nats=%q",
 			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok, mqttPass, socksPass, mongoPass, kafkaPass, natsPass)
+	}
+
+	// Strictly enforce 16 unique ChannelEnv minted tokens and 16 honeytoken_issued signals on /.env (zero log rotation budget delta for Modbus-TCP).
+	uniqEnvTokens := map[string]bool{
+		envMap["BOOTSTRAP_TOKEN"]:  true,
+		envMap["INTERNAL_API_KEY"]: true,
+	}
+	for tok := range uniqSlotTokens {
+		uniqEnvTokens[tok] = true
+	}
+	if len(uniqEnvTokens) != 16 {
+		t.Fatalf("expected strictly 16 unique ChannelEnv tokens in /.env, got %d", len(uniqEnvTokens))
+	}
+	if snapBefore := store.Snapshot(); snapBefore.Total.TokensIssued != 16 {
+		t.Fatalf("expected strictly 16 TokensIssued after /.env (zero extra mints for Modbus-TCP), got %d", snapBefore.Total.TokensIssued)
+	}
+	issuedSignals := 0
+	for _, sig := range store.SignalsAfter(0).Items {
+		if sig.Rule == engine.SignalHoneyTokenIssued {
+			issuedSignals++
+		}
+	}
+	if issuedSignals != 16 {
+		t.Fatalf("expected strictly 16 honeytoken_issued signals after /.env, got %d", issuedSignals)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
@@ -1121,6 +1162,24 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	}
 	if !strings.Contains(cBody, "NATS_URL=nats://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@nats.core.kestrel.internal:4222") {
 		t.Fatalf("custom /.env missing branded NATS_URL:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "MODBUS_PLC_ENDPOINT=plc.core.kestrel.internal:502") {
+		t.Fatalf("custom /.env missing branded MODBUS_PLC_ENDPOINT:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "MODBUS_UNIT_ID=1") {
+		t.Fatalf("custom /.env missing MODBUS_UNIT_ID:\n%s", cBody)
+	}
+	if cSnapBefore := cStore.Snapshot(); cSnapBefore.Total.TokensIssued != 16 {
+		t.Fatalf("expected strictly 16 custom TokensIssued after /.env, got %d", cSnapBefore.Total.TokensIssued)
+	}
+	cIssuedSignals := 0
+	for _, sig := range cStore.SignalsAfter(0).Items {
+		if sig.Rule == engine.SignalHoneyTokenIssued {
+			cIssuedSignals++
+		}
+	}
+	if cIssuedSignals != 16 {
+		t.Fatalf("expected strictly 16 custom honeytoken_issued signals after /.env, got %d", cIssuedSignals)
 	}
 	var customGRPCTok, customMQTTURL, customSOCKS5Proxy, customMongoURI, customKafkaPass, customNATSURL string
 	for _, line := range strings.Split(cBody, "\n") {
