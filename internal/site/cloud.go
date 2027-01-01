@@ -229,6 +229,8 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	socks5Proxy := "socks5://" + svcAccount + ":" + rawTok + "@egress." + w.Domain() + ":1080"
 	mongodbURI := "mongodb://" + svcAccount + ":" + rawTok + "@mongo." + w.Domain() + ":27017/" + dbName + "?authSource=admin"
 	kafkaBrokers := "kafka." + w.Domain() + ":9092"
+	natsURL := "nats://" + svcAccount + ":" + rawTok + "@nats." + w.Domain() + ":4222"
+	ociRegistryURL := "https://registry." + w.Domain()
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -290,6 +292,9 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				"mongodb_uri":         b64(mongodbURI),
 				"kafka_brokers":       b64(kafkaBrokers),
 				"kafka_sasl_password": b64(rawTok),
+				"nats_url":            b64(natsURL),
+				"oci_registry_url":    b64(ociRegistryURL),
+				"oci_registry_token":  b64(rawTok),
 			},
 		},
 	}

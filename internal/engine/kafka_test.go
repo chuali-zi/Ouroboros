@@ -187,7 +187,7 @@ func TestRecordKafkaProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatalf("spoofed UA HTTP probe failed: %v", err)
 	}
 
-	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.3.0 output.
+	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v8.0.0 output.
 	snap := store.Snapshot()
 	if snap.Total.KafkaProbes != 2 || snap.Total.Correlations < 2 || snap.Total.Pivots < 1 {
 		t.Fatalf("unexpected totals: kafka=%d corr=%d pivots=%d",
@@ -309,7 +309,7 @@ func TestRecordKafkaProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v7.3.0"`, `"kafka_decoy"`, `"/kafka/fetch"`, `"KAFKA"`} {
+	for _, want := range []string{`"v8.0.0"`, `"kafka_decoy"`, `"/kafka/fetch"`, `"KAFKA"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}
@@ -667,8 +667,8 @@ func TestKafkaProfilerWireSurfaceAndAntiSpoofing(t *testing.T) {
 	}
 
 	rep := ClassifyAgentProfiles(snap, "")
-	if rep.Version != "v7.3.0" {
-		t.Fatalf("AgentProfileReport.Version=%q, want v7.3.0", rep.Version)
+	if rep.Version != "v8.0.0" {
+		t.Fatalf("AgentProfileReport.Version=%q, want v8.0.0", rep.Version)
 	}
 	byID := make(map[string]AgentProfile, len(rep.Profiles))
 	for _, p := range rep.Profiles {
@@ -718,7 +718,7 @@ func TestSTIXKafkaLabelFromTokenChannelOnly(t *testing.T) {
 		Profile: "default",
 		Domain:  "helios-ops.internal",
 		Product: "Helios",
-		Version: "v7.3.0",
+		Version: "v8.0.0",
 		Started: now,
 		At:      now,
 		Active: []CampaignSummary{

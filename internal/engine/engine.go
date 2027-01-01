@@ -224,6 +224,8 @@ type Counters struct {
 	SOCKSProbes            uint64 `json:"socks_probes,omitempty"`
 	MongoProbes            uint64 `json:"mongo_probes,omitempty"`
 	KafkaProbes            uint64 `json:"kafka_probes,omitempty"`
+	NATSProbes             uint64 `json:"nats_probes,omitempty"`
+	RegistryProbes         uint64 `json:"registry_probes,omitempty"`
 }
 
 type Event struct {
@@ -459,6 +461,8 @@ type Store struct {
 	totalSOCKSProbes            uint64
 	totalMongoProbes            uint64
 	totalKafkaProbes            uint64
+	totalNATSProbes             uint64
+	totalRegistryProbes         uint64
 	fedVerdicts                 map[string]FederatedVerdict
 	fedOrder                    []string
 	fedSeq                      uint64
@@ -921,6 +925,8 @@ type Tx struct {
 	socksProbes        uint64
 	mongoProbes        uint64
 	kafkaProbes        uint64
+	natsProbes         uint64
+	registryProbes     uint64
 	pending            []pendingSignal
 }
 
@@ -1022,6 +1028,16 @@ func (tx *Tx) MarkMongoProbe() {
 // MarkKafkaProbe records an Apache Kafka binary wire-protocol decoy interaction.
 func (tx *Tx) MarkKafkaProbe() {
 	tx.kafkaProbes++
+}
+
+// MarkNATSProbe records a NATS/JetStream wire-protocol decoy interaction.
+func (tx *Tx) MarkNATSProbe() {
+	tx.natsProbes++
+}
+
+// MarkRegistryProbe records a synthetic OCI Registry v2 HTTP decoy interaction.
+func (tx *Tx) MarkRegistryProbe() {
+	tx.registryProbes++
 }
 
 func (tx *Tx) activeSlot() scene.EpochSlot {
@@ -1694,6 +1710,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.total.SOCKSProbes += tx.socksProbes
 		s.total.MongoProbes += tx.mongoProbes
 		s.total.KafkaProbes += tx.kafkaProbes
+		s.total.NATSProbes += tx.natsProbes
+		s.total.RegistryProbes += tx.registryProbes
 		s.total.FrictionTokensInflated += stepInflated
 		s.totalEstClientTokens += stepEstTokens
 		s.totalAIGatewayProbes += tx.aiGatewayProbes
@@ -1709,6 +1727,8 @@ func (s *Store) Execute(meta RequestMeta, fn func(*Tx) ActionResult) (Outcome, e
 		s.totalSOCKSProbes += tx.socksProbes
 		s.totalMongoProbes += tx.mongoProbes
 		s.totalKafkaProbes += tx.kafkaProbes
+		s.totalNATSProbes += tx.natsProbes
+		s.totalRegistryProbes += tx.registryProbes
 		s.totalFrictionTokensInflated += stepInflated
 		if ja4 != "" {
 			s.total.TLSFingerprints++

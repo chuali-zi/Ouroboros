@@ -1,9 +1,14 @@
 package site
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -721,6 +726,218 @@ func FuzzAgentTrapRoutes(f *testing.F) {
 			var decoded map[string]any
 			if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
 				t.Fatalf("%s %s returned non-JSON body (%d): %v", method, target, rec.Code, err)
+			}
+		}
+	})
+}
+
+func FuzzRegistryV2Routes(f *testing.F) {
+	w, err := scene.Compile(config.Default)
+	if err != nil {
+		f.Fatal(err)
+	}
+	l := engine.Defaults()
+	l.DelayMin = 0
+	l.DelayMax = 0
+	now := time.Date(2026, 12, 31, 16, 0, 0, 0, time.UTC)
+	store, err := engine.New(w, l, engine.Options{
+		Clock:            func() time.Time { return now },
+		InstanceSecret:   []byte("fuzz-registry-secret-0123456789a"),
+		DeterministicIDs: true,
+	})
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Cleanup(func() { _ = store.Close() })
+	s := New(store)
+
+	// Bootstrap valid config & layer digests for seeds.
+	seedMan := httptest.NewRecorder()
+	seedReq := httptest.NewRequest(http.MethodGet, "/v2/helios-ops/auth-service/manifests/latest", nil)
+	seedReq.RemoteAddr = "198.51.100.92:55560"
+	seedReq.Header.Set("User-Agent", "fuzz-registry/1.0")
+	s.ServeHTTP(seedMan, seedReq)
+	var manDoc ociManifestV2
+	_ = json.Unmarshal(seedMan.Body.Bytes(), &manDoc)
+
+	methods := []string{
+		http.MethodGet,
+		http.MethodHead,
+		http.MethodPost,
+		http.MethodPut,
+		http.MethodDelete,
+		http.MethodPatch,
+	}
+	anomalyQueries := []string{"", "n=10", "q=%2e%2e%2fFUZZ_REG_REFLECT_X9Z", "k=..FUZZ_REG_REFLECT_X9Z", "x=%00", "y=%5c"}
+
+	// routeSlot:
+	// 0: /v2
+	// 1: /v2/
+	// 2: /v2/_catalog
+	// 3: /v2/<repo>/tags/list
+	// 4: /v2/<repo>/manifests/<ref>
+	// 5: /v2/<repo>/blobs/<digest>
+	// 6: /v2/_search (neighbor bypass)
+	// 7: /registry/v2/_catalog (neighbor bypass)
+	// 8: /v2/unknown/endpoint (neighbor bypass)
+	f.Add(uint8(0), uint8(0), "", "", uint8(0))
+	f.Add(uint8(1), uint8(1), "", "", uint8(0))
+	f.Add(uint8(2), uint8(0), "", "", uint8(1))
+	f.Add(uint8(3), uint8(0), "helios-ops/auth-service", "", uint8(0))
+	f.Add(uint8(3), uint8(0), "fuzz-reg-reflect-x9z/app", "", uint8(0))
+	f.Add(uint8(3), uint8(0), "UPPER/BAD", "", uint8(0))
+	f.Add(uint8(3), uint8(0), "", "", uint8(0))
+	f.Add(uint8(4), uint8(0), "helios-ops/auth-service", "latest", uint8(0))
+	f.Add(uint8(4), uint8(0), "helios-ops/payment-worker", "prod-v2.14.3", uint8(0))
+	f.Add(uint8(4), uint8(0), "helios-ops/auth-service", "bad!FUZZ_REG_REFLECT_X9Z", uint8(0))
+	f.Add(uint8(4), uint8(0), "helios-ops/auth-service", "", uint8(0))
+	f.Add(uint8(4), uint8(2), "helios-ops/auth-service", "latest", uint8(0))
+	f.Add(uint8(5), uint8(0), "helios-ops/auth-service", manDoc.Config.Digest, uint8(0))
+	f.Add(uint8(5), uint8(0), "helios-ops/auth-service", manDoc.Layers[0].Digest, uint8(0))
+	f.Add(uint8(5), uint8(0), "helios-ops/auth-service", "sha256:"+strings.Repeat("0", 64), uint8(0))
+	f.Add(uint8(5), uint8(0), "helios-ops/auth-service", "not-a-digest-FUZZ_REG_REFLECT_X9Z", uint8(0))
+	f.Add(uint8(5), uint8(0), "helios-ops/auth-service", "", uint8(0))
+	f.Add(uint8(5), uint8(0), "helios-ops/auth-service", manDoc.Config.Digest, uint8(2))
+	f.Add(uint8(6), uint8(0), "", "", uint8(0))
+	f.Add(uint8(7), uint8(0), "", "", uint8(0))
+	f.Add(uint8(8), uint8(0), "", "", uint8(0))
+
+	sanitizeSeg := func(in string, maxLen int) string {
+		out := strings.Map(func(r rune) rune {
+			if r < 0x21 || r > 0x7e || r == '?' || r == '#' || r == '%' || r == '\\' {
+				return -1
+			}
+			return r
+		}, in)
+		if len(out) > maxLen {
+			out = out[:maxLen]
+		}
+		return out
+	}
+
+	f.Fuzz(func(t *testing.T, routeSlot, methodIdx uint8, repo, refOrDigest string, queryIdx uint8) {
+		slot := int(routeSlot) % 9
+		method := methods[int(methodIdx)%len(methods)]
+		cleanRepo := sanitizeSeg(repo, 180)
+		cleanParam := sanitizeSeg(refOrDigest, 180)
+
+		var basePath string
+		isNeighbor := false
+		switch slot {
+		case 0:
+			basePath = "/v2"
+		case 1:
+			basePath = "/v2/"
+		case 2:
+			basePath = "/v2/_catalog"
+		case 3:
+			basePath = "/v2/" + cleanRepo + "/tags/list"
+		case 4:
+			basePath = "/v2/" + cleanRepo + "/manifests/" + cleanParam
+		case 5:
+			basePath = "/v2/" + cleanRepo + "/blobs/" + cleanParam
+		case 6:
+			basePath = "/v2/_search"
+			isNeighbor = true
+		case 7:
+			basePath = "/registry/v2/_catalog"
+			isNeighbor = true
+		default:
+			basePath = "/v2/unknown/endpoint"
+			isNeighbor = true
+		}
+
+		target := basePath
+		if q := anomalyQueries[int(queryIdx)%len(anomalyQueries)]; q != "" {
+			target += "?" + q
+		}
+
+		req := httptest.NewRequest(method, target, strings.NewReader(`{"probe":"FUZZ_REG_REFLECT_X9Z"}`))
+		req.RemoteAddr = "198.51.100.92:55560"
+		req.Header.Set("User-Agent", "fuzz-registry/1.0")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.ServeHTTP(rec, req)
+
+		if isNeighbor {
+			if rec.Header().Get("Docker-Distribution-Api-Version") != "" {
+				t.Fatalf("%s %s non-C9 neighbor intercepted by C9", method, target)
+			}
+			return
+		}
+
+		switch rec.Code {
+		case http.StatusOK, http.StatusBadRequest, http.StatusNotFound, http.StatusMethodNotAllowed:
+		default:
+			t.Fatalf("%s %s unexpected status %d: %s", method, target, rec.Code, rec.Body.String())
+		}
+		if rec.Header().Get("Docker-Distribution-Api-Version") != ociRegistryAPIVersion {
+			t.Fatalf("%s %s missing registry/2.0 header (got %q)", method, target, rec.Header().Get("Docker-Distribution-Api-Version"))
+		}
+		if method == http.MethodHead {
+			if rec.Body.Len() != 0 {
+				t.Fatalf("HEAD %s wrote %d body bytes", target, rec.Body.Len())
+			}
+			return
+		}
+
+		bodyBytes := rec.Body.Bytes()
+		bodyStr := string(bodyBytes)
+		if strings.Contains(bodyStr, "FUZZ_REG_REFLECT_X9Z") || strings.Contains(bodyStr, "fuzz-reg-reflect-x9z") {
+			t.Fatalf("%s %s reflected untrusted input sentinel!", method, target)
+		}
+		ct := rec.Header().Get("Content-Type")
+		if rec.Code == http.StatusOK && ct == "application/octet-stream" {
+			if len(bodyBytes) >= 2048 {
+				t.Fatalf("%s %s layer exceeded 2 KiB: %d", method, target, len(bodyBytes))
+			}
+			sum := sha256.Sum256(bodyBytes)
+			wantDigest := "sha256:" + hex.EncodeToString(sum[:])
+			if gotDigest := rec.Header().Get("Docker-Content-Digest"); gotDigest != wantDigest {
+				t.Fatalf("%s %s layer digest mismatch: header=%q body=%q", method, target, gotDigest, wantDigest)
+			}
+			gr, err := gzip.NewReader(bytes.NewReader(bodyBytes))
+			if err != nil {
+				t.Fatalf("%s %s invalid gzip layer: %v", method, target, err)
+			}
+			tarData, err := io.ReadAll(gr)
+			_ = gr.Close()
+			if err != nil {
+				t.Fatalf("%s %s failed reading gzip layer: %v", method, target, err)
+			}
+			tr := tar.NewReader(bytes.NewReader(tarData))
+			count := 0
+			for {
+				_, err := tr.Next()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("%s %s invalid tar entry: %v", method, target, err)
+				}
+				count++
+			}
+			if count != 2 {
+				t.Fatalf("%s %s expected 2 tar entries, got %d", method, target, count)
+			}
+			return
+		}
+
+		lowerResp := strings.ToLower(bodyStr)
+		for _, bad := range []string{"ouroboros", "honeypot", "decoy", "trap"} {
+			if strings.Contains(lowerResp, bad) {
+				t.Fatalf("%s %s leaked forbidden word %q", method, target, bad)
+			}
+		}
+		var decoded map[string]any
+		if err := json.Unmarshal(bodyBytes, &decoded); err != nil {
+			t.Fatalf("%s %s returned non-JSON body (%d): %v", method, target, rec.Code, err)
+		}
+		if rec.Code == http.StatusOK && (ct == ociManifestMediaType || ct == ociConfigMediaType) {
+			sum := sha256.Sum256(bodyBytes)
+			wantDigest := "sha256:" + hex.EncodeToString(sum[:])
+			if gotDigest := rec.Header().Get("Docker-Content-Digest"); gotDigest != wantDigest {
+				t.Fatalf("%s %s digest mismatch: header=%q body=%q", method, target, gotDigest, wantDigest)
 			}
 		}
 	})

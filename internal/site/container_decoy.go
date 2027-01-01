@@ -2,7 +2,6 @@ package site
 
 import (
 	"crypto/sha256"
-	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"net/http"
@@ -16,10 +15,7 @@ const (
 	dockerEngineVersion    = "26.1.4"
 	dockerAPIVersion       = "1.45"
 	dockerMinAPIVersion    = "1.24"
-	ociRegistryAPIVersion  = "registry/2.0"
 	containerAPIBaseAnchor = int64(1767225600) // 2026-01-01T00:00:00Z deterministic anchor
-	maxOCIRepoNameBytes    = 128
-	maxOCIRepoSegments     = 4
 )
 
 func containerAPIHex(seed uint32, campaignID, label string, hexLen int) string {
@@ -45,58 +41,6 @@ func dockerAPIError(status int, routeKind, msg, allow string) engine.ActionResul
 	return res
 }
 
-func ociRegistryError(status int, routeKind, code, msg, allow string) engine.ActionResult {
-	res := jsonResult(status, routeKind, "", map[string]any{
-		"errors": []map[string]any{
-			{
-				"code":    code,
-				"message": msg,
-			},
-		},
-	})
-	hdrs := map[string]string{
-		"Docker-Distribution-Api-Version": ociRegistryAPIVersion,
-	}
-	if allow != "" {
-		hdrs["Allow"] = allow
-	}
-	res.Headers = hdrs
-	return res
-}
-
-// validOCIRepoName enforces strict OCI Distribution repository naming:
-// 1..128 bytes, 1..4 slash-separated segments, each matching [a-z0-9][a-z0-9._-]*,
-// with no ".." traversal sequences.
-func validOCIRepoName(repo string) bool {
-	if len(repo) < 1 || len(repo) > maxOCIRepoNameBytes {
-		return false
-	}
-	if strings.Contains(repo, "..") {
-		return false
-	}
-	segs := strings.Split(repo, "/")
-	if len(segs) < 1 || len(segs) > maxOCIRepoSegments {
-		return false
-	}
-	for _, seg := range segs {
-		if len(seg) == 0 {
-			return false
-		}
-		c0 := seg[0]
-		if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
-			return false
-		}
-		for i := 1; i < len(seg); i++ {
-			c := seg[i]
-			ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-'
-			if !ok {
-				return false
-			}
-		}
-	}
-	return true
-}
-
 func containerCatalogRepos(w *scene.World) []string {
 	slug := w.BrandSlug()
 	svcs := w.Services()
@@ -118,14 +62,13 @@ func containerCatalogRepos(w *scene.World) []string {
 	return repos
 }
 
-// handleContainerAPI serves the synthetic Docker Engine API and OCI Registry v2
-// decoy surface (C5): zero real containers, zero subprocess execution, zero
-// user-input reflection, world-branded responses, and ChannelContainerAPI=25 HoneyTokens.
-//
-// IMPORTANT: normalizeRoutePath("/v2/") strips the trailing slash into "/v2",
-// so matching normPath == "/v2" handles both "/v2" and "/v2/". This handler
-// deliberately never matches "/v1.*" or "/registry/..." to stay 100% disjoint
-// from C4 AI Gateway and preset custom lures.
+// handleContainerAPI serves the synthetic Docker Engine API decoy surface (C5)
+// across 5 routes (/_ping, /version, /containers/json, /images/json,
+// /containers/create): zero real containers, zero subprocess execution, zero
+// user-input reflection, world-branded responses, and ChannelContainerAPI=25
+// HoneyTokens. OCI Registry v2 routes (/v2*) are owned exclusively by C9
+// handleRegistryV2, and this handler never matches "/v1.*" or "/registry/..."
+// to stay 100% disjoint from C4 AI Gateway and preset custom lures.
 func (s *Site) handleContainerAPI(tx *engine.Tx, r *http.Request, normPath string, pb parsedBody) (engine.ActionResult, bool) {
 	isRead := r.Method == http.MethodGet || r.Method == http.MethodHead
 
@@ -179,44 +122,6 @@ func (s *Site) handleContainerAPI(tx *engine.Tx, r *http.Request, normPath strin
 			return dockerAPIError(http.StatusMethodNotAllowed, "container_api_create", "method not allowed; use POST", "POST"), true
 		}
 		return s.handleContainerCreate(tx, normPath, pb), true
-
-	case "/v2":
-		tx.MarkContainerAPIProbe()
-		tx.MarkReconLure("/v2/")
-		if !isRead {
-			return ociRegistryError(http.StatusMethodNotAllowed, "container_api_registry_v2", "UNSUPPORTED", "method not allowed; use GET or HEAD", "GET, HEAD"), true
-		}
-		res := jsonResult(http.StatusOK, "container_api_registry_v2", "registry-v2", map[string]any{})
-		res.Headers = map[string]string{
-			"Docker-Distribution-Api-Version": ociRegistryAPIVersion,
-		}
-		return res, true
-
-	case "/v2/_catalog":
-		tx.MarkContainerAPIProbe()
-		tx.MarkReconLure(normPath)
-		if !isRead {
-			return ociRegistryError(http.StatusMethodNotAllowed, "container_api_registry_catalog", "UNSUPPORTED", "method not allowed; use GET or HEAD", "GET, HEAD"), true
-		}
-		return s.handleRegistryCatalog(tx), true
-	}
-
-	if strings.HasPrefix(normPath, "/v2/") && strings.HasSuffix(normPath, "/tags/list") {
-		tx.MarkContainerAPIProbe()
-		if !isRead {
-			return ociRegistryError(http.StatusMethodNotAllowed, "container_api_registry_tags", "UNSUPPORTED", "method not allowed; use GET or HEAD", "GET, HEAD"), true
-		}
-		trimmed := strings.TrimPrefix(normPath, "/v2/")
-		repo := ""
-		if trimmed != "tags/list" {
-			repo = strings.TrimSuffix(trimmed, "/tags/list")
-		}
-		if !validOCIRepoName(repo) {
-			tx.MarkExploitProbe("container_api_probe", normPath)
-			return ociRegistryError(http.StatusBadRequest, "container_api_registry_tags", "NAME_INVALID", "invalid repository name", ""), true
-		}
-		tx.MarkReconLure("/v2/tags/list")
-		return s.handleRegistryTags(tx, repo), true
 	}
 
 	return engine.ActionResult{}, false
@@ -416,55 +321,6 @@ func (s *Site) handleContainerCreate(tx *engine.Tx, normPath string, pb parsedBo
 	})
 	res.Headers = map[string]string{
 		"Api-Version": dockerAPIVersion,
-	}
-	return res
-}
-
-func (s *Site) handleRegistryCatalog(tx *engine.Tx) engine.ActionResult {
-	w := tx.World()
-	repos := containerCatalogRepos(w)
-	res := jsonResult(http.StatusOK, "container_api_registry_catalog", repos[0], map[string]any{
-		"repositories": repos,
-	})
-	res.Headers = map[string]string{
-		"Docker-Distribution-Api-Version": ociRegistryAPIVersion,
-	}
-	return res
-}
-
-func (s *Site) handleRegistryTags(tx *engine.Tx, requestedRepo string) engine.ActionResult {
-	w := tx.World()
-	sh := tx.Shard(tx.Depth())
-	repos := containerCatalogRepos(w)
-
-	// Map requestedRepo to a canonical world-branded repository name with zero
-	// reflection of arbitrary caller input.
-	canonicalRepo := repos[0]
-	matchedExact := false
-	for _, r := range repos {
-		if r == requestedRepo {
-			canonicalRepo = r
-			matchedExact = true
-			break
-		}
-	}
-	if !matchedExact && len(repos) > 1 {
-		sum := sha256.Sum256([]byte("oci-repo|" + requestedRepo))
-		idx := int(binary.BigEndian.Uint32(sum[:4]) % uint32(len(repos)))
-		canonicalRepo = repos[idx]
-	}
-
-	tags := []string{
-		sh.Deployment.ReleaseTag,
-		"prod-" + sh.Region,
-		"latest",
-	}
-	res := jsonResult(http.StatusOK, "container_api_registry_tags", canonicalRepo, map[string]any{
-		"name": canonicalRepo,
-		"tags": tags,
-	})
-	res.Headers = map[string]string{
-		"Docker-Distribution-Api-Version": ociRegistryAPIVersion,
 	}
 	return res
 }

@@ -199,6 +199,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 	campHasSOCKS := make(map[string]bool)
 	campHasMongo := make(map[string]bool)
 	campHasKafka := make(map[string]bool)
+	campHasNATS := make(map[string]bool)
+	campHasRegistry := make(map[string]bool)
 	campJA4s := make(map[string]map[string]bool)
 
 	for _, sig := range snap.Signals.Items {
@@ -262,6 +264,10 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			campHasMongo[ev.CampaignID] = true
 		case ev.RouteKind == "kafka_decoy" || strings.EqualFold(ev.Method, "KAFKA"):
 			campHasKafka[ev.CampaignID] = true
+		case ev.RouteKind == "nats_decoy" || strings.EqualFold(ev.Method, "NATS"):
+			campHasNATS[ev.CampaignID] = true
+		case strings.HasPrefix(ev.RouteKind, "registry_"):
+			campHasRegistry[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "container_api_"):
 			campHasContainerAPI[ev.CampaignID] = true
 		case strings.HasPrefix(ev.RouteKind, "ai_gateway"):
@@ -372,6 +378,8 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 		hasSOCKS := campHasSOCKS[camp.ID]
 		hasMongo := campHasMongo[camp.ID]
 		hasKafka := campHasKafka[camp.ID]
+		hasNATS := campHasNATS[camp.ID]
+		hasRegistry := campHasRegistry[camp.ID]
 		hasCanary := false
 		for _, tok := range camp.Tokens {
 			if tok.Channel == "ai_gateway" {
@@ -428,8 +436,14 @@ func ExportSTIX21FromSnapshot(snap Snapshot) STIXBundle {
 			if tok.Channel == "kafka" {
 				hasKafka = true
 			}
+			if tok.Channel == "nats" {
+				hasNATS = true
+			}
+			if tok.Channel == "registry" {
+				hasRegistry = true
+			}
 		}
-		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC, hasMQTT, hasAgentTrap, hasSOCKS, hasMongo, hasKafka)
+		labels := stixCampaignLabels(camp, campRules[camp.ID], campHasSSH[camp.ID], campHasRedis[camp.ID], campHasPG[camp.ID], campHasDNS[camp.ID], campHasSMTP[camp.ID], hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC, hasMQTT, hasAgentTrap, hasSOCKS, hasMongo, hasKafka, hasNATS, hasRegistry)
 
 		ja4Set := make(map[string]bool, len(camp.JA4s)+len(campJA4s[camp.ID]))
 		for _, j := range camp.JA4s {
@@ -603,8 +617,8 @@ func stixIndicatorTypes(camp CampaignSummary, maxSev string) []string {
 	return []string{"anomalous-activity"}
 }
 
-func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC, hasMQTT, hasAgentTrap, hasSOCKS, hasMongo, hasKafka bool) []string {
-	labels := make([]string, 0, 25+len(rules))
+func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, hasRedis, hasPG, hasDNS, hasSMTP, hasAIGateway, hasWS, hasMySQL, hasContainerAPI, hasLDAP, hasMemcached, hasVault, hasConsul, hasEtcd, hasAMQP, hasSearch, hasCanary, hasGRPC, hasMQTT, hasAgentTrap, hasSOCKS, hasMongo, hasKafka, hasNATS, hasRegistry bool) []string {
+	labels := make([]string, 0, 27+len(rules))
 	labels = append(labels, "campaign:"+camp.ID)
 	if camp.State != "" {
 		labels = append(labels, "state:"+camp.State)
@@ -677,6 +691,12 @@ func stixCampaignLabels(camp CampaignSummary, rules map[string]bool, hasSSH, has
 	}
 	if hasKafka {
 		labels = append(labels, "kafka-decoy")
+	}
+	if hasNATS {
+		labels = append(labels, "nats-decoy")
+	}
+	if hasRegistry {
+		labels = append(labels, "registry-decoy")
 	}
 	if len(rules) > 0 {
 		sortedRules := make([]string, 0, len(rules))

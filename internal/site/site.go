@@ -528,7 +528,7 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 		return res
 	}
 
-	// C5. Synthetic Docker Engine & OCI Registry v2 Container Escape Decoy Surface
+	// C5. Synthetic Docker Engine Container Escape Decoy Surface
 	if res, handled := s.handleContainerAPI(tx, r, normPath, pb); handled {
 		return res
 	}
@@ -545,6 +545,11 @@ func (s *Site) dispatch(tx *engine.Tx, r *http.Request, normPath, apiRel string,
 
 	// C8. AI Agent Cognitive Trap & A2A/LLMs Discovery Decoy Surface
 	if res, handled := s.handleAgentTrap(tx, r, normPath); handled {
+		return res
+	}
+
+	// C9. Synthetic OCI Distribution Spec v1.1 Container Registry v2 Decoy Surface
+	if res, handled := s.handleRegistryV2(tx, r, normPath); handled {
 		return res
 	}
 

@@ -288,3 +288,41 @@ func BenchmarkAgentTrapRender(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkRegistryV2Serve(b *testing.B) {
+	s, _ := newBenchSite(b)
+	repo := "helios-ops/auth-service"
+	manRec := httptest.NewRecorder()
+	manReq := httptest.NewRequest(http.MethodGet, "/v2/"+repo+"/manifests/latest", nil)
+	manReq.Header.Set("User-Agent", "bench-registry/1.0")
+	manReq.RemoteAddr = "198.51.100.32:40009"
+	s.ServeHTTP(manRec, manReq)
+	if manRec.Code != http.StatusOK {
+		b.Fatalf("bootstrap manifest failed: status=%d body=%s", manRec.Code, manRec.Body.String())
+	}
+	var man ociManifestV2
+	if err := json.Unmarshal(manRec.Body.Bytes(), &man); err != nil {
+		b.Fatalf("unmarshal manifest: %v", err)
+	}
+	routes := []string{
+		"/v2/",
+		"/v2/_catalog",
+		"/v2/" + repo + "/tags/list",
+		"/v2/" + repo + "/manifests/latest",
+		"/v2/" + repo + "/blobs/" + man.Config.Digest,
+		"/v2/" + repo + "/blobs/" + man.Layers[0].Digest,
+	}
+
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, routes[i%len(routes)], nil)
+		req.Header.Set("User-Agent", "bench-registry/1.0")
+		req.RemoteAddr = "198.51.100.32:40009"
+		s.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK || rec.Header().Get("Docker-Distribution-Api-Version") != ociRegistryAPIVersion {
+			b.Fatalf("route=%s status=%d hdr=%q", routes[i%len(routes)], rec.Code, rec.Header().Get("Docker-Distribution-Api-Version"))
+		}
+	}
+}

@@ -146,6 +146,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	socksPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "socks5-proxy", 0)
 	mongoPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "mongodb-uri", 0)
 	kafkaPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "kafka-sasl", 0)
+	natsPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "nats-url", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -181,6 +182,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"MONGODB_URI=mongodb://" + svcAccount + ":" + mongoPass + "@mongo." + w.Domain() + ":27017/" + dbName + "?authSource=admin",
 		"KAFKA_BROKERS=kafka." + w.Domain() + ":9092",
 		"KAFKA_SASL_PASSWORD=" + kafkaPass,
+		"NATS_URL=nats://" + svcAccount + ":" + natsPass + "@nats." + w.Domain() + ":4222",
 		"",
 	}, "\n")
 	return engine.ActionResult{

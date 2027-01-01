@@ -66,6 +66,8 @@ type MetricsSnapshot struct {
 	TotalSOCKSProbes            uint64
 	TotalMongoProbes            uint64
 	TotalKafkaProbes            uint64
+	TotalNATSProbes             uint64
+	TotalRegistryProbes         uint64
 	AutonomousAgentsDetected    int
 	LogRotations                uint64
 	SignalsByRule               map[string]uint64
@@ -175,6 +177,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 	totalSOCKS := s.totalSOCKSProbes
 	totalMongo := s.totalMongoProbes
 	totalKafka := s.totalKafkaProbes
+	totalNATS := s.totalNATSProbes
+	totalRegistry := s.totalRegistryProbes
 	autonomousAgents := s.countActiveAutonomousLocked()
 	started := s.started
 	s.mu.Unlock()
@@ -224,6 +228,8 @@ func (s *Store) MetricsSnapshot() MetricsSnapshot {
 		TotalSOCKSProbes:            totalSOCKS,
 		TotalMongoProbes:            totalMongo,
 		TotalKafkaProbes:            totalKafka,
+		TotalNATSProbes:             totalNATS,
+		TotalRegistryProbes:         totalRegistry,
 		AutonomousAgentsDetected:    autonomousAgents,
 		LogRotations:                lr,
 		SignalsByRule:               sigCopy,

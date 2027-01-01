@@ -124,12 +124,12 @@ func (a *campaignProfileAcc) addProtocol(proto string) {
 	}
 	a.protocols[proto] = true
 	switch proto {
-	case "vault", "consul", "etcd", "container_api", "s3":
+	case "vault", "consul", "etcd", "container_api", "registry", "s3":
 		a.hasCloudSurface = true
 	case "mongodb":
 		a.hasWireSurface = true
 		a.hasMongo = true
-	case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "dns", "smtp", "websocket", "search":
+	case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "nats", "dns", "smtp", "websocket", "search":
 		a.hasWireSurface = true
 	}
 }
@@ -201,6 +201,81 @@ func stripProfileQueryLower(raw string) string {
 	return strings.ToLower(s)
 }
 
+func isRegistryProfilePath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	if p == "/v2" || p == "/v2/_catalog" {
+		return true
+	}
+	if !strings.HasPrefix(p, "/v2/") {
+		return false
+	}
+	rest := p[len("/v2/"):]
+	if strings.HasSuffix(rest, "/tags/list") {
+		repo := strings.TrimSuffix(rest, "/tags/list")
+		return isValidRegistryProfileRepo(repo)
+	}
+	if idx := strings.LastIndex(rest, "/manifests/"); idx > 0 {
+		repo := rest[:idx]
+		ref := rest[idx+len("/manifests/"):]
+		return isValidRegistryProfileRepo(repo) && isValidRegistryProfileRef(ref)
+	}
+	if idx := strings.LastIndex(rest, "/blobs/"); idx > 0 {
+		repo := rest[:idx]
+		digest := rest[idx+len("/blobs/"):]
+		return isValidRegistryProfileRepo(repo) && isValidRegistryProfileDigest(digest)
+	}
+	return false
+}
+
+func isValidRegistryProfileRepo(repo string) bool {
+	if len(repo) < 1 || len(repo) > 128 || strings.Contains(repo, "..") {
+		return false
+	}
+	segs := strings.Split(repo, "/")
+	if len(segs) < 1 || len(segs) > 4 {
+		return false
+	}
+	for _, seg := range segs {
+		if len(seg) == 0 {
+			return false
+		}
+		c0 := seg[0]
+		if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+			return false
+		}
+		for i := 1; i < len(seg); i++ {
+			c := seg[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isValidRegistryProfileRef(ref string) bool {
+	if isValidRegistryProfileDigest(ref) {
+		return true
+	}
+	if len(ref) < 1 || len(ref) > 128 || ref == "." || strings.Contains(ref, "..") {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidRegistryProfileDigest(d string) bool {
+	const prefix = "sha256:"
+	return strings.HasPrefix(d, prefix) && len(d) == len(prefix)+64 && isHexLower(d[len(prefix):])
+}
+
 func isCloudEvent(ev Event) bool {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	lp := stripProfileQueryLower(ev.Path)
@@ -210,8 +285,11 @@ func isCloudEvent(ev Event) bool {
 		strings.HasPrefix(rk, "vault_"),
 		strings.HasPrefix(rk, "consul_"),
 		strings.HasPrefix(rk, "etcd_"),
+		strings.HasPrefix(rk, "registry_"),
 		strings.HasPrefix(rk, "container_api_"),
 		strings.HasPrefix(rk, "labyrinth_s3_"):
+		return true
+	case isRegistryProfilePath(lp):
 		return true
 	case lp == "/latest/meta-data" || strings.HasPrefix(lp, "/latest/meta-data/") || lp == "/latest/api/token":
 		return true
@@ -227,7 +305,8 @@ func isCloudEvent(ev Event) bool {
 
 // inferProfileProtocol classifies an Event into a canonical protocol ID.
 // Explicit routeKind, method, and path checks strictly precede UA fallbacks so
-// spoofed HTTP User-Agents (e.g. "mongo-client/...") cannot hijack wire protocols.
+// spoofed HTTP User-Agents (e.g. "mongo-client/...", "nats-client/...") cannot
+// hijack wire protocols.
 func inferProfileProtocol(ev Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -259,6 +338,8 @@ func inferProfileProtocol(ev Event) string {
 		return "mongodb"
 	case rk == "kafka_decoy" || method == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
 		return "kafka"
+	case rk == "nats_decoy" || method == "NATS" || lp == "/nats" || strings.HasPrefix(lp, "/nats/"):
+		return "nats"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -275,7 +356,13 @@ func inferProfileProtocol(ev Event) string {
 		return "search"
 	case strings.HasPrefix(rk, "agent_trap_") || lp == "/.well-known/agent.json" || lp == "/.well-known/agent-card.json" || lp == "/llms.txt" || lp == "/llms-full.txt" || lp == "/.well-known/ai-plugin.json" || lp == "/ai-plugin.json" || lp == "/openapi-internal.json":
 		return "agent_trap"
-	case strings.HasPrefix(rk, "container_api_") || lp == "/_ping" || lp == "/version" || lp == "/containers/json" || lp == "/containers/create" || strings.HasPrefix(lp, "/containers/") || lp == "/images/json" || strings.HasPrefix(lp, "/images/") || lp == "/v2" || strings.HasPrefix(lp, "/v2/"):
+	case strings.HasPrefix(rk, "registry_"):
+		return "registry"
+	case strings.HasPrefix(rk, "container_api_"):
+		return "container_api"
+	case isRegistryProfilePath(lp):
+		return "registry"
+	case lp == "/_ping" || lp == "/version" || lp == "/containers/json" || lp == "/containers/create" || strings.HasPrefix(lp, "/containers/") || lp == "/images/json" || strings.HasPrefix(lp, "/images/") || lp == "/v2" || strings.HasPrefix(lp, "/v2/"):
 		return "container_api"
 	case strings.HasPrefix(rk, "ai_gateway") || lp == "/v1/models" || lp == "/v1/chat/completions" || lp == "/v1/files" || lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/"):
 		return "ai_gateway"
@@ -311,6 +398,8 @@ func inferProfileProtocol(ev Event) string {
 		return "mongodb"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "kafka-client/"):
 		return "kafka"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "nats-client/"):
+		return "nats"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "dns-client"):
 		return "dns"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "smtp-client"):
@@ -332,6 +421,8 @@ func protocolFromProfileChannel(ch string) (proto string, isCloud bool) {
 		return "agent_trap", false
 	case "cloud_meta", "k8s_api":
 		return "http", true
+	case "registry":
+		return "registry", true
 	case "container_api":
 		return "container_api", true
 	case "vault":
@@ -356,6 +447,8 @@ func protocolFromProfileChannel(ch string) (proto string, isCloud bool) {
 		return "mongodb", false
 	case "kafka":
 		return "kafka", false
+	case "nats":
+		return "nats", false
 	case "redis":
 		return "redis", false
 	case "postgres":
@@ -492,12 +585,12 @@ func classifyCampaignProfile(camp CampaignSummary, acc *campaignProfileAcc) Agen
 		}
 		protoSet[p] = true
 		switch p {
-		case "vault", "consul", "etcd", "container_api", "s3":
+		case "vault", "consul", "etcd", "container_api", "registry", "s3":
 			hasCloud = true
 		case "mongodb":
 			hasWire = true
 			hasMongo = true
-		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "dns", "smtp", "websocket", "search":
+		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "nats", "dns", "smtp", "websocket", "search":
 			hasWire = true
 		}
 	}

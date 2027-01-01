@@ -222,12 +222,18 @@ func TestContainerAPIRoutesEscapePromotionAndCrossWorkerRedemption(t *testing.T)
 	}
 
 	snap := store.Snapshot()
-	if snap.Total.ContainerAPIProbes < 15 {
-		t.Fatalf("expected ContainerAPIProbes >= 15, got %d", snap.Total.ContainerAPIProbes)
+	if snap.Total.ContainerAPIProbes < 10 {
+		t.Fatalf("expected ContainerAPIProbes >= 10, got %d", snap.Total.ContainerAPIProbes)
+	}
+	if snap.Total.RegistryProbes < 12 {
+		t.Fatalf("expected RegistryProbes >= 12, got %d", snap.Total.RegistryProbes)
 	}
 	ms := store.MetricsSnapshot()
 	if ms.TotalContainerAPIProbes != snap.Total.ContainerAPIProbes {
 		t.Fatalf("MetricsSnapshot.TotalContainerAPIProbes=%d != Snapshot.Total.ContainerAPIProbes=%d", ms.TotalContainerAPIProbes, snap.Total.ContainerAPIProbes)
+	}
+	if ms.TotalRegistryProbes != snap.Total.RegistryProbes {
+		t.Fatalf("MetricsSnapshot.TotalRegistryProbes=%d != Snapshot.Total.RegistryProbes=%d", ms.TotalRegistryProbes, snap.Total.RegistryProbes)
 	}
 }
 
@@ -340,7 +346,8 @@ func TestContainerAPICustomProfileOpSecAndNoRouteConflicts(t *testing.T) {
 	if r1.Code != http.StatusOK {
 		t.Fatalf("k8s-platform-ops /registry/v2/_catalog failed: %d", r1.Code)
 	}
-	if ks.Snapshot().Total.ContainerAPIProbes != 0 {
-		t.Fatalf("k8s-platform-ops /registry/v2/_catalog triggered ContainerAPIProbes=%d, want 0", ks.Snapshot().Total.ContainerAPIProbes)
+	if ks.Snapshot().Total.ContainerAPIProbes != 0 || ks.Snapshot().Total.RegistryProbes != 0 {
+		t.Fatalf("k8s-platform-ops /registry/v2/_catalog triggered ContainerAPIProbes=%d RegistryProbes=%d, want 0/0",
+			ks.Snapshot().Total.ContainerAPIProbes, ks.Snapshot().Total.RegistryProbes)
 	}
 }

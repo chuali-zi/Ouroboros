@@ -176,7 +176,7 @@ func TestRecordSOCKSProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatalf("HTTP redemption of ChannelSOCKS token failed: err=%v out=%+v", err, httpRedeem)
 	}
 
-	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.3.0 output.
+	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v8.0.0 output.
 	snap := store.Snapshot()
 	if snap.Total.SOCKSProbes != 2 || snap.Total.Correlations < 2 || snap.Total.Pivots < 1 {
 		t.Fatalf("unexpected totals: socks=%d corr=%d pivots=%d",
@@ -295,7 +295,7 @@ func TestRecordSOCKSProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v7.3.0"`, `"socks_decoy"`, `"/socks5/imds"`, `"SOCKS5"`} {
+	for _, want := range []string{`"v8.0.0"`, `"socks_decoy"`, `"/socks5/imds"`, `"SOCKS5"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}
