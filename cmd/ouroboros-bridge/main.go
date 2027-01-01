@@ -1,4 +1,4 @@
-// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v7.3
+// Command ouroboros-bridge compiles pre-pentest assessments into Ouroboros v8.0
 // dynamic defense artifacts (scenario.json, nginx-defense.conf, envoy-routes.json,
 // defense-plan.json, and optional federation-mesh.json), emits zero-refactor
 // virtual-patch and active containment rules (nginx, envoy, k8s-netpol, modsec)
@@ -28,9 +28,9 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 )
 
-const version = "v7.3.0"
+const version = "v8.0.0"
 
-const usage = `ouroboros-bridge — Ouroboros v7.3.0 Pre-Pentest-to-Dynamic-Defense Compiler
+const usage = `ouroboros-bridge — Ouroboros v8.0.0 Pre-Pentest-to-Dynamic-Defense Compiler
   ouroboros-bridge compile [-bundle <file>] [-report <file>] [-generic <file>] [-governance <file>] [-nodes <comma-list>] [-out <dir>] [-strict]
   ouroboros-bridge mitigate -in <findings.json|policy.json> -format nginx|envoy|k8s-netpol|modsec [-verdicts <iocs.json>] [-decoy-upstream 127.0.0.1:8080] [-namespace default] [-out <file|->]
   ouroboros-bridge diff -old <plan-or-dir> -new <plan-or-dir> [-retire-out <file>] [-json]

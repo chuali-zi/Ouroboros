@@ -31,6 +31,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
+	"github.com/chuali-zi/Ouroboros/internal/natsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -173,6 +174,7 @@ type gauntletStack struct {
 	socksAddr     string
 	mongoAddr     string
 	kafkaAddr     string
+	natsAddr      string
 
 	decoyCancel context.CancelFunc
 	decoyDones  []chan error
@@ -350,7 +352,7 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	}
 	st.edgeURL = "http://" + st.edgeAddr
 
-	// 6. All 13 real loopback wire-protocol decoys bound to the same engine.Store.
+	// 6. All 14 real loopback wire-protocol decoys bound to the same engine.Store.
 	decoyCtx, decoyCancel := context.WithCancel(ctx)
 	st.decoyCancel = decoyCancel
 
@@ -713,6 +715,34 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	st.decoyDones = append(st.decoyDones, kafkadone)
 	go func() { kafkadone <- kafkasrv.Serve(decoyCtx, kafkaln) }()
 
+	// 6n. NATS/JetStream messaging wire-protocol decoy
+	natsln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(fmt.Errorf("listen nats decoy: %w", err))
+	}
+	st.natsAddr = natsln.Addr().String()
+	natscfg := natsdecoy.DefaultConfig()
+	natscfg.World = world
+	natscfg.DelayMin = 0
+	natscfg.DelayMax = 0
+	natscfg.TokenChannel = scene.ChannelNATS
+	natscfg.SigningKey = store.EpochWindow().Current.SigningKey
+	natscfg.VerifyToken = verifyFn
+	natscfg.MintToken = func(req natsdecoy.MintRequest) (string, string, bool) {
+		ch := req.Channel
+		if ch == 0 {
+			ch = scene.ChannelNATS
+		}
+		return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+	}
+	natscfg.OnProbe = func(p natsdecoy.Probe) {
+		_, _ = store.RecordNATSProbe(natsProbeToEngine(p))
+	}
+	natssrv := natsdecoy.New(natscfg)
+	natsdone := make(chan error, 1)
+	st.decoyDones = append(st.decoyDones, natsdone)
+	go func() { natsdone <- natssrv.Serve(decoyCtx, natsln) }()
+
 	return st, nil
 }
 
@@ -810,7 +840,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 		"/_ping",
 		"/version",
 		"/containers",
-		"/v2",
+		"/v2", // covers C9 OCI Registry v2 (/v2/, /v2/_catalog, /v2/<repo>/tags/list, manifests, blobs) via segment-prefix matching
 		"/v1/sys",
 		"/v1/secret",
 		"/v1/auth/token",
@@ -854,7 +884,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 }
 
 // Run executes the full 5-archetype autonomous adversary gauntlet against a
-// live local loopback stack (Site + Console + Edge Proxy + 13 Wire Decoys +
+// live local loopback stack (Site + Console + Edge Proxy + 14 Wire Decoys +
 // Mock Prod Origin) and performs offline forensics.Analyze verification over
 // the drained JSONL telemetry log.
 func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
@@ -1100,7 +1130,7 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	mitreCovered = sortedUniqueStrings(mitreCovered)
 
 	// Aggregate verified HoneyToken channels across all attack archetypes + store tokens.
-	channels := make([]string, 0, 30)
+	channels := make([]string, 0, 32)
 	for _, ar := range attackResults {
 		channels = append(channels, ar.ChannelsVerified...)
 	}
@@ -1157,6 +1187,12 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	}
 	if snap.Total.KafkaProbes == 0 {
 		failures = append(failures, "store total kafka_probes=0")
+	}
+	if snap.Total.NATSProbes == 0 {
+		failures = append(failures, "store total nats_probes=0")
+	}
+	if snap.Total.RegistryProbes == 0 {
+		failures = append(failures, "store total registry_probes=0")
 	}
 	if snap.Total.AgentTrapProbes < 3 {
 		failures = append(failures, fmt.Sprintf("store total agent_trap_probes=%d < 3", snap.Total.AgentTrapProbes))
@@ -1749,5 +1785,49 @@ func kafkaProbeToEngine(p kafkadecoy.Probe) engine.KafkaProbe {
 		BytesRead:       p.BytesRead,
 		BytesWritten:    p.BytesWritten,
 		StallMS:         p.StallMS,
+	}
+}
+
+func natsProbeToEngine(p natsdecoy.Probe) engine.NATSProbe {
+	var issued []engine.NATSIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.NATSIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.NATSIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.NATSProbe{
+		RemoteIP:          remoteIP,
+		ClientName:        p.ClientName,
+		ClientLang:        p.ClientLang,
+		Username:          p.Username,
+		AuthAttempted:     p.AuthAttempted,
+		AuthPayloadLen:    p.AuthPayloadLen,
+		WriteAttempted:    p.WriteAttempted,
+		Commands:          p.Commands,
+		CommandCount:      p.CommandCount,
+		Subscriptions:     p.Subscriptions,
+		PublishedSubjects: p.PublishedSubjects,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
 	}
 }

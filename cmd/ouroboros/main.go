@@ -1,4 +1,4 @@
-// Command ouroboros runs the Ouroboros v7.3.0 active-defense decoy server,
+// Command ouroboros runs the Ouroboros v8.0.0 active-defense decoy server,
 // its isolated loopback-only observer console (with cluster control plane,
 // OASIS SARIF 2.1.0 active-defense export, and signed incident evidence bundle
 // export), optional native TLS/JA4 listener, optional async SIEM/SOAR telemetry
@@ -51,6 +51,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
+	"github.com/chuali-zi/Ouroboros/internal/natsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -63,10 +64,10 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/tlsfp"
 )
 
-const version = "v7.3.0"
+const version = "v8.0.0"
 
 const usage = `Ouroboros / 衔尾蛇 — 面向自主进攻型 AI Agent 的主动防御循环蜜罐
-  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-socks-listen ""] [-mongo-listen ""] [-kafka-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""] [-siem-format ""] [-siem-url ""] [-siem-token-file ""] [-siem-index ""] [-evidence-key-file ""]
+  ouroboros serve [-listen 127.0.0.1:8080] [-tls-listen ""] [-tls-cert ""] [-tls-key ""] [-console 127.0.0.1:8081] [-ssh-listen ""] [-redis-listen ""] [-pg-listen ""] [-mysql-listen ""] [-ldap-listen ""] [-memcached-listen ""] [-dns-listen ""] [-smtp-listen ""] [-amqp-listen ""] [-grpc-listen ""] [-mqtt-listen ""] [-socks-listen ""] [-mongo-listen ""] [-kafka-listen ""] [-nats-listen ""] [-fed-listen ""] [-fed-peers ""] [-fed-key-file ""] [-node-id ""] [-bundle-file ""] [-bundle-key-file ""] [-log-max-bytes 0] [-log-max-backups 3] [-canary-key-file ""] [-siem-format ""] [-siem-url ""] [-siem-token-file ""] [-siem-index ""] [-evidence-key-file ""]
   ouroboros check [-scenario config/default.json]
   ouroboros doctor [-scenario <file>] [-key-file <file>] [-fed-key-file <file>] [-tls-cert <file> -tls-key <file>] [-plan <file|dir>] [-dir <bundle-dir>] [-bundle-file <file> -bundle-key-file <file>] [-live-console <url>] [-json]
   ouroboros forensics -in <jsonl|-> [-format markdown|json|sigma|iocs-csv|timeline|timeline-json|sarif|cef|syslog|splunk-hec|ecs|bundle] [-campaign <id>] [-siem-index <idx>] [-evidence-key-file <file>] [-out <file|->]
@@ -180,7 +181,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	webhookURL := flags.String("webhook", "", "async HTTP/HTTPS webhook alert URL")
 	webhookSecret := flags.String("webhook-secret", "", "HMAC-SHA256 signing secret for X-Ouroboros-Signature-256 (never echoed)")
 
-	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen, socksListen, mongoListen, kafkaListen string
+	var listen, tlsListen, tlsCertFile, tlsKeyFile, ops, keyFile, sshListen, redisListen, pgListen, mysqlListen, ldapListen, memcachedListen, dnsListen, smtpListen, amqpListen, grpcListen, mqttListen, socksListen, mongoListen, kafkaListen, natsListen string
 	var fedListen, fedPeersRaw, fedKeyFile, nodeID, bundleFile, bundleKeyFile, canaryKeyFile string
 	var siemFormat, siemURL, siemTokenFile, siemIndex, evidenceKeyFile string
 	if cmd == "serve" {
@@ -204,6 +205,7 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		flags.StringVar(&socksListen, "socks-listen", "", "optional SOCKS5 (RFC 1928/1929) internal proxy pivot decoy listen address (e.g. 0.0.0.0:1080, :1080, empty=off)")
 		flags.StringVar(&mongoListen, "mongo-listen", "", "optional MongoDB Wire Protocol (OP_MSG/OP_QUERY) decoy listen address (e.g. 0.0.0.0:27017, :27017, empty=off)")
 		flags.StringVar(&kafkaListen, "kafka-listen", "", "optional Apache Kafka binary wire protocol decoy listen address (e.g. 0.0.0.0:9092, :9092, empty=off)")
+		flags.StringVar(&natsListen, "nats-listen", "", "optional NATS/JetStream text wire-protocol decoy listen address (e.g. 0.0.0.0:4222, :4222, empty=off)")
 		flags.StringVar(&fedListen, "fed-listen", "", "optional HMAC federation ingest listen address (e.g. 0.0.0.0:8444, empty=off)")
 		flags.StringVar(&fedPeersRaw, "fed-peers", "", "optional comma-separated peer federation URLs")
 		flags.StringVar(&fedKeyFile, "fed-key-file", "", "owner-only (0600) HMAC shared key file for federation (required with -fed-listen or -fed-peers)")
@@ -1082,6 +1084,39 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 		})
 	}
 
+	var natsLn net.Listener
+	if natsListen != "" {
+		natsLn, err = server.Listen(natsListen)
+		if err != nil {
+			return fmt.Errorf("listen -nats-listen: %w", err)
+		}
+		defer natsLn.Close()
+		natsCfg := natsdecoy.DefaultConfig()
+		natsCfg.World = w
+		natsCfg.DelayMin = l.DelayMin
+		natsCfg.DelayMax = l.DelayMax
+		natsCfg.TokenChannel = scene.ChannelNATS
+		natsCfg.SigningKey = store.EpochWindow().Current.SigningKey
+		natsCfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+			return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+		}
+		natsCfg.MintToken = func(req natsdecoy.MintRequest) (string, string, bool) {
+			ch := req.Channel
+			if ch == 0 {
+				ch = scene.ChannelNATS
+			}
+			return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+		}
+		natsCfg.OnProbe = func(p natsdecoy.Probe) {
+			_, _ = store.RecordNATSProbe(toEngineNATSProbe(p))
+		}
+		natsSrv := natsdecoy.New(natsCfg)
+		ln := natsLn
+		decoys = append(decoys, func(runCtx context.Context) error {
+			return natsSrv.Serve(runCtx, ln)
+		})
+	}
+
 	fmt.Fprintln(out, "Target:", targetURL)
 	if tlsLn != nil {
 		tlsMode := "ephemeral self-signed"
@@ -1132,6 +1167,9 @@ func runWithInput(ctx context.Context, args []string, in io.Reader, out io.Write
 	}
 	if kafkaLn != nil {
 		fmt.Fprintln(out, "Kafka Decoy:", kafkaLn.Addr().String())
+	}
+	if natsLn != nil {
+		fmt.Fprintln(out, "NATS Decoy:", natsLn.Addr().String())
 	}
 	if fedHub != nil {
 		fedListenLabel := "off"
@@ -1779,6 +1817,50 @@ func toEngineKafkaProbe(p kafkadecoy.Probe) engine.KafkaProbe {
 		BytesRead:       p.BytesRead,
 		BytesWritten:    p.BytesWritten,
 		StallMS:         p.StallMS,
+	}
+}
+
+func toEngineNATSProbe(p natsdecoy.Probe) engine.NATSProbe {
+	var issued []engine.NATSIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.NATSIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.NATSIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.NATSProbe{
+		RemoteIP:          remoteIP,
+		ClientName:        p.ClientName,
+		ClientLang:        p.ClientLang,
+		Username:          p.Username,
+		AuthAttempted:     p.AuthAttempted,
+		AuthPayloadLen:    p.AuthPayloadLen,
+		WriteAttempted:    p.WriteAttempted,
+		Commands:          slices.Clone(p.Commands),
+		CommandCount:      p.CommandCount,
+		Subscriptions:     slices.Clone(p.Subscriptions),
+		PublishedSubjects: slices.Clone(p.PublishedSubjects),
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
 	}
 }
 
@@ -2586,7 +2668,7 @@ func inferLiveConfidenceTier(ev engine.Event, sigNames []string) string {
 func isLiveProbeRoute(rk string) bool {
 	switch strings.ToLower(rk) {
 	case "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy", "ldap_decoy",
-		"memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy",
+		"memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy", "nats_decoy",
 		"dns_decoy", "smtp_decoy", "ws_decoy", "recon_env", "recon_git", "labyrinth_git":
 		return true
 	}
@@ -2596,6 +2678,7 @@ func isLiveProbeRoute(rk string) bool {
 		strings.HasPrefix(lrk, "etcd_") ||
 		strings.HasPrefix(lrk, "search_") ||
 		strings.HasPrefix(lrk, "agent_trap_") ||
+		strings.HasPrefix(lrk, "registry_") ||
 		strings.HasPrefix(lrk, "container_api_") ||
 		strings.HasPrefix(lrk, "cloud_meta_") ||
 		strings.HasPrefix(lrk, "labyrinth_s3_") ||
@@ -2635,6 +2718,8 @@ func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
 		return "mongodb"
 	case rk == "kafka_decoy" || m == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
 		return "kafka"
+	case rk == "nats_decoy" || m == "NATS" || lp == "/nats" || strings.HasPrefix(lp, "/nats/"):
+		return "nats"
 	case rk == "dns_decoy" || m == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || m == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2651,8 +2736,13 @@ func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
 		return "search"
 	case strings.HasPrefix(rk, "agent_trap_") || isLiveAgentTrapPath(lp):
 		return "agent_trap"
-	case strings.HasPrefix(rk, "container_api_") ||
-		lp == "/_ping" || lp == "/version" || lp == "/containers/json" || lp == "/containers/create" ||
+	case strings.HasPrefix(rk, "registry_"):
+		return "registry"
+	case strings.HasPrefix(rk, "container_api_"):
+		return "container_api"
+	case isLiveRegistryPath(lp):
+		return "registry"
+	case lp == "/_ping" || lp == "/version" || lp == "/containers/json" || lp == "/containers/create" ||
 		strings.HasPrefix(lp, "/containers/") || lp == "/images/json" || strings.HasPrefix(lp, "/images/") ||
 		lp == "/v2" || strings.HasPrefix(lp, "/v2/"):
 		return "container_api"
@@ -2680,6 +2770,8 @@ func inferLiveProtocol(routeKind, method, reqPath, userAgent string) string {
 		return "mongodb"
 	case rk == "" && m == "" && strings.HasPrefix(ua, "kafka-client/"):
 		return "kafka"
+	case rk == "" && m == "" && strings.HasPrefix(ua, "nats-client/"):
+		return "nats"
 	case m != "" || lp != "" || rk != "":
 		return "http"
 	default:
@@ -2696,6 +2788,7 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 	}
 	ua := strings.ToLower(userAgent)
 	ta := strings.ToLower(tokenAction)
+	isLegacyContainerAPI := strings.HasPrefix(rk, "container_api_")
 
 	hasRule := func(targets ...string) bool {
 		lr := strings.ToLower(rule)
@@ -2753,9 +2846,10 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 	if rk == "labyrinth_git" || strings.HasPrefix(rk, "labyrinth_s3_") ||
 		rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" ||
 		rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" ||
-		rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || strings.HasPrefix(rk, "ai_gateway_") ||
+		rk == "mqtt_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "nats_decoy" ||
+		strings.HasPrefix(rk, "registry_") || strings.HasPrefix(rk, "ai_gateway_") ||
 		m == "REDIS" || m == "POSTGRES" || m == "MYSQL" || m == "MEMCACHED" ||
-		m == "AMQP" || m == "GRPC" || m == "MQTT" || m == "MONGODB" || m == "KAFKA" ||
+		m == "AMQP" || m == "GRPC" || m == "MQTT" || m == "MONGODB" || m == "KAFKA" || m == "NATS" ||
 		lp == "/s3" || strings.HasPrefix(lp, "/s3/") ||
 		lp == "/mysql" || strings.HasPrefix(lp, "/mysql/") ||
 		lp == "/memcached" || strings.HasPrefix(lp, "/memcached/") ||
@@ -2765,13 +2859,16 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 		lp == "/mongo" || strings.HasPrefix(lp, "/mongo/") ||
 		lp == "/mongodb" || strings.HasPrefix(lp, "/mongodb/") ||
 		lp == "/kafka" || strings.HasPrefix(lp, "/kafka/") ||
+		lp == "/nats" || strings.HasPrefix(lp, "/nats/") ||
+		(!isLegacyContainerAPI && isLiveRegistryPath(lp)) ||
 		lp == "/v1/models" || lp == "/v1/chat/completions" || lp == "/v1/files" ||
 		lp == "/api/v1/rag" || strings.HasPrefix(lp, "/api/v1/rag/") ||
 		(proto == "amqp" && strings.HasPrefix(ua, "amqp-client/")) ||
 		(proto == "grpc" && strings.HasPrefix(ua, "grpc-client/")) ||
 		(proto == "mqtt" && strings.HasPrefix(ua, "mqtt-client/")) ||
 		(proto == "mongodb" && strings.HasPrefix(ua, "mongo-client/")) ||
-		(proto == "kafka" && strings.HasPrefix(ua, "kafka-client/")) {
+		(proto == "kafka" && strings.HasPrefix(ua, "kafka-client/")) ||
+		(proto == "nats" && strings.HasPrefix(ua, "nats-client/")) {
 		ids = append(ids, "T1213")
 	}
 	// 8. T1190 Exploit Public-Facing Application
@@ -2794,10 +2891,11 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 		ids = append(ids, "T1071.003")
 	}
 	// 11. T1610 Deploy Container
-	if strings.HasPrefix(rk, "container_api_") ||
-		strings.Contains(strings.ToLower(summary), "container_escape_attempt") ||
-		lp == "/containers/create" || lp == "/containers/json" || lp == "/images/json" ||
-		lp == "/v2" || strings.HasPrefix(lp, "/v2/") {
+	if !strings.HasPrefix(rk, "registry_") &&
+		(strings.HasPrefix(rk, "container_api_") ||
+			strings.Contains(strings.ToLower(summary), "container_escape_attempt") ||
+			lp == "/containers/create" || lp == "/containers/json" || lp == "/images/json" ||
+			((lp == "/v2" || strings.HasPrefix(lp, "/v2/")) && !isLiveRegistryPath(lp))) {
 		ids = append(ids, "T1610")
 	}
 	// 12. T1087.002 Domain Account Discovery (LDAP)
@@ -2809,8 +2907,9 @@ func inferLiveMITRE(routeKind, method, reqPath, userAgent, proto, tokenAction st
 		isLiveVaultPath(lp) || isLiveConsulPath(lp) || strings.HasPrefix(lp, "/v3/") {
 		ids = append(ids, "T1555.006")
 	}
-	// 14. T1530 Data from Cloud Storage (Search)
-	if strings.HasPrefix(rk, "search_") || isLiveSearchPath(lp) {
+	// 14. T1530 Data from Cloud Storage (Search / OCI Registry v2)
+	if strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "registry_") ||
+		isLiveSearchPath(lp) || (!isLegacyContainerAPI && isLiveRegistryPath(lp)) {
 		ids = append(ids, "T1530")
 	}
 	return ids
@@ -2854,7 +2953,121 @@ func isLiveSearchPath(p string) bool {
 	case "/_cluster/health", "/_cat/indices", "/_cat/nodes", "/_mapping", "/_search":
 		return true
 	}
-	return strings.HasSuffix(p, "/_search") && len(p) > len("/_search")+1
+	const searchSuffix = "/_search"
+	if len(p) <= len(searchSuffix)+1 || !strings.HasPrefix(p, "/") || !strings.HasSuffix(p, searchSuffix) {
+		return false
+	}
+	idx := p[1 : len(p)-len(searchSuffix)]
+	return isLiveValidSearchIndex(idx)
+}
+
+func isLiveValidSearchIndex(idx string) bool {
+	if len(idx) < 1 || len(idx) > 64 || strings.Contains(idx, "..") {
+		return false
+	}
+	switch idx {
+	case "s3", "v1", "v2", "v3", "api", "apis", "latest", "containers", "images", "mcp", "graphql", "ws":
+		return false
+	}
+	c0 := idx[0]
+	if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+		return false
+	}
+	for i := 1; i < len(idx); i++ {
+		c := idx[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isLiveHexLower(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+func isLiveRegistryPath(p string) bool {
+	if len(p) > 1 && strings.HasSuffix(p, "/") {
+		p = strings.TrimSuffix(p, "/")
+	}
+	if p == "/v2" || p == "/v2/_catalog" {
+		return true
+	}
+	if !strings.HasPrefix(p, "/v2/") {
+		return false
+	}
+	rest := p[len("/v2/"):]
+	if strings.HasSuffix(rest, "/tags/list") {
+		repo := strings.TrimSuffix(rest, "/tags/list")
+		return isValidLiveRegistryRepoName(repo)
+	}
+	if idx := strings.LastIndex(rest, "/manifests/"); idx > 0 {
+		repo := rest[:idx]
+		ref := rest[idx+len("/manifests/"):]
+		return isValidLiveRegistryRepoName(repo) && isValidLiveRegistryRef(ref)
+	}
+	if idx := strings.LastIndex(rest, "/blobs/"); idx > 0 {
+		repo := rest[:idx]
+		digest := rest[idx+len("/blobs/"):]
+		return isValidLiveRegistryRepoName(repo) && isValidLiveRegistryDigest(digest)
+	}
+	return false
+}
+
+func isValidLiveRegistryRepoName(repo string) bool {
+	if len(repo) < 1 || len(repo) > 128 || strings.Contains(repo, "..") {
+		return false
+	}
+	segs := strings.Split(repo, "/")
+	if len(segs) < 1 || len(segs) > 4 {
+		return false
+	}
+	for _, seg := range segs {
+		if len(seg) == 0 {
+			return false
+		}
+		c0 := seg[0]
+		if !((c0 >= 'a' && c0 <= 'z') || (c0 >= '0' && c0 <= '9')) {
+			return false
+		}
+		for i := 1; i < len(seg); i++ {
+			c := seg[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func isValidLiveRegistryRef(ref string) bool {
+	if isValidLiveRegistryDigest(ref) {
+		return true
+	}
+	if len(ref) < 1 || len(ref) > 128 || ref == "." || strings.Contains(ref, "..") {
+		return false
+	}
+	for i := 0; i < len(ref); i++ {
+		c := ref[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+func isValidLiveRegistryDigest(d string) bool {
+	const prefix = "sha256:"
+	return strings.HasPrefix(d, prefix) && len(d) == len(prefix)+64 && isLiveHexLower(d[len(prefix):])
 }
 
 func isLiveSensitiveParamKey(key string) bool {

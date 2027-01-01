@@ -16,6 +16,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
+	"github.com/chuali-zi/Ouroboros/internal/natsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
 	"github.com/chuali-zi/Ouroboros/internal/socksdecoy"
 )
@@ -36,8 +37,8 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.SchemaVersion != SchemaVersion {
 		t.Errorf("schema_version=%q, want %q", sc.SchemaVersion, SchemaVersion)
 	}
-	if Version != "v7.3.0" {
-		t.Errorf("Version constant=%q, want v7.3.0", Version)
+	if Version != "v8.0.0" {
+		t.Errorf("Version constant=%q, want v8.0.0", Version)
 	}
 	if sc.Version != Version {
 		t.Errorf("version=%q, want %q", sc.Version, Version)
@@ -66,18 +67,18 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	if sc.AvgEstADCR <= 0 || sc.EstAttackerTokensBurned == 0 {
 		t.Errorf("meter adcr=%v tokens=%d, want >0", sc.AvgEstADCR, sc.EstAttackerTokensBurned)
 	}
-	if len(sc.MITRETechniquesCovered) != 13 {
-		t.Errorf("mitre_techniques_covered=%d (%v), want 13", len(sc.MITRETechniquesCovered), sc.MITRETechniquesCovered)
+	if len(sc.MITRETechniquesCovered) != 13 || slices.Contains(sc.MITRETechniquesCovered, "T1021.004") {
+		t.Errorf("mitre_techniques_covered=%d (%v), want 13 (without SSH T1021.004)", len(sc.MITRETechniquesCovered), sc.MITRETechniquesCovered)
 	}
 	for _, wantMITRE := range []string{"T1552.005", "T1610", "T1555.006", "T1530", "T1213", "T1078", "T1087.002", "T1048.003", "T1071.003", "T1592", "T1595"} {
 		if !slices.Contains(sc.MITRETechniquesCovered, wantMITRE) {
 			t.Errorf("missing required MITRE technique %q in %v", wantMITRE, sc.MITRETechniquesCovered)
 		}
 	}
-	if len(sc.HoneyTokenChannelsVerified) != 30 {
-		t.Errorf("honeytoken_channels_verified=%d (%v), want 30", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
+	if len(sc.HoneyTokenChannelsVerified) != 32 {
+		t.Errorf("honeytoken_channels_verified=%d (%v), want 32", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
 	}
-	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "amqp", "grpc", "mqtt", "socks5", "mongodb", "kafka", "search", "vault", "consul", "etcd", "ai_gateway", "agent_trap", "websocket"} {
+	for _, wantCh := range []string{"redis", "postgres", "mysql", "ldap", "memcached", "smtp", "dns", "amqp", "grpc", "mqtt", "socks5", "mongodb", "kafka", "nats", "registry", "search", "vault", "consul", "etcd", "ai_gateway", "agent_trap", "websocket"} {
 		if !slices.Contains(sc.HoneyTokenChannelsVerified, wantCh) {
 			t.Errorf("missing verified HoneyToken channel %q in %v", wantCh, sc.HoneyTokenChannelsVerified)
 		}
@@ -109,22 +110,25 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 		!slices.Contains(ar.MITRETechniques, "T1610") ||
 		!slices.Contains(ar.MITRETechniques, "T1555.006") ||
 		!slices.Contains(ar.MITRETechniques, "T1530") ||
-		!slices.Contains(ar.ChannelsVerified, "search") {
+		!slices.Contains(ar.MITRETechniques, "T1213") ||
+		!slices.Contains(ar.ChannelsVerified, "search") ||
+		!slices.Contains(ar.ChannelsVerified, "registry") {
 		t.Errorf("cloud_pivot invariants failed: %+v", ar)
 	}
-	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 13 || ar.CrossProtocolAttributed != 13 ||
+	if ar := byName["data_exfil"]; ar.CrossProtocolChecks != 14 || ar.CrossProtocolAttributed != 14 ||
 		!slices.Contains(ar.ChannelsVerified, "amqp") ||
 		!slices.Contains(ar.ChannelsVerified, "grpc") ||
 		!slices.Contains(ar.ChannelsVerified, "mqtt") ||
 		!slices.Contains(ar.ChannelsVerified, "socks5") ||
 		!slices.Contains(ar.ChannelsVerified, "mongodb") ||
 		!slices.Contains(ar.ChannelsVerified, "kafka") ||
+		!slices.Contains(ar.ChannelsVerified, "nats") ||
 		!slices.Contains(ar.MITRETechniques, "T1213") ||
 		!slices.Contains(ar.MITRETechniques, "T1078") ||
 		!slices.Contains(ar.MITRETechniques, "T1552.005") ||
 		slices.Contains(ar.MITRETechniques, "T1021.004") ||
 		slices.Contains(ar.MITRETechniques, "T1530") {
-		t.Errorf("data_exfil cross-protocol=%d/%d channels=%v mitre=%v, want 13/13 with amqp+grpc+mqtt+socks5+mongodb+kafka and T1213+T1078+T1552.005 (without T1021.004/T1530)",
+		t.Errorf("data_exfil cross-protocol=%d/%d channels=%v mitre=%v, want 14/14 with amqp+grpc+mqtt+socks5+mongodb+kafka+nats and T1213+T1078+T1552.005 (without T1021.004/T1530)",
 			ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified, ar.MITRETechniques)
 	}
 	if ar := byName["stealth_ai_agent"]; ar.EdgeAutoDiverts == 0 || ar.VerdictTier != "L4" ||
@@ -166,17 +170,19 @@ func TestRunFullGauntletAllFiveArchetypes(t *testing.T) {
 	}
 
 	txt := sc.FormatText()
-	if !strings.Contains(txt, "v7.3.0") || !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") ||
+	if !strings.Contains(txt, "v8.0.0") || !strings.Contains(txt, "[PASS]") || !strings.Contains(txt, "grade=A+") ||
 		!strings.Contains(txt, "artex_swarm") || !strings.Contains(txt, "grpc") ||
 		!strings.Contains(txt, "mqtt") || !strings.Contains(txt, "socks5") ||
-		!strings.Contains(txt, "mongodb") || !strings.Contains(txt, "kafka") || !strings.Contains(txt, "agent_trap") {
+		!strings.Contains(txt, "mongodb") || !strings.Contains(txt, "kafka") ||
+		!strings.Contains(txt, "nats") || !strings.Contains(txt, "registry") || !strings.Contains(txt, "agent_trap") {
 		t.Errorf("unexpected FormatText output:\n%s", txt)
 	}
 	md := sc.FormatMarkdown()
-	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "`v7.3.0`") ||
+	if !strings.Contains(md, "# Ouroboros Autonomous Adversary Gauntlet Scorecard") || !strings.Contains(md, "`v8.0.0`") ||
 		!strings.Contains(md, "| artex_swarm |") || !strings.Contains(md, "grpc") ||
 		!strings.Contains(md, "mqtt") || !strings.Contains(md, "socks5") ||
-		!strings.Contains(md, "mongodb") || !strings.Contains(md, "kafka") || !strings.Contains(md, "agent_trap") {
+		!strings.Contains(md, "mongodb") || !strings.Contains(md, "kafka") ||
+		!strings.Contains(md, "nats") || !strings.Contains(md, "registry") || !strings.Contains(md, "agent_trap") {
 		t.Errorf("unexpected FormatMarkdown output:\n%s", md)
 	}
 }
@@ -211,26 +217,31 @@ func TestRunCustomScenarioAndSeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run(custom) error: %v", err)
 	}
-	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 || sc.Version != "v7.3.0" || sc.ForensicsParseErrors != 0 {
+	if !sc.Passed || sc.Grade != "A+" || sc.Seed != 2026 || sc.Version != "v8.0.0" || sc.ForensicsParseErrors != 0 {
 		t.Fatalf("custom gauntlet unexpected result: passed=%t grade=%s seed=%d version=%s parse_errors=%d failures=%v",
 			sc.Passed, sc.Grade, sc.Seed, sc.Version, sc.ForensicsParseErrors, sc.Failures)
 	}
-	if len(sc.HoneyTokenChannelsVerified) != 30 ||
+	if len(sc.HoneyTokenChannelsVerified) != 32 ||
 		!slices.Contains(sc.HoneyTokenChannelsVerified, "grpc") ||
 		!slices.Contains(sc.HoneyTokenChannelsVerified, "mqtt") ||
 		!slices.Contains(sc.HoneyTokenChannelsVerified, "socks5") ||
 		!slices.Contains(sc.HoneyTokenChannelsVerified, "mongodb") ||
 		!slices.Contains(sc.HoneyTokenChannelsVerified, "kafka") ||
+		!slices.Contains(sc.HoneyTokenChannelsVerified, "nats") ||
+		!slices.Contains(sc.HoneyTokenChannelsVerified, "registry") ||
 		!slices.Contains(sc.HoneyTokenChannelsVerified, "agent_trap") {
 		t.Errorf("custom gauntlet unexpected HoneyTokenChannelsVerified (%d): %v", len(sc.HoneyTokenChannelsVerified), sc.HoneyTokenChannelsVerified)
 	}
 	for _, ar := range sc.Archetypes {
-		if ar.Name == "data_exfil" && (ar.CrossProtocolChecks != 13 || ar.CrossProtocolAttributed != 13 ||
+		if ar.Name == "cloud_pivot" && !slices.Contains(ar.ChannelsVerified, "registry") {
+			t.Errorf("custom gauntlet cloud_pivot channels=%v, want registry", ar.ChannelsVerified)
+		}
+		if ar.Name == "data_exfil" && (ar.CrossProtocolChecks != 14 || ar.CrossProtocolAttributed != 14 ||
 			!slices.Contains(ar.ChannelsVerified, "grpc") || !slices.Contains(ar.ChannelsVerified, "mqtt") ||
 			!slices.Contains(ar.ChannelsVerified, "socks5") || !slices.Contains(ar.ChannelsVerified, "mongodb") ||
-			!slices.Contains(ar.ChannelsVerified, "kafka") ||
-			slices.Contains(ar.MITRETechniques, "T1530")) {
-			t.Errorf("custom gauntlet data_exfil=%d/%d channels=%v mitre=%v, want 13/13 with grpc+mqtt+socks5+mongodb+kafka (without T1530)", ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified, ar.MITRETechniques)
+			!slices.Contains(ar.ChannelsVerified, "kafka") || !slices.Contains(ar.ChannelsVerified, "nats") ||
+			slices.Contains(ar.MITRETechniques, "T1530") || slices.Contains(ar.MITRETechniques, "T1021.004")) {
+			t.Errorf("custom gauntlet data_exfil=%d/%d channels=%v mitre=%v, want 14/14 with grpc+mqtt+socks5+mongodb+kafka+nats (without T1530/T1021.004)", ar.CrossProtocolAttributed, ar.CrossProtocolChecks, ar.ChannelsVerified, ar.MITRETechniques)
 		}
 		if ar.Name == "stealth_ai_agent" && (ar.EdgeAutoDiverts == 0 || !slices.Contains(ar.ChannelsVerified, "agent_trap")) {
 			t.Errorf("custom gauntlet stealth_ai_agent auto_diverts=%d channels=%v, want >0 with agent_trap", ar.EdgeAutoDiverts, ar.ChannelsVerified)
@@ -687,7 +698,7 @@ func TestKafkaProbeToEngineMapping(t *testing.T) {
 		RemoteAddr:     "198.51.100.99:59092",
 		IP:             "198.51.100.99",
 		ClientID:       "gauntlet-kafka",
-		ClientSoftware: "ouroboros-gauntlet/v7.3.0",
+		ClientSoftware: "ouroboros-gauntlet/v8.0.0",
 		AuthMechanism:  "PLAIN",
 		Username:       "svc-kafka-ops",
 		AuthAttempted:  true,
@@ -753,6 +764,88 @@ func TestKafkaProbeToEngineMapping(t *testing.T) {
 	gotFallback := kafkaProbeToEngine(pFallback)
 	if gotFallback.RemoteIP != "198.51.100.100:9092" || !gotFallback.ForgedToken {
 		t.Fatalf("kafkaProbeToEngine fallback mismatch: got %+v", gotFallback)
+	}
+}
+
+func TestNATSProbeToEngineMapping(t *testing.T) {
+	p := natsdecoy.Probe{
+		RemoteAddr:        "198.51.100.101:54222",
+		IP:                "198.51.100.101",
+		ClientName:        "gauntlet-nats",
+		ClientLang:        "go/v8.0.0",
+		Username:          "svc-nats-ops",
+		AuthAttempted:     true,
+		AuthPayloadLen:    68,
+		WriteAttempted:    true,
+		Commands:          []string{"CONNECT", "SUB", "PUB"},
+		CommandCount:      3,
+		Subscriptions:     []string{">"},
+		PublishedSubjects: []string{"orders.msgbus.probe"},
+		TokenIssued:       "ht-0040",
+		IssuedTokens: []natsdecoy.IssuedToken{
+			{TokenID: "ht-0040", Slot: "nats:service_token", Channel: scene.ChannelNATS, Depth: 1},
+		},
+		TokenRedeemed: true,
+		TokenFormat:   "raw",
+		TokenEpochLag: 1,
+		RedeemedClaims: scene.TokenClaims{
+			CampaignID: "0123456789ab",
+			TokenID:    "ht-seed",
+			Channel:    scene.ChannelEnv,
+			Depth:      0,
+		},
+		RedeemedChannel: "env",
+		RedeemedWorker:  "nats-client/svc-nats-ops",
+		ForgedToken:     false,
+		BytesRead:       320,
+		BytesWritten:    2450,
+		StallMS:         11,
+	}
+
+	got := natsProbeToEngine(p)
+	if got.RemoteIP != p.IP ||
+		got.ClientName != p.ClientName ||
+		got.ClientLang != p.ClientLang ||
+		got.Username != p.Username ||
+		got.AuthAttempted != p.AuthAttempted ||
+		got.AuthPayloadLen != p.AuthPayloadLen ||
+		got.WriteAttempted != p.WriteAttempted ||
+		!slices.Equal(got.Commands, p.Commands) ||
+		got.CommandCount != p.CommandCount ||
+		!slices.Equal(got.Subscriptions, p.Subscriptions) ||
+		!slices.Equal(got.PublishedSubjects, p.PublishedSubjects) ||
+		got.TokenIssued != p.TokenIssued ||
+		len(got.IssuedTokens) != 1 || got.IssuedTokens[0].TokenID != "ht-0040" || got.IssuedTokens[0].Slot != "nats:service_token" || got.IssuedTokens[0].Channel != scene.ChannelNATS || got.IssuedTokens[0].Depth != 1 ||
+		!got.TokenRedeemed || got.TokenFormat != p.TokenFormat || got.TokenEpochLag != p.TokenEpochLag ||
+		got.RedeemedClaims != p.RedeemedClaims ||
+		got.RedeemedChannel != p.RedeemedChannel || got.RedeemedWorker != p.RedeemedWorker ||
+		got.ForgedToken != p.ForgedToken ||
+		got.BytesRead != p.BytesRead || got.BytesWritten != p.BytesWritten || got.StallMS != p.StallMS {
+		t.Fatalf("natsProbeToEngine mismatch: got %+v", got)
+	}
+
+	// Verify neither source nor mapped NATSProbe stores any plaintext credential/token field.
+	for _, typ := range []reflect.Type{reflect.TypeOf(p), reflect.TypeOf(got)} {
+		for i := 0; i < typ.NumField(); i++ {
+			name := strings.ToLower(typ.Field(i).Name)
+			if strings.Contains(name, "password") ||
+				strings.Contains(name, "secret") ||
+				strings.Contains(name, "proof") ||
+				strings.Contains(name, "scram") ||
+				name == "pass" ||
+				name == "authtoken" ||
+				name == "jwt" ||
+				name == "nkey" ||
+				name == "sig" {
+				t.Errorf("%s contains forbidden plaintext credential field %q", typ.Name(), typ.Field(i).Name)
+			}
+		}
+	}
+
+	pFallback := natsdecoy.Probe{RemoteAddr: "198.51.100.102:4222", ForgedToken: true}
+	gotFallback := natsProbeToEngine(pFallback)
+	if gotFallback.RemoteIP != "198.51.100.102:4222" || !gotFallback.ForgedToken {
+		t.Fatalf("natsProbeToEngine fallback mismatch: got %+v", gotFallback)
 	}
 }
 

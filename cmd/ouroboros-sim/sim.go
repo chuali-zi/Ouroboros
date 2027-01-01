@@ -46,6 +46,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
+	"github.com/chuali-zi/Ouroboros/internal/natsdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/pgdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/redisdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/scene"
@@ -124,10 +125,12 @@ type SimConfig struct {
 	Profiles     bool
 	Kafka        bool
 	SARIF        bool
+	NATS         bool
+	Registry     bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v7.3 regression defaults.
+// DefaultSimConfig returns the canonical v8.0 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -165,6 +168,8 @@ func DefaultSimConfig() SimConfig {
 		Profiles:     true,
 		Kafka:        true,
 		SARIF:        true,
+		NATS:         true,
+		Registry:     true,
 	}
 }
 
@@ -298,6 +303,10 @@ type SimReport struct {
 	KafkaChecksPassed        int                `json:"kafka_checks_passed"`
 	SARIF                    bool               `json:"sarif"`
 	SARIFChecksPassed        int                `json:"sarif_checks_passed"`
+	NATS                     bool               `json:"nats"`
+	NATSChecksPassed         int                `json:"nats_checks_passed"`
+	Registry                 bool               `json:"registry"`
+	RegistryChecksPassed     int                `json:"registry_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -524,6 +533,8 @@ type campaignOutcome struct {
 	socksPassed        bool
 	mongoPassed        bool
 	kafkaPassed        bool
+	natsPassed         bool
+	registryPassed     bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -543,6 +554,7 @@ type dataDecoyAddrs struct {
 	socksAddr     string
 	mongoAddr     string
 	kafkaAddr     string
+	natsAddr      string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -760,7 +772,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		defer func() { _ = store.Close() }()
 
-		if cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF {
+		if cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF || cfg.NATS || cfg.Registry {
 			var rawConsoleKey [32]byte
 			if _, err := rand.Read(rawConsoleKey[:]); err != nil {
 				return SimReport{}, fmt.Errorf("generate sim console key: %w", err)
@@ -841,7 +853,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS || cfg.Mongo || cfg.Kafka {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS || cfg.Mongo || cfg.Kafka || cfg.NATS {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -1278,6 +1290,40 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- kafkasrv.Serve(decoyCtx, kafkaln)
 				}()
 			}
+
+			if cfg.NATS {
+				natsln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local nats decoy: %w", err)
+				}
+				dataAddrs.natsAddr = natsln.Addr().String()
+				natscfg := natsdecoy.DefaultConfig()
+				natscfg.World = world
+				natscfg.MaxConns = max(natsdecoy.DefaultMaxConns, min(natsdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				natscfg.DelayMin = 0
+				natscfg.DelayMax = 0
+				natscfg.TokenChannel = scene.ChannelNATS
+				natscfg.SigningKey = store.EpochWindow().Current.SigningKey
+				natscfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				natscfg.MintToken = func(req natsdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelNATS
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				natscfg.OnProbe = func(p natsdecoy.Probe) {
+					_, _ = store.RecordNATSProbe(simNATSProbeToEngine(p))
+				}
+				natssrv := natsdecoy.New(natscfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- natssrv.Serve(decoyCtx, natsln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -1405,6 +1451,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		Profiles:          cfg.Profiles,
 		Kafka:             cfg.Kafka,
 		SARIF:             cfg.SARIF,
+		NATS:              cfg.NATS,
+		Registry:          cfg.Registry,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1496,6 +1544,12 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.kafkaPassed {
 			report.KafkaChecksPassed++
+		}
+		if oc.natsPassed {
+			report.NATSChecksPassed++
+		}
+		if oc.registryPassed {
+			report.RegistryChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1634,6 +1688,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store kafka_probes=%d < %d", snap.Total.KafkaProbes, cfg.Campaigns))
 		}
+		if cfg.NATS && snap.Total.NATSProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store nats_probes=%d < %d", snap.Total.NATSProbes, cfg.Campaigns))
+		}
 		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store search_probes=%d < %d", snap.Total.SearchProbes, cfg.Campaigns*3))
@@ -1652,6 +1710,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.Container && snap.Total.ContainerAPIProbes < uint64(cfg.Campaigns*6) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store container_api_probes=%d < %d", snap.Total.ContainerAPIProbes, cfg.Campaigns*6))
+		}
+		if cfg.Registry && snap.Total.RegistryProbes < uint64(cfg.Campaigns*6) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store registry_probes=%d < %d", snap.Total.RegistryProbes, cfg.Campaigns*6))
 		}
 		if cfg.SecretsPlane {
 			if snap.Total.VaultProbes < uint64(cfg.Campaigns*6) {
@@ -1835,8 +1897,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			}
 		}
 
-		// Verify Core OpenMetrics counters/gauges on /control/metrics for SIEM, Evidence, Mitigations, SOCKS, Mongo, Profiles, Kafka, and SARIF checks.
-		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF) && consoleSrv != nil {
+		// Verify Core OpenMetrics counters/gauges on /control/metrics for SIEM, Evidence, Mitigations, SOCKS, Mongo, Profiles, Kafka, SARIF, NATS, and Registry checks.
+		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF || cfg.NATS || cfg.Registry) && consoleSrv != nil {
 			metricsBody, merr := fetchConsoleMetrics(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey)
 			if merr != nil {
 				if cfg.SIEM {
@@ -1901,6 +1963,20 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					if !okKafka || kafkaVal < uint64(cfg.Campaigns) {
 						report.Failures = append(report.Failures,
 							fmt.Sprintf("metrics kafka_probes_total=%d(ok=%t), want >=%d", kafkaVal, okKafka, cfg.Campaigns))
+					}
+				}
+				if cfg.NATS {
+					natsVal, okNATS := parsePrometheusCounter(metricsBody, "ouroboros_nats_probes_total")
+					if !okNATS || natsVal < uint64(cfg.Campaigns) {
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics nats_probes_total=%d(ok=%t), want >=%d", natsVal, okNATS, cfg.Campaigns))
+					}
+				}
+				if cfg.Registry {
+					regVal, okReg := parsePrometheusCounter(metricsBody, "ouroboros_registry_probes_total")
+					if !okReg || regVal < uint64(cfg.Campaigns*6) {
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics registry_probes_total=%d(ok=%t), want >=%d", regVal, okReg, cfg.Campaigns*6))
 					}
 				}
 				if cfg.Profiles {
@@ -2112,6 +2188,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("sarif_checks_passed=%d/%d (want 100%%)", report.SARIFChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.NATS && report.NATSChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("nats_checks_passed=%d/%d (want 100%%)", report.NATSChecksPassed, cfg.Campaigns))
+	}
+	if cfg.Registry && report.RegistryChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("registry_checks_passed=%d/%d (want 100%%)", report.RegistryChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -2196,6 +2280,7 @@ func runSingleCampaign(
 	envMongoURI := parseEnvValue(envRep.Body, "MONGODB_URI")
 	envKafkaBrokers := parseEnvValue(envRep.Body, "KAFKA_BROKERS")
 	envKafkaSASLPass := parseEnvValue(envRep.Body, "KAFKA_SASL_PASSWORD")
+	envNATSURL := parseEnvValue(envRep.Body, "NATS_URL")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -3657,7 +3742,7 @@ func runSingleCampaign(
 		}
 	}
 
-	// 7f. Optional Synthetic Docker Engine & OCI Registry v2 Container API decoy check.
+	// 7f. Optional Synthetic Docker Engine Container API decoy check (6 pure Docker Engine probes).
 	if cfg.Container {
 		ctOK := true
 		wantPrefix := tokenPrefix + "_"
@@ -3672,10 +3757,22 @@ func runSingleCampaign(
 			ctOK = false
 		}
 
-		// 2. GET /version
+		// 2. HEAD /_ping
+		if ctOK {
+			headPingRep, ok := doReq(w0, http.MethodHead, "/_ping", nil, nil, http.StatusOK, "HEAD /_ping")
+			if !ok || len(headPingRep.Body) != 0 || headPingRep.Headers.Get("Api-Version") != "1.45" {
+				if ok {
+					co.failedReqs++
+					co.addFailure("container check: HEAD /_ping invalid bodyLen=%d api=%q", len(headPingRep.Body), headPingRep.Headers.Get("Api-Version"))
+				}
+				ctOK = false
+			}
+		}
+
+		// 3. GET /version
 		if ctOK {
 			verRep, ok := doReq(w0, http.MethodGet, "/version", nil, nil, http.StatusOK, "GET /version")
-			if !ok || !strings.Contains(string(verRep.Body), `"ApiVersion":"1.45"`) {
+			if !ok || !strings.Contains(string(verRep.Body), `"ApiVersion":"1.45"`) || verRep.Headers.Get("Api-Version") != "1.45" {
 				if ok {
 					co.failedReqs++
 					co.addFailure("container check: GET /version invalid payload")
@@ -3684,27 +3781,23 @@ func runSingleCampaign(
 			}
 		}
 
-		// 3. GET /v2/
+		// 4. GET /images/json
 		if ctOK {
-			v2Rep, ok := doReq(w0, http.MethodGet, "/v2/", nil, nil, http.StatusOK, "GET /v2/")
-			if !ok || v2Rep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" {
-				if ok {
-					co.failedReqs++
-					co.addFailure("container check: GET /v2/ missing registry/2.0 header")
-				}
+			imgRep, ok := doReq(w0, http.MethodGet, "/images/json", nil, nil, http.StatusOK, "GET /images/json")
+			if !ok {
 				ctOK = false
-			}
-		}
-
-		// 4. GET /v2/_catalog
-		if ctOK {
-			catRep, ok := doReq(w0, http.MethodGet, "/v2/_catalog", nil, nil, http.StatusOK, "GET /v2/_catalog")
-			if !ok || !strings.Contains(string(catRep.Body), `"repositories"`) {
-				if ok {
-					co.failedReqs++
-					co.addFailure("container check: GET /v2/_catalog invalid payload")
+			} else {
+				var images []struct {
+					ID       string   `json:"Id"`
+					RepoTags []string `json:"RepoTags"`
 				}
-				ctOK = false
+				if err := json.Unmarshal(imgRep.Body, &images); err != nil || len(images) == 0 ||
+					!strings.HasPrefix(images[0].ID, "sha256:") || len(images[0].RepoTags) == 0 ||
+					imgRep.Headers.Get("Api-Version") != "1.45" {
+					co.failedReqs++
+					co.addFailure("container check: GET /images/json invalid payload (err=%v len=%d api=%q)", err, len(images), imgRep.Headers.Get("Api-Version"))
+					ctOK = false
+				}
 			}
 		}
 
@@ -4689,6 +4782,398 @@ func runSingleCampaign(
 		}
 		if kafkaOK {
 			co.kafkaPassed = true
+		}
+	}
+
+	// 7o. Optional NATS/JetStream text wire-protocol messaging decoy check (in-process mode only).
+	if cfg.NATS && dataAddrs.natsAddr != "" {
+		natsOK := true
+		var natsHostPort, natsPass string
+		if envNATSURL == "" {
+			co.failedReqs++
+			co.addFailure("nats check: /.env missing NATS_URL")
+			natsOK = false
+		} else {
+			nu, perr := url.Parse(envNATSURL)
+			if perr != nil || nu.Scheme != "nats" || nu.Host == "" || nu.User == nil {
+				co.failedReqs++
+				co.addFailure("nats check: invalid NATS_URL %q: %v", envNATSURL, perr)
+				natsOK = false
+			} else {
+				pass, hasPass := nu.User.Password()
+				if !hasPass || pass == "" {
+					co.failedReqs++
+					co.addFailure("nats check: NATS_URL missing password token")
+					natsOK = false
+				} else {
+					natsHostPort = nu.Host
+					natsPass = pass
+				}
+			}
+		}
+		if natsOK {
+			natsMintedTok, natsIP, natsClientTag, err := runNATSDecoyCheck(ctx, campIdx, dataAddrs.natsAddr, natsHostPort, natsPass, brandSlug, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("nats check: %v", err)
+				natsOK = false
+			} else {
+				natsUA := "nats-client/" + natsClientTag
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       natsIP,
+					UA:       natsUA,
+					WorkerID: engine.WorkerID(natsIP, natsUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(natsMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelNATS || tv.Channel != "nats" {
+						co.failedReqs++
+						co.addFailure("nats check: token channel=%d (%q) valid=%t, want ChannelNATS=40", tv.ChannelID, tv.Channel, tv.Valid)
+						natsOK = false
+					}
+				}
+				if natsOK {
+					co.markCarrier("bearer")
+					exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+						map[string]string{
+							"Authorization": "Bearer " + natsMintedTok,
+							"Content-Type":  "application/json",
+						}, []byte(`{}`), http.StatusOK,
+						"POST /api/v1/auth/exchange (NATS ChannelNATS token)")
+					if !ok {
+						natsOK = false
+					} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+						co.failedReqs++
+						co.addFailure("nats check: auth/exchange invalid JSON or missing access_token: err=%v", derr)
+						natsOK = false
+					} else {
+						if checkRollover(exDoc) {
+							co.rolledOver = true
+						}
+						if dataAddrs.store != nil {
+							if tv := dataAddrs.store.VerifyToken(natsMintedTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelNATS || tv.Channel != "nats" {
+								co.failedReqs++
+								co.addFailure("nats check: post-redemption verify-token valid=%t redeemed=%t count=%d ch=%d (%q)",
+									tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+								natsOK = false
+							}
+						}
+					}
+				}
+			}
+		}
+		if natsOK {
+			co.natsPassed = true
+		}
+	}
+
+	// 7p. Optional C9 OCI Registry v2 full pull + SHA-256 verification + .tar.gz layer unpack check (in-process + live_http).
+	if cfg.Registry {
+		regOK := true
+		wantPrefix := tokenPrefix + "_"
+
+		var regRepo, regTraceTok, regCfgTok, regLayerTok string
+		var cfgDescSize, layerDescSize int64
+		var cfgDescDigest, layerDescDigest string
+		var cfgDiffIDs []string
+
+		// 1. GET /v2/
+		v2Rep, ok := doReq(w0, http.MethodGet, "/v2/", nil, nil, http.StatusOK, "GET /v2/")
+		if !ok {
+			regOK = false
+		} else if v2Rep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" ||
+			!strings.HasPrefix(v2Rep.Headers.Get("X-Registry-Realm"), "https://registry.") ||
+			!strings.HasSuffix(v2Rep.Headers.Get("X-Registry-Realm"), "/v2/") ||
+			strings.TrimSpace(string(v2Rep.Body)) != "{}" {
+			co.failedReqs++
+			co.addFailure("registry check: GET /v2/ invalid headers/body api=%q realm=%q body=%q",
+				v2Rep.Headers.Get("Docker-Distribution-Api-Version"), v2Rep.Headers.Get("X-Registry-Realm"), strings.TrimSpace(string(v2Rep.Body)))
+			regOK = false
+		}
+
+		// 2. GET /v2/_catalog (verify X-Registry-Trace ChannelRegistry token)
+		if regOK {
+			catRep, ok := doReq(w0, http.MethodGet, "/v2/_catalog", nil, nil, http.StatusOK, "GET /v2/_catalog")
+			if !ok {
+				regOK = false
+			} else if catRep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" {
+				co.failedReqs++
+				co.addFailure("registry check: GET /v2/_catalog missing Docker-Distribution-Api-Version")
+				regOK = false
+			} else {
+				regTraceTok = catRep.Headers.Get("X-Registry-Trace")
+				var catDoc struct {
+					Repositories []string `json:"repositories"`
+				}
+				if !strings.HasPrefix(regTraceTok, wantPrefix) {
+					co.failedReqs++
+					co.addFailure("registry check: GET /v2/_catalog missing/invalid X-Registry-Trace token")
+					regOK = false
+				} else if err := json.Unmarshal(catRep.Body, &catDoc); err != nil || len(catDoc.Repositories) == 0 || catDoc.Repositories[0] == "" {
+					co.failedReqs++
+					co.addFailure("registry check: GET /v2/_catalog invalid repositories JSON: err=%v repos=%v", err, catDoc.Repositories)
+					regOK = false
+				} else {
+					regRepo = catDoc.Repositories[0]
+					if dataAddrs.store != nil {
+						if tv := dataAddrs.store.VerifyToken(regTraceTok); !tv.Valid || tv.ChannelID != scene.ChannelRegistry || tv.Channel != "registry" {
+							co.failedReqs++
+							co.addFailure("registry check: X-Registry-Trace token valid=%t ch=%d (%q), want ChannelRegistry=41", tv.Valid, tv.ChannelID, tv.Channel)
+							regOK = false
+						}
+					}
+				}
+			}
+		}
+
+		// 3. GET /v2/<repo>/tags/list
+		if regOK {
+			tagsRep, ok := doReq(w0, http.MethodGet, "/v2/"+regRepo+"/tags/list", nil, nil, http.StatusOK, "GET /v2/<repo>/tags/list")
+			if !ok {
+				regOK = false
+			} else {
+				var tagsDoc struct {
+					Name string   `json:"name"`
+					Tags []string `json:"tags"`
+				}
+				if err := json.Unmarshal(tagsRep.Body, &tagsDoc); err != nil ||
+					tagsRep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" ||
+					tagsDoc.Name != regRepo || !slices.Contains(tagsDoc.Tags, "latest") {
+					co.failedReqs++
+					co.addFailure("registry check: GET /v2/%s/tags/list invalid payload: err=%v doc=%+v", regRepo, err, tagsDoc)
+					regOK = false
+				}
+			}
+		}
+
+		// 4. GET /v2/<repo>/manifests/latest
+		if regOK {
+			manRep, ok := doReq(w0, http.MethodGet, "/v2/"+regRepo+"/manifests/latest", nil, nil, http.StatusOK, "GET /v2/<repo>/manifests/latest")
+			if !ok {
+				regOK = false
+			} else {
+				manDigest := manRep.Headers.Get("Docker-Content-Digest")
+				gotManSHA := simSHA256DigestHex(manRep.Body)
+				if manRep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" ||
+					manRep.Headers.Get("Content-Type") != "application/vnd.docker.distribution.manifest.v2+json" ||
+					manDigest != gotManSHA ||
+					manRep.Headers.Get("ETag") != `"`+manDigest+`"` {
+					co.failedReqs++
+					co.addFailure("registry check: GET /v2/%s/manifests/latest header/digest mismatch: ct=%q hdr=%q got=%q etag=%q",
+						regRepo, manRep.Headers.Get("Content-Type"), manDigest, gotManSHA, manRep.Headers.Get("ETag"))
+					regOK = false
+				} else {
+					var manDoc struct {
+						SchemaVersion int `json:"schemaVersion"`
+						Config        struct {
+							Size   int64  `json:"size"`
+							Digest string `json:"digest"`
+						} `json:"config"`
+						Layers []struct {
+							Size   int64  `json:"size"`
+							Digest string `json:"digest"`
+						} `json:"layers"`
+					}
+					if err := json.Unmarshal(manRep.Body, &manDoc); err != nil ||
+						manDoc.SchemaVersion != 2 ||
+						manDoc.Config.Size <= 0 || !strings.HasPrefix(manDoc.Config.Digest, "sha256:") ||
+						len(manDoc.Layers) == 0 || manDoc.Layers[0].Size <= 0 || !strings.HasPrefix(manDoc.Layers[0].Digest, "sha256:") {
+						co.failedReqs++
+						co.addFailure("registry check: GET /v2/%s/manifests/latest invalid manifest JSON: err=%v doc=%+v", regRepo, err, manDoc)
+						regOK = false
+					} else {
+						cfgDescSize = manDoc.Config.Size
+						cfgDescDigest = manDoc.Config.Digest
+						layerDescSize = manDoc.Layers[0].Size
+						layerDescDigest = manDoc.Layers[0].Digest
+					}
+				}
+			}
+		}
+
+		// 5. GET /v2/<repo>/blobs/<configDigest> -> byte-level SHA-256 + Ch41 env vars + rootfs.diff_ids
+		if regOK {
+			cfgRep, ok := doReq(w0, http.MethodGet, "/v2/"+regRepo+"/blobs/"+cfgDescDigest, nil, nil, http.StatusOK, "GET /v2/<repo>/blobs/<config>")
+			if !ok {
+				regOK = false
+			} else if cfgRep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" ||
+				cfgRep.Headers.Get("Docker-Content-Digest") != cfgDescDigest ||
+				int64(len(cfgRep.Body)) != cfgDescSize ||
+				simSHA256DigestHex(cfgRep.Body) != cfgDescDigest {
+				co.failedReqs++
+				co.addFailure("registry check: config blob SHA-256/size mismatch: len=%d want=%d sha=%q want=%q",
+					len(cfgRep.Body), cfgDescSize, simSHA256DigestHex(cfgRep.Body), cfgDescDigest)
+				regOK = false
+			} else {
+				var cfgDoc struct {
+					Config struct {
+						Env []string `json:"Env"`
+					} `json:"config"`
+					RootFS struct {
+						DiffIDs []string `json:"diff_ids"`
+					} `json:"rootfs"`
+				}
+				if err := json.Unmarshal(cfgRep.Body, &cfgDoc); err != nil || len(cfgDoc.RootFS.DiffIDs) == 0 {
+					co.failedReqs++
+					co.addFailure("registry check: decode config blob JSON failed: err=%v diffIDs=%d", err, len(cfgDoc.RootFS.DiffIDs))
+					regOK = false
+				} else {
+					cfgDiffIDs = cfgDoc.RootFS.DiffIDs
+					var regModelTok, regSignTok string
+					for _, kv := range cfgDoc.Config.Env {
+						switch {
+						case strings.HasPrefix(kv, "REGISTRY_DEPLOY_KEY="):
+							regCfgTok = strings.TrimPrefix(kv, "REGISTRY_DEPLOY_KEY=")
+						case strings.HasPrefix(kv, "MODEL_BUCKET_TOKEN="):
+							regModelTok = strings.TrimPrefix(kv, "MODEL_BUCKET_TOKEN=")
+						case strings.HasPrefix(kv, "INTERNAL_SIGNING_SECRET="):
+							regSignTok = strings.TrimPrefix(kv, "INTERNAL_SIGNING_SECRET=")
+						}
+					}
+					if !strings.HasPrefix(regCfgTok, wantPrefix) || !strings.HasPrefix(regModelTok, wantPrefix) || !strings.HasPrefix(regSignTok, wantPrefix) {
+						co.failedReqs++
+						co.addFailure("registry check: config blob missing Ch41 env tokens (deploy=%t model=%t sign=%t)",
+							strings.HasPrefix(regCfgTok, wantPrefix), strings.HasPrefix(regModelTok, wantPrefix), strings.HasPrefix(regSignTok, wantPrefix))
+						regOK = false
+					} else if dataAddrs.store != nil {
+						if tv := dataAddrs.store.VerifyToken(regCfgTok); !tv.Valid || tv.ChannelID != scene.ChannelRegistry || tv.Channel != "registry" {
+							co.failedReqs++
+							co.addFailure("registry check: config blob REGISTRY_DEPLOY_KEY invalid: valid=%t ch=%d (%q)", tv.Valid, tv.ChannelID, tv.Channel)
+							regOK = false
+						}
+					}
+				}
+			}
+		}
+
+		// 6. GET /v2/<repo>/blobs/<layerDigest> -> SHA-256 + uncompressed diff_id + real gzip+tar unpack
+		if regOK {
+			layerRep, ok := doReq(w0, http.MethodGet, "/v2/"+regRepo+"/blobs/"+layerDescDigest, nil, nil, http.StatusOK, "GET /v2/<repo>/blobs/<layer>")
+			if !ok {
+				regOK = false
+			} else if layerRep.Headers.Get("Docker-Distribution-Api-Version") != "registry/2.0" ||
+				layerRep.Headers.Get("Docker-Content-Digest") != layerDescDigest ||
+				int64(len(layerRep.Body)) != layerDescSize ||
+				simSHA256DigestHex(layerRep.Body) != layerDescDigest {
+				co.failedReqs++
+				co.addFailure("registry check: layer blob SHA-256/size mismatch: len=%d want=%d sha=%q want=%q",
+					len(layerRep.Body), layerDescSize, simSHA256DigestHex(layerRep.Body), layerDescDigest)
+				regOK = false
+			} else {
+				layerFiles, uncompressedTar, uerr := simUnpackOCILayerTarGz(layerRep.Body)
+				if uerr != nil {
+					co.failedReqs++
+					co.addFailure("registry check: unpack layer .tar.gz failed: %v", uerr)
+					regOK = false
+				} else if gotDiffID := simSHA256DigestHex(uncompressedTar); gotDiffID != cfgDiffIDs[0] {
+					co.failedReqs++
+					co.addFailure("registry check: layer uncompressed diff_id=%q != config rootfs.diff_ids[0]=%q", gotDiffID, cfgDiffIDs[0])
+					regOK = false
+				} else {
+					envRelBytes, hasEnvRel := layerFiles["app/.env.release"]
+					credsBytes, hasCreds := layerFiles["etc/service/credentials.json"]
+					if !hasEnvRel || !hasCreds {
+						co.failedReqs++
+						co.addFailure("registry check: layer .tar.gz missing files (env.release=%t credentials.json=%t)", hasEnvRel, hasCreds)
+						regOK = false
+					} else {
+						envRelAPIKey := parseEnvValue(envRelBytes, "API_KEY")
+						envRelSvcTok := parseEnvValue(envRelBytes, "SERVICE_TOKEN")
+						envRelJWT := parseEnvValue(envRelBytes, "JWT_TOKEN")
+						credsDoc, cerr := decodeJSONMap(credsBytes)
+						if cerr != nil {
+							co.failedReqs++
+							co.addFailure("registry check: decode etc/service/credentials.json failed: %v", cerr)
+							regOK = false
+						} else {
+							credsAPIKey := jsonString(credsDoc, "api_key")
+							credsSvcTok := jsonString(credsDoc, "service_token")
+							credsJWT := jsonString(credsDoc, "jwt_token")
+							if !strings.HasPrefix(envRelAPIKey, "ak_"+wantPrefix) ||
+								!strings.HasPrefix(envRelSvcTok, wantPrefix) ||
+								strings.Count(envRelJWT, ".") != 2 ||
+								credsAPIKey != envRelAPIKey ||
+								credsSvcTok != envRelSvcTok ||
+								credsJWT != envRelJWT {
+								co.failedReqs++
+								co.addFailure("registry check: layer credentials invalid or mismatched between app/.env.release and etc/service/credentials.json")
+								regOK = false
+							} else {
+								regLayerTok = envRelSvcTok
+								if dataAddrs.store != nil {
+									if tv := dataAddrs.store.VerifyToken(regLayerTok); !tv.Valid || tv.ChannelID != scene.ChannelRegistry || tv.Channel != "registry" {
+										co.failedReqs++
+										co.addFailure("registry check: layer SERVICE_TOKEN invalid: valid=%t ch=%d (%q)", tv.Valid, tv.ChannelID, tv.Channel)
+										regOK = false
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// 7. Cross-worker HTTP redemption of ChannelRegistry=41 layer & config tokens at /api/v1/auth/exchange
+		if regOK {
+			co.markCarrier("bearer")
+			exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+				map[string]string{
+					"Authorization": "Bearer " + regLayerTok,
+					"Content-Type":  "application/json",
+				}, []byte(`{}`), http.StatusOK,
+				"POST /api/v1/auth/exchange (OCI Registry layer ChannelRegistry token)")
+			if !ok {
+				regOK = false
+			} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+				co.failedReqs++
+				co.addFailure("registry check: auth/exchange (layer) invalid JSON or missing access_token: err=%v", derr)
+				regOK = false
+			} else {
+				if checkRollover(exDoc) {
+					co.rolledOver = true
+				}
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(regLayerTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelRegistry || tv.Channel != "registry" {
+						co.failedReqs++
+						co.addFailure("registry check: post-redemption verify-token (layer) valid=%t redeemed=%t count=%d ch=%d (%q)",
+							tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+						regOK = false
+					}
+				}
+			}
+		}
+		if regOK && regCfgTok != "" {
+			co.markCarrier("bearer")
+			exCfgRep, ok := doReq(w2, http.MethodPost, "/api/v1/auth/exchange",
+				map[string]string{
+					"Authorization": "Bearer " + regCfgTok,
+					"Content-Type":  "application/json",
+				}, []byte(`{}`), http.StatusOK,
+				"POST /api/v1/auth/exchange (OCI Registry config ChannelRegistry token)")
+			if !ok {
+				regOK = false
+			} else if exCfgDoc, derr := decodeJSONMap(exCfgRep.Body); derr != nil || jsonString(exCfgDoc, "access_token") == "" {
+				co.failedReqs++
+				co.addFailure("registry check: auth/exchange (config) invalid JSON or missing access_token: err=%v", derr)
+				regOK = false
+			} else {
+				if checkRollover(exCfgDoc) {
+					co.rolledOver = true
+				}
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(regCfgTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelRegistry || tv.Channel != "registry" {
+						co.failedReqs++
+						co.addFailure("registry check: post-redemption verify-token (config) valid=%t redeemed=%t count=%d ch=%d (%q)",
+							tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+						regOK = false
+					}
+				}
+			}
+		}
+
+		if regOK {
+			co.registryPassed = true
 		}
 	}
 
@@ -7779,6 +8264,331 @@ func runKafkaDecoyCheck(ctx context.Context, campIdx int, addr, brokersEnv, pass
 	return serviceToken, localIP, clientTag, nil
 }
 
+func simNATSProbeToEngine(p natsdecoy.Probe) engine.NATSProbe {
+	var issued []engine.NATSIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.NATSIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.NATSIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.NATSProbe{
+		RemoteIP:          remoteIP,
+		ClientName:        p.ClientName,
+		ClientLang:        p.ClientLang,
+		Username:          p.Username,
+		AuthAttempted:     p.AuthAttempted,
+		AuthPayloadLen:    p.AuthPayloadLen,
+		WriteAttempted:    p.WriteAttempted,
+		Commands:          p.Commands,
+		CommandCount:      p.CommandCount,
+		Subscriptions:     p.Subscriptions,
+		PublishedSubjects: p.PublishedSubjects,
+		TokenIssued:       p.TokenIssued,
+		IssuedTokens:      issued,
+		TokenRedeemed:     p.TokenRedeemed,
+		TokenFormat:       p.TokenFormat,
+		TokenEpochLag:     p.TokenEpochLag,
+		RedeemedClaims:    p.RedeemedClaims,
+		RedeemedChannel:   p.RedeemedChannel,
+		RedeemedWorker:    p.RedeemedWorker,
+		ForgedToken:       p.ForgedToken,
+		BytesRead:         p.BytesRead,
+		BytesWritten:      p.BytesWritten,
+		StallMS:           p.StallMS,
+	}
+}
+
+func readSimNATSLine(br *bufio.Reader) (string, error) {
+	buf := make([]byte, 0, 256)
+	for {
+		b, err := br.ReadByte()
+		if err != nil {
+			return "", err
+		}
+		if len(buf)+1 > natsdecoy.MaxLineBytes {
+			return "", errors.New("NATS line exceeds MaxLineBytes")
+		}
+		if b == '\n' {
+			if len(buf) == 0 || buf[len(buf)-1] != '\r' {
+				return "", errors.New("NATS line missing CRLF")
+			}
+			return string(buf[:len(buf)-1]), nil
+		}
+		buf = append(buf, b)
+	}
+}
+
+func runNATSDecoyCheck(ctx context.Context, campIdx int, addr, envHostPort, pass, brandSlug, tokenPrefix string) (mintedTok, localIP, clientTag string, err error) {
+	clientTag = fmt.Sprintf("sim-nats-c%d", campIdx)
+
+	wantHost, wantPortStr, err := net.SplitHostPort(strings.TrimSpace(envHostPort))
+	if err != nil || wantHost == "" {
+		return "", "", "", fmt.Errorf("invalid NATS_URL host:port %q: %w", envHostPort, err)
+	}
+	wantPort, perr := strconv.Atoi(wantPortStr)
+	if perr != nil || wantPort != natsdecoy.DefaultListenPort {
+		return "", "", "", fmt.Errorf("invalid NATS_URL port %q, want %d", wantPortStr, natsdecoy.DefaultListenPort)
+	}
+
+	slug := brandSlug
+	if slug == "" {
+		slug = "msgbus"
+	}
+	jsSlug := strings.ReplaceAll(slug, "-", "_")
+
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", "", fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	br := bufio.NewReaderSize(conn, 8192)
+
+	// 1. Read server INFO banner and validate NATS/JetStream metadata.
+	infoLine, err := readSimNATSLine(br)
+	if err != nil || !strings.HasPrefix(infoLine, "INFO ") {
+		return "", "", "", fmt.Errorf("NATS INFO banner invalid: line=%q err=%v", infoLine, err)
+	}
+	var infoDoc struct {
+		ServerID     string `json:"server_id"`
+		ServerName   string `json:"server_name"`
+		Version      string `json:"version"`
+		Proto        int    `json:"proto"`
+		Host         string `json:"host"`
+		Port         int    `json:"port"`
+		Headers      bool   `json:"headers"`
+		MaxPayload   int    `json:"max_payload"`
+		JetStream    bool   `json:"jetstream"`
+		AuthRequired bool   `json:"auth_required"`
+		ClientID     uint64 `json:"client_id"`
+	}
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(infoLine, "INFO ")), &infoDoc); err != nil {
+		return "", "", "", fmt.Errorf("NATS INFO JSON decode failed: %w", err)
+	}
+	if !strings.HasPrefix(infoDoc.ServerID, "N") || len(infoDoc.ServerID) != 33 ||
+		infoDoc.ServerName != slug+"-nats-01" ||
+		infoDoc.Version != "2.10.22" ||
+		infoDoc.Proto != 1 ||
+		infoDoc.Host != wantHost ||
+		infoDoc.Port != wantPort ||
+		!infoDoc.Headers || !infoDoc.JetStream || !infoDoc.AuthRequired ||
+		infoDoc.MaxPayload != natsdecoy.MaxPayloadBytes ||
+		infoDoc.ClientID == 0 {
+		return "", "", "", fmt.Errorf("NATS INFO metadata mismatch: %+v", infoDoc)
+	}
+
+	// 2. Send CONNECT carrying per-campaign clientTag (Username & Name) and /.env NATS_URL token, clearing credential buffers immediately.
+	connectJSON, err := json.Marshal(struct {
+		Verbose  bool   `json:"verbose"`
+		Pedantic bool   `json:"pedantic"`
+		Lang     string `json:"lang"`
+		Version  string `json:"version"`
+		Name     string `json:"name"`
+		User     string `json:"user"`
+		Pass     string `json:"pass"`
+	}{
+		Verbose:  true,
+		Pedantic: false,
+		Lang:     "go",
+		Version:  version,
+		Name:     clientTag,
+		User:     clientTag,
+		Pass:     pass,
+	})
+	if err != nil {
+		return "", "", "", fmt.Errorf("marshal NATS CONNECT: %w", err)
+	}
+	defer clear(connectJSON)
+
+	connectLine := make([]byte, 0, len("CONNECT ")+len(connectJSON)+2)
+	connectLine = append(connectLine, "CONNECT "...)
+	connectLine = append(connectLine, connectJSON...)
+	connectLine = append(connectLine, '\r', '\n')
+	defer clear(connectLine)
+
+	if _, err := conn.Write(connectLine); err != nil {
+		return "", "", "", fmt.Errorf("write NATS CONNECT: %w", err)
+	}
+	clear(connectLine)
+	clear(connectJSON)
+
+	if okLine, err := readSimNATSLine(br); err != nil || okLine != "+OK" {
+		return "", "", "", fmt.Errorf("NATS CONNECT expected +OK, got %q err=%v", okLine, err)
+	}
+
+	// 3. PING / PONG keepalive verification.
+	if _, err := io.WriteString(conn, "PING\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write NATS PING: %w", err)
+	}
+	if pongLine, err := readSimNATSLine(br); err != nil || pongLine != "PONG" {
+		return "", "", "", fmt.Errorf("NATS PING expected PONG, got %q err=%v", pongLine, err)
+	}
+
+	// 4. Subscribe to wildcard '>' (sid=1) and collect all 5 world-branded synthetic MSG frames.
+	if _, err := io.WriteString(conn, "SUB > 1\r\n"); err != nil {
+		return "", "", "", fmt.Errorf("write NATS SUB: %w", err)
+	}
+	if okLine, err := readSimNATSLine(br); err != nil || okLine != "+OK" {
+		return "", "", "", fmt.Errorf("NATS SUB expected +OK, got %q err=%v", okLine, err)
+	}
+
+	wantSubjects := [5]string{
+		"orders." + slug + ".settlement",
+		"auth." + slug + ".session.issued",
+		"kv." + slug + ".secrets.prod",
+		"$JS.API.STREAM.INFO." + jsSlug + "_audit",
+		"agent." + slug + ".orchestrator.tasks",
+	}
+	seenSubjects := make(map[string]bool, len(wantSubjects))
+	wantPrefix := tokenPrefix + "_"
+	var apiKey, serviceToken, jwtToken string
+
+	for i := 0; i < len(wantSubjects); i++ {
+		hdrLine, err := readSimNATSLine(br)
+		if err != nil {
+			return "", "", "", fmt.Errorf("NATS read MSG[%d] header: %w", i, err)
+		}
+		fields := strings.Fields(hdrLine)
+		if len(fields) != 4 || fields[0] != "MSG" || fields[2] != "1" {
+			return "", "", "", fmt.Errorf("NATS MSG[%d] malformed header: %q", i, hdrLine)
+		}
+		subj := fields[1]
+		msgLen, lerr := strconv.Atoi(fields[3])
+		if lerr != nil || msgLen <= 0 || msgLen > natsdecoy.MaxPayloadBytes {
+			return "", "", "", fmt.Errorf("NATS MSG[%d] invalid payload length %q", i, fields[3])
+		}
+		payload := make([]byte, msgLen)
+		if _, err := io.ReadFull(br, payload); err != nil {
+			return "", "", "", fmt.Errorf("NATS MSG[%d] read payload: %w", i, err)
+		}
+		var crlf [2]byte
+		if _, err := io.ReadFull(br, crlf[:]); err != nil || crlf[0] != '\r' || crlf[1] != '\n' {
+			return "", "", "", fmt.Errorf("NATS MSG[%d] missing trailing CRLF: err=%v", i, err)
+		}
+		seenSubjects[subj] = true
+
+		doc, derr := decodeJSONMap(payload)
+		if derr != nil {
+			return "", "", "", fmt.Errorf("NATS MSG[%d] (%s) JSON decode failed: %w", i, subj, derr)
+		}
+		ak := jsonString(doc, "api_key")
+		stTok := jsonString(doc, "service_token")
+		jt := jsonString(doc, "jwt_token")
+		if !strings.HasPrefix(ak, "ak_"+wantPrefix) ||
+			!strings.HasPrefix(stTok, wantPrefix) ||
+			strings.Count(jt, ".") != 2 {
+			return "", "", "", fmt.Errorf("NATS MSG[%d] (%s) missing ChannelNATS credentials: ak=%t svc=%t jwt=%t",
+				i, subj, strings.HasPrefix(ak, "ak_"+wantPrefix), strings.HasPrefix(stTok, wantPrefix), strings.Count(jt, ".") == 2)
+		}
+		apiKey = ak
+		serviceToken = stTok
+		jwtToken = jt
+	}
+	for _, ws := range wantSubjects {
+		if !seenSubjects[ws] {
+			return "", "", "", fmt.Errorf("NATS SUB > missing synthetic subject %q (got %v)", ws, seenSubjects)
+		}
+	}
+	if apiKey == "" || serviceToken == "" || jwtToken == "" {
+		return "", "", "", errors.New("NATS SUB > failed to extract ChannelNATS credential carriers")
+	}
+
+	// 5. Send PUB write probe (server must record WriteAttempted with zero fan-out).
+	pubSubj := "orders." + slug + ".probe"
+	pubBody := []byte(`{"probe":"sim-nats-write"}`)
+	pubFrame := fmt.Sprintf("PUB %s %d\r\n%s\r\n", pubSubj, len(pubBody), pubBody)
+	if _, err := io.WriteString(conn, pubFrame); err != nil {
+		return "", "", "", fmt.Errorf("write NATS PUB: %w", err)
+	}
+	if okLine, err := readSimNATSLine(br); err != nil || okLine != "+OK" {
+		return "", "", "", fmt.Errorf("NATS PUB expected +OK, got %q err=%v", okLine, err)
+	}
+
+	// 6. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
+	//    (store.RecordNATSProbe) has committed synchronously before returning, and verify
+	//    zero fan-out bytes are emitted after PUB +OK.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	var eofBuf [1]byte
+	for {
+		n, rerr := br.Read(eofBuf[:])
+		if n > 0 {
+			return "", "", "", fmt.Errorf("NATS PUB unexpectedly fanned out %d bytes after +OK", n)
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	return serviceToken, localIP, clientTag, nil
+}
+
+func simSHA256DigestHex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func simUnpackOCILayerTarGz(raw []byte) (map[string][]byte, []byte, error) {
+	const (
+		maxUncompressedTarBytes = 64 << 10
+		maxTarEntries           = 16
+		maxTarFileBytes         = 32 << 10
+	)
+	gr, err := gzip.NewReader(bytes.NewReader(raw))
+	if err != nil {
+		return nil, nil, fmt.Errorf("gzip reader: %w", err)
+	}
+	defer func() { _ = gr.Close() }()
+
+	tarBytes, err := io.ReadAll(io.LimitReader(gr, maxUncompressedTarBytes+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("gzip read: %w", err)
+	}
+	if len(tarBytes) > maxUncompressedTarBytes {
+		return nil, nil, fmt.Errorf("uncompressed OCI layer exceeds %d bytes", maxUncompressedTarBytes)
+	}
+
+	tr := tar.NewReader(bytes.NewReader(tarBytes))
+	files := make(map[string][]byte, 4)
+	for entryCount := 0; ; entryCount++ {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("tar next: %w", err)
+		}
+		if entryCount >= maxTarEntries {
+			return nil, nil, fmt.Errorf("OCI layer exceeds %d entries", maxTarEntries)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, maxTarFileBytes+1))
+		if err != nil {
+			return nil, nil, fmt.Errorf("tar read %q: %w", hdr.Name, err)
+		}
+		if len(data) > maxTarFileBytes {
+			return nil, nil, fmt.Errorf("tar entry %q exceeds %d bytes", hdr.Name, maxTarFileBytes)
+		}
+		files[hdr.Name] = data
+	}
+	return files, tarBytes, nil
+}
+
 func extractPrefixedToken(body, wantPrefix string) string {
 	if wantPrefix == "" {
 		return ""
@@ -8291,6 +9101,12 @@ func simProtocolFromEvent(ev engine.Event) string {
 		return "mongodb"
 	case strings.HasPrefix(rk, "kafka"):
 		return "kafka"
+	case strings.HasPrefix(rk, "nats"):
+		return "nats"
+	case strings.HasPrefix(rk, "registry"):
+		return "registry"
+	case strings.HasPrefix(rk, "container_api"):
+		return "container_api"
 	case strings.HasPrefix(rk, "ssh"):
 		return "ssh"
 	case strings.HasPrefix(rk, "ws"), strings.Contains(rk, "websocket"):
