@@ -28,6 +28,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/modbusdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
@@ -175,6 +176,7 @@ type gauntletStack struct {
 	mongoAddr     string
 	kafkaAddr     string
 	natsAddr      string
+	modbusAddr    string
 
 	decoyCancel context.CancelFunc
 	decoyDones  []chan error
@@ -352,7 +354,7 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	}
 	st.edgeURL = "http://" + st.edgeAddr
 
-	// 6. All 14 real loopback wire-protocol decoys bound to the same engine.Store.
+	// 6. All 15 real loopback wire-protocol decoys bound to the same engine.Store.
 	decoyCtx, decoyCancel := context.WithCancel(ctx)
 	st.decoyCancel = decoyCancel
 
@@ -743,6 +745,34 @@ func startGauntletStack(ctx context.Context, world *scene.World, seed uint64) (*
 	st.decoyDones = append(st.decoyDones, natsdone)
 	go func() { natsdone <- natssrv.Serve(decoyCtx, natsln) }()
 
+	// 6o. Modbus-TCP ICS/OT PLC wire-protocol decoy
+	modbusln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fail(fmt.Errorf("listen modbus decoy: %w", err))
+	}
+	st.modbusAddr = modbusln.Addr().String()
+	modbuscfg := modbusdecoy.DefaultConfig()
+	modbuscfg.World = world
+	modbuscfg.DelayMin = 0
+	modbuscfg.DelayMax = 0
+	modbuscfg.TokenChannel = scene.ChannelModbus
+	modbuscfg.SigningKey = store.EpochWindow().Current.SigningKey
+	modbuscfg.VerifyToken = verifyFn
+	modbuscfg.MintToken = func(req modbusdecoy.MintRequest) (string, string, bool) {
+		ch := req.Channel
+		if ch == 0 {
+			ch = scene.ChannelModbus
+		}
+		return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+	}
+	modbuscfg.OnProbe = func(p modbusdecoy.Probe) {
+		_, _ = store.RecordModbusProbe(modbusProbeToEngine(p))
+	}
+	modbussrv := modbusdecoy.New(modbuscfg)
+	modbusdone := make(chan error, 1)
+	st.decoyDones = append(st.decoyDones, modbusdone)
+	go func() { modbusdone <- modbussrv.Serve(decoyCtx, modbusln) }()
+
 	return st, nil
 }
 
@@ -884,7 +914,7 @@ func buildGauntletEdgePolicy(world *scene.World) *edge.Policy {
 }
 
 // Run executes the full 5-archetype autonomous adversary gauntlet against a
-// live local loopback stack (Site + Console + Edge Proxy + 14 Wire Decoys +
+// live local loopback stack (Site + Console + Edge Proxy + 15 Wire Decoys +
 // Mock Prod Origin) and performs offline forensics.Analyze verification over
 // the drained JSONL telemetry log.
 func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
@@ -1130,7 +1160,7 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	mitreCovered = sortedUniqueStrings(mitreCovered)
 
 	// Aggregate verified HoneyToken channels across all attack archetypes + store tokens.
-	channels := make([]string, 0, 32)
+	channels := make([]string, 0, 33)
 	for _, ar := range attackResults {
 		channels = append(channels, ar.ChannelsVerified...)
 	}
@@ -1190,6 +1220,9 @@ func Run(ctx context.Context, opts Options) (*GauntletScorecard, error) {
 	}
 	if snap.Total.NATSProbes == 0 {
 		failures = append(failures, "store total nats_probes=0")
+	}
+	if snap.Total.ModbusProbes == 0 {
+		failures = append(failures, "store total modbus_probes=0")
 	}
 	if snap.Total.RegistryProbes == 0 {
 		failures = append(failures, "store total registry_probes=0")
@@ -1829,5 +1862,47 @@ func natsProbeToEngine(p natsdecoy.Probe) engine.NATSProbe {
 		BytesRead:         p.BytesRead,
 		BytesWritten:      p.BytesWritten,
 		StallMS:           p.StallMS,
+	}
+}
+
+func modbusProbeToEngine(p modbusdecoy.Probe) engine.ModbusProbe {
+	var issued []engine.ModbusIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.ModbusIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.ModbusIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.ModbusProbe{
+		RemoteIP:        remoteIP,
+		UnitIDs:         p.UnitIDs,
+		FunctionCodes:   p.FunctionCodes,
+		CommandCount:    p.CommandCount,
+		ReadTargets:     p.ReadTargets,
+		WriteTargets:    p.WriteTargets,
+		DeviceIDProbed:  p.DeviceIDProbed,
+		WriteAttempted:  p.WriteAttempted,
+		ExceptionCount:  p.ExceptionCount,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
 	}
 }

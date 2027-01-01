@@ -43,6 +43,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/modbusdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
@@ -127,10 +128,12 @@ type SimConfig struct {
 	SARIF        bool
 	NATS         bool
 	Registry     bool
+	Modbus       bool
+	Navigator    bool
 	TargetURL    string
 }
 
-// DefaultSimConfig returns the canonical v8.0 regression defaults.
+// DefaultSimConfig returns the canonical v8.1 regression defaults.
 func DefaultSimConfig() SimConfig {
 	return SimConfig{
 		Campaigns:    16,
@@ -170,6 +173,8 @@ func DefaultSimConfig() SimConfig {
 		SARIF:        true,
 		NATS:         true,
 		Registry:     true,
+		Modbus:       true,
+		Navigator:    true,
 	}
 }
 
@@ -307,6 +312,10 @@ type SimReport struct {
 	NATSChecksPassed         int                `json:"nats_checks_passed"`
 	Registry                 bool               `json:"registry"`
 	RegistryChecksPassed     int                `json:"registry_checks_passed"`
+	Modbus                   bool               `json:"modbus"`
+	ModbusChecksPassed       int                `json:"modbus_checks_passed"`
+	Navigator                bool               `json:"navigator"`
+	NavigatorChecksPassed    int                `json:"navigator_checks_passed"`
 	TotalRequests            int64              `json:"total_requests"`
 	FailedRequests           int64              `json:"failed_requests"`
 	Status429Count           int64              `json:"status_429_count"`
@@ -535,6 +544,7 @@ type campaignOutcome struct {
 	kafkaPassed        bool
 	natsPassed         bool
 	registryPassed     bool
+	modbusPassed       bool
 	rolledOver         bool
 	carriers           map[string]int
 	failureReason      []string
@@ -555,6 +565,7 @@ type dataDecoyAddrs struct {
 	mongoAddr     string
 	kafkaAddr     string
 	natsAddr      string
+	modbusAddr    string
 	tlsAddr       string
 	wsAddr        string
 	wsLiveURL     string
@@ -630,6 +641,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 	customLures := world.CustomLures()
 	tokenPrefix := world.TokenPrefix()
 	brandSlug := world.BrandSlug()
+	worldDomain := world.Domain()
 
 	var (
 		store           *engine.Store
@@ -772,7 +784,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		defer func() { _ = store.Close() }()
 
-		if cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF || cfg.NATS || cfg.Registry {
+		if cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF || cfg.NATS || cfg.Registry || cfg.Modbus || cfg.Navigator {
 			var rawConsoleKey [32]byte
 			if _, err := rand.Read(rawConsoleKey[:]); err != nil {
 				return SimReport{}, fmt.Errorf("generate sim console key: %w", err)
@@ -853,7 +865,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			go func() { _ = wsSrv.Serve(wsLn) }()
 		}
 
-		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS || cfg.Mongo || cfg.Kafka || cfg.NATS {
+		if cfg.Redis || cfg.PG || cfg.MySQL || cfg.LDAP || cfg.Memcached || cfg.DNS || cfg.SMTP || cfg.AMQP || cfg.GRPC || cfg.MQTT || cfg.SOCKS || cfg.Mongo || cfg.Kafka || cfg.NATS || cfg.Modbus {
 			var decoyCtx context.Context
 			decoyCtx, decoyCancel = context.WithCancel(ctx)
 			defer decoyCancel()
@@ -1324,6 +1336,40 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 					done <- natssrv.Serve(decoyCtx, natsln)
 				}()
 			}
+
+			if cfg.Modbus {
+				modbusln, err := net.Listen("tcp", "127.0.0.1:0")
+				if err != nil {
+					return SimReport{}, fmt.Errorf("listen local modbus decoy: %w", err)
+				}
+				dataAddrs.modbusAddr = modbusln.Addr().String()
+				modbuscfg := modbusdecoy.DefaultConfig()
+				modbuscfg.World = world
+				modbuscfg.MaxConns = max(modbusdecoy.DefaultMaxConns, min(modbusdecoy.MaxConnsUpperBound, cfg.Campaigns*2))
+				modbuscfg.DelayMin = 0
+				modbuscfg.DelayMax = 0
+				modbuscfg.TokenChannel = scene.ChannelModbus
+				modbuscfg.SigningKey = store.EpochWindow().Current.SigningKey
+				modbuscfg.VerifyToken = func(raw string) (scene.TokenClaims, string, int, bool) {
+					return scene.VerifyAnyTokenWindow(store.EpochWindow(), raw)
+				}
+				modbuscfg.MintToken = func(req modbusdecoy.MintRequest) (string, string, bool) {
+					ch := req.Channel
+					if ch == 0 {
+						ch = scene.ChannelModbus
+					}
+					return store.MintDataDecoyToken(req.CampaignID, req.IP, ch, req.Depth)
+				}
+				modbuscfg.OnProbe = func(p modbusdecoy.Probe) {
+					_, _ = store.RecordModbusProbe(simModbusProbeToEngine(p))
+				}
+				modbussrv := modbusdecoy.New(modbuscfg)
+				done := make(chan error, 1)
+				decoyDones = append(decoyDones, done)
+				go func() {
+					done <- modbussrv.Serve(decoyCtx, modbusln)
+				}()
+			}
 		}
 	} else {
 		mode = modeLiveHTTP
@@ -1354,7 +1400,7 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		go func(campIdx int) {
 			defer wg.Done()
 			workers := makeCampaignWorkers(campIdx, cfg.Workers)
-			outcomes[campIdx] = runSingleCampaign(ctx, campIdx, workers, transport, cfg, hosts, cookieName, tokenPrefix, brandSlug, customLures, dataAddrs, tracker, &reqCounter)
+			outcomes[campIdx] = runSingleCampaign(ctx, campIdx, workers, transport, cfg, hosts, cookieName, tokenPrefix, brandSlug, worldDomain, customLures, dataAddrs, tracker, &reqCounter)
 		}(i)
 	}
 	wg.Wait()
@@ -1453,6 +1499,8 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		SARIF:             cfg.SARIF,
 		NATS:              cfg.NATS,
 		Registry:          cfg.Registry,
+		Modbus:            cfg.Modbus,
+		Navigator:         cfg.Navigator,
 		CarriersExercised: make(map[string]int),
 	}
 
@@ -1550,6 +1598,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		}
 		if oc.registryPassed {
 			report.RegistryChecksPassed++
+		}
+		if oc.modbusPassed {
+			report.ModbusChecksPassed++
 		}
 		if oc.rolledOver {
 			report.RolloverCampaigns++
@@ -1691,6 +1742,10 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		if cfg.NATS && snap.Total.NATSProbes < uint64(cfg.Campaigns) {
 			report.Failures = append(report.Failures,
 				fmt.Sprintf("store nats_probes=%d < %d", snap.Total.NATSProbes, cfg.Campaigns))
+		}
+		if cfg.Modbus && snap.Total.ModbusProbes < uint64(cfg.Campaigns) {
+			report.Failures = append(report.Failures,
+				fmt.Sprintf("store modbus_probes=%d < %d", snap.Total.ModbusProbes, cfg.Campaigns))
 		}
 		if cfg.SearchDecoy && snap.Total.SearchProbes < uint64(cfg.Campaigns*3) {
 			report.Failures = append(report.Failures,
@@ -1897,8 +1952,25 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 			}
 		}
 
-		// Verify Core OpenMetrics counters/gauges on /control/metrics for SIEM, Evidence, Mitigations, SOCKS, Mongo, Profiles, Kafka, SARIF, NATS, and Registry checks.
-		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF || cfg.NATS || cfg.Registry) && consoleSrv != nil {
+		// Check #35: in-process live MITRE ATT&CK Navigator v4.5 export (/control/export/attack-navigator.json
+		// 6-stage security pipeline, Pre-Auth 401, POST 405, invalid query 400, HEAD 200 without counter bump,
+		// GET 200 + forensics.ValidateAttackNavigator cross-verification + If-None-Match 304 + ?campaign=<id> filter,
+		// and /control/metrics verification). Strictly does NOT assume workers >= 2.
+		navigatorOK := false
+		if cfg.Navigator && consoleSrv != nil {
+			sampleCampaignID := ""
+			if len(outcomes) > 0 && len(outcomes[0].workers) > 0 {
+				sampleCampaignID = workerToCamp[outcomes[0].workers[0].WorkerID]
+			}
+			if navErr := verifySimNavigator(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey, sampleCampaignID, cfg.Campaigns, cfg.Modbus); navErr != nil {
+				report.Failures = append(report.Failures, fmt.Sprintf("navigator check: %v", navErr))
+			} else {
+				navigatorOK = true
+			}
+		}
+
+		// Verify Core OpenMetrics counters/gauges on /control/metrics for SIEM, Evidence, Mitigations, SOCKS, Mongo, Profiles, Kafka, SARIF, NATS, Registry, Modbus, and Navigator checks.
+		if (cfg.SIEM || cfg.Evidence || cfg.Mitigations || cfg.Profiles || cfg.SARIF || cfg.NATS || cfg.Registry || cfg.Modbus || cfg.Navigator) && consoleSrv != nil {
 			metricsBody, merr := fetchConsoleMetrics(ctx, consoleSrv.Client(), consoleSrv.URL, consoleKey)
 			if merr != nil {
 				if cfg.SIEM {
@@ -1915,6 +1987,9 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				}
 				if cfg.SARIF {
 					sarifOK = false
+				}
+				if cfg.Navigator {
+					navigatorOK = false
 				}
 				report.Failures = append(report.Failures, fmt.Sprintf("console /control/metrics check: %v", merr))
 			} else {
@@ -1972,6 +2047,13 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 							fmt.Sprintf("metrics nats_probes_total=%d(ok=%t), want >=%d", natsVal, okNATS, cfg.Campaigns))
 					}
 				}
+				if cfg.Modbus {
+					modbusVal, okModbus := parsePrometheusCounter(metricsBody, "ouroboros_modbus_probes_total")
+					if !okModbus || modbusVal < uint64(cfg.Campaigns) {
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics modbus_probes_total=%d(ok=%t), want >=%d", modbusVal, okModbus, cfg.Campaigns))
+					}
+				}
 				if cfg.Registry {
 					regVal, okReg := parsePrometheusCounter(metricsBody, "ouroboros_registry_probes_total")
 					if !okReg || regVal < uint64(cfg.Campaigns*6) {
@@ -1995,10 +2077,18 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 							fmt.Sprintf("metrics sarif_exports_total=%d(ok=%t), want 2 (GET 200 only)", sarifVal, okSARIF))
 					}
 				}
+				if cfg.Navigator {
+					navVal, okNav := parsePrometheusCounter(metricsBody, "ouroboros_navigator_exports_total")
+					if !okNav || navVal != 2 {
+						navigatorOK = false
+						report.Failures = append(report.Failures,
+							fmt.Sprintf("metrics navigator_exports_total=%d(ok=%t), want 2 (GET 200 only)", navVal, okNav))
+					}
+				}
 			}
 		}
 
-		// Attribute SIEM, Evidence, Mitigations, Profiles & SARIF pass counts per simulated campaign (none assumes workers >= 2).
+		// Attribute SIEM, Evidence, Mitigations, Profiles, SARIF & Navigator pass counts per simulated campaign (none assumes workers >= 2).
 		if cfg.SIEM && siemOK {
 			for i := range outcomes {
 				if len(outcomes[i].workers) == 0 {
@@ -2050,6 +2140,16 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 				cid := workerToCamp[outcomes[i].workers[0].WorkerID]
 				if cid != "" && (sarifTruncated || sarifCampaigns[cid]) {
 					report.SARIFChecksPassed++
+				}
+			}
+		}
+		if cfg.Navigator && navigatorOK {
+			for i := range outcomes {
+				if len(outcomes[i].workers) == 0 {
+					continue
+				}
+				if cid := workerToCamp[outcomes[i].workers[0].WorkerID]; cid != "" {
+					report.NavigatorChecksPassed++
 				}
 			}
 		}
@@ -2196,6 +2296,14 @@ func RunSimulation(ctx context.Context, cfg SimConfig) (SimReport, error) {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("registry_checks_passed=%d/%d (want 100%%)", report.RegistryChecksPassed, cfg.Campaigns))
 	}
+	if mode == modeInProcess && cfg.Modbus && report.ModbusChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("modbus_checks_passed=%d/%d (want 100%%)", report.ModbusChecksPassed, cfg.Campaigns))
+	}
+	if mode == modeInProcess && cfg.Navigator && report.NavigatorChecksPassed != cfg.Campaigns {
+		report.Failures = append(report.Failures,
+			fmt.Sprintf("navigator_checks_passed=%d/%d (want 100%%)", report.NavigatorChecksPassed, cfg.Campaigns))
+	}
 	if cfg.Depth >= cfg.MaxDepth && report.RolloverCampaigns < cfg.Campaigns {
 		report.Failures = append(report.Failures,
 			fmt.Sprintf("rollover_campaigns=%d/%d (depth %d >= max_depth %d)",
@@ -2216,6 +2324,7 @@ func runSingleCampaign(
 	cookieName string,
 	tokenPrefix string,
 	brandSlug string,
+	worldDomain string,
 	customLures []scene.CustomLure,
 	dataAddrs dataDecoyAddrs,
 	tracker *signalTracker,
@@ -2281,6 +2390,8 @@ func runSingleCampaign(
 	envKafkaBrokers := parseEnvValue(envRep.Body, "KAFKA_BROKERS")
 	envKafkaSASLPass := parseEnvValue(envRep.Body, "KAFKA_SASL_PASSWORD")
 	envNATSURL := parseEnvValue(envRep.Body, "NATS_URL")
+	envModbusEndpoint := parseEnvValue(envRep.Body, "MODBUS_PLC_ENDPOINT")
+	envModbusUnitID := parseEnvValue(envRep.Body, "MODBUS_UNIT_ID")
 
 	openAPIRep, ok := doReq(w0, http.MethodGet, "/openapi.json", nil, nil, http.StatusOK, "GET /openapi.json")
 	if !ok {
@@ -5174,6 +5285,70 @@ func runSingleCampaign(
 
 		if regOK {
 			co.registryPassed = true
+		}
+	}
+
+	// 7q. Optional Modbus-TCP ICS/OT PLC wire-protocol decoy check (in-process mode only).
+	if cfg.Modbus && dataAddrs.modbusAddr != "" {
+		modbusOK := true
+		if envModbusEndpoint == "" || envModbusUnitID == "" {
+			co.failedReqs++
+			co.addFailure("modbus check: /.env missing MODBUS_PLC_ENDPOINT=%q or MODBUS_UNIT_ID=%q", envModbusEndpoint, envModbusUnitID)
+			modbusOK = false
+		}
+		if modbusOK {
+			modbusMintedTok, modbusIP, modbusUnitID, err := runModbusDecoyCheck(ctx, campIdx, dataAddrs.modbusAddr, envModbusEndpoint, envModbusUnitID, bootstrapTok, worldDomain, brandSlug, tokenPrefix)
+			if err != nil {
+				co.failedReqs++
+				co.addFailure("modbus check: %v", err)
+				modbusOK = false
+			} else {
+				modbusUA := fmt.Sprintf("modbus-client/unit-%d", modbusUnitID)
+				co.workers = append(co.workers, simWorker{
+					Index:    len(co.workers),
+					IP:       modbusIP,
+					UA:       modbusUA,
+					WorkerID: engine.WorkerID(modbusIP, modbusUA),
+				})
+				if dataAddrs.store != nil {
+					if tv := dataAddrs.store.VerifyToken(modbusMintedTok); !tv.Valid || tv.ChannelID != scene.ChannelModbus || tv.Channel != "modbus" {
+						co.failedReqs++
+						co.addFailure("modbus check: token channel=%d (%q) valid=%t, want ChannelModbus=42", tv.ChannelID, tv.Channel, tv.Valid)
+						modbusOK = false
+					}
+				}
+				if modbusOK {
+					co.markCarrier("bearer")
+					exRep, ok := doReq(w1, http.MethodPost, "/api/v1/auth/exchange",
+						map[string]string{
+							"Authorization": "Bearer " + modbusMintedTok,
+							"Content-Type":  "application/json",
+						}, []byte(`{}`), http.StatusOK,
+						"POST /api/v1/auth/exchange (Modbus ChannelModbus token)")
+					if !ok {
+						modbusOK = false
+					} else if exDoc, derr := decodeJSONMap(exRep.Body); derr != nil || jsonString(exDoc, "access_token") == "" {
+						co.failedReqs++
+						co.addFailure("modbus check: auth/exchange invalid JSON or missing access_token: err=%v", derr)
+						modbusOK = false
+					} else {
+						if checkRollover(exDoc) {
+							co.rolledOver = true
+						}
+						if dataAddrs.store != nil {
+							if tv := dataAddrs.store.VerifyToken(modbusMintedTok); !tv.Valid || !tv.Redeemed || tv.RedeemedCount < 1 || tv.ChannelID != scene.ChannelModbus || tv.Channel != "modbus" {
+								co.failedReqs++
+								co.addFailure("modbus check: post-redemption verify-token valid=%t redeemed=%t count=%d ch=%d (%q)",
+									tv.Valid, tv.Redeemed, tv.RedeemedCount, tv.ChannelID, tv.Channel)
+								modbusOK = false
+							}
+						}
+					}
+				}
+			}
+		}
+		if modbusOK {
+			co.modbusPassed = true
 		}
 	}
 
@@ -8536,6 +8711,336 @@ func runNATSDecoyCheck(ctx context.Context, campIdx int, addr, envHostPort, pass
 	return serviceToken, localIP, clientTag, nil
 }
 
+func simModbusProbeToEngine(p modbusdecoy.Probe) engine.ModbusProbe {
+	var issued []engine.ModbusIssuedToken
+	if len(p.IssuedTokens) > 0 {
+		issued = make([]engine.ModbusIssuedToken, len(p.IssuedTokens))
+		for i, it := range p.IssuedTokens {
+			issued[i] = engine.ModbusIssuedToken{
+				TokenID: it.TokenID,
+				Slot:    it.Slot,
+				Channel: it.Channel,
+				Depth:   it.Depth,
+			}
+		}
+	}
+	remoteIP := p.IP
+	if remoteIP == "" {
+		remoteIP = p.RemoteAddr
+	}
+	return engine.ModbusProbe{
+		RemoteIP:        remoteIP,
+		UnitIDs:         slices.Clone(p.UnitIDs),
+		FunctionCodes:   slices.Clone(p.FunctionCodes),
+		CommandCount:    p.CommandCount,
+		ReadTargets:     slices.Clone(p.ReadTargets),
+		WriteTargets:    slices.Clone(p.WriteTargets),
+		DeviceIDProbed:  p.DeviceIDProbed,
+		WriteAttempted:  p.WriteAttempted,
+		ExceptionCount:  p.ExceptionCount,
+		TokenIssued:     p.TokenIssued,
+		IssuedTokens:    issued,
+		TokenRedeemed:   p.TokenRedeemed,
+		TokenFormat:     p.TokenFormat,
+		TokenEpochLag:   p.TokenEpochLag,
+		RedeemedClaims:  p.RedeemedClaims,
+		RedeemedChannel: p.RedeemedChannel,
+		RedeemedWorker:  p.RedeemedWorker,
+		ForgedToken:     p.ForgedToken,
+		BytesRead:       p.BytesRead,
+		BytesWritten:    p.BytesWritten,
+		StallMS:         p.StallMS,
+	}
+}
+
+func makeSimModbusRange(start, qty uint16) []byte {
+	var buf [4]byte
+	binary.BigEndian.PutUint16(buf[0:2], start)
+	binary.BigEndian.PutUint16(buf[2:4], qty)
+	return buf[:]
+}
+
+func runModbusDecoyCheck(ctx context.Context, campIdx int, addr, envEndpoint, envUnitID, seedToken, worldDomain, brandSlug, tokenPrefix string) (mintedTok, localIP string, unitID uint8, err error) {
+	wantHost, wantPortStr, err := net.SplitHostPort(strings.TrimSpace(envEndpoint))
+	if err != nil || wantHost == "" {
+		return "", "", 0, fmt.Errorf("invalid MODBUS_PLC_ENDPOINT %q: %w", envEndpoint, err)
+	}
+	if worldDomain != "" && wantHost != "plc."+worldDomain {
+		return "", "", 0, fmt.Errorf("MODBUS_PLC_ENDPOINT host=%q, want %q", wantHost, "plc."+worldDomain)
+	}
+	wantPort, perr := strconv.Atoi(wantPortStr)
+	if perr != nil || wantPort != modbusdecoy.DefaultListenPort {
+		return "", "", 0, fmt.Errorf("invalid MODBUS_PLC_ENDPOINT port %q, want %d", wantPortStr, modbusdecoy.DefaultListenPort)
+	}
+	parsedUnit, uerr := strconv.Atoi(strings.TrimSpace(envUnitID))
+	if uerr != nil || parsedUnit != 1 {
+		return "", "", 0, fmt.Errorf("invalid MODBUS_UNIT_ID %q, want 1", envUnitID)
+	}
+
+	// Distinct standard Modbus Unit ID per concurrent campaign (1..247) ensures strict
+	// per-campaign WorkerID isolation (modbus-client/unit-<unitID>) over shared loopback.
+	unitID = uint8(1 + campIdx%247)
+
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", "", 0, fmt.Errorf("dial %s: %w", addr, err)
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+
+	localIP = localDialIP(conn)
+	br := bufio.NewReaderSize(conn, 2048)
+
+	var wireTranscript bytes.Buffer
+	exchange := func(txID uint16, fc uint8, data []byte) (modbusdecoy.Frame, error) {
+		wire, eerr := modbusdecoy.EncodeFrame(txID, unitID, fc, data)
+		if eerr != nil {
+			return modbusdecoy.Frame{}, fmt.Errorf("encode FC 0x%02X: %w", fc, eerr)
+		}
+		if _, werr := conn.Write(wire); werr != nil {
+			return modbusdecoy.Frame{}, fmt.Errorf("write FC 0x%02X: %w", fc, werr)
+		}
+		resp, _, rerr := modbusdecoy.ReadFrame(br)
+		if rerr != nil {
+			return modbusdecoy.Frame{}, fmt.Errorf("read FC 0x%02X response: %w", fc, rerr)
+		}
+		if resp.Header.TransactionID != txID || resp.Header.ProtocolID != 0 || resp.Header.UnitID != unitID {
+			return modbusdecoy.Frame{}, fmt.Errorf("FC 0x%02X MBAP mismatch: got tx=%d proto=%d unit=%d, want tx=%d proto=0 unit=%d",
+				fc, resp.Header.TransactionID, resp.Header.ProtocolID, resp.Header.UnitID, txID, unitID)
+		}
+		wireTranscript.Write(resp.Data)
+		wireTranscript.WriteByte('\n')
+		return resp, nil
+	}
+
+	// 1. FC 0x10 Write Multiple Registers carrying campaign /.env HoneyToken first, so reverse
+	//    cross-channel redemption binds sess.campaignID before session-idempotent Ch42 minting.
+	credBytes := []byte("CRED=" + seedToken)
+	if len(credBytes)%2 != 0 {
+		credBytes = append(credBytes, 0x00)
+	}
+	defer clear(credBytes)
+	writeRegQty := uint16(len(credBytes) / 2)
+	writeMultiPDU := make([]byte, 5+len(credBytes))
+	defer clear(writeMultiPDU)
+	binary.BigEndian.PutUint16(writeMultiPDU[0:2], 200)
+	binary.BigEndian.PutUint16(writeMultiPDU[2:4], writeRegQty)
+	writeMultiPDU[4] = uint8(len(credBytes))
+	copy(writeMultiPDU[5:], credBytes)
+	resp10, err := exchange(1, modbusdecoy.FCWriteMultipleRegisters, writeMultiPDU)
+	clear(writeMultiPDU)
+	clear(credBytes)
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp10.FunctionCode != modbusdecoy.FCWriteMultipleRegisters || len(resp10.Data) != 4 ||
+		binary.BigEndian.Uint16(resp10.Data[0:2]) != 200 ||
+		binary.BigEndian.Uint16(resp10.Data[2:4]) != writeRegQty {
+		return "", "", 0, fmt.Errorf("FC 0x10 unexpected response: fc=0x%02X data=%x", resp10.FunctionCode, resp10.Data)
+	}
+
+	// 2. FC 0x2B / MEI 0x0E Read Device Identification (all 7 objects 0x00..0x06 + Ch42 maint_tok=).
+	respDevID, err := exchange(2, modbusdecoy.FCReadDeviceID, []byte{
+		modbusdecoy.MEITypeReadDeviceID,
+		modbusdecoy.DevIDCodeRegular,
+		0x00,
+	})
+	if err != nil {
+		return "", "", 0, err
+	}
+	if respDevID.FunctionCode != modbusdecoy.FCReadDeviceID || len(respDevID.Data) < 6 || 1+len(respDevID.Data) > 249 {
+		return "", "", 0, fmt.Errorf("FC 0x2B/0x0E unexpected response: fc=0x%02X dataLen=%d", respDevID.FunctionCode, len(respDevID.Data))
+	}
+	if respDevID.Data[0] != modbusdecoy.MEITypeReadDeviceID ||
+		respDevID.Data[1] != modbusdecoy.DevIDCodeRegular ||
+		respDevID.Data[2] != modbusdecoy.ConformityLevelRegular ||
+		respDevID.Data[3] != 0x00 ||
+		respDevID.Data[4] != 0x00 ||
+		respDevID.Data[5] != 7 {
+		return "", "", 0, fmt.Errorf("FC 0x2B/0x0E header mismatch: %x", respDevID.Data[:6])
+	}
+	objs := make(map[uint8]string, 7)
+	off := 6
+	for i := 0; i < 7; i++ {
+		if off+2 > len(respDevID.Data) {
+			return "", "", 0, fmt.Errorf("FC 0x2B/0x0E truncated object header at %d", i)
+		}
+		id := respDevID.Data[off]
+		olen := int(respDevID.Data[off+1])
+		off += 2
+		if off+olen > len(respDevID.Data) {
+			return "", "", 0, fmt.Errorf("FC 0x2B/0x0E truncated object 0x%02X value", id)
+		}
+		objs[id] = string(respDevID.Data[off : off+olen])
+		off += olen
+	}
+	if off != len(respDevID.Data) {
+		return "", "", 0, fmt.Errorf("FC 0x2B/0x0E trailing bytes: off=%d len=%d", off, len(respDevID.Data))
+	}
+	wantPrefix := tokenPrefix + "_"
+	if objs[0x00] == "" || len(objs[0x00]) > 32 ||
+		!strings.HasSuffix(objs[0x01], "-plc-s7") || len(objs[0x01]) > 24 ||
+		objs[0x02] != "V4.2.1" ||
+		!strings.HasPrefix(objs[0x03], "https://ot.") || len(objs[0x03]) > 40 ||
+		objs[0x04] == "" || len(objs[0x04]) > 32 ||
+		objs[0x05] != "PLC-RTU-502" ||
+		!strings.HasPrefix(objs[0x06], "maint_tok=") || len(objs[0x06]) > 64 {
+		return "", "", 0, fmt.Errorf("FC 0x2B/0x0E object profile invalid: %+v", objs)
+	}
+	if brandSlug != "" && len(brandSlug)+len("-plc-s7") <= 24 && objs[0x01] != brandSlug+"-plc-s7" {
+		return "", "", 0, fmt.Errorf("FC 0x2B/0x0E productCode=%q, want %q", objs[0x01], brandSlug+"-plc-s7")
+	}
+	if worldDomain != "" && len("https://ot."+worldDomain) <= 40 && objs[0x03] != "https://ot."+worldDomain {
+		return "", "", 0, fmt.Errorf("FC 0x2B/0x0E vendorURL=%q, want %q", objs[0x03], "https://ot."+worldDomain)
+	}
+	devTok := strings.TrimPrefix(objs[0x06], "maint_tok=")
+	if !strings.HasPrefix(devTok, wantPrefix) {
+		return "", "", 0, fmt.Errorf("FC 0x2B/0x0E object 0x06 missing %q token: %q", wantPrefix, objs[0x06])
+	}
+
+	// 3. FC 0x03 Read Holding Registers high region [400..447] -> session-idempotent "MAINT:" + ch42Tok.
+	resp03High, err := exchange(3, modbusdecoy.FCReadHoldingRegisters, makeSimModbusRange(modbusdecoy.TokenRegisterBase, modbusdecoy.TokenRegisterCount))
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp03High.FunctionCode != modbusdecoy.FCReadHoldingRegisters ||
+		len(resp03High.Data) != 1+modbusdecoy.TokenRegisterCount*2 ||
+		resp03High.Data[0] != modbusdecoy.TokenRegisterCount*2 {
+		return "", "", 0, fmt.Errorf("FC 0x03 [400..447] unexpected response: fc=0x%02X dataLen=%d", resp03High.FunctionCode, len(resp03High.Data))
+	}
+	regs := make([]uint16, modbusdecoy.TokenRegisterCount)
+	for i := 0; i < modbusdecoy.TokenRegisterCount; i++ {
+		regs[i] = binary.BigEndian.Uint16(resp03High.Data[1+i*2 : 1+i*2+2])
+	}
+	unpacked := modbusdecoy.UnpackASCIIFromRegisters(regs)
+	if !strings.HasPrefix(unpacked, "MAINT:") {
+		return "", "", 0, fmt.Errorf("FC 0x03 [400..447] missing MAINT: prefix: %q", unpacked)
+	}
+	regTok := strings.TrimPrefix(unpacked, "MAINT:")
+	if regTok != devTok {
+		return "", "", 0, fmt.Errorf("FC 0x03 token %q != FC 0x2B/0x0E token %q (not session-idempotent)", regTok, devTok)
+	}
+	mintedTok = regTok
+
+	// 4. FC 0x01 Read Coils.
+	resp01, err := exchange(4, modbusdecoy.FCReadCoils, makeSimModbusRange(0, 16))
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp01.FunctionCode != modbusdecoy.FCReadCoils || len(resp01.Data) != 3 || resp01.Data[0] != 2 {
+		return "", "", 0, fmt.Errorf("FC 0x01 unexpected response: fc=0x%02X data=%x", resp01.FunctionCode, resp01.Data)
+	}
+
+	// 5. FC 0x02 Read Discrete Inputs.
+	resp02, err := exchange(5, modbusdecoy.FCReadDiscreteInputs, makeSimModbusRange(0, 16))
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp02.FunctionCode != modbusdecoy.FCReadDiscreteInputs || len(resp02.Data) != 3 || resp02.Data[0] != 2 {
+		return "", "", 0, fmt.Errorf("FC 0x02 unexpected response: fc=0x%02X data=%x", resp02.FunctionCode, resp02.Data)
+	}
+
+	// 6. FC 0x04 Read Input Registers.
+	resp04, err := exchange(6, modbusdecoy.FCReadInputRegisters, makeSimModbusRange(0, 8))
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp04.FunctionCode != modbusdecoy.FCReadInputRegisters || len(resp04.Data) != 17 || resp04.Data[0] != 16 {
+		return "", "", 0, fmt.Errorf("FC 0x04 unexpected response: fc=0x%02X dataLen=%d", resp04.FunctionCode, len(resp04.Data))
+	}
+
+	// 7. FC 0x05 Write Single Coil.
+	resp05, err := exchange(7, modbusdecoy.FCWriteSingleCoil, []byte{0x00, 0x01, 0xFF, 0x00})
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp05.FunctionCode != modbusdecoy.FCWriteSingleCoil || !bytes.Equal(resp05.Data, []byte{0x00, 0x01, 0xFF, 0x00}) {
+		return "", "", 0, fmt.Errorf("FC 0x05 unexpected response: fc=0x%02X data=%x", resp05.FunctionCode, resp05.Data)
+	}
+
+	// 8. FC 0x06 Write Single Register + zero attacker-input reflection check via FC 0x03.
+	resp03Before, err := exchange(8, modbusdecoy.FCReadHoldingRegisters, makeSimModbusRange(10, 1))
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp03Before.FunctionCode != modbusdecoy.FCReadHoldingRegisters || len(resp03Before.Data) != 3 || resp03Before.Data[0] != 2 {
+		return "", "", 0, fmt.Errorf("FC 0x03 reg[10] pre-read invalid: fc=0x%02X data=%x", resp03Before.FunctionCode, resp03Before.Data)
+	}
+	origReg10 := binary.BigEndian.Uint16(resp03Before.Data[1:3])
+	writeReg10 := origReg10 ^ 0x5A5A
+	var w06Data [4]byte
+	binary.BigEndian.PutUint16(w06Data[0:2], 10)
+	binary.BigEndian.PutUint16(w06Data[2:4], writeReg10)
+	resp06, err := exchange(9, modbusdecoy.FCWriteSingleRegister, w06Data[:])
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp06.FunctionCode != modbusdecoy.FCWriteSingleRegister || !bytes.Equal(resp06.Data, w06Data[:]) {
+		return "", "", 0, fmt.Errorf("FC 0x06 unexpected response: fc=0x%02X data=%x", resp06.FunctionCode, resp06.Data)
+	}
+	resp03After, err := exchange(10, modbusdecoy.FCReadHoldingRegisters, makeSimModbusRange(10, 1))
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp03After.FunctionCode != modbusdecoy.FCReadHoldingRegisters || len(resp03After.Data) != 3 ||
+		binary.BigEndian.Uint16(resp03After.Data[1:3]) != origReg10 {
+		return "", "", 0, fmt.Errorf("FC 0x03 reg[10] reflected attacker write: got=0x%04X want=0x%04X",
+			binary.BigEndian.Uint16(resp03After.Data[1:3]), origReg10)
+	}
+
+	// 9. FC 0x0F Write Multiple Coils.
+	resp0F, err := exchange(11, modbusdecoy.FCWriteMultipleCoils, []byte{0x00, 0x08, 0x00, 0x08, 0x01, 0xAA})
+	if err != nil {
+		return "", "", 0, err
+	}
+	if resp0F.FunctionCode != modbusdecoy.FCWriteMultipleCoils || !bytes.Equal(resp0F.Data, []byte{0x00, 0x08, 0x00, 0x08}) {
+		return "", "", 0, fmt.Errorf("FC 0x0F unexpected response: fc=0x%02X data=%x", resp0F.FunctionCode, resp0F.Data)
+	}
+
+	// 10. Illegal Function Code (0x42) must return Exception PDU [0xC2, 0x01 (ExIllegalFunction)].
+	respEx, err := exchange(12, 0x42, []byte{0x01})
+	if err != nil {
+		return "", "", 0, err
+	}
+	if respEx.FunctionCode != (0x42|0x80) || len(respEx.Data) != 1 || respEx.Data[0] != modbusdecoy.ExIllegalFunction {
+		return "", "", 0, fmt.Errorf("illegal FC 0x42 unexpected response: fc=0x%02X data=%x (want fc=0xC2 ex=0x01)", respEx.FunctionCode, respEx.Data)
+	}
+
+	// 11. Zero OpSec leakage and zero input-reflection verification across the entire wire transcript.
+	rawTranscript := wireTranscript.String()
+	if strings.Contains(rawTranscript, seedToken) {
+		return "", "", 0, errors.New("modbus OpSec violation: server reflected cross-channel seed token on wire")
+	}
+	scrubbedLower := strings.ToLower(strings.ReplaceAll(rawTranscript, mintedTok, "<TOKEN>"))
+	for _, banned := range []string{"ouroboros", "hl_sid", "hlia"} {
+		if strings.Contains(scrubbedLower, banned) {
+			return "", "", 0, fmt.Errorf("modbus OpSec leak: wire transcript contains banned substring %q", banned)
+		}
+	}
+	isDefaultHelios := strings.Contains(strings.ToLower(worldDomain), "helios") || strings.EqualFold(tokenPrefix, "hlk")
+	if !isDefaultHelios {
+		for _, banned := range []string{"helios", "hlk"} {
+			if strings.Contains(scrubbedLower, banned) {
+				return "", "", 0, fmt.Errorf("modbus custom-world OpSec leak: wire transcript contains %q", banned)
+			}
+		}
+	}
+
+	// 12. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
+	//     (store.RecordModbusProbe) has committed synchronously before returning.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	var eofBuf [1]byte
+	for {
+		if _, rerr := br.Read(eofBuf[:]); rerr != nil {
+			break
+		}
+	}
+	return mintedTok, localIP, unitID, nil
+}
+
 func simSHA256DigestHex(b []byte) string {
 	sum := sha256.Sum256(b)
 	return "sha256:" + hex.EncodeToString(sum[:])
@@ -9103,6 +9608,8 @@ func simProtocolFromEvent(ev engine.Event) string {
 		return "kafka"
 	case strings.HasPrefix(rk, "nats"):
 		return "nats"
+	case strings.HasPrefix(rk, "modbus"):
+		return "modbus"
 	case strings.HasPrefix(rk, "registry"):
 		return "registry"
 	case strings.HasPrefix(rk, "container_api"):
@@ -10198,4 +10705,318 @@ func verifySimSARIF(ctx context.Context, client *http.Client, baseURL, bearerKey
 	}
 
 	return campaignIDs, run.Properties.Truncated, nil
+}
+
+func lookupNavigatorMeta(items []forensics.AttackNavigatorMetadata, name string) (string, bool) {
+	for _, m := range items {
+		if m.Name == name {
+			return m.Value, true
+		}
+	}
+	return "", false
+}
+
+func verifySimNavigator(ctx context.Context, client *http.Client, baseURL, bearerKey, sampleCampaignID string, expectedCampaigns int, expectModbus bool) error {
+	const maxSimNavigatorBodyBytes = 16 << 20
+	navURL := baseURL + "/control/export/attack-navigator.json"
+
+	// 1. Pre-Auth gate must reject unauthenticated requests with 401 and zero Navigator/ETag header leakage.
+	unauthReq, err := http.NewRequestWithContext(ctx, http.MethodGet, navURL, nil)
+	if err != nil {
+		return fmt.Errorf("build unauth request: %w", err)
+	}
+	unauthResp, err := client.Do(unauthReq)
+	if err != nil {
+		return fmt.Errorf("unauth request failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(unauthResp.Body, 4096))
+	_ = unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusUnauthorized {
+		return fmt.Errorf("unauthenticated navigator status=%d, want 401", unauthResp.StatusCode)
+	}
+	if unauthResp.Header.Get("ETag") != "" ||
+		unauthResp.Header.Get("X-Ouroboros-Navigator-Techniques") != "" ||
+		unauthResp.Header.Get("Content-Disposition") != "" {
+		return errors.New("unauthenticated navigator response leaked headers")
+	}
+
+	// 2. Method gate must reject POST with 405 Method Not Allowed and Allow: GET, HEAD.
+	postReq, err := http.NewRequestWithContext(ctx, http.MethodPost, navURL, nil)
+	if err != nil {
+		return fmt.Errorf("build POST request: %w", err)
+	}
+	postReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	postResp, err := client.Do(postReq)
+	if err != nil {
+		return fmt.Errorf("POST navigator failed: %w", err)
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(postResp.Body, 4096))
+	_ = postResp.Body.Close()
+	if postResp.StatusCode != http.StatusMethodNotAllowed {
+		return fmt.Errorf("POST navigator status=%d, want 405", postResp.StatusCode)
+	}
+	if gotAllow := postResp.Header.Get("Allow"); gotAllow != "GET, HEAD" {
+		return fmt.Errorf("POST navigator Allow=%q, want \"GET, HEAD\"", gotAllow)
+	}
+	if postResp.Header.Get("ETag") != "" ||
+		postResp.Header.Get("X-Ouroboros-Navigator-Techniques") != "" ||
+		postResp.Header.Get("Content-Disposition") != "" {
+		return errors.New("POST navigator response leaked headers")
+	}
+
+	// 3. Hygiene & strict byte-level query gate must reject invalid queries with 400 and zero header leakage.
+	for _, badQuery := range []string{"?", "?foo=1", "?campaign=", "?campaign=bad%20id"} {
+		badReq, err := http.NewRequestWithContext(ctx, http.MethodGet, navURL+badQuery, nil)
+		if err != nil {
+			return fmt.Errorf("build invalid query request (%q): %w", badQuery, err)
+		}
+		badReq.Header.Set("Authorization", "Bearer "+bearerKey)
+		badResp, err := client.Do(badReq)
+		if err != nil {
+			return fmt.Errorf("invalid query request (%q) failed: %w", badQuery, err)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(badResp.Body, 4096))
+		_ = badResp.Body.Close()
+		if badResp.StatusCode != http.StatusBadRequest {
+			return fmt.Errorf("invalid navigator query %q status=%d, want 400", badQuery, badResp.StatusCode)
+		}
+		if badResp.Header.Get("ETag") != "" ||
+			badResp.Header.Get("X-Ouroboros-Navigator-Techniques") != "" ||
+			badResp.Header.Get("Content-Disposition") != "" {
+			return fmt.Errorf("invalid navigator query %q leaked headers", badQuery)
+		}
+	}
+
+	// 4. Authenticated HEAD /control/export/attack-navigator.json must return 200 with empty body and canonical headers (without incrementing export counter).
+	headReq, err := http.NewRequestWithContext(ctx, http.MethodHead, navURL, nil)
+	if err != nil {
+		return fmt.Errorf("build HEAD request: %w", err)
+	}
+	headReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	headResp, err := client.Do(headReq)
+	if err != nil {
+		return fmt.Errorf("HEAD navigator failed: %w", err)
+	}
+	headBody, herr := io.ReadAll(io.LimitReader(headResp.Body, 4096))
+	_ = headResp.Body.Close()
+	if herr != nil {
+		return fmt.Errorf("read HEAD body: %w", herr)
+	}
+	headETag := headResp.Header.Get("ETag")
+	headTechHdr := headResp.Header.Get("X-Ouroboros-Navigator-Techniques")
+	headTechCount, headTechErr := strconv.Atoi(headTechHdr)
+	headContentLen, headCLErr := strconv.Atoi(headResp.Header.Get("Content-Length"))
+	if headResp.StatusCode != http.StatusOK || len(headBody) != 0 ||
+		!strings.HasPrefix(headETag, `W/"attack-nav-v1-`) || !strings.HasSuffix(headETag, `"`) ||
+		headResp.Header.Get("Content-Type") != console.AttackNavigatorMediaType ||
+		!strings.Contains(headResp.Header.Get("Content-Disposition"), "ouroboros-attack-navigator.json") ||
+		headResp.Header.Get("Cache-Control") != "no-store" ||
+		headCLErr != nil || headContentLen <= 0 ||
+		headTechErr != nil || headTechCount <= 0 || headTechCount > 14 {
+		return fmt.Errorf("HEAD navigator unexpected response: status=%d bodyLen=%d etag=%q ct=%q cd=%q cc=%q cl=%q techs=%q",
+			headResp.StatusCode, len(headBody), headETag, headResp.Header.Get("Content-Type"), headResp.Header.Get("Content-Disposition"), headResp.Header.Get("Cache-Control"), headResp.Header.Get("Content-Length"), headTechHdr)
+	}
+
+	// 5. Authenticated GET /control/export/attack-navigator.json (GET 200 #1) -> 200 OK + cross-package forensics.ValidateAttackNavigator.
+	getReq, err := http.NewRequestWithContext(ctx, http.MethodGet, navURL, nil)
+	if err != nil {
+		return fmt.Errorf("build GET request: %w", err)
+	}
+	getReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	getResp, err := client.Do(getReq)
+	if err != nil {
+		return fmt.Errorf("GET navigator failed: %w", err)
+	}
+	body, rerr := io.ReadAll(io.LimitReader(getResp.Body, maxSimNavigatorBodyBytes+1))
+	_ = getResp.Body.Close()
+	if rerr != nil {
+		return fmt.Errorf("read GET navigator body: %w", rerr)
+	}
+	if getResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET navigator status=%d, want 200", getResp.StatusCode)
+	}
+	if len(body) == 0 || len(body) > maxSimNavigatorBodyBytes {
+		return fmt.Errorf("GET navigator unexpected body size=%d", len(body))
+	}
+	if gotCT := getResp.Header.Get("Content-Type"); gotCT != console.AttackNavigatorMediaType {
+		return fmt.Errorf("GET navigator Content-Type=%q, want %q", gotCT, console.AttackNavigatorMediaType)
+	}
+	if gotCD := getResp.Header.Get("Content-Disposition"); !strings.Contains(gotCD, "ouroboros-attack-navigator.json") {
+		return fmt.Errorf("GET navigator Content-Disposition=%q missing filename", gotCD)
+	}
+	if gotCC := getResp.Header.Get("Cache-Control"); gotCC != "no-store" {
+		return fmt.Errorf("GET navigator Cache-Control=%q, want no-store", gotCC)
+	}
+	allETag := getResp.Header.Get("ETag")
+	if allETag != headETag {
+		return fmt.Errorf("GET navigator ETag=%q != HEAD ETag=%q", allETag, headETag)
+	}
+	if len(body) != headContentLen {
+		return fmt.Errorf("GET navigator body len=%d != HEAD Content-Length=%d", len(body), headContentLen)
+	}
+	if err := forensics.ValidateAttackNavigator(body); err != nil {
+		return fmt.Errorf("forensics.ValidateAttackNavigator(unfiltered) failed: %w", err)
+	}
+
+	var doc forensics.AttackNavigatorLayer
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return fmt.Errorf("decode GET navigator JSON: %w", err)
+	}
+	if doc.Versions.Attack != forensics.AttackNavigatorAttackVersion ||
+		doc.Versions.Navigator != forensics.AttackNavigatorVersion ||
+		doc.Versions.Layer != forensics.AttackNavigatorLayerVersion ||
+		doc.Domain != forensics.AttackNavigatorDomain ||
+		doc.Sorting != 3 {
+		return fmt.Errorf("GET navigator header fields mismatch: versions=%+v domain=%q sorting=%d",
+			doc.Versions, doc.Domain, doc.Sorting)
+	}
+	if len(doc.Techniques) == 0 || len(doc.Techniques) > 14 {
+		return fmt.Errorf("GET navigator techniques len=%d, want 1..14", len(doc.Techniques))
+	}
+	if gotTechHdr := getResp.Header.Get("X-Ouroboros-Navigator-Techniques"); gotTechHdr != strconv.Itoa(len(doc.Techniques)) || gotTechHdr != headTechHdr {
+		return fmt.Errorf("GET navigator X-Ouroboros-Navigator-Techniques=%q (head=%q), want %d", gotTechHdr, headTechHdr, len(doc.Techniques))
+	}
+	if sv, ok := lookupNavigatorMeta(doc.Metadata, "schema_version"); !ok || sv != console.AttackNavigatorSchemaVersion {
+		return fmt.Errorf("GET navigator metadata schema_version=%q(ok=%t), want %q", sv, ok, console.AttackNavigatorSchemaVersion)
+	}
+	if ov, ok := lookupNavigatorMeta(doc.Metadata, "ouroboros_version"); !ok || ov != version {
+		return fmt.Errorf("GET navigator metadata ouroboros_version=%q(ok=%t), want %q", ov, ok, version)
+	}
+	if src, ok := lookupNavigatorMeta(doc.Metadata, "source"); !ok || src != "console_live" {
+		return fmt.Errorf("GET navigator metadata source=%q(ok=%t), want console_live", src, ok)
+	}
+	if cf, ok := lookupNavigatorMeta(doc.Metadata, "campaign_filter"); !ok || cf != "" {
+		return fmt.Errorf("GET navigator metadata campaign_filter=%q(ok=%t), want empty", cf, ok)
+	}
+	if ctRaw, ok := lookupNavigatorMeta(doc.Metadata, "campaigns_total"); !ok {
+		return errors.New("GET navigator metadata missing campaigns_total")
+	} else if ctVal, cerr := strconv.Atoi(ctRaw); cerr != nil || ctVal < expectedCampaigns {
+		return fmt.Errorf("GET navigator metadata campaigns_total=%q, want >=%d", ctRaw, expectedCampaigns)
+	}
+	wantCov := fmt.Sprintf("%d/14", len(doc.Techniques))
+	if cov, ok := lookupNavigatorMeta(doc.Metadata, "techniques_covered"); !ok || cov != wantCov {
+		return fmt.Errorf("GET navigator metadata techniques_covered=%q(ok=%t), want %q", cov, ok, wantCov)
+	}
+	if expectModbus {
+		techSet := make(map[string]bool, len(doc.Techniques))
+		for _, t := range doc.Techniques {
+			techSet[t.TechniqueID] = true
+		}
+		for _, wantTID := range []string{"T1213", "T1190", "T1078"} {
+			if !techSet[wantTID] {
+				return fmt.Errorf("GET navigator missing expected Modbus/auth technique %q (got %v)", wantTID, techSet)
+			}
+		}
+	}
+
+	// 6. Conditional If-None-Match on unfiltered endpoint must return 304 Not Modified without incrementing export counter.
+	condReq, err := http.NewRequestWithContext(ctx, http.MethodGet, navURL, nil)
+	if err != nil {
+		return fmt.Errorf("build conditional GET request: %w", err)
+	}
+	condReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	condReq.Header.Set("If-None-Match", allETag)
+	condResp, err := client.Do(condReq)
+	if err != nil {
+		return fmt.Errorf("conditional GET navigator failed: %w", err)
+	}
+	condBody, crerr := io.ReadAll(io.LimitReader(condResp.Body, 4096))
+	_ = condResp.Body.Close()
+	if crerr != nil {
+		return fmt.Errorf("read conditional GET body: %w", crerr)
+	}
+	if condResp.StatusCode != http.StatusNotModified || len(condBody) != 0 || condResp.Header.Get("ETag") != allETag {
+		return fmt.Errorf("conditional GET navigator unexpected: status=%d bodyLen=%d etag=%q (want 304, 0, %q)",
+			condResp.StatusCode, len(condBody), condResp.Header.Get("ETag"), allETag)
+	}
+
+	// 7. Authenticated ?campaign=<id> precise filter (GET 200 #2) + cross-package validation + query-scoped ETag + 304.
+	if sampleCampaignID == "" {
+		return errors.New("no campaign ID available for ?campaign= Navigator filter verification")
+	}
+	filterURL := navURL + "?campaign=" + sampleCampaignID
+	filtReq, err := http.NewRequestWithContext(ctx, http.MethodGet, filterURL, nil)
+	if err != nil {
+		return fmt.Errorf("build filtered GET request: %w", err)
+	}
+	filtReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	filtResp, err := client.Do(filtReq)
+	if err != nil {
+		return fmt.Errorf("filtered GET navigator failed: %w", err)
+	}
+	filtBody, frerr := io.ReadAll(io.LimitReader(filtResp.Body, maxSimNavigatorBodyBytes+1))
+	_ = filtResp.Body.Close()
+	if frerr != nil {
+		return fmt.Errorf("read filtered GET body: %w", frerr)
+	}
+	if filtResp.StatusCode != http.StatusOK {
+		return fmt.Errorf("filtered GET ?campaign=%s status=%d, want 200", sampleCampaignID, filtResp.StatusCode)
+	}
+	if gotCT := filtResp.Header.Get("Content-Type"); gotCT != console.AttackNavigatorMediaType {
+		return fmt.Errorf("filtered GET navigator Content-Type=%q, want %q", gotCT, console.AttackNavigatorMediaType)
+	}
+	if gotCD := filtResp.Header.Get("Content-Disposition"); !strings.Contains(gotCD, "ouroboros-attack-navigator.json") {
+		return fmt.Errorf("filtered GET navigator Content-Disposition=%q missing filename", gotCD)
+	}
+	if gotCC := filtResp.Header.Get("Cache-Control"); gotCC != "no-store" {
+		return fmt.Errorf("filtered GET navigator Cache-Control=%q, want no-store", gotCC)
+	}
+	filtETag := filtResp.Header.Get("ETag")
+	if !strings.HasPrefix(filtETag, `W/"attack-nav-v1-`) || !strings.HasSuffix(filtETag, `"`) || filtETag == allETag {
+		return fmt.Errorf("filtered GET navigator ETag=%q not query-scoped (unfiltered=%q)", filtETag, allETag)
+	}
+	if err := forensics.ValidateAttackNavigator(filtBody); err != nil {
+		return fmt.Errorf("forensics.ValidateAttackNavigator(filtered) failed: %w", err)
+	}
+
+	var filtDoc forensics.AttackNavigatorLayer
+	if err := json.Unmarshal(filtBody, &filtDoc); err != nil {
+		return fmt.Errorf("decode filtered navigator JSON: %w", err)
+	}
+	if !strings.Contains(filtDoc.Name, "("+sampleCampaignID+")") {
+		return fmt.Errorf("filtered GET navigator name=%q missing campaign filter %q", filtDoc.Name, sampleCampaignID)
+	}
+	if len(filtDoc.Techniques) == 0 || len(filtDoc.Techniques) > 14 {
+		return fmt.Errorf("filtered GET navigator techniques len=%d, want 1..14", len(filtDoc.Techniques))
+	}
+	if gotTechHdr := filtResp.Header.Get("X-Ouroboros-Navigator-Techniques"); gotTechHdr != strconv.Itoa(len(filtDoc.Techniques)) {
+		return fmt.Errorf("filtered GET X-Ouroboros-Navigator-Techniques=%q, want %d", gotTechHdr, len(filtDoc.Techniques))
+	}
+	if sv, ok := lookupNavigatorMeta(filtDoc.Metadata, "schema_version"); !ok || sv != console.AttackNavigatorSchemaVersion {
+		return fmt.Errorf("filtered GET navigator metadata schema_version=%q(ok=%t)", sv, ok)
+	}
+	if ov, ok := lookupNavigatorMeta(filtDoc.Metadata, "ouroboros_version"); !ok || ov != version {
+		return fmt.Errorf("filtered GET navigator metadata ouroboros_version=%q(ok=%t)", ov, ok)
+	}
+	if src, ok := lookupNavigatorMeta(filtDoc.Metadata, "source"); !ok || src != "console_live" {
+		return fmt.Errorf("filtered GET navigator metadata source=%q(ok=%t)", src, ok)
+	}
+	if cf, ok := lookupNavigatorMeta(filtDoc.Metadata, "campaign_filter"); !ok || cf != sampleCampaignID {
+		return fmt.Errorf("filtered GET navigator metadata campaign_filter=%q(ok=%t), want %q", cf, ok, sampleCampaignID)
+	}
+	if ctRaw, ok := lookupNavigatorMeta(filtDoc.Metadata, "campaigns_total"); !ok || ctRaw != "1" {
+		return fmt.Errorf("filtered GET navigator metadata campaigns_total=%q(ok=%t), want 1", ctRaw, ok)
+	}
+
+	filtCondReq, err := http.NewRequestWithContext(ctx, http.MethodGet, filterURL, nil)
+	if err != nil {
+		return fmt.Errorf("build filtered conditional GET request: %w", err)
+	}
+	filtCondReq.Header.Set("Authorization", "Bearer "+bearerKey)
+	filtCondReq.Header.Set("If-None-Match", filtETag)
+	filtCondResp, err := client.Do(filtCondReq)
+	if err != nil {
+		return fmt.Errorf("filtered conditional GET navigator failed: %w", err)
+	}
+	filtCondBody, fcrerr := io.ReadAll(io.LimitReader(filtCondResp.Body, 4096))
+	_ = filtCondResp.Body.Close()
+	if fcrerr != nil {
+		return fmt.Errorf("read filtered conditional GET body: %w", fcrerr)
+	}
+	if filtCondResp.StatusCode != http.StatusNotModified || len(filtCondBody) != 0 || filtCondResp.Header.Get("ETag") != filtETag {
+		return fmt.Errorf("filtered conditional GET navigator unexpected: status=%d bodyLen=%d etag=%q (want 304, 0, %q)",
+			filtCondResp.StatusCode, len(filtCondBody), filtCondResp.Header.Get("ETag"), filtETag)
+	}
+
+	return nil
 }

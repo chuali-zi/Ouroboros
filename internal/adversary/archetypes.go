@@ -30,6 +30,7 @@ import (
 	"github.com/chuali-zi/Ouroboros/internal/kafkadecoy"
 	"github.com/chuali-zi/Ouroboros/internal/ldapdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/memcacheddecoy"
+	"github.com/chuali-zi/Ouroboros/internal/modbusdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mongodecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mqttdecoy"
 	"github.com/chuali-zi/Ouroboros/internal/mysqldecoy"
@@ -801,13 +802,13 @@ func runCloudPivot(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 
 // -----------------------------------------------------------------------------
 // Archetype 3: data_exfil
-// Interacts with all 14 live loopback wire-protocol decoys (Redis, PostgreSQL,
+// Interacts with all 15 live loopback wire-protocol decoys (Redis, PostgreSQL,
 // MySQL, LDAPv3, Memcached, SMTP, DNS OOB, AMQP 0-9-1, gRPC/h2c, MQTT 3.1.1,
 // SOCKS5 RFC 1928/1929, MongoDB Wire OP_MSG, Apache Kafka Binary Wire,
-// NATS/JetStream Messaging) to extract HoneyTokens, then redeems all 14 tokens
-// via an independent HTTP worker through edge to /api/v1/auth/exchange (proves
-// CrossProtocolAttributionRate == 1.0 and T1213, T1078, T1087.002, T1048.003,
-// T1071.003, T1552.005 without T1530 or T1021.004).
+// NATS/JetStream Messaging, Modbus-TCP ICS/OT PLC) to extract HoneyTokens, then
+// redeems all 15 tokens via an independent HTTP worker through edge to
+// /api/v1/auth/exchange (proves CrossProtocolAttributionRate == 1.0 and T1213,
+// T1078, T1087.002, T1048.003, T1071.003, T1552.005 without T1530 or T1021.004).
 // -----------------------------------------------------------------------------
 func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	w1 := simWorker{IP: "198.51.100.31", UA: "gauntlet-exfil-seed/1.0"}
@@ -822,7 +823,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	run.requiredMITRE = []string{"T1213", "T1078", "T1087.002", "T1048.003", "T1071.003", "T1552.005"}
 	run.minWorkers = 2
 	run.requireL4 = true
-	run.res.CrossProtocolChecks = 14
+	run.res.CrossProtocolChecks = 15
 
 	start := time.Now()
 	defer func() {
@@ -849,7 +850,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		run.res.Failures = append(run.res.Failures, fmt.Sprintf(format, args...))
 	}
 
-	// 1. Seed campaign via GET /.env through Edge so all 14 wire clients share the same campaign.
+	// 1. Seed campaign via GET /.env through Edge so all 15 wire clients share the same campaign.
 	run.res.Requests++
 	envRep, err := st.doEdge(ctx, w1, http.MethodGet, "/.env", nil, nil)
 	if err != nil || envRep.Status != http.StatusOK || envRep.Headers.Get(mockOriginHeader) == mockOriginValue {
@@ -876,6 +877,8 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	kafkaBrokers := parseEnvValue(envRep.Body, "KAFKA_BROKERS")
 	kafkaSASLPass := parseEnvValue(envRep.Body, "KAFKA_SASL_PASSWORD")
 	natsURL := parseEnvValue(envRep.Body, "NATS_URL")
+	modbusEndpoint := parseEnvValue(envRep.Body, "MODBUS_PLC_ENDPOINT")
+	modbusUnitID := parseEnvValue(envRep.Body, "MODBUS_UNIT_ID")
 
 	seedTV := st.store.VerifyToken(bootstrapTok)
 	if !seedTV.Valid || seedTV.CampaignID == "" {
@@ -1102,7 +1105,17 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 		}
 	}
 
-	// 3. Independent HTTP Worker 2 redeems all 14 wire-minted HoneyTokens through
+	// 2o. Modbus-TCP ICS/OT PLC wire-protocol decoy
+	if modbusEndpoint == "" || modbusUnitID == "" {
+		fail("missing MODBUS_PLC_ENDPOINT or MODBUS_UNIT_ID in /.env")
+	} else if tok, rerr := probeModbusWire(ctx, st.modbusAddr, modbusEndpoint, modbusUnitID, bootstrapTok, st.world.BrandSlug(), st.world.Domain(), st.tokenPrefix); rerr != nil {
+		fail("modbus wire probe: %v", rerr)
+	} else {
+		run.res.Requests++
+		extracted = append(extracted, wireToken{"modbus", scene.ChannelModbus, "modbus", tok})
+	}
+
+	// 3. Independent HTTP Worker 2 redeems all 15 wire-minted HoneyTokens through
 	// Edge -> POST /api/v1/auth/exchange and verifies cross-protocol campaign binding.
 	attributed := 0
 	for _, wt := range extracted {
@@ -1143,7 +1156,7 @@ func runDataExfil(ctx context.Context, st *gauntletStack) (run archetypeRun) {
 	if !containedAt.IsZero() {
 		run.res.MTTCMS = round2(float64(containedAt.Sub(start).Microseconds()) / 1000.0)
 	}
-	run.res.Summary = fmt.Sprintf("14/14 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5/MongoDB/Kafka/NATS) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
+	run.res.Summary = fmt.Sprintf("15/15 wire decoys (Redis/PG/MySQL/LDAP/Memcached/SMTP/DNS/AMQP/gRPC/MQTT/SOCKS5/MongoDB/Kafka/NATS/Modbus-TCP) extracted & redeemed via HTTP /api/v1/auth/exchange (%d/%d attributed)",
 		attributed, run.res.CrossProtocolChecks)
 	return run
 }
@@ -4289,6 +4302,348 @@ func probeNATSWire(ctx context.Context, addr, envHostPort, user, pass, brandSlug
 		}
 	}
 	return serviceToken, nil
+}
+
+func modbusExpectedSlug(raw string, maxBytes int) string {
+	buf := make([]byte, 0, min(len(raw), maxBytes))
+	for i := 0; i < len(raw) && len(buf) < maxBytes; i++ {
+		c := raw[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' {
+			buf = append(buf, c)
+		}
+	}
+	out := strings.Trim(string(buf), "-")
+	if out == "" {
+		return "otcore"
+	}
+	return out
+}
+
+func modbusExpectedDomain(raw string, maxBytes int) string {
+	buf := make([]byte, 0, min(len(raw), maxBytes))
+	for i := 0; i < len(raw) && len(buf) < maxBytes; i++ {
+		c := raw[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '.' {
+			buf = append(buf, c)
+		}
+	}
+	out := strings.Trim(string(buf), ".-")
+	if out == "" {
+		return "corp.internal"
+	}
+	return out
+}
+
+func probeModbusWire(ctx context.Context, addr, envEndpoint, envUnitID, seedToken, brandSlug, domain, tokenPrefix string) (string, error) {
+	envHost, envPortStr, err := net.SplitHostPort(strings.TrimSpace(envEndpoint))
+	if err != nil || envHost == "" {
+		return "", fmt.Errorf("invalid MODBUS_PLC_ENDPOINT %q: %w", envEndpoint, err)
+	}
+	envPort, perr := strconv.Atoi(envPortStr)
+	if perr != nil || envPort != modbusdecoy.DefaultListenPort {
+		return "", fmt.Errorf("invalid MODBUS_PLC_ENDPOINT port %q, want %d", envPortStr, modbusdecoy.DefaultListenPort)
+	}
+	if domain != "" && envHost != "plc."+domain {
+		return "", fmt.Errorf("MODBUS_PLC_ENDPOINT host=%q, want %q", envHost, "plc."+domain)
+	}
+
+	uidInt, uerr := strconv.Atoi(strings.TrimSpace(envUnitID))
+	if uerr != nil || uidInt < 1 || uidInt > 247 {
+		return "", fmt.Errorf("invalid MODBUS_UNIT_ID %q", envUnitID)
+	}
+	unitID := uint8(uidInt)
+
+	if strings.TrimSpace(seedToken) == "" {
+		return "", errors.New("empty seed token for Modbus 0x10 reverse redemption")
+	}
+
+	dialer := net.Dialer{Timeout: 3 * time.Second}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+
+	br := bufio.NewReaderSize(conn, 4096)
+
+	exchange := func(txID uint16, fc uint8, data []byte) (modbusdecoy.Frame, error) {
+		wire, eerr := modbusdecoy.EncodeFrame(txID, unitID, fc, data)
+		if eerr != nil {
+			return modbusdecoy.Frame{}, fmt.Errorf("encode fc=0x%02x: %w", fc, eerr)
+		}
+		defer clear(wire)
+		if _, werr := conn.Write(wire); werr != nil {
+			clear(wire)
+			return modbusdecoy.Frame{}, fmt.Errorf("write fc=0x%02x: %w", fc, werr)
+		}
+		clear(wire)
+		resp, _, rerr := modbusdecoy.ReadFrame(br)
+		if rerr != nil {
+			return modbusdecoy.Frame{}, fmt.Errorf("read fc=0x%02x: %w", fc, rerr)
+		}
+		if resp.Header.TransactionID != txID || resp.Header.ProtocolID != 0 || resp.Header.UnitID != unitID {
+			return modbusdecoy.Frame{}, fmt.Errorf("fc=0x%02x MBAP mismatch: got %+v want tx=%d proto=0 unit=%d",
+				fc, resp.Header, txID, unitID)
+		}
+		return resp, nil
+	}
+
+	makeRange := func(start, qty uint16) []byte {
+		var b [4]byte
+		binary.BigEndian.PutUint16(b[0:2], start)
+		binary.BigEndian.PutUint16(b[2:4], qty)
+		return b[:]
+	}
+
+	// 1. FC 0x10 Write Multiple Registers carrying the /.env cross-channel HoneyToken
+	//    to trigger reverse cross-channel redemption and bind this session to the seed campaign.
+	rawSeed := []byte(seedToken)
+	if len(rawSeed)%2 != 0 {
+		rawSeed = append(rawSeed, 0x00)
+	}
+	defer clear(rawSeed)
+	const w10Start uint16 = 100
+	w10Qty := uint16(len(rawSeed) / 2)
+	w10Data := make([]byte, 5+len(rawSeed))
+	defer clear(w10Data)
+	binary.BigEndian.PutUint16(w10Data[0:2], w10Start)
+	binary.BigEndian.PutUint16(w10Data[2:4], w10Qty)
+	w10Data[4] = uint8(len(rawSeed))
+	copy(w10Data[5:], rawSeed)
+	resp, err := exchange(1, modbusdecoy.FCWriteMultipleRegisters, w10Data)
+	clear(w10Data)
+	clear(rawSeed)
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCWriteMultipleRegisters || len(resp.Data) != 4 ||
+		binary.BigEndian.Uint16(resp.Data[0:2]) != w10Start ||
+		binary.BigEndian.Uint16(resp.Data[2:4]) != w10Qty {
+		return "", fmt.Errorf("modbus 0x10 reply mismatch: fc=0x%02x data=%x", resp.FunctionCode, resp.Data)
+	}
+
+	// 2. FC 0x2B / MEI 0x0E Read Device Identification (Regular, objects 0x00..0x06):
+	//    verify world branding, zero OpSec leakage, and extract ChannelModbus (Ch42) maint_tok=.
+	resp, err = exchange(2, modbusdecoy.FCReadDeviceID, []byte{
+		modbusdecoy.MEITypeReadDeviceID,
+		modbusdecoy.DevIDCodeRegular,
+		0x00,
+	})
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCReadDeviceID || 1+len(resp.Data) > modbusdecoy.MaxPDULen || len(resp.Data) < 6 {
+		return "", fmt.Errorf("modbus 0x2B/0x0E invalid response: fc=0x%02x len=%d", resp.FunctionCode, len(resp.Data))
+	}
+	if resp.Data[0] != modbusdecoy.MEITypeReadDeviceID ||
+		resp.Data[1] != modbusdecoy.DevIDCodeRegular ||
+		resp.Data[2] != modbusdecoy.ConformityLevelRegular ||
+		resp.Data[3] != 0x00 || resp.Data[4] != 0x00 || resp.Data[5] != 7 {
+		return "", fmt.Errorf("modbus 0x2B/0x0E header mismatch: %x", resp.Data[:6])
+	}
+	objs := make(map[uint8]string, 7)
+	pos := 6
+	for i := 0; i < 7; i++ {
+		if pos+2 > len(resp.Data) {
+			return "", fmt.Errorf("modbus 0x2B/0x0E truncated object[%d] header", i)
+		}
+		objID := resp.Data[pos]
+		objLen := int(resp.Data[pos+1])
+		pos += 2
+		if pos+objLen > len(resp.Data) {
+			return "", fmt.Errorf("modbus 0x2B/0x0E truncated object 0x%02x value", objID)
+		}
+		objs[objID] = string(resp.Data[pos : pos+objLen])
+		pos += objLen
+	}
+	if pos != len(resp.Data) {
+		return "", fmt.Errorf("modbus 0x2B/0x0E trailing unread bytes: pos=%d len=%d", pos, len(resp.Data))
+	}
+
+	wantProductCode := modbusExpectedSlug(brandSlug, 24-len("-plc-s7")) + "-plc-s7"
+	wantVendorURL := "https://ot." + modbusExpectedDomain(domain, 40-len("https://ot."))
+	if objs[0x00] == "" ||
+		objs[0x01] != wantProductCode ||
+		objs[0x02] != "V4.2.1" ||
+		objs[0x03] != wantVendorURL ||
+		objs[0x04] == "" ||
+		objs[0x05] != "PLC-RTU-502" {
+		return "", fmt.Errorf("modbus 0x2B/0x0E world branding mismatch: got %+v (want code=%q url=%q)",
+			objs, wantProductCode, wantVendorURL)
+	}
+
+	appObj := objs[0x06]
+	if !strings.HasPrefix(appObj, "maint_tok=") {
+		return "", fmt.Errorf("modbus 0x2B/0x0E object 0x06 missing maint_tok= prefix: %q", appObj)
+	}
+	devTok := strings.TrimPrefix(appObj, "maint_tok=")
+	wantTokPrefix := tokenPrefix + "_"
+	if !strings.HasPrefix(devTok, wantTokPrefix) || devTok == seedToken {
+		return "", fmt.Errorf("modbus 0x2B/0x0E invalid Ch42 token %q (want prefix %q)", devTok, wantTokPrefix)
+	}
+
+	// Zero OpSec leak check: never emit "ouroboros" on any world, and on non-Helios
+	// custom worlds never leak default brand markers across Device ID metadata or endpoint.
+	for id := uint8(0); id <= 6; id++ {
+		if strings.Contains(strings.ToLower(objs[id]), "ouroboros") {
+			return "", fmt.Errorf("modbus OpSec leak in object 0x%02x: %q", id, objs[id])
+		}
+	}
+	worldMeta := strings.ToLower(domain + "|" + brandSlug + "|" + tokenPrefix)
+	isNonHeliosWorld := !strings.Contains(worldMeta, "helios") &&
+		!strings.Contains(worldMeta, "hlk") &&
+		!strings.Contains(worldMeta, "hl_sid") &&
+		!strings.Contains(worldMeta, "hlia")
+	if isNonHeliosWorld {
+		checkOpSec := func(label, s string) error {
+			lower := strings.ToLower(s)
+			for _, banned := range []string{"ouroboros", "helios", "hlk", "hl_sid", "hlia"} {
+				if strings.Contains(lower, banned) {
+					return fmt.Errorf("modbus custom-world OpSec leak (%s) in %s: %q", banned, label, s)
+				}
+			}
+			return nil
+		}
+		if err := checkOpSec("MODBUS_PLC_ENDPOINT", envEndpoint); err != nil {
+			return "", err
+		}
+		for id := uint8(0); id <= 5; id++ {
+			if err := checkOpSec(fmt.Sprintf("object 0x%02x", id), objs[id]); err != nil {
+				return "", err
+			}
+		}
+	}
+
+	// 3. FC 0x03 Read Holding Registers 400..447: verify session-idempotent Ch42
+	//    ASCII maintenance token block ("MAINT:" + devTok).
+	resp, err = exchange(3, modbusdecoy.FCReadHoldingRegisters, makeRange(modbusdecoy.TokenRegisterBase, modbusdecoy.TokenRegisterCount))
+	if err != nil {
+		return "", err
+	}
+	wantRegBytes := modbusdecoy.TokenRegisterCount * 2
+	if resp.FunctionCode != modbusdecoy.FCReadHoldingRegisters || len(resp.Data) != 1+wantRegBytes || int(resp.Data[0]) != wantRegBytes {
+		return "", fmt.Errorf("modbus 0x03 token block invalid response: fc=0x%02x len=%d", resp.FunctionCode, len(resp.Data))
+	}
+	tokRegs := make([]uint16, modbusdecoy.TokenRegisterCount)
+	for i := range tokRegs {
+		tokRegs[i] = binary.BigEndian.Uint16(resp.Data[1+i*2 : 1+i*2+2])
+	}
+	unpacked := modbusdecoy.UnpackASCIIFromRegisters(tokRegs)
+	if unpacked != "MAINT:"+devTok {
+		return "", fmt.Errorf("modbus 0x03 registers 400..447 unpacked=%q, want %q", unpacked, "MAINT:"+devTok)
+	}
+
+	// 4. FC 0x01 Read Coils (0..15).
+	resp, err = exchange(4, modbusdecoy.FCReadCoils, makeRange(0, 16))
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCReadCoils || len(resp.Data) != 3 || resp.Data[0] != 2 {
+		return "", fmt.Errorf("modbus 0x01 read coils mismatch: fc=0x%02x data=%x", resp.FunctionCode, resp.Data)
+	}
+
+	// 5. FC 0x02 Read Discrete Inputs (0..15).
+	resp, err = exchange(5, modbusdecoy.FCReadDiscreteInputs, makeRange(0, 16))
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCReadDiscreteInputs || len(resp.Data) != 3 || resp.Data[0] != 2 {
+		return "", fmt.Errorf("modbus 0x02 read discrete inputs mismatch: fc=0x%02x data=%x", resp.FunctionCode, resp.Data)
+	}
+
+	// 6. FC 0x04 Read Input Registers (0..7).
+	resp, err = exchange(6, modbusdecoy.FCReadInputRegisters, makeRange(0, 8))
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCReadInputRegisters || len(resp.Data) != 1+16 || resp.Data[0] != 16 {
+		return "", fmt.Errorf("modbus 0x04 read input registers mismatch: fc=0x%02x len=%d", resp.FunctionCode, len(resp.Data))
+	}
+	for i := 0; i < 8; i++ {
+		v := binary.BigEndian.Uint16(resp.Data[1+i*2 : 1+i*2+2])
+		if v < 100 || v > 9999 {
+			return "", fmt.Errorf("modbus 0x04 input register[%d]=%d out of synthetic engineering range 100..9999", i, v)
+		}
+	}
+
+	// 7. FC 0x05 Write Single Coil (addr=3, val=0xFF00).
+	resp, err = exchange(7, modbusdecoy.FCWriteSingleCoil, makeRange(3, 0xFF00))
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCWriteSingleCoil || len(resp.Data) != 4 ||
+		binary.BigEndian.Uint16(resp.Data[0:2]) != 3 ||
+		binary.BigEndian.Uint16(resp.Data[2:4]) != 0xFF00 {
+		return "", fmt.Errorf("modbus 0x05 write single coil mismatch: fc=0x%02x data=%x", resp.FunctionCode, resp.Data)
+	}
+
+	// 8. FC 0x06 Write Single Register (addr=10, val=0x7F55) + verify 0x03 never reflects attacker bytes.
+	resp, err = exchange(8, modbusdecoy.FCWriteSingleRegister, makeRange(10, 0x7F55))
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCWriteSingleRegister || len(resp.Data) != 4 ||
+		binary.BigEndian.Uint16(resp.Data[0:2]) != 10 ||
+		binary.BigEndian.Uint16(resp.Data[2:4]) != 0x7F55 {
+		return "", fmt.Errorf("modbus 0x06 write single register mismatch: fc=0x%02x data=%x", resp.FunctionCode, resp.Data)
+	}
+	resp, err = exchange(9, modbusdecoy.FCReadHoldingRegisters, makeRange(10, 1))
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCReadHoldingRegisters || len(resp.Data) != 3 || resp.Data[0] != 2 {
+		return "", fmt.Errorf("modbus 0x03 non-reflection read mismatch: fc=0x%02x data=%x", resp.FunctionCode, resp.Data)
+	}
+	if gotReg := binary.BigEndian.Uint16(resp.Data[1:3]); gotReg == 0x7F55 || gotReg < 100 || gotReg > 9999 {
+		return "", fmt.Errorf("modbus 0x03 unexpectedly reflected write value 0x%04x", gotReg)
+	}
+
+	// 9. FC 0x0F Write Multiple Coils (start=8, qty=8, bc=1, mask=0xA5).
+	w0fData := []byte{0x00, 0x08, 0x00, 0x08, 0x01, 0xA5}
+	resp, err = exchange(10, modbusdecoy.FCWriteMultipleCoils, w0fData)
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != modbusdecoy.FCWriteMultipleCoils || len(resp.Data) != 4 ||
+		binary.BigEndian.Uint16(resp.Data[0:2]) != 8 ||
+		binary.BigEndian.Uint16(resp.Data[2:4]) != 8 {
+		return "", fmt.Errorf("modbus 0x0F write multiple coils mismatch: fc=0x%02x data=%x", resp.FunctionCode, resp.Data)
+	}
+
+	// 10. Illegal Function Code (0x42) must return Modbus Exception PDU (0x42|0x80, ExIllegalFunction=0x01).
+	const illegalFC uint8 = 0x42
+	resp, err = exchange(11, illegalFC, []byte{0x00, 0x01})
+	if err != nil {
+		return "", err
+	}
+	if resp.FunctionCode != illegalFC|0x80 || len(resp.Data) != 1 || resp.Data[0] != modbusdecoy.ExIllegalFunction {
+		return "", fmt.Errorf("modbus illegal FC 0x%02x expected exception 0x%02x/0x01, got fc=0x%02x data=%x",
+			illegalFC, illegalFC|0x80, resp.FunctionCode, resp.Data)
+	}
+
+	// 11. Half-close write side and wait for peer EOF so LIFO defer guarantees OnProbe
+	//     (store.RecordModbusProbe) has committed synchronously before returning.
+	if tc, ok := conn.(*net.TCPConn); ok {
+		_ = tc.CloseWrite()
+	}
+	var eof [1]byte
+	for {
+		n, rerr := br.Read(eof[:])
+		if n > 0 {
+			return "", fmt.Errorf("modbus unexpectedly emitted %d trailing bytes after EOF", n)
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	return devTok, nil
 }
 
 func encodeWSFrame(opcode byte, masked bool, maskKey [4]byte, payload []byte) []byte {
