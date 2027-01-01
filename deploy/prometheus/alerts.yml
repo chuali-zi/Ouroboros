@@ -1,5 +1,5 @@
-# Prometheus alerting rules for Ouroboros v7.2.0.
-# Every metric name and label strictly matches the frozen v7.2.0 OpenMetrics contract (72 Core + 20 Edge = 92 families / 43 alerts).
+# Prometheus alerting rules for Ouroboros v7.3.0.
+# Every metric name and label strictly matches the frozen v7.3.0 OpenMetrics contract (74 Core + 20 Edge = 94 families / 45 alerts).
 
 groups:
   - name: ouroboros_active_defense
@@ -234,6 +234,16 @@ groups:
           summary: "Ouroboros MongoDB wire-protocol decoy probed"
           description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} MongoDB wire-protocol decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX mongodb-decoy labels, or Sigma T1213 rules for document-store enumeration and credential replay."
 
+      - alert: OuroborosKafkaDecoyProbed
+        expr: increase(ouroboros_kafka_probes_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: warning
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros Apache Kafka broker wire-protocol decoy probed"
+          description: "Ouroboros recorded {{ $value | printf \"%.0f\" }} Kafka wire-protocol decoy session(s) in the last 5m; inspect /control/snapshot, /control/timeline, STIX kafka-decoy labels, or Sigma T1213 rules for broker topic enumeration, event-stream exfiltration, and credential replay."
+
       - alert: OuroborosFederationVerdictsActive
         expr: ouroboros_federation_verdicts_active > 0
         for: 0m
@@ -335,6 +345,16 @@ groups:
         annotations:
           summary: "Ouroboros zero-rebuild virtual-patch mitigation rules exported"
           description: "Ouroboros exported {{ $value | printf \"%.0f\" }} mitigation rule bundle(s) via /control/mitigations in the last 5m; verify operator authorization and review the generated nginx/envoy/k8s-netpol/modsec configuration before applying to production gateways."
+
+      - alert: OuroborosSARIFExported
+        expr: increase(ouroboros_sarif_exports_total[5m]) > 0
+        for: 0m
+        labels:
+          severity: info
+          component: ouroboros_core
+        annotations:
+          summary: "Ouroboros OASIS SARIF 2.1.0 active-defense report exported"
+          description: "Ouroboros exported {{ $value | printf \"%.0f\" }} OASIS SARIF 2.1.0 report(s) via /control/export/sarif.json in the last 5m; verify operator authorization and inspect X-Ouroboros-SARIF-Results before ingesting into GitHub Code Scanning, DefectDojo, or downstream AppSec/SOAR pipelines."
 
   - name: ouroboros_edge_health
     rules:

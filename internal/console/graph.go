@@ -340,6 +340,7 @@ var graphProtocolLabels = map[string]string{
 	"mqtt":          "MQTT 3.1.1 IoT",
 	"socks5":        "SOCKS5 Pivot",
 	"mongodb":       "MongoDB Wire",
+	"kafka":         "Kafka Broker",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1626,8 +1627,8 @@ func isGraphAgentTrapPath(p string) bool {
 
 // normalizeGraphProtocol normalizes an engine.Event's route_kind/method/path/user_agent into a canonical
 // protocol identifier aligned with internal/forensics (Vault/Consul/etcd/Search/Agent Trap checked before
-// AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ / socks5-client/ / mongo-client/ UA fallbacks
-// checked only when rk == "" after explicit protocols to prevent spoofed UA hijacking).
+// AI Gateway/S3, and amqp-client/ / grpc-client/ / mqtt-client/ / socks5-client/ / mongo-client/ / kafka-client/
+// UA fallbacks checked only when rk == "" after explicit protocols to prevent spoofed UA hijacking).
 func normalizeGraphProtocol(ev engine.Event) string {
 	rk := strings.ToLower(strings.TrimSpace(ev.RouteKind))
 	method := strings.ToUpper(strings.TrimSpace(ev.Method))
@@ -1656,6 +1657,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "socks5"
 	case rk == "mongo_decoy" || method == "MONGODB" || lp == "/mongo" || strings.HasPrefix(lp, "/mongo/") || lp == "/mongodb" || strings.HasPrefix(lp, "/mongodb/"):
 		return "mongodb"
+	case rk == "kafka_decoy" || method == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
+		return "kafka"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -1708,6 +1711,8 @@ func normalizeGraphProtocol(ev engine.Event) string {
 		return "socks5"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "mongo-client/"):
 		return "mongodb"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "kafka-client/"):
+		return "kafka"
 	default:
 		return "http"
 	}
@@ -1739,6 +1744,8 @@ func channelToGraphProtocol(ch string) string {
 		return "socks5"
 	case "mongodb", "mongo":
 		return "mongodb"
+	case "kafka":
+		return "kafka"
 	case "agent_trap":
 		return "agent_trap"
 	case "mysql":
@@ -1795,7 +1802,7 @@ func channelToGraphMITRE(ch string) string {
 		return "T1071.003"
 	case "dns":
 		return "T1048.003"
-	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "mqtt", "mongodb", "ai_gateway", "object_store":
+	case "redis", "postgres", "mysql", "memcached", "amqp", "grpc", "mqtt", "mongodb", "kafka", "ai_gateway", "object_store":
 		return "T1213"
 	case "cloud_meta":
 		return "T1552.005"
@@ -2030,10 +2037,11 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 		rk == "grpc_decoy" ||
 		rk == "mqtt_decoy" ||
 		rk == "mongo_decoy" ||
+		rk == "kafka_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
@@ -2045,6 +2053,7 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 			p == "/mqtt" || strings.HasPrefix(p, "/mqtt/") ||
 			p == "/mongo" || strings.HasPrefix(p, "/mongo/") ||
 			p == "/mongodb" || strings.HasPrefix(p, "/mongodb/") ||
+			p == "/kafka" || strings.HasPrefix(p, "/kafka/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
@@ -2060,6 +2069,9 @@ func matchGraphT1213(rk, method, ua, proto string, paths []string) (string, bool
 		return "ua:" + ua, true
 	}
 	if proto == "mongodb" && strings.HasPrefix(ua, "mongo-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "kafka" && strings.HasPrefix(ua, "kafka-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false

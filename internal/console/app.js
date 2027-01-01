@@ -32,6 +32,7 @@ by("version").textContent = init.build;
 by("modes").hidden = offline;
 by("launch").hidden = offline;
 by("exportEvidence").hidden = offline;
+by("exportSARIF").hidden = offline;
 by("openMitigations").hidden = offline;
 by("exportStix").hidden = offline;
 by("exportSigma").hidden = offline;
@@ -84,6 +85,7 @@ function summary() {
  const agentTrapProbes = t.agent_trap_probes || 0;
  const socksProbes = t.socks_probes || 0;
  const mongoProbes = t.mongo_probes || 0;
+ const kafkaProbes = t.kafka_probes || 0;
  const dnsProbes = t.dns_probes || 0;
  const smtpProbes = t.smtp_probes || 0;
  const aiGatewayProbes = t.ai_gateway_probes || 0;
@@ -97,7 +99,7 @@ function summary() {
  const frictionInflated = t.friction_tokens_inflated || 0;
  const fedIngested = t.fed_verdicts_ingested || 0;
  const fedActive = t.fed_verdicts_active || 0;
- const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
+ const httpProbes = Math.max(0, (t.requests || 0) - sshProbes - redisProbes - pgProbes - mysqlProbes - ldapProbes - memcachedProbes - amqpProbes - searchProbes - grpcProbes - mqttProbes - agentTrapProbes - socksProbes - mongoProbes - kafkaProbes - dnsProbes - smtpProbes - aiGatewayProbes - containerAPIProbes - secretsPlaneProbes - wsSessions);
  let adcrSum = 0;
  for (const c of (data.active || [])) {
   const v = Number(c.meter?.est_adcr || 0);
@@ -124,6 +126,7 @@ function summary() {
   ["MQTT 3.1.1 IoT 诱饵", num(mqttProbes), "IoT/OT Broker 线缆诱捕 · ChannelMQTT", ""],
   ["SOCKS5 内网代理诱饵", num(socksProbes), "RFC 1928/1929 出口代理诱捕 · ChannelSOCKS", ""],
   ["MongoDB 线缆诱饵", num(mongoProbes), "OP_MSG/OP_QUERY 文档库诱捕 · ChannelMongo", ""],
+  ["Kafka Broker 线缆诱饵", num(kafkaProbes), "RecordBatch v2 · SASL/Fetch/Produce · ChannelKafka", ""],
   ["DNS OOB Canary", num(dnsProbes), "RFC 1035 UDP 外带金丝雀", ""],
   ["SMTP / ESMTP 中继", num(smtpProbes), "AUTH 验签 · VRFY 投毒 · DATA 黑洞", ""],
   ["联邦裁决同步", num(fedActive) + " 活跃", "累计同步 " + num(fedIngested) + " 条 · 跨节点免疫", " fed"],
@@ -217,7 +220,7 @@ function campaignDetail(c) {
  }).join("") || blank("暂无凭据", "");
 
  by("explain").textContent = c.correlations > 0
-  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/SOCKS5/MongoDB/DNS/SMTP）保持读回一致。"
+  ? "已检测到 " + num(c.correlations) + " 次跨 Worker 凭据传播，状态环对同战役内全部 Worker（REST/Vault/Consul/etcd/Search/WebSocket/Docker OCI/MCP/GraphQL/AI Gateway/Agent Trap/Diag/Git/S3/Redis/PostgreSQL/MySQL/LDAP/Memcached/AMQP/gRPC/MQTT/SOCKS5/MongoDB/Kafka/DNS/SMTP）保持读回一致。"
   : "同战役内所有状态变更均保存在 256 项有界 LRU 环中，永不因写入上限返回 429。";
 }
 
@@ -228,7 +231,7 @@ function events() {
   auth: e => e.route_kind === "auth_login" || e.route_kind === "auth_exchange",
   pivot: e => e.route_kind === "secret_rotate" || e.route_kind === "deployment_verify" || e.route_kind === "mcp_tool_rotate_credential" || e.route_kind === "mcp_tool_verify_deployment" || e.route_kind === "graphql_rotate_secret" || e.route_kind === "graphql_verify_deployment" || e.route_kind === "node_diag" || e.route_kind === "diag_job_poll" || e.route_kind === "deployment_logs" || (e.signals || []).includes("stateful_chain_pivot"),
   correlated: e => (e.signals || []).includes("multi_worker_correlation"),
-  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "socks_decoy" || e.route_kind === "mongo_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
+  probe: e => (e.signals || []).includes("exploit_probe_captured") || (e.route_kind || "").startsWith("catch_all") || (e.route_kind || "").startsWith("decoy_") || (e.route_kind || "").startsWith("container_api_") || (e.route_kind || "").startsWith("vault_") || (e.route_kind || "").startsWith("consul_") || (e.route_kind || "").startsWith("etcd_") || (e.route_kind || "").startsWith("search_") || (e.route_kind || "").startsWith("agent_trap_") || e.route_kind === "mcp_probe" || e.route_kind === "graphql_probe" || e.route_kind === "ssh_decoy" || e.route_kind === "redis_decoy" || e.route_kind === "pg_decoy" || e.route_kind === "mysql_decoy" || e.route_kind === "ldap_decoy" || e.route_kind === "memcached_decoy" || e.route_kind === "amqp_decoy" || e.route_kind === "grpc_decoy" || e.route_kind === "mqtt_decoy" || e.route_kind === "socks_decoy" || e.route_kind === "mongo_decoy" || e.route_kind === "kafka_decoy" || e.route_kind === "dns_decoy" || e.route_kind === "smtp_decoy" || e.route_kind === "ws_decoy" || e.route_kind === "ws_upgrade_required"
  };
  const kept = new Set([...data.active, ...data.recent].map(c => c.id));
  const rows = (data.events || []).filter(e => (scope === "all" || e.campaign_id === selected) && (!group[filter] || group[filter](e))).reverse();
@@ -310,7 +313,7 @@ function rules() {
   ["MySQL v10 / Docker OCI", num(t.mysql_probes || 0) + " / " + num(t.container_api_probes || 0)],
   ["LDAPv3 / Memcached", num(t.ldap_probes || 0) + " / " + num(t.memcached_probes || 0)],
   ["AMQP / Search / gRPC", num(t.amqp_probes || 0) + " / " + num(t.search_probes || 0) + " / " + num(t.grpc_probes || 0)],
-  ["MQTT / SOCKS5 / MongoDB / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.socks_probes || 0) + " / " + num(t.mongo_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
+  ["MQTT / SOCKS5 / MongoDB / Kafka / Agent Trap", num(t.mqtt_probes || 0) + " / " + num(t.socks_probes || 0) + " / " + num(t.mongo_probes || 0) + " / " + num(t.kafka_probes || 0) + " / " + num(t.agent_trap_probes || 0)],
   ["云密钥面 (Vault / Consul / etcd)", num(t.vault_probes || 0) + " / " + num(t.consul_probes || 0) + " / " + num(t.etcd_probes || 0)],
   ["联邦裁决 (同步 / 活跃)", num(t.fed_verdicts_ingested || 0) + " / " + num(t.fed_verdicts_active || 0)]
  ];
@@ -329,13 +332,14 @@ function rules() {
   ["Webhook 成功 / 失败 / 丢弃", num(t.webhook_sent) + " / " + num(t.webhook_errors) + " / " + num(t.webhook_dropped)],
   ["SIEM / SOAR 异步导出", siemLabel],
   ["签名事件取证包导出", "GET|HEAD /control/incident-bundle.tar.gz (ouroboros-evidence-v1 · SHA-256/HMAC)"],
+  ["SARIF 2.1.0 安全报告导出", "GET|HEAD /control/export/sarif.json (OASIS SARIF 2.1.0 · ouroboros-sarif-v1 · ETag 304)"],
   ["零重构虚拟补丁导出", "GET|HEAD /control/mitigations (nginx · envoy · k8s-netpol · modsec · ETag 304)"],
   ["自主 AI 智能体画像", "GET|HEAD /control/agent-profiles (ouroboros-agent-profile-v1 · ETag 304)"],
   ["STIX 2.1 威胁情报导出", "GET /control/export/stix21 (只读回环)"],
   ["TAXII 2.1 威胁情报服务端", "GET /control/taxii2/ (OASIS TAXII 2.1 只读)"],
   ["Sigma v2 规则导出", "GET /control/export/sigma (YAML 规则包)"],
   ["结构化 IOC 导出", "GET /control/export/iocs.json · iocs.csv"],
-  ["OpenMetrics 指标端点", "GET /control/metrics (72 族 / 78 序列)"],
+  ["OpenMetrics 指标端点", "GET /control/metrics (74 族 / 80 序列)"],
   ["交互式攻击拓扑图谱", "GET /control/attack-graph (ouroboros-graph-v1 · ETag 304)"],
   ["杀伤链与血缘时间线", "GET /control/timeline (ouroboros-timeline-v1 · ETag 304)"],
   ["联邦集群与策略面", "GET /control/cluster (ouroboros-cluster-v1 · ETag 304)"],
@@ -373,6 +377,7 @@ function paint() {
  by("rules").hidden = !data || tab !== "rules";
  by("export").disabled = observing() ? !feed : !data;
  by("exportEvidence").disabled = !liveReady || evidenceExportBusy;
+ by("exportSARIF").disabled = !liveReady || sarifExportBusy;
  by("openMitigations").disabled = !liveReady;
  by("exportStix").disabled = !liveReady;
  by("exportSigma").disabled = !liveReady;
@@ -909,7 +914,7 @@ const AG_PROTO_LABELS = {
  vault: "HashiCorp Vault", consul: "HashiCorp Consul", etcd: "etcd v3",
  search: "Search / ES", container_api: "Docker / OCI", ldap: "LDAPv3",
  memcached: "Memcached", amqp: "AMQP / RabbitMQ", grpc: "gRPC / HTTP/2",
- mqtt: "MQTT 3.1.1 IoT", socks5: "SOCKS5 Pivot", mongodb: "MongoDB Wire", agent_trap: "AI Agent Trap",
+ mqtt: "MQTT 3.1.1 IoT", socks5: "SOCKS5 Pivot", mongodb: "MongoDB Wire", kafka: "Kafka Broker", agent_trap: "AI Agent Trap",
  mysql: "MySQL v10", postgres: "PostgreSQL", redis: "Redis RESP", smtp: "SMTP / ESMTP",
  dns: "DNS OOB", ssh: "SSH / HASSH", graphql: "GraphQL",
  mcp: "MCP JSON-RPC", websocket: "WebSocket", ai_gateway: "AI Gateway",
@@ -1089,6 +1094,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "mqtt_decoy" || m === "MQTT" || lp === "/mqtt" || lp.startsWith("/mqtt/")) return "mqtt";
  if (rk === "socks_decoy" || m === "SOCKS5" || lp === "/socks5" || lp.startsWith("/socks5/")) return "socks5";
  if (rk === "mongo_decoy" || m === "MONGODB" || lp === "/mongo" || lp.startsWith("/mongo/") || lp === "/mongodb" || lp.startsWith("/mongodb/")) return "mongodb";
+ if (rk === "kafka_decoy" || m === "KAFKA" || lp === "/kafka" || lp.startsWith("/kafka/")) return "kafka";
  if (rk === "dns_decoy" || m === "DNS" || lp === "/dns" || lp.startsWith("/dns/")) return "dns";
  if (rk === "smtp_decoy" || m === "SMTP" || lp === "/smtp" || lp.startsWith("/smtp/")) return "smtp";
  if (rk === "ws_decoy" || rk === "ws_upgrade_required" || m === "WEBSOCKET" || lp === "/ws" || lp.endsWith("/ws")) return "websocket";
@@ -1111,6 +1117,7 @@ function agNormalizeProtocol(ev) {
  if (rk === "" && m === "" && ua.startsWith("mqtt-client/")) return "mqtt";
  if (rk === "" && m === "" && ua.startsWith("socks5-client/")) return "socks5";
  if (rk === "" && m === "" && ua.startsWith("mongo-client/")) return "mongodb";
+ if (rk === "" && m === "" && ua.startsWith("kafka-client/")) return "kafka";
  return "http";
 }
 
@@ -1132,7 +1139,7 @@ function agChannelToMITRE(ch) {
  if (c === "ldap") return "T1087.002";
  if (c === "smtp") return "T1071.003";
  if (c === "dns") return "T1048.003";
- if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "grpc" || c === "mqtt" || c === "mongodb" || c === "ai_gateway" || c === "object_store") return "T1213";
+ if (c === "redis" || c === "postgres" || c === "mysql" || c === "memcached" || c === "amqp" || c === "grpc" || c === "mqtt" || c === "mongodb" || c === "kafka" || c === "ai_gateway" || c === "object_store") return "T1213";
  if (c === "cloud_meta") return "T1552.005";
  if (c === "env" || c === "git" || c === "git_commit" || c === "k8s_api" || c === "secret" || c === "rotate" || c === "canary") return "T1552.001";
  if (c === "openapi" || c === "mcp_jsonrpc" || c === "agent_trap") return "T1592";
@@ -1170,15 +1177,16 @@ function agMatchMITRE(rkRaw, methodRaw, pathRaw, uaRaw, tokActionRaw, ruleRaw, e
  if (rk === "ssh_decoy" || m === "SSH" || paths.some(p => p === "/ssh" || p.startsWith("/ssh/"))) hits.push("T1021.004");
  if (rk === "dns_decoy" || m === "DNS" || paths.some(p => p === "/dns" || p.startsWith("/dns/"))) hits.push("T1048.003");
  if (rk === "labyrinth_git" || rk.startsWith("labyrinth_s3_") || rk === "redis_decoy" || rk === "pg_decoy" || rk === "mysql_decoy" ||
-  rk === "memcached_decoy" || rk === "amqp_decoy" || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP", "GRPC", "MQTT", "MONGODB"].includes(m) ||
+  rk === "memcached_decoy" || rk === "amqp_decoy" || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk === "kafka_decoy" || rk.startsWith("ai_gateway") || ["REDIS", "POSTGRES", "MYSQL", "MEMCACHED", "AMQP", "GRPC", "MQTT", "MONGODB", "KAFKA"].includes(m) ||
   paths.some(p => p === "/s3" || p.startsWith("/s3/") || p === "/mysql" || p.startsWith("/mysql/") || p === "/memcached" || p.startsWith("/memcached/") ||
    p === "/amqp" || p.startsWith("/amqp/") || p === "/grpc" || p.startsWith("/grpc/") || p === "/mqtt" || p.startsWith("/mqtt/") ||
-   p === "/mongo" || p.startsWith("/mongo/") || p === "/mongodb" || p.startsWith("/mongodb/") ||
+   p === "/mongo" || p.startsWith("/mongo/") || p === "/mongodb" || p.startsWith("/mongodb/") || p === "/kafka" || p.startsWith("/kafka/") ||
    p === "/v1/models" || p === "/v1/chat/completions" || p === "/v1/files" || p === "/api/v1/rag" || p.startsWith("/api/v1/rag/")) ||
   (proto === "amqp" && ua.startsWith("amqp-client/")) ||
   (proto === "grpc" && ua.startsWith("grpc-client/")) ||
   (proto === "mqtt" && ua.startsWith("mqtt-client/")) ||
-  (proto === "mongodb" && ua.startsWith("mongo-client/"))) {
+  (proto === "mongodb" && ua.startsWith("mongo-client/")) ||
+  (proto === "kafka" && ua.startsWith("kafka-client/"))) {
   hits.push("T1213");
  }
  if (hasRule("exploit_probe_captured") || rk === "mcp_probe" || rk === "graphql_probe" || rk.startsWith("catch_all") || rk === "decoy_actuator" || ta === "invalid") {
@@ -2662,7 +2670,7 @@ function tlResolvePhase(mitreIDs, proto, rkRaw, tokAction) {
  }
  if (proto === "dns" || rk === "dns_decoy") return {phase: "exfiltration", tactic: "Exfiltration"};
  if (proto === "smtp" || rk === "smtp_decoy") return {phase: "command_and_control", tactic: "Command and Control"};
- if (["grpc", "amqp", "mqtt", "mongodb", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy") {
+ if (["grpc", "amqp", "mqtt", "mongodb", "kafka", "redis", "postgres", "mysql", "memcached", "ai_gateway", "search", "s3", "git"].includes(proto) || rk === "grpc_decoy" || rk === "mqtt_decoy" || rk === "mongo_decoy" || rk === "kafka_decoy") {
   return {phase: "collection", tactic: "Collection"};
  }
  if (proto === "ssh" || proto === "websocket" || proto === "socks5" || rk === "ssh_decoy" || rk === "ws_decoy" || rk === "socks_decoy") {
@@ -2700,6 +2708,7 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
  if (rk === "mqtt_decoy" || proto === "mqtt") return "mqtt";
  if (rk === "socks_decoy" || lp === "/socks5" || lp.startsWith("/socks5/") || proto === "socks5") return "socks5";
  if (rk === "mongo_decoy" || lp === "/mongo" || lp.startsWith("/mongo/") || lp === "/mongodb" || lp.startsWith("/mongodb/") || proto === "mongodb") return "mongodb";
+ if (rk === "kafka_decoy" || lp === "/kafka" || lp.startsWith("/kafka/") || proto === "kafka") return "kafka";
  if (rk.startsWith("agent_trap_") || agIsAgentTrapPath(lp) || proto === "agent_trap") return "agent_trap";
  if (proto && proto !== "http") return proto;
  return "";
@@ -2708,7 +2717,7 @@ function tlInferChannel(rkRaw, pathRaw, proto) {
 function tlIsProbeRoute(rkRaw) {
  const rk = String(rkRaw || "").toLowerCase();
  return ["mcp_probe", "graphql_probe", "ssh_decoy", "redis_decoy", "pg_decoy", "mysql_decoy",
-  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "dns_decoy", "smtp_decoy",
+  "ldap_decoy", "memcached_decoy", "amqp_decoy", "grpc_decoy", "mqtt_decoy", "socks_decoy", "mongo_decoy", "kafka_decoy", "dns_decoy", "smtp_decoy",
   "ws_decoy", "ws_upgrade_required"].includes(rk) ||
   rk.startsWith("catch_all") || rk.startsWith("decoy_") || rk.startsWith("container_api_") ||
   rk.startsWith("vault_") || rk.startsWith("consul_") || rk.startsWith("etcd_") || rk.startsWith("search_") ||
@@ -3421,6 +3430,7 @@ by("tlRefresh").addEventListener("click", () => fetchTimeline(true));
 
 // === BEGIN EVIDENCE & SIEM MODULE ===
 let evidenceExportBusy = false;
+let sarifExportBusy = false;
 let siemAutoFetchedKey = "";
 
 function evEl(tag, cls, text) {
@@ -3529,7 +3539,49 @@ async function exportEvidenceBundle() {
  }
 }
 
+async function exportSARIFReport() {
+ if (offline || mode !== "live" || !key || sarifExportBusy) return;
+ sarifExportBusy = true;
+ const btn = by("exportSARIF");
+ if (btn) btn.disabled = true;
+ notice("正在生成 OASIS SARIF 2.1.0 主动防御报告 (/control/export/sarif.json)…");
+ try {
+  const response = await fetch("/control/export/sarif.json", {
+   headers: {Authorization: "Bearer " + key},
+   cache: "no-store",
+   credentials: "omit",
+   redirect: "error"
+  });
+  if (response.status === 401) {
+   unauthorized();
+   return;
+  }
+  if (response.status === 429) {
+   notice("SARIF 2.1.0 导出触发速率限制 (429)，请稍候 1 秒后重试。");
+   return;
+  }
+  if (!response.ok) {
+   throw new Error("sarif report unavailable");
+  }
+  const resultsHeader = response.headers.get("X-Ouroboros-SARIF-Results") || "0";
+  const blob = await response.blob();
+  const objURL = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objURL;
+  link.download = "ouroboros-active-defense.sarif.json";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(objURL), 1000);
+  notice("已导出 OASIS SARIF 2.1.0 报告（" + num(Number(resultsHeader) || 0) + " 条发现）。");
+ } catch {
+  notice("无法导出 SARIF 2.1.0 报告，请检查本地观测台连接与 Bearer 密钥。");
+ } finally {
+  sarifExportBusy = false;
+  if (btn) btn.disabled = !(!offline && mode === "live" && !!key);
+ }
+}
+
 by("exportEvidence").addEventListener("click", () => { exportEvidenceBundle(); });
+by("exportSARIF").addEventListener("click", () => { exportSARIFReport(); });
 by("siemRefresh").addEventListener("click", () => { fetchClusterState(true); });
 // === END EVIDENCE & SIEM MODULE ===
 
@@ -3768,7 +3820,7 @@ const AP_STAGE_LABELS = {
  reconnaissance: "侦察阶段"
 };
 const AP_CLOUD_PROTOS = new Set(["vault", "consul", "etcd", "container_api", "s3"]);
-const AP_WIRE_PROTOS = new Set(["ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "dns", "smtp", "websocket", "search", "mongodb"]);
+const AP_WIRE_PROTOS = new Set(["ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "dns", "smtp", "websocket", "search", "mongodb", "kafka"]);
 
 let apCtrl = null;
 let apData = null;
@@ -4128,7 +4180,7 @@ function buildAgentProfilesFromSnapshotJS(snap) {
 
  return {
   schema_version: AP_SCHEMA_VERSION,
-  version: "v7.2.0",
+  version: "v7.3.0",
   generated_at: snap?.at || "",
   summary: {
    total_campaigns: profiles.length,

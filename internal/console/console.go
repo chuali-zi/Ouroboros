@@ -76,10 +76,12 @@ type Console struct {
 	evidenceLimiter         fixedWindowLimiter
 	mitigationLimiter       fixedWindowLimiter
 	profilesLimiter         fixedWindowLimiter
+	sarifLimiter            fixedWindowLimiter
 	clusterProvider         atomic.Pointer[ClusterProvider]
 	siemProvider            atomic.Pointer[SIEMStatsProvider]
 	evidenceBundlesExported atomic.Uint64
 	mitigationExports       atomic.Uint64
+	sarifExports            atomic.Uint64
 	evidenceMu              sync.RWMutex
 	evidenceKey             []byte
 	evidenceKeyID           string
@@ -109,6 +111,7 @@ func New(s *engine.Store, target, key, build string) (*Console, error) {
 	c.evidenceLimiter.configure(defaultEvidenceRateLimit, defaultEvidenceRateWindow)
 	c.mitigationLimiter.configure(defaultMitigationRateLimit, defaultMitigationRateWindow)
 	c.profilesLimiter.configure(defaultAgentProfilesRateLimit, defaultAgentProfilesRateWindow)
+	c.sarifLimiter.configure(defaultSARIFRateLimit, defaultSARIFRateWindow)
 	return c, nil
 }
 
@@ -316,6 +319,11 @@ func (c *Console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	if r.URL.Path == "/control/agent-profiles" {
 		c.handleAgentProfiles(w, r)
+		return
+	}
+
+	if r.URL.Path == "/control/export/sarif.json" {
+		c.handleSARIFExport(w, r)
 		return
 	}
 
