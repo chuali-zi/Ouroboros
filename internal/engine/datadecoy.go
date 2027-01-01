@@ -271,6 +271,7 @@ const (
 	protoMQTT
 	protoSOCKS
 	protoMongo
+	protoKafka
 )
 
 type dataDecoyInput struct {
@@ -899,6 +900,9 @@ func (s *Store) recordDataDecoyProbe(in dataDecoyInput) (Outcome, error) {
 		case protoMongo:
 			s.total.MongoProbes++
 			s.totalMongoProbes++
+		case protoKafka:
+			s.total.KafkaProbes++
+			s.totalKafkaProbes++
 		}
 
 		if len(outCorrelatedIPs) > 0 {

@@ -23,8 +23,8 @@ func TestClassifyAgentProfilesEmptyAndNilStore(t *testing.T) {
 		if rep.SchemaVersion != AgentProfileSchemaVersion {
 			t.Fatalf("SchemaVersion=%q, want %q", rep.SchemaVersion, AgentProfileSchemaVersion)
 		}
-		if rep.Version != "v7.2.0" {
-			t.Fatalf("Version=%q, want v7.2.0", rep.Version)
+		if rep.Version != "v7.3.0" {
+			t.Fatalf("Version=%q, want v7.3.0", rep.Version)
 		}
 		if rep.Profiles == nil || len(rep.Profiles) != 0 {
 			t.Fatalf("expected non-nil empty Profiles, got %#v", rep.Profiles)

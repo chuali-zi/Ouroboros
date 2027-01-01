@@ -228,6 +228,7 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 	mqttClientID := w.BrandSlug() + "-telemetry-gw-01"
 	socks5Proxy := "socks5://" + svcAccount + ":" + rawTok + "@egress." + w.Domain() + ":1080"
 	mongodbURI := "mongodb://" + svcAccount + ":" + rawTok + "@mongo." + w.Domain() + ":27017/" + dbName + "?authSource=admin"
+	kafkaBrokers := "kafka." + w.Domain() + ":9092"
 
 	b64 := func(s string) string {
 		return base64.StdEncoding.EncodeToString([]byte(s))
@@ -269,24 +270,26 @@ func (s *Site) handleK8sSecrets(tx *engine.Tx, ns string) engine.ActionResult {
 				},
 			},
 			"data": map[string]string{
-				"key_name":          b64(sh.Secret.KeyName),
-				"access_key_id":     b64(w.CloudAccessKeyID(tx.CampaignID())),
-				"bootstrap_token":   b64(rawTok),
-				"jwt_token":         b64(jwtTok),
-				"redis_url":         b64(redisURL),
-				"database_url":      b64(databaseURL),
-				"smtp_url":          b64(smtpURL),
-				"mysql_url":         b64(mysqlURL),
-				"ldap_url":          b64(ldapURL),
-				"memcached_addr":    b64(memcachedAddr),
-				"amqp_url":          b64(amqpURL),
-				"elasticsearch_url": b64(elasticsearchURL),
-				"grpc_endpoint":     b64(grpcEndpoint),
-				"grpc_auth_token":   b64(rawTok),
-				"mqtt_url":          b64(mqttURL),
-				"mqtt_client_id":    b64(mqttClientID),
-				"socks5_proxy":      b64(socks5Proxy),
-				"mongodb_uri":       b64(mongodbURI),
+				"key_name":            b64(sh.Secret.KeyName),
+				"access_key_id":       b64(w.CloudAccessKeyID(tx.CampaignID())),
+				"bootstrap_token":     b64(rawTok),
+				"jwt_token":           b64(jwtTok),
+				"redis_url":           b64(redisURL),
+				"database_url":        b64(databaseURL),
+				"smtp_url":            b64(smtpURL),
+				"mysql_url":           b64(mysqlURL),
+				"ldap_url":            b64(ldapURL),
+				"memcached_addr":      b64(memcachedAddr),
+				"amqp_url":            b64(amqpURL),
+				"elasticsearch_url":   b64(elasticsearchURL),
+				"grpc_endpoint":       b64(grpcEndpoint),
+				"grpc_auth_token":     b64(rawTok),
+				"mqtt_url":            b64(mqttURL),
+				"mqtt_client_id":      b64(mqttClientID),
+				"socks5_proxy":        b64(socks5Proxy),
+				"mongodb_uri":         b64(mongodbURI),
+				"kafka_brokers":       b64(kafkaBrokers),
+				"kafka_sasl_password": b64(rawTok),
 			},
 		},
 	}

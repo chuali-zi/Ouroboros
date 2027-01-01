@@ -145,6 +145,7 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 	mqttPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "mqtt-url", 0)
 	socksPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "socks5-proxy", 0)
 	mongoPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "mongodb-uri", 0)
+	kafkaPass, _, _ := tx.MintLureToken(scene.ChannelEnv, "kafka-sasl", 0)
 	svcAccount := "svc-deploy-bot"
 	if accs := w.LureAccounts(); len(accs) > 0 {
 		svcAccount = accs[0].Username
@@ -178,6 +179,8 @@ func (s *Site) handleDotEnv(tx *engine.Tx) engine.ActionResult {
 		"MQTT_CLIENT_ID=" + w.BrandSlug() + "-telemetry-gw-01",
 		"SOCKS5_PROXY=socks5://" + svcAccount + ":" + socksPass + "@egress." + w.Domain() + ":1080",
 		"MONGODB_URI=mongodb://" + svcAccount + ":" + mongoPass + "@mongo." + w.Domain() + ":27017/" + dbName + "?authSource=admin",
+		"KAFKA_BROKERS=kafka." + w.Domain() + ":9092",
+		"KAFKA_SASL_PASSWORD=" + kafkaPass,
 		"",
 	}, "\n")
 	return engine.ActionResult{

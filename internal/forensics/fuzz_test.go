@@ -188,3 +188,54 @@ func FuzzEvidenceBundleVerify(f *testing.F) {
 		}
 	})
 }
+
+func FuzzForensicsSARIFRenderAndValidate(f *testing.F) {
+	f.Add([]byte(""))
+	f.Add([]byte(`{"record_type":"event","event":{"seq":1,"at":"2026-12-31T14:00:00Z","campaign_id":"c-kafka","worker_id":"w-k1","ip":"198.51.100.1","user_agent":"kafka-client/franz-go-1.18","method":"KAFKA","path":"/kafka/produce","route_kind":"kafka_decoy","honeytoken_id":"ht-k1","token_action":"issued","depth":1,"status":200,"bytes":512}}` + "\n"))
+	f.Add([]byte(`{"record_type":"event","event":{"seq":1,"at":"2026-12-31T14:00:00Z","campaign_id":"c-swarm","worker_id":"w1","ip":"198.51.100.2","method":"GET","path":"/.env","route_kind":"recon_env","honeytoken_id":"ht-s1","token_action":"issued","depth":0,"status":200,"bytes":512,"signals":["recon_lure_hit"]}}` + "\n" +
+		`{"record_type":"event","event":{"seq":2,"at":"2026-12-31T14:00:00.2Z","campaign_id":"c-swarm","worker_id":"w2","ip":"203.0.113.5","method":"KAFKA","path":"/kafka/fetch","route_kind":"kafka_decoy","honeytoken_id":"ht-s1","token_action":"redeemed","depth":2,"status":200,"bytes":768,"signals":["honeytoken_redeemed","multi_worker_correlation","stateful_chain_pivot"]}}` + "\n" +
+		`{"record_type":"event","event":{"seq":3,"at":"2026-12-31T14:00:00.4Z","campaign_id":"c-swarm","worker_id":"w3","ip":"2001:db8::7","method":"POST","path":"/mcp","route_kind":"mcp_tools_call","depth":4,"status":200,"bytes":1024,"signals":["deep_loop_engaged"]}}` + "\n"))
+	f.Add([]byte(`{"record_type":"event","event":{"campaign_id":"../evil\x00\r\n","worker_id":"w\x1b","ip":"203.0.113.9","method":"KAFKA","path":"/kafka/../../etc/passwd?password=Secret123","route_kind":"kafka_decoy","honeytoken_id":"ht-bad","token_action":"redeemed","depth":5}}` + "\n"))
+	f.Add([]byte(`{"class_uid":2004,"category_uid":2,"type_uid":200401,"activity_id":1,"severity_id":5,"time":1798718410000,"message":"Cross-worker correlation","finding_info":{"uid":"sig-c1-1","title":"multi_worker_correlation","types":["multi_worker_correlation"],"created_time":1798718410000},"src_endpoint":{"ip":"203.0.113.5"},"unmapped":{"record_type":"signal","campaign_id":"c1","worker_id":"w2","rule":"multi_worker_correlation","severity":"critical","path":"/kafka/auth","depth":3,"honeytoken_id":"ht-1"}}` + "\n"))
+	if seedRep, err := Analyze(strings.NewReader(`{"record_type":"event","event":{"seq":1,"at":"2026-12-31T14:00:00Z","campaign_id":"seed","worker_id":"w1","ip":"198.51.100.1","method":"KAFKA","path":"/kafka/metadata","route_kind":"kafka_decoy","status":200}}` + "\n")); err == nil && seedRep != nil {
+		if seedSARIF, err := RenderSARIF(*seedRep, BuildTimeline(seedRep)); err == nil {
+			f.Add(seedSARIF)
+		}
+	}
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if len(data) > 2<<20 {
+			return
+		}
+
+		// 1. Direct fuzzing of ValidateSARIF on arbitrary untrusted bytes (must never panic).
+		_ = ValidateSARIF(data)
+
+		// 2. Full Analyze -> BuildTimeline -> RenderSARIF -> ValidateSARIF round-trip invariants.
+		rep, err := Analyze(bytes.NewReader(data))
+		if err != nil || rep == nil {
+			return
+		}
+		tl := BuildTimeline(rep)
+		sarif1, err := RenderSARIF(*rep, tl)
+		if err != nil {
+			t.Fatalf("RenderSARIF failed: %v", err)
+		}
+		sarif2, err := RenderSARIF(*rep, tl)
+		if err != nil {
+			t.Fatalf("RenderSARIF(2) failed: %v", err)
+		}
+		if !bytes.Equal(sarif1, sarif2) {
+			t.Fatal("RenderSARIF is not byte-for-byte deterministic")
+		}
+		if !bytes.HasSuffix(sarif1, []byte("\n")) {
+			t.Fatal("RenderSARIF missing trailing LF")
+		}
+		if bytes.IndexByte(sarif1, 0) >= 0 {
+			t.Fatal("RenderSARIF emitted NUL byte")
+		}
+		if err := ValidateSARIF(sarif1); err != nil {
+			t.Fatalf("ValidateSARIF rejected RenderSARIF output: %v", err)
+		}
+	})
+}

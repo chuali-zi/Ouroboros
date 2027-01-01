@@ -19,22 +19,24 @@ func FuzzEngineAgentProfileClassifier(f *testing.F) {
 		"", "recon_env", "recon_git", "recon_robots", "auth_exchange",
 		"mcp_tools_call", "agent_trap_card", "ai_gateway_chat", "graphql_query",
 		"cloud_meta_iam", "k8s_secrets", "vault_secret_data", "consul_kv", "etcd_kv_range",
-		"container_api_create", "labyrinth_s3_object", "mongo_decoy", "socks_decoy",
+		"container_api_create", "labyrinth_s3_object", "mongo_decoy", "kafka_decoy", "socks_decoy",
 		"redis_decoy", "pg_decoy", "mysql_decoy", "ssh_decoy", "grpc_decoy", "mqtt_decoy",
 		"amqp_decoy", "dns_decoy", "smtp_decoy", "ws_decoy", "search_query", "decoy_404",
 	}
-	methods := []string{"", "GET", "POST", "MONGODB", "SOCKS5", "REDIS", "SSH", "GRPC", "MQTT", "DNS"}
+	methods := []string{"", "GET", "POST", "MONGODB", "KAFKA", "SOCKS5", "REDIS", "SSH", "GRPC", "MQTT", "DNS"}
 	paths := []string{
 		"", "/", "/.env", "/.git/config", "/mcp", "/graphql", "/.well-known/agent.json",
 		"/v1/chat/completions", "/latest/meta-data/iam/security-credentials/", "/v1/secret/data/x",
-		"/mongodb/write", "/mongodb/find", "/mongodb/auth", "/mongodb", "/socks5/imds", "/redis/keys",
+		"/mongodb/write", "/mongodb/find", "/mongodb/auth", "/mongodb",
+		"/kafka/produce", "/kafka/fetch", "/kafka/auth", "/kafka/metadata", "/kafka",
+		"/socks5/imds", "/redis/keys",
 	}
 	uas := []string{
-		"", "curl/8.7.1", "mongo-client/spoof", "socks5-client/imds", "mqtt-client/dev", "redis-client/a",
+		"", "curl/8.7.1", "mongo-client/spoof", "kafka-client/spoof", "socks5-client/imds", "mqtt-client/dev", "redis-client/a",
 	}
 	channels := []string{
 		"", "env", "git", "mcp_jsonrpc", "agent_trap", "ai_gateway", "cloud_meta",
-		"k8s_api", "vault", "mongodb", "socks5", "redis", "postgres", "canary",
+		"k8s_api", "vault", "mongodb", "kafka", "socks5", "redis", "postgres", "canary",
 	}
 	rules := CanonicalSignalRules()
 

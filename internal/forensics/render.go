@@ -345,6 +345,10 @@ func writeContainmentPlaybook(b *strings.Builder, rep Report) {
 		fmt.Fprintf(b, "%d. **[MongoDB / NoSQL 文档库与 SCRAM 认证加固]**：检测到 MongoDB Wire 协议文档库枚举与集合查询探测（`mongodb` / `T1213`），禁止数据库端口（`:27017`）对非可信网段裸露、强制启用 SCRAM-SHA-256 认证与 TLS 传输加密、实施按库/集合最小权限角色（RBAC），并对兑现 `mongodb` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
 		step++
 	}
+	if slices.Contains(rep.Summary.Protocols, "kafka") {
+		fmt.Fprintf(b, "%d. **[Kafka Broker 与 SASL/ACL 认证加固]**：检测到 Apache Kafka Wire 协议代理枚举、主题消费/生产探测（`kafka` / `T1213`），禁止 Broker 端口（`:9092`）对非可信网段裸露、强制启用 SASL_SSL（SCRAM-SHA-256/512 或 mTLS）认证与按主题/消费组最小权限 ACL，并对兑现 `kafka` 渠道凭据的下游 Worker 立即实施遏制。\n", step)
+		step++
+	}
 }
 
 // RenderSigmaYAML generates a deterministic offline multi-document Sigma v2 YAML
@@ -416,7 +420,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 			if te.RouteKind != "" {
 				routeSet[te.RouteKind] = true
 				rk := strings.ToLower(te.RouteKind)
-				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "socks_decoy" || rk == "mongo_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
+				if rk == "ssh_decoy" || rk == "redis_decoy" || rk == "pg_decoy" || rk == "mysql_decoy" || rk == "ldap_decoy" || rk == "memcached_decoy" || rk == "amqp_decoy" || rk == "grpc_decoy" || rk == "mqtt_decoy" || rk == "socks_decoy" || rk == "mongo_decoy" || rk == "kafka_decoy" || rk == "dns_decoy" || rk == "smtp_decoy" || rk == "ws_decoy" || strings.HasPrefix(rk, "ai_gateway_") || strings.HasPrefix(rk, "container_api_") || strings.HasPrefix(rk, "vault_") || strings.HasPrefix(rk, "consul_") || strings.HasPrefix(rk, "etcd_") || strings.HasPrefix(rk, "search_") || strings.HasPrefix(rk, "agent_trap_") {
 					lateralProtoSet[te.RouteKind] = true
 				}
 				if strings.HasPrefix(rk, "search_") {
@@ -435,6 +439,8 @@ func RenderSigmaYAML(rep *Report) []byte {
 				lateralProtoSet["socks_decoy"] = true
 			} else if te.Protocol == "mongodb" {
 				lateralProtoSet["mongo_decoy"] = true
+			} else if te.Protocol == "kafka" {
+				lateralProtoSet["kafka_decoy"] = true
 			}
 		}
 	}
@@ -597,7 +603,7 @@ func RenderSigmaYAML(rep *Report) []byte {
 		out.WriteString("title: " + yamlQuote("Ouroboros Offline Forensics Cross-Protocol Lateral Movement") + "\n")
 		out.WriteString("id: " + sigmaUUIDv5(seed3) + "\n")
 		out.WriteString("status: stable\n")
-		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, SOCKS5 proxy pivot probing, MongoDB Wire NoSQL database probing, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
+		out.WriteString("description: " + yamlQuote("Detects adversary lateral movement, SOCKS5 proxy pivot probing, MongoDB Wire NoSQL database probing, Kafka Broker wire probing, cloud secrets management probing (Vault/Consul/etcd), Elasticsearch/OpenSearch cluster collection, AMQP message broker probing, gRPC/HTTP2 service probing, MQTT IoT/OT broker probing, AI Agent discovery trap probing, directory enumeration, cache credential dumping, container escape/deployment, mail-relay abuse, WebSocket probing, TLS JA4 fingerprints, or collection across Ouroboros decoys.") + "\n")
 		out.WriteString("author: " + yamlQuote("Ouroboros Offline Forensics Engine") + "\n")
 		out.WriteString("date: " + createdDate + "\n")
 		out.WriteString("modified: " + modifiedDate + "\n")

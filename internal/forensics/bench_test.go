@@ -99,3 +99,33 @@ func BenchmarkEvidenceBundleExportAndVerify(b *testing.B) {
 	}
 	_ = sink
 }
+
+func BenchmarkForensicsRenderSARIF(b *testing.B) {
+	corpus := buildBenchCorpus(16)
+	rep, err := Analyze(bytes.NewReader(corpus))
+	if err != nil {
+		b.Fatalf("Analyze: %v", err)
+	}
+	tl := BuildTimeline(rep)
+	warmup, err := RenderSARIF(*rep, tl)
+	if err != nil {
+		b.Fatalf("warmup RenderSARIF: %v", err)
+	}
+	if err := ValidateSARIF(warmup); err != nil {
+		b.Fatalf("warmup ValidateSARIF: %v", err)
+	}
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(warmup)))
+	b.ResetTimer()
+
+	var sink []byte
+	for i := 0; i < b.N; i++ {
+		raw, err := RenderSARIF(*rep, tl)
+		if err != nil {
+			b.Fatal(err)
+		}
+		sink = raw
+	}
+	_ = sink
+}

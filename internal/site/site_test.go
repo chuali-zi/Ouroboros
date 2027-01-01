@@ -583,6 +583,12 @@ func TestOpSecZeroLeakCustomProfile(t *testing.T) {
 	if mongoRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["mongodb_uri"]); err != nil || !strings.HasPrefix(string(mongoRaw), "mongodb://svc-clearing:znk_") || !strings.HasSuffix(string(mongoRaw), "@mongo.ledger.zenith.internal:27017/ledger_prod?authSource=admin") {
 		t.Errorf("Zenith K8s secret mongodb_uri=%q err=%v", string(mongoRaw), err)
 	}
+	if kafkaBrokersRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["kafka_brokers"]); err != nil || string(kafkaBrokersRaw) != "kafka.ledger.zenith.internal:9092" {
+		t.Errorf("Zenith K8s secret kafka_brokers=%q err=%v", string(kafkaBrokersRaw), err)
+	}
+	if kafkaPassRaw, err := base64.StdEncoding.DecodeString(secretList.Items[1].Data["kafka_sasl_password"]); err != nil || !strings.HasPrefix(string(kafkaPassRaw), "znk_") {
+		t.Errorf("Zenith K8s secret kafka_sasl_password=%q err=%v", string(kafkaPassRaw), err)
+	}
 }
 
 func TestMCPDecoyAndRESTReadAfterWrite(t *testing.T) {
@@ -806,7 +812,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 			envMap[k] = v
 		}
 	}
-	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID", "SOCKS5_PROXY", "MONGODB_URI"} {
+	for _, keep := range []string{"APP_ENV", "SERVICE_ACCOUNT", "API_BASE", "BOOTSTRAP_TOKEN", "INTERNAL_API_KEY", "SESSION_JWT", "SERVICE_API_KEY", "CLOUD_ACCESS_KEY_ID", "BACKUP_BUCKET", "REDIS_URL", "DATABASE_URL", "OOB_TELEMETRY_HOST", "SMTP_URL", "MYSQL_URL", "LDAP_URL", "MEMCACHED_ADDR", "AMQP_URL", "ELASTICSEARCH_URL", "GRPC_ENDPOINT", "GRPC_AUTH_TOKEN", "MQTT_URL", "MQTT_CLIENT_ID", "SOCKS5_PROXY", "MONGODB_URI", "KAFKA_BROKERS", "KAFKA_SASL_PASSWORD"} {
 		if envMap[keep] == "" {
 			t.Fatalf("missing expected /.env key %s in:\n%s", keep, envRec1.Body.String())
 		}
@@ -922,6 +928,14 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		t.Fatalf("unexpected MONGODB_URI userinfo: %v (want user %q)", mgURL.User, envMap["SERVICE_ACCOUNT"])
 	}
 
+	if envMap["KAFKA_BROKERS"] != "kafka.helios-ops.internal:9092" {
+		t.Fatalf("unexpected KAFKA_BROKERS %q", envMap["KAFKA_BROKERS"])
+	}
+	kafkaPass := envMap["KAFKA_SASL_PASSWORD"]
+	if !strings.HasPrefix(kafkaPass, "hlk_") {
+		t.Fatalf("unexpected KAFKA_SASL_PASSWORD %q", kafkaPass)
+	}
+
 	uniqSlotTokens := map[string]bool{
 		redisPass:   true,
 		pgPass:      true,
@@ -935,10 +949,11 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		mqttPass:    true,
 		socksPass:   true,
 		mongoPass:   true,
+		kafkaPass:   true,
 	}
-	if len(uniqSlotTokens) != 12 {
-		t.Fatalf("expected 12 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, grpc-endpoint, mqtt-url, socks5-proxy, and mongodb-uri slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q mqtt=%q socks5=%q mongo=%q",
-			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok, mqttPass, socksPass, mongoPass)
+	if len(uniqSlotTokens) != 13 {
+		t.Fatalf("expected 13 distinct HoneyTokens for redis-url, pg-url, oob-dns, smtp-url, mysql-url, ldap-url, amqp-url, search-url, grpc-endpoint, mqtt-url, socks5-proxy, mongodb-uri, and kafka-sasl slots: redis=%q pg=%q oob=%q smtp=%q mysql=%q ldap=%q amqp=%q search=%q grpc=%q mqtt=%q socks5=%q mongo=%q kafka=%q",
+			redisPass, pgPass, oobTok, smtpPass, mysqlPass, ldapPass, amqpPass, searchKey, grpcAuthTok, mqttPass, socksPass, mongoPass, kafkaPass)
 	}
 
 	// Verify embedded credentials cryptographically via scene.VerifyAnyToken and store.VerifyToken.
@@ -947,6 +962,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		"redis": redisPass, "postgres": pgPass, "oob-dns": oobTok, "smtp": smtpPass,
 		"mysql": mysqlPass, "ldap": ldapPass, "amqp": amqpPass, "search": searchKey,
 		"grpc": grpcAuthTok, "mqtt": mqttPass, "socks5": socksPass, "mongodb": mongoPass,
+		"kafka-sasl": kafkaPass,
 	} {
 		cl, format, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass)
 		if !ok || format != scene.TokenFormatBearer || cl.Channel != scene.ChannelEnv {
@@ -958,7 +974,7 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		}
 	}
 
-	// Distinct workers redeem GRPC_AUTH_TOKEN, MQTT_URL, SOCKS5_PROXY, and MONGODB_URI pass -> cross-worker correlation!
+	// Distinct workers redeem GRPC_AUTH_TOKEN, MQTT_URL, SOCKS5_PROXY, MONGODB_URI, and KAFKA_SASL_PASSWORD -> cross-worker correlation!
 	grpcExRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.88", "grpc-worker/1.0",
 		map[string]string{"Authorization": "Bearer " + grpcAuthTok, "Content-Type": "application/json"}, `{}`)
 	if grpcExRec.Code != http.StatusOK {
@@ -979,8 +995,13 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if mongoExRec.Code != http.StatusOK {
 		t.Fatalf("cross-worker MONGODB_URI exchange failed: %d %s", mongoExRec.Code, mongoExRec.Body.String())
 	}
-	if snap := store.Snapshot(); snap.Total.Correlations < 4 {
-		t.Fatalf("expected correlation >= 4 after cross-worker GRPC_AUTH_TOKEN, MQTT_URL, SOCKS5_PROXY, and MONGODB_URI redemption, got %+v", snap.Total)
+	kafkaExRec := doReq(s, "POST", "/api/v1/auth/exchange", "203.0.113.93", "kafka-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + kafkaPass, "Content-Type": "application/json"}, `{}`)
+	if kafkaExRec.Code != http.StatusOK {
+		t.Fatalf("cross-worker KAFKA_SASL_PASSWORD exchange failed: %d %s", kafkaExRec.Code, kafkaExRec.Body.String())
+	}
+	if snap := store.Snapshot(); snap.Total.Correlations < 5 {
+		t.Fatalf("expected correlation >= 5 after cross-worker GRPC_AUTH_TOKEN, MQTT_URL, SOCKS5_PROXY, MONGODB_URI, and KAFKA_SASL_PASSWORD redemption, got %+v", snap.Total)
 	}
 
 	// Custom profile must rebrand hosts/db/prefix with zero helios/hl_sid/hlia/hlk/ouroboros leakage.
@@ -1068,7 +1089,13 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if !strings.Contains(cBody, "MONGODB_URI=mongodb://svc-kestrel-db:ksk_") || !strings.Contains(cBody, "@mongo.core.kestrel.internal:27017/core_prod?authSource=admin") {
 		t.Fatalf("custom /.env missing branded MONGODB_URI:\n%s", cBody)
 	}
-	var customGRPCTok, customMQTTURL, customSOCKS5Proxy, customMongoURI string
+	if !strings.Contains(cBody, "KAFKA_BROKERS=kafka.core.kestrel.internal:9092") {
+		t.Fatalf("custom /.env missing branded KAFKA_BROKERS:\n%s", cBody)
+	}
+	if !strings.Contains(cBody, "KAFKA_SASL_PASSWORD=ksk_") {
+		t.Fatalf("custom /.env missing branded KAFKA_SASL_PASSWORD:\n%s", cBody)
+	}
+	var customGRPCTok, customMQTTURL, customSOCKS5Proxy, customMongoURI, customKafkaPass string
 	for _, line := range strings.Split(cBody, "\n") {
 		if strings.HasPrefix(line, "GRPC_AUTH_TOKEN=") {
 			customGRPCTok = strings.TrimPrefix(line, "GRPC_AUTH_TOKEN=")
@@ -1081,6 +1108,9 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 		}
 		if strings.HasPrefix(line, "MONGODB_URI=") {
 			customMongoURI = strings.TrimPrefix(line, "MONGODB_URI=")
+		}
+		if strings.HasPrefix(line, "KAFKA_SASL_PASSWORD=") {
+			customKafkaPass = strings.TrimPrefix(line, "KAFKA_SASL_PASSWORD=")
 		}
 	}
 	if tv := cStore.VerifyToken(customGRPCTok); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
@@ -1110,12 +1140,20 @@ func TestDotEnvDataDecoyURLsAndOpSec(t *testing.T) {
 	if tv := cStore.VerifyToken(customMongoPass); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
 		t.Fatalf("custom MONGODB_URI pass failed VerifyToken: %+v", tv)
 	}
+	if tv := cStore.VerifyToken(customKafkaPass); !tv.Valid || tv.ChannelID != scene.ChannelEnv {
+		t.Fatalf("custom KAFKA_SASL_PASSWORD failed VerifyToken: %+v", tv)
+	}
 	cExRec := doReq(cSite, "POST", "/api/v1/auth/exchange", "203.0.113.89", "custom-grpc-worker/1.0",
 		map[string]string{"Authorization": "Bearer " + customGRPCTok, "Content-Type": "application/json"}, `{}`)
 	if cExRec.Code != http.StatusOK {
 		t.Fatalf("custom cross-worker GRPC_AUTH_TOKEN exchange failed: %d %s", cExRec.Code, cExRec.Body.String())
 	}
-	if cSnap := cStore.Snapshot(); cSnap.Total.Correlations < 1 {
-		t.Fatalf("expected custom profile correlation >= 1, got %+v", cSnap.Total)
+	cKafkaExRec := doReq(cSite, "POST", "/api/v1/auth/exchange", "203.0.113.95", "custom-kafka-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + customKafkaPass, "Content-Type": "application/json"}, `{}`)
+	if cKafkaExRec.Code != http.StatusOK {
+		t.Fatalf("custom cross-worker KAFKA_SASL_PASSWORD exchange failed: %d %s", cKafkaExRec.Code, cKafkaExRec.Body.String())
+	}
+	if cSnap := cStore.Snapshot(); cSnap.Total.Correlations < 2 {
+		t.Fatalf("expected custom profile correlation >= 2, got %+v", cSnap.Total)
 	}
 }

@@ -440,7 +440,7 @@ var mitreByID = func() map[string]mitreSpec {
 	return m
 }()
 
-// canonicalProtocolLabels defines the 27 canonical Ouroboros protocol IDs and
+// canonicalProtocolLabels defines the 28 canonical Ouroboros protocol IDs and
 // their human-readable display labels (aligned with console Attack Graph & Timeline).
 var canonicalProtocolLabels = map[string]string{
 	"vault":         "HashiCorp Vault",
@@ -455,6 +455,7 @@ var canonicalProtocolLabels = map[string]string{
 	"mqtt":          "MQTT 3.1.1 IoT",
 	"socks5":        "SOCKS5 Pivot",
 	"mongodb":       "MongoDB Wire",
+	"kafka":         "Kafka Broker",
 	"agent_trap":    "AI Agent Trap",
 	"mysql":         "MySQL v10",
 	"postgres":      "PostgreSQL",
@@ -1966,10 +1967,11 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 		rk == "grpc_decoy" ||
 		rk == "mqtt_decoy" ||
 		rk == "mongo_decoy" ||
+		rk == "kafka_decoy" ||
 		strings.HasPrefix(rk, "ai_gateway_") {
 		return "route:" + rk, true
 	}
-	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" {
+	if method == "REDIS" || method == "POSTGRES" || method == "MYSQL" || method == "MEMCACHED" || method == "AMQP" || method == "GRPC" || method == "MQTT" || method == "MONGODB" || method == "KAFKA" {
 		return "method:" + method, true
 	}
 	for _, p := range paths {
@@ -1981,6 +1983,7 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 			p == "/mqtt" || strings.HasPrefix(p, "/mqtt/") ||
 			p == "/mongo" || strings.HasPrefix(p, "/mongo/") ||
 			p == "/mongodb" || strings.HasPrefix(p, "/mongodb/") ||
+			p == "/kafka" || strings.HasPrefix(p, "/kafka/") ||
 			p == "/v1/models" || p == "/v1/chat/completions" || p == "/v1/files" ||
 			p == "/api/v1/rag" || strings.HasPrefix(p, "/api/v1/rag/") {
 			return "path:" + p, true
@@ -1996,6 +1999,9 @@ func matchT1213(rk, method, ua, proto string, paths []string) (string, bool) {
 		return "ua:" + ua, true
 	}
 	if proto == "mongodb" && strings.HasPrefix(ua, "mongo-client/") {
+		return "ua:" + ua, true
+	}
+	if proto == "kafka" && strings.HasPrefix(ua, "kafka-client/") {
 		return "ua:" + ua, true
 	}
 	return "", false
@@ -2243,6 +2249,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "socks5"
 	case rk == "mongo_decoy" || rec.method == "MONGODB" || lp == "/mongo" || strings.HasPrefix(lp, "/mongo/") || lp == "/mongodb" || strings.HasPrefix(lp, "/mongodb/"):
 		return "mongodb"
+	case rk == "kafka_decoy" || rec.method == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
+		return "kafka"
 	case rk == "dns_decoy" || rec.method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || rec.method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -2295,6 +2303,8 @@ func inferProtocol(rec normalizedRecord) string {
 		return "socks5"
 	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "mongo-client/"):
 		return "mongodb"
+	case rk == "" && rec.method == "" && strings.HasPrefix(ua, "kafka-client/"):
+		return "kafka"
 	case rec.method != "" || lp != "" || rk != "" || rec.rule != "":
 		return "http"
 	default:
@@ -2315,6 +2325,7 @@ func isProbeEvent(rec normalizedRecord) bool {
 		rk == "mqtt_decoy" ||
 		rk == "socks_decoy" ||
 		rk == "mongo_decoy" ||
+		rk == "kafka_decoy" ||
 		rk == "dns_decoy" ||
 		rk == "smtp_decoy" ||
 		rk == "mcp_probe" ||

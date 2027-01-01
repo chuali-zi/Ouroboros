@@ -129,7 +129,7 @@ func (a *campaignProfileAcc) addProtocol(proto string) {
 	case "mongodb":
 		a.hasWireSurface = true
 		a.hasMongo = true
-	case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "dns", "smtp", "websocket", "search":
+	case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "dns", "smtp", "websocket", "search":
 		a.hasWireSurface = true
 	}
 }
@@ -257,6 +257,8 @@ func inferProfileProtocol(ev Event) string {
 		return "socks5"
 	case rk == "mongo_decoy" || method == "MONGODB" || lp == "/mongo" || strings.HasPrefix(lp, "/mongo/") || lp == "/mongodb" || strings.HasPrefix(lp, "/mongodb/"):
 		return "mongodb"
+	case rk == "kafka_decoy" || method == "KAFKA" || lp == "/kafka" || strings.HasPrefix(lp, "/kafka/"):
+		return "kafka"
 	case rk == "dns_decoy" || method == "DNS" || lp == "/dns" || strings.HasPrefix(lp, "/dns/"):
 		return "dns"
 	case rk == "smtp_decoy" || method == "SMTP" || lp == "/smtp" || strings.HasPrefix(lp, "/smtp/"):
@@ -307,6 +309,8 @@ func inferProfileProtocol(ev Event) string {
 		return "socks5"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "mongo-client/"):
 		return "mongodb"
+	case rk == "" && method == "" && strings.HasPrefix(ua, "kafka-client/"):
+		return "kafka"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "dns-client"):
 		return "dns"
 	case rk == "" && method == "" && strings.HasPrefix(ua, "smtp-client"):
@@ -350,6 +354,8 @@ func protocolFromProfileChannel(ch string) (proto string, isCloud bool) {
 		return "socks5", false
 	case "mongodb":
 		return "mongodb", false
+	case "kafka":
+		return "kafka", false
 	case "redis":
 		return "redis", false
 	case "postgres":
@@ -491,7 +497,7 @@ func classifyCampaignProfile(camp CampaignSummary, acc *campaignProfileAcc) Agen
 		case "mongodb":
 			hasWire = true
 			hasMongo = true
-		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "dns", "smtp", "websocket", "search":
+		case "ssh", "redis", "postgres", "mysql", "ldap", "memcached", "amqp", "grpc", "mqtt", "socks5", "kafka", "dns", "smtp", "websocket", "search":
 			hasWire = true
 		}
 	}

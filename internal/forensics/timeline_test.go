@@ -1828,3 +1828,319 @@ func TestBuildTimelineMongoDBPhaseAndLineage(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTimelineKafkaPhaseAndLineage(t *testing.T) {
+	t0 := time.Date(2026, 12, 31, 14, 0, 0, 0, time.UTC)
+
+	lines := []string{
+		// Step 1: HTTP /.env mints ht-env-kafka via w-recon (t0)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           1,
+				"at":            t0.Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v73-kafka",
+				"worker_id":     "w-recon",
+				"ip":            "198.51.100.80",
+				"user_agent":    "curl/8.7.1",
+				"method":        "GET",
+				"path":          "/.env",
+				"honeytoken_id": "ht-env-kafka",
+				"token_action":  "issued",
+				"route_kind":    "recon_env",
+				"depth":         0,
+				"status":        200,
+				"bytes":         512,
+				"signals":       []string{"recon_lure_hit", "honeytoken_issued"},
+			},
+		}),
+		// Step 2: Kafka Broker auth redeems ht-env-kafka via w-kafka at t0+150ms (T1213 + T1078, collection)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           2,
+				"at":            t0.Add(150 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v73-kafka",
+				"worker_id":     "w-kafka",
+				"ip":            "203.0.113.91",
+				"user_agent":    "kafka-client/franz-go-1.18",
+				"method":        "KAFKA",
+				"path":          "/kafka/auth",
+				"honeytoken_id": "ht-env-kafka",
+				"token_action":  "redeemed",
+				"route_kind":    "kafka_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         256,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 3: Kafka Broker fetch mints Channel 39 ht-kafka-39 via w-kafka at t0+350ms
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(350 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v73-kafka",
+				"worker_id":     "w-kafka",
+				"ip":            "203.0.113.91",
+				"user_agent":    "kafka-client/franz-go-1.18",
+				"method":        "KAFKA",
+				"path":          "/kafka/fetch",
+				"honeytoken_id": "ht-kafka-39",
+				"token_action":  "issued",
+				"route_kind":    "kafka_decoy",
+				"depth":         1,
+				"status":        200,
+				"bytes":         640,
+			},
+		}),
+		// Step 4: Kafka Broker produce write probe via w-kafka at t0+450ms
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":         4,
+				"at":          t0.Add(450 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id": "camp-v73-kafka",
+				"worker_id":   "w-kafka",
+				"ip":          "203.0.113.91",
+				"user_agent":  "kafka-client/franz-go-1.18",
+				"method":      "KAFKA",
+				"path":        "/kafka/produce",
+				"route_kind":  "kafka_decoy",
+				"depth":       1,
+				"status":      200,
+				"bytes":       384,
+			},
+		}),
+		// Step 5: HTTP /api/v1/auth/exchange redeems ht-kafka-39 via w-http-pivot at t0+700ms (kafka -> http)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "event",
+			"event": map[string]any{
+				"seq":           5,
+				"at":            t0.Add(700 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v73-kafka",
+				"worker_id":     "w-http-pivot",
+				"ip":            "203.0.113.92",
+				"user_agent":    "curl/8.7.1",
+				"method":        "POST",
+				"path":          "/api/v1/auth/exchange",
+				"honeytoken_id": "ht-kafka-39",
+				"token_action":  "redeemed",
+				"route_kind":    "auth_exchange",
+				"depth":         2,
+				"status":        200,
+				"bytes":         320,
+				"signals":       []string{"honeytoken_redeemed", "multi_worker_correlation"},
+			},
+		}),
+		// Step 6: Standalone orphan correlation signal for Channel 39 (kafka -> http without mint event)
+		mustMarshalLine(t, map[string]any{
+			"record_type": "signal",
+			"signal": map[string]any{
+				"seq":           3,
+				"at":            t0.Add(900 * time.Millisecond).Format(time.RFC3339Nano),
+				"campaign_id":   "camp-v73-orphan",
+				"worker_id":     "w-http-orphan",
+				"ip":            "203.0.113.93",
+				"rule":          "multi_worker_correlation",
+				"severity":      "critical",
+				"summary":       "跨协议 Worker w-http-orphan (HTTP) 兑现诱饵凭据 ht-kafka-orphan（渠道 kafka）",
+				"honeytoken_id": "ht-kafka-orphan",
+				"depth":         1,
+				"evidence": []map[string]any{
+					{"step": 0, "worker_id": "w-kafka-origin", "action": "honeytoken_issued", "object": "ht-kafka-orphan"},
+					{"step": 1, "worker_id": "w-http-orphan", "action": "honeytoken_redeemed", "object": "/api/v1/auth/exchange"},
+				},
+			},
+		}),
+	}
+
+	rep, err := Analyze(strings.NewReader(strings.Join(lines, "\n") + "\n"))
+	if err != nil {
+		t.Fatalf("Analyze failed: %v", err)
+	}
+	tl := BuildTimeline(rep)
+
+	if len(tl.Events) != 6 {
+		t.Fatalf("EventCount=%d, want 6", len(tl.Events))
+	}
+
+	// 1. Verify Kafka auth redeem (T1213 + T1078), fetch mint (T1213), and produce probe (T1213)
+	//    all land in collection / Collection without falsely triggering T1530.
+	evAuth := tl.Events[1]
+	if evAuth.Protocol != "kafka" || evAuth.Phase != "collection" || evAuth.Tactic != "Collection" ||
+		evAuth.Action != "redeem" || !evAuth.CrossWorker || !evAuth.CrossProtocol {
+		t.Errorf("Events[1] (kafka auth) mismatch: %+v", evAuth)
+	}
+	if !slices.Contains(evAuth.MITREIDs, "T1213") || !slices.Contains(evAuth.MITREIDs, "T1078") || slices.Contains(evAuth.MITREIDs, "T1530") {
+		t.Errorf("Events[1] MITREIDs=%v, want T1213 and T1078 without T1530", evAuth.MITREIDs)
+	}
+
+	evFetch := tl.Events[2]
+	if evFetch.Protocol != "kafka" || evFetch.Phase != "collection" || evFetch.Tactic != "Collection" ||
+		evFetch.Action != "mint" || evFetch.TokenChannel != "kafka" {
+		t.Errorf("Events[2] (kafka fetch) mismatch: %+v", evFetch)
+	}
+	if !slices.Contains(evFetch.MITREIDs, "T1213") || slices.Contains(evFetch.MITREIDs, "T1530") {
+		t.Errorf("Events[2] MITREIDs=%v, want T1213 without T1530", evFetch.MITREIDs)
+	}
+
+	evProduce := tl.Events[3]
+	if evProduce.Protocol != "kafka" || evProduce.Phase != "collection" || evProduce.Tactic != "Collection" ||
+		evProduce.Action != "probe" {
+		t.Errorf("Events[3] (kafka produce probe) mismatch: %+v", evProduce)
+	}
+	if !slices.Contains(evProduce.MITREIDs, "T1213") || slices.Contains(evProduce.MITREIDs, "T1530") {
+		t.Errorf("Events[3] MITREIDs=%v, want T1213 without T1530", evProduce.MITREIDs)
+	}
+
+	// 2. Direct unit verification of resolveKillChainPhase, inferChannelFromRecord, and channelToProtocol.
+	phaseCases := []struct {
+		name       string
+		mitreIDs   []string
+		proto      string
+		routeKind  string
+		tokAction  string
+		rule       string
+		wantPhase  string
+		wantTactic string
+	}{
+		{"mitre_t1213_t1078", []string{"T1213", "T1078"}, "kafka", "kafka_decoy", "redeemed", "", "collection", "Collection"},
+		{"fallback_no_mitre_proto", nil, "kafka", "", "issued", "", "collection", "Collection"},
+		{"fallback_no_mitre_rk_only", nil, "", "kafka_decoy", "", "", "collection", "Collection"},
+	}
+	for _, tc := range phaseCases {
+		gotPhase, gotTactic := resolveKillChainPhase(tc.mitreIDs, tc.proto, tc.routeKind, tc.tokAction, tc.rule)
+		if gotPhase != tc.wantPhase || gotTactic != tc.wantTactic {
+			t.Errorf("%s: resolveKillChainPhase=%s/%s, want %s/%s", tc.name, gotPhase, gotTactic, tc.wantPhase, tc.wantTactic)
+		}
+	}
+	for _, c := range []struct {
+		rk, path, proto string
+	}{
+		{"kafka_decoy", "", ""},
+		{"", "/kafka", ""},
+		{"", "/kafka/fetch", ""},
+		{"", "/kafka/produce", ""},
+		{"", "/kafka/auth", ""},
+		{"", "", "kafka"},
+	} {
+		if got := inferChannelFromRecord(c.rk, c.path, c.proto); got != "kafka" {
+			t.Errorf("inferChannelFromRecord(%q, %q, %q)=%q, want \"kafka\"", c.rk, c.path, c.proto, got)
+		}
+	}
+	if got := channelToProtocol("kafka"); got != "kafka" {
+		t.Errorf("channelToProtocol(\"kafka\")=%q, want \"kafka\"", got)
+	}
+
+	// 3. Verify PhaseSummary canonical order and collection aggregation.
+	phaseByID := make(map[string]PhaseSummaryEntry, len(tl.PhaseSummary))
+	prevIdx := -1
+	for _, ps := range tl.PhaseSummary {
+		phaseByID[ps.Phase] = ps
+		idx := killChainPhaseIndex[ps.Phase]
+		if idx <= prevIdx {
+			t.Errorf("PhaseSummary out of canonical order at %s", ps.Phase)
+		}
+		prevIdx = idx
+	}
+	if ps, ok := phaseByID["collection"]; !ok || ps.EventCount != 3 || ps.DurationMS != 300 ||
+		!slices.Contains(ps.Protocols, "kafka") || !slices.Contains(ps.MITREIDs, "T1213") || slices.Contains(ps.MITREIDs, "T1530") {
+		t.Errorf("collection phase summary mismatch: %+v", ps)
+	}
+
+	// 4. Verify cross-protocol TokenLineages: env(http)->kafka, kafka->http, and orphan kafka->http.
+	linByID := make(map[string]TokenLineage, len(tl.TokenLineages))
+	for _, lin := range tl.TokenLineages {
+		linByID[lin.TokenID] = lin
+	}
+
+	lEnvToKafka, ok := linByID["ht-env-kafka"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-env-kafka: %+v", tl.TokenLineages)
+	}
+	if lEnvToKafka.Channel != "env" || lEnvToKafka.MintedProtocol != "http" || lEnvToKafka.RedeemedProtocol != "kafka" ||
+		lEnvToKafka.RelayMS != 150 || !lEnvToKafka.CrossWorker || !lEnvToKafka.CrossProtocol {
+		t.Fatalf("ht-env-kafka lineage mismatch: %+v", lEnvToKafka)
+	}
+
+	lKafkaToHTTP, ok := linByID["ht-kafka-39"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-kafka-39: %+v", tl.TokenLineages)
+	}
+	if lKafkaToHTTP.Channel != "kafka" || lKafkaToHTTP.MintedBy != "w-kafka" || lKafkaToHTTP.MintedProtocol != "kafka" ||
+		lKafkaToHTTP.RedeemedBy != "w-http-pivot" || lKafkaToHTTP.RedeemedProtocol != "http" ||
+		lKafkaToHTTP.RelayMS != 350 || !lKafkaToHTTP.CrossWorker || !lKafkaToHTTP.CrossProtocol {
+		t.Fatalf("ht-kafka-39 lineage mismatch: %+v", lKafkaToHTTP)
+	}
+	if len(lKafkaToHTTP.Hops) != 2 || lKafkaToHTTP.Hops[0].Action != "mint" || lKafkaToHTTP.Hops[0].Protocol != "kafka" ||
+		lKafkaToHTTP.Hops[1].Action != "redeem" || lKafkaToHTTP.Hops[1].Protocol != "http" {
+		t.Fatalf("ht-kafka-39 hops mismatch: %+v", lKafkaToHTTP.Hops)
+	}
+
+	lOrphan, ok := linByID["ht-kafka-orphan"]
+	if !ok {
+		t.Fatalf("missing lineage for ht-kafka-orphan")
+	}
+	if lOrphan.Channel != "kafka" || lOrphan.MintedBy != "w-kafka-origin" || lOrphan.MintedProtocol != "kafka" ||
+		lOrphan.RedeemedBy != "w-http-orphan" || lOrphan.RedeemedProtocol != "http" ||
+		!lOrphan.CrossWorker || !lOrphan.CrossProtocol {
+		t.Fatalf("ht-kafka-orphan lineage mismatch: %+v", lOrphan)
+	}
+
+	// 5. Verify JSON & Markdown rendering and deserialized Report fallback.
+	rawJSON, err := RenderTimelineJSON(rep)
+	if err != nil {
+		t.Fatalf("RenderTimelineJSON failed: %v", err)
+	}
+	if strings.Contains(string(rawJSON), ": null") {
+		t.Fatalf("RenderTimelineJSON emitted null:\n%s", string(rawJSON))
+	}
+	for _, want := range []string{`"kafka"`, `"collection"`, `"ht-kafka-39"`, `"T1213"`, `"T1078"`} {
+		if !strings.Contains(string(rawJSON), want) {
+			t.Errorf("RenderTimelineJSON missing %s", want)
+		}
+	}
+	if strings.Contains(string(rawJSON), `"T1530"`) {
+		t.Errorf("RenderTimelineJSON MUST NOT contain T1530:\n%s", string(rawJSON))
+	}
+
+	md := RenderTimelineMarkdown(rep)
+	for _, want := range []string{"w-kafka@kafka", "w-http-pivot@http", "ht-kafka-39", "collection"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("RenderTimelineMarkdown missing %q", want)
+		}
+	}
+	var expectedPipes int
+	for _, line := range strings.Split(md, "\n") {
+		if !strings.HasPrefix(line, "| ") {
+			expectedPipes = 0
+			continue
+		}
+		pipes := countUnescapedPipes(line)
+		if expectedPipes == 0 {
+			expectedPipes = pipes
+		} else if pipes != expectedPipes {
+			t.Errorf("broken Markdown table row (got %d unescaped pipes, want %d): %s", pipes, expectedPipes, line)
+		}
+	}
+
+	var roundTripped Report
+	if err := json.Unmarshal(RenderJSON(rep), &roundTripped); err != nil {
+		t.Fatalf("Unmarshal Report JSON failed: %v", err)
+	}
+	tlFB := BuildTimeline(&roundTripped)
+	fbByID := make(map[string]TokenLineage, len(tlFB.TokenLineages))
+	for _, lin := range tlFB.TokenLineages {
+		fbByID[lin.TokenID] = lin
+	}
+	if fb := fbByID["ht-kafka-39"]; fb.Channel != "kafka" || fb.MintedProtocol != "kafka" || fb.RedeemedProtocol != "http" || !fb.CrossProtocol {
+		t.Errorf("fallback ht-kafka-39 mismatch: %+v", fb)
+	}
+	for _, ev := range tlFB.Events {
+		if ev.Protocol == "kafka" && (ev.Phase != "collection" || ev.Tactic != "Collection") {
+			t.Errorf("fallback kafka event phase mismatch: %+v", ev)
+		}
+	}
+}

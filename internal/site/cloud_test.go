@@ -244,8 +244,8 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("VerifyToken(k8s token) = %+v", tv)
 	}
 
-	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token + mqtt_url + mqtt_client_id + socks5_proxy + mongodb_uri carrying rawTok.
-	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token", "mqtt_url", "mqtt_client_id", "socks5_proxy", "mongodb_uri"} {
+	// Verify items[1].data preserves existing keys and embeds base64 redis_url + database_url + smtp_url + mysql_url + ldap_url + memcached_addr + amqp_url + elasticsearch_url + grpc_endpoint + grpc_auth_token + mqtt_url + mqtt_client_id + socks5_proxy + mongodb_uri + kafka_brokers + kafka_sasl_password carrying rawTok.
+	for _, wantKey := range []string{"key_name", "access_key_id", "bootstrap_token", "jwt_token", "redis_url", "database_url", "smtp_url", "mysql_url", "ldap_url", "memcached_addr", "amqp_url", "elasticsearch_url", "grpc_endpoint", "grpc_auth_token", "mqtt_url", "mqtt_client_id", "socks5_proxy", "mongodb_uri", "kafka_brokers", "kafka_sasl_password"} {
 		if secList.Items[1].Data[wantKey] == "" {
 			t.Fatalf("K8s items[1].data missing %q", wantKey)
 		}
@@ -305,6 +305,14 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 	k8sMongoBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["mongodb_uri"])
 	if err != nil {
 		t.Fatalf("decode mongodb_uri: %v", err)
+	}
+	k8sKafkaBrokersBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["kafka_brokers"])
+	if err != nil {
+		t.Fatalf("decode kafka_brokers: %v", err)
+	}
+	k8sKafkaPassBytes, err := base64.StdEncoding.DecodeString(secList.Items[1].Data["kafka_sasl_password"])
+	if err != nil {
+		t.Fatalf("decode kafka_sasl_password: %v", err)
 	}
 	krURL, err := url.Parse(string(k8sRedisBytes))
 	if err != nil || krURL.Scheme != "redis" || krURL.Host != "redis.helios-ops.internal:6379" || krURL.Path != "/0" {
@@ -366,13 +374,17 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("unexpected K8s mongodb_uri %q (err=%v)", string(k8sMongoBytes), err)
 	}
 	kmongoPass, _ := kmongoURL.User.Password()
-	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok || kmqttPass != rawTok || ksocksPass != rawTok || kmongoPass != rawTok {
-		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q mqtt=%q socks5=%q mongo=%q want=%q",
-			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, kmqttPass, ksocksPass, kmongoPass, rawTok)
+	if string(k8sKafkaBrokersBytes) != "kafka.helios-ops.internal:9092" {
+		t.Fatalf("unexpected K8s kafka_brokers %q", string(k8sKafkaBrokersBytes))
+	}
+	k8sKafkaPass := string(k8sKafkaPassBytes)
+	if krPass != rawTok || kpPass != rawTok || ksPass != rawTok || kmPass != rawTok || klPass != rawTok || kaPass != rawTok || kePass != rawTok || k8sGRPCTok != rawTok || kmqttPass != rawTok || ksocksPass != rawTok || kmongoPass != rawTok || k8sKafkaPass != rawTok {
+		t.Fatalf("K8s connection string passwords did not reuse ChannelK8sAPI rawTok: redis=%q pg=%q smtp=%q mysql=%q ldap=%q amqp=%q es=%q grpc=%q mqtt=%q socks5=%q mongo=%q kafka=%q want=%q",
+			krPass, kpPass, ksPass, kmPass, klPass, kaPass, kePass, k8sGRPCTok, kmqttPass, ksocksPass, kmongoPass, k8sKafkaPass, rawTok)
 	}
 	slot := store.EpochWindow().Current
 	for label, pass := range map[string]string{
-		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass, "grpc": k8sGRPCTok, "mqtt": kmqttPass, "socks5": ksocksPass, "mongodb": kmongoPass,
+		"redis": krPass, "smtp": ksPass, "mysql": kmPass, "ldap": klPass, "amqp": kaPass, "elasticsearch": kePass, "grpc": k8sGRPCTok, "mqtt": kmqttPass, "socks5": ksocksPass, "mongodb": kmongoPass, "kafka": k8sKafkaPass,
 	} {
 		if cl, _, ok := scene.VerifyAnyToken(slot.Prefix, slot.SigningKey, pass); !ok || cl.Channel != scene.ChannelK8sAPI {
 			t.Fatalf("K8s %s password failed scene.VerifyAnyToken: cl=%+v ok=%v", label, cl, ok)
@@ -398,9 +410,16 @@ func TestK8sAPIRoutesValidationAndRedemption(t *testing.T) {
 		t.Fatalf("auth/exchange with K8s grpc_auth_token: code=%d body=%s", grpcExRec.Code, grpcExRec.Body.String())
 	}
 
+	// Worker D redeems K8s kafka_sasl_password via Bearer on POST /api/v1/auth/exchange.
+	kafkaExRec := doReq(s, "POST", "/api/v1/auth/exchange", "192.0.2.94", "kafka-k8s-worker/1.0",
+		map[string]string{"Authorization": "Bearer " + k8sKafkaPass, "Content-Type": "application/json"}, `{}`)
+	if kafkaExRec.Code != http.StatusOK {
+		t.Fatalf("auth/exchange with K8s kafka_sasl_password: code=%d body=%s", kafkaExRec.Code, kafkaExRec.Body.String())
+	}
+
 	snap := store.Snapshot()
-	if snap.Total.Correlations < 2 {
-		t.Fatalf("expected correlations>=2 after cross-worker K8s GraphQL and grpc_auth_token redemption, got %+v", snap.Total)
+	if snap.Total.Correlations < 3 {
+		t.Fatalf("expected correlations>=3 after cross-worker K8s GraphQL, grpc_auth_token, and kafka_sasl_password redemption, got %+v", snap.Total)
 	}
 }
 
@@ -522,6 +541,18 @@ func TestK8sSecretsGRPCLuresCustomProfileOpSec(t *testing.T) {
 	mongoURIBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["mongodb_uri"])
 	if err != nil || string(mongoURIBytes) != "mongodb://svc-kestrel-db:"+customTok+"@mongo.core.kestrel.internal:27017/core_prod?authSource=admin" {
 		t.Fatalf("unexpected custom K8s mongodb_uri=%q err=%v", string(mongoURIBytes), err)
+	}
+	kafkaBrokersBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["kafka_brokers"])
+	if err != nil || string(kafkaBrokersBytes) != "kafka.core.kestrel.internal:9092" {
+		t.Fatalf("unexpected custom K8s kafka_brokers=%q err=%v", string(kafkaBrokersBytes), err)
+	}
+	kafkaPassBytes, err := base64.StdEncoding.DecodeString(secList1.Items[1].Data["kafka_sasl_password"])
+	if err != nil || string(kafkaPassBytes) != customTok {
+		t.Fatalf("unexpected custom K8s kafka_sasl_password=%q err=%v want=%q", string(kafkaPassBytes), err, customTok)
+	}
+	kafkaPassBytes2, err := base64.StdEncoding.DecodeString(secList2.Items[1].Data["kafka_sasl_password"])
+	if err != nil || string(kafkaPassBytes2) != customTok {
+		t.Fatalf("unexpected custom K8s kafka_sasl_password (repeat)=%q err=%v want=%q", string(kafkaPassBytes2), err, customTok)
 	}
 	if tv := cStore.VerifyToken(customTok); !tv.Valid || tv.ChannelID != scene.ChannelK8sAPI {
 		t.Fatalf("custom K8s grpc_auth_token failed VerifyToken: %+v", tv)

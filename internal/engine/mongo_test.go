@@ -188,7 +188,7 @@ func TestRecordMongoProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatalf("spoofed UA HTTP probe failed: %v", err)
 	}
 
-	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.2.0 output.
+	// Verify counters, MetricsSnapshot, token verification, STIX labels, Sigma/IOC exports, and OCSF v7.3.0 output.
 	snap := store.Snapshot()
 	if snap.Total.MongoProbes != 2 || snap.Total.Correlations < 2 || snap.Total.Pivots < 1 {
 		t.Fatalf("unexpected totals: mongo=%d corr=%d pivots=%d",
@@ -312,7 +312,7 @@ func TestRecordMongoProbeCrossProtocolL4SSEAndSOC(t *testing.T) {
 		t.Fatal(err)
 	}
 	ocsf := logBuf.String()
-	for _, want := range []string{`"v7.2.0"`, `"mongo_decoy"`, `"/mongodb/find"`, `"MONGODB"`} {
+	for _, want := range []string{`"v7.3.0"`, `"mongo_decoy"`, `"/mongodb/find"`, `"MONGODB"`} {
 		if !strings.Contains(ocsf, want) {
 			t.Errorf("OCSF output missing %s", want)
 		}
