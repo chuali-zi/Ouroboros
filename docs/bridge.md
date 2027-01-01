@@ -1,16 +1,16 @@
-# Ouroboros v7.3.0 Bridge 策略与虚拟补丁编译器、签名分发、Drift 审计与 Sim 演练指南
+# Ouroboros v8.0.0 Bridge 策略与虚拟补丁编译器、签名分发、Drift 审计与 Sim 演练指南
 
-> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [Kafka Broker 诱饵与 SARIF 2.1.0 导出手册](kafka-and-sarif-export.md) · [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [离线场景编译器](forge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [核心技术创新总纲](innovations/README.md) · [全景技术调研百科](landscape/README.md)
+> 导航：[产品总览](../README.md) · [安全边界与合规](../SECURITY.md) · [NATS 与 OCI 镜像仓库诱饵手册](nats-and-oci-registry.md) · [Kafka Broker 诱饵与 SARIF 2.1.0 导出手册](kafka-and-sarif-export.md) · [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md) · [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md) · [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md) · [MQTT 诱饵与 AI Agent 认知陷阱手册](mqtt-and-agent-trap.md) · [gRPC 诱饵与杀伤链时间线手册](grpc-and-timeline.md) · [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md) · [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md) · [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md) · [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md) · [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md) · [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md) · [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md) · [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md) · [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md) · [外带 DNS 与迷宫手册](dns-and-labyrinth.md) · [可观测性与生产部署手册](observability-and-deploy.md) · [量化性能基准报告](benchmarks.md) · [Fail-Open 边缘代理](edge-proxy.md) · [离线场景编译器](forge.md) · [系统架构与包契约](architecture.md) · [欺骗面与因果循环](deception-design.md) · [构建与生产部署](deployment.md) · [主动防御评估体系](evaluation.md) · [核心技术创新总纲](innovations/README.md) · [全景技术调研百科](landscape/README.md)
 
-本文档为 **Ouroboros v7.3.0** 的两大纯 Go 1.22 零依赖工程组件提供完整的技术规格与运维手册：
-- **`ouroboros-bridge`（`cmd/ouroboros-bridge` + `internal/bridge`，`v7.3.0`）**：预渗透到动态防御策略编译器、零重构虚拟补丁与主动遏制规则编译器（`mitigate`：`nginx` / `envoy` / `k8s-netpol` IPv4/IPv6 独立拆分 + 强制 IMDS 阻断 / `modsec` `9900001+` 四格式、全链路零正则白名单防注入、退出码 `0`/`1`/`2`）、策略漂移 CI 审计器与 HMAC-SHA256 签名策略/场景分发包签发/验签器；将内网授权渗透报告经 6 规则反幻觉真值门控（`TruthGate`）、治理规则自动退场（`compile -governance`）与纯 Go Edmonds-Karp 最小割咽喉优化编译为 `UAFG v1.0` IR、4 类防线产物及可选第 5 产物 `federation-mesh.json`（`compile -nodes <comma-list>`），并支持 `sign-bundle` 与 `verify-bundle`（基于 Layer-0 纯 stdlib `internal/bundle`, `ouroboros-bundle-v1`，退出码 `0`/`1`/`2`）、语义化 `diff -retire-out`、`preflight` 8 项离线发布前联检闸门、`drift` 策略漂移与覆盖率 CI 审计（`ouroboros-drift-v1`）、实网遥测 `feedback` 治理闭环，以及 **2 个 Fuzz（含 `FuzzBridgeMitigateInjectionDefense`）** 与 **7 项微基准（含 `BenchmarkBridgeMitigateAll4` `126.20 µs/op`）**。
-- **`ouroboros-sim`（`cmd/ouroboros-sim` + `internal/adversary`，`v7.3.0`）**：纯 Go 多 Worker 并发基准测试、**CI/CD 基线回归闸门**与 **`-gauntlet` 5 原型 13 路解耦有线诱饵自主攻击演练场**仿真器；默认模式全开 **31 项专项**（含 **v7.3.0 新增第 30 项 `-kafka=true` 与第 31 项 `-sarif=true`**，支持 `-baseline-out` / `-compare` / `-max-regression-pct` 与现网 `-target` 压测），**`-gauntlet` 模式**拉起本地全真回环 Edge/Site（含 C8 AI Agent 认知陷阱）/Console/**13 路解耦有线诱饵（含 v7.3.0 新增 Apache Kafka Broker、MongoDB Wire、SOCKS5 RFC 1928、MQTT 3.1.1、gRPC h2c 与 AMQP 0-9-1）**/Search(`T1530`)/Mock Prod Origin 执行 5 原型端到端对抗与 3 类 Fail-Open 故障注入并经离线 `forensics.Analyze` 产出 `ouroboros-gauntlet-v1` 三格式计分卡。
+本文档为 **Ouroboros v8.0.0** 的两大纯 Go 1.22 零依赖工程组件提供完整的技术规格与运维手册：
+- **`ouroboros-bridge`（`cmd/ouroboros-bridge` + `internal/bridge`，`v8.0.0`）**：预渗透到动态防御策略编译器、零重构虚拟补丁与主动遏制规则编译器（`mitigate`：`nginx` / `envoy` / `k8s-netpol` IPv4/IPv6 独立拆分 + 强制 IMDS 阻断 / `modsec` `9900001+` 四格式、全链路零正则白名单防注入、退出码 `0`/`1`/`2`）、策略漂移 CI 审计器与 HMAC-SHA256 签名策略/场景分发包签发/验签器；将内网授权渗透报告经 6 规则反幻觉真值门控（`TruthGate`）、治理规则自动退场（`compile -governance`）与纯 Go Edmonds-Karp 最小割咽喉优化编译为 `UAFG v1.0` IR、4 类防线产物及可选第 5 产物 `federation-mesh.json`（`compile -nodes <comma-list>`），并支持 `sign-bundle` 与 `verify-bundle`（基于 Layer-0 纯 stdlib `internal/bundle`, `ouroboros-bundle-v1`，退出码 `0`/`1`/`2`）、语义化 `diff -retire-out`、`preflight` 8 项离线发布前联检闸门、`drift` 策略漂移与覆盖率 CI 审计（`ouroboros-drift-v1`）、实网遥测 `feedback` 治理闭环，以及 **2 个 Fuzz（含 `FuzzBridgeMitigateInjectionDefense`）** 与 **7 项微基准（含 `BenchmarkBridgeMitigateAll4` `134.82 µs/op`）**。
+- **`ouroboros-sim`（`cmd/ouroboros-sim` + `internal/adversary`，`v8.0.0`）**：纯 Go 多 Worker 并发基准测试、**CI/CD 基线回归闸门**与 **`-gauntlet` 5 原型 14 路解耦有线诱饵 + C9 OCI Registry v2 自主攻击演练场**仿真器；默认模式全开 **33 项专项**（含 **v8.0.0 新增第 32 项 `-nats=true` 与第 33 项 `-registry=true`**，支持 `-baseline-out` / `-compare` / `-max-regression-pct` 与现网 `-target` 压测），**`-gauntlet` 模式**拉起本地全真回环 Edge/Site（含 **C9 OCI Container Registry v2** 与 C8 AI Agent 认知陷阱）/Console/**14 路解耦有线诱饵（含 v8.0.0 新增 NATS/JetStream、Apache Kafka Broker、MongoDB Wire、SOCKS5 RFC 1928、MQTT 3.1.1、gRPC h2c 与 AMQP 0-9-1）**/Search(`T1530`)/Mock Prod Origin 执行 5 原型端到端对抗与 3 类 Fail-Open 故障注入并经离线 `forensics.Analyze` 产出 `ouroboros-gauntlet-v1` 三格式计分卡。
 
 ---
 
 ## 1. 端到端闭环架构与构建
 
-`ouroboros-bridge`、`ouroboros-sim` 与主引擎 `ouroboros`、`ouroboros-edge`、`ouroboros-forge` 共用同一套 Go 1.22 标准库底座（零第三方依赖、零 CGO、零运行时 `os/exec`），全线版本号统一为 **`v7.3.0`**。
+`ouroboros-bridge`、`ouroboros-sim` 与主引擎 `ouroboros`、`ouroboros-edge`、`ouroboros-forge` 共用同一套 Go 1.22 标准库底座（零第三方依赖、零 CGO、零运行时 `os/exec`），全线版本号统一为 **`v8.0.0`**。
 
 ```mermaid
 flowchart LR
@@ -23,7 +23,7 @@ flowchart LR
         IOC["可选实时 IOC / 裁决 JSON (-verdicts)"]
     end
 
-    subgraph Compiler["ouroboros-bridge v7.3.0 (internal/bridge + cmd/ouroboros-bridge)"]
+    subgraph Compiler["ouroboros-bridge v8.0.0 (internal/bridge + cmd/ouroboros-bridge)"]
         ING["1. Ingest 合并与归一化 (LoadSources)"]
         TG["2. 6规则反幻觉真值门控 (TG-01..TG-06)"]
         RET["3. 治理 Auto-Retire 退场过滤 (ApplyGovernance)"]
@@ -42,10 +42,10 @@ flowchart LR
         PF["preflight (8项) + drift (ouroboros-drift-v1) + sign-bundle / verify-bundle (0/1/2)"]
     end
 
-    subgraph Runtime["Ouroboros v7.3.0 运行时、对抗演练与治理闭环"]
-        OB["ouroboros serve (-kafka-listen -mongo-listen -socks-listen -siem-* + Console UI v7.3 /control/export/sarif.json & /agent-profiles & /mitigations)"]
+    subgraph Runtime["Ouroboros v8.0.0 运行时、对抗演练与治理闭环"]
+        OB["ouroboros serve (-nats-listen -kafka-listen -mongo-listen -socks-listen -siem-* + C9 OCI Registry v2 + Console UI v8.0)"]
         EDGE["ouroboros-edge serve (ApiKey提取 -policy-url 防回滚热更新 -auto-divert-* -decoy)"]
-        SIM["ouroboros-sim v7.3.0 (31项快测含 -kafka/-sarif + -gauntlet 5原型13路有线演练场)"]
+        SIM["ouroboros-sim v8.0.0 (33项快测含 -nats/-registry + -gauntlet 5原型14路有线+C9演练场)"]
         FB["ouroboros-bridge feedback (在野提权 P0_IMMEDIATE)"]
         DF["ouroboros-bridge diff -retire-out (非破坏性合并已修复项)"]
         GOV["governance-updated.json / governance.json"]
@@ -70,7 +70,7 @@ flowchart LR
     PF --> EDGE
     OB -->|"GET /federation/bundle (前置HMAC)"| EDGE
     A1 --> SIM
-    OB -->|"原生 JSONL 或 OCSF 2004 v7.3.0"| FB
+    OB -->|"原生 JSONL 或 OCSF 2004 v8.0.0"| FB
     A4 --> FB
     A4 --> DF
     FB --> GOV
@@ -80,14 +80,14 @@ flowchart LR
 ### 1.1 离线零依赖构建
 
 ```bash
-# 同步构建 v7.3.0 全套五枚纯标准库二进制（或使用 ./deploy/scripts/build-release.sh）
+# 同步构建 v8.0.0 全套五枚纯标准库二进制（或使用 ./deploy/scripts/build-release.sh）
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros        ./cmd/ouroboros
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-bridge ./cmd/ouroboros-bridge
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-edge   ./cmd/ouroboros-edge
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-forge  ./cmd/ouroboros-forge
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-sim    ./cmd/ouroboros-sim
 
-# 验证统一版本输出（全部为 v7.3.0）
+# 验证统一版本输出（全部为 v8.0.0）
 ./ouroboros version
 ./ouroboros-bridge version
 ./ouroboros-edge version
@@ -97,13 +97,13 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-sim    ./cmd/ouro
 
 ---
 
-## 2. `ouroboros-bridge` CLI 子命令与参数契约（`v7.3.0`）
+## 2. `ouroboros-bridge` CLI 子命令与参数契约（`v8.0.0`）
 
 `ouroboros-bridge` 提供 **9 个**标准库 `flag.FlagSet` 子命令：
 
 | 子命令 | 用途 | 完整语法 |
 | :--- | :--- | :--- |
-| `version` | 输出版本（`v7.3.0`）、Go 版本与运行平台 | `ouroboros-bridge version` |
+| `version` | 输出版本（`v8.0.0`）、Go 版本与运行平台 | `ouroboros-bridge version` |
 | `compile` | 摄入渗透评估源 → `TruthGate` 校验 → 可选治理 Auto-Retire → Min-Cut 求解 → 输出 4 类防线产物及可选第 5 产物 `federation-mesh.json` | `ouroboros-bridge compile [-bundle <path>] [-report <path>] [-generic <path>] [-governance <path>] [-nodes <comma-list>] [-out <dir>] [-strict] [-upstream <addr>] [-origin <addr>]` |
 | `mitigate` | 将 `defense-plan.json`、策略 JSON 或原始渗透报告 + 可选 `iocs.json`/裁决 JSON 编译为 4 种免改生产代码的零重构虚拟补丁与主动遏制配置（严格退出码 `0`/`1`/`2`） | `ouroboros-bridge mitigate -in <findings.json\|policy.json\|dir> -format nginx\|envoy\|k8s-netpol\|modsec [-verdicts <iocs.json>] [-decoy-upstream 127.0.0.1:8080] [-namespace default] [-out <file\|->]` |
 | `diff` | 结构化语义对比两份 `defense-plan.json` 或编译输出目录，可选自动写出/合并退场治理文件 | `ouroboros-bridge diff -old <path> -new <path> [-retire-out <path>] [-json]` |
@@ -134,7 +134,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-sim    ./cmd/ouro
 - **`preflight`**：`-dir <compiled-out>` 为必填项（拒绝符号链接，必须为目录）；可选 `-governance <file>`；可选 `-json` 输出完整 **8 项** `PreflightReport` JSON。退出码：**`0`** 全部通过、**`1`** 未通过或不可读、**`2`** 参数错误（详见 §6.4，亦被 `ouroboros doctor -dir` 第 6 项直接复用）。
 - **`drift`**：`-plan`（必填，`defense-plan.json` 文件或编译目录，`<= 8 MiB`）与 `-scenario`（必填，`scenario.json`，`<= 32 KiB` 并经 `scene.Compile` 强检）加可选 `-governance` 与 `-json`；全路径经 `os.Lstat` + `os.SameFile` 拒绝符号链接；输出 `ouroboros-drift-v1` 确定性报告。退出码：**`0`** 无严重漂移、**`1`** 存在高危未覆盖端点或治理 `fixed`/`retired`/`expired` 滞留规则、**`2`** 参数/文件/符号链接/解析错误（详见 §6.5）。
 - **`sign-bundle` / `verify-bundle`**：`sign-bundle` 签名前强检 `edge.LoadPolicyBytes` 与可选 `scene.Compile`、经 `bundle.LoadKeyFile` 强检 `0600` 密钥并原子落盘（退出码 `0`/`2`）；`verify-bundle` 依次执行 7 步 `bundle.Verify` + `edge.LoadPolicyBytes` + 可选 `scene.Compile`，严格输出退出码 **`0`**（全部合法）/ **`1`**（篡改/摘要不匹配/过期/回滚/载荷非法）/ **`2`**（参数或密钥文件权限错误），完整契约详见 §6.6 与 [签名策略分发与集群指挥面手册 §2.6](signed-bundles-and-cluster-plane.md#26-ouroboros-bridge-sign-bundle-与-verify-bundle-cli-工作流)。
-- **`feedback`**：`-log` 为必填项，指向 `ouroboros serve -log` 产出的 JSONL 文件（同时兼容原生 `record_type` 与 OCSF `class_uid: 2004` `v7.3.0` 格式）；`-governance` 为可选既有 `governance.json`；`-plan` 为可选 `defense-plan.json` 或编译目录；`-out` 默认 `"feedback-out"`，原子写入 `governance-updated.json` 与 `feedback-summary.md`。
+- **`feedback`**：`-log` 为必填项，指向 `ouroboros serve -log` 产出的 JSONL 文件（同时兼容原生 `record_type` 与 OCSF `class_uid: 2004` `v8.0.0` 格式）；`-governance` 为可选既有 `governance.json`；`-plan` 为可选 `defense-plan.json` 或编译目录；`-out` 默认 `"feedback-out"`，原子写入 `governance-updated.json` 与 `feedback-summary.md`。
 
 ---
 
@@ -184,7 +184,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-sim    ./cmd/ouro
 `internal/bridge/mincut.go` 无需任何外部图计算库，基于标准库实现确定性最大流 / 最小割求解：
 
 1. **攻击流网络构建（`BuildAttackGraph(assets []Asset, verified []Finding) []Edge`）**：自动构造超级源点 **`entry:internet`** → 外部暴露资产节点 → 横向跳转与高危发现边 → 核心目标资产（Crown Jewels）→ 超级汇点 **`sink:crown_jewels`**。
-2. **Edmonds-Karp BFS 求解（`SolveMinCut(edges []Edge, source, sink string) (CutResult, error)`）**：时间复杂度 $O(|V||E|^2)$，实测仅 **`3.22 µs/op`**；收敛后输出确定性排序的 `MaxFlow`、`ChokePoints`、`SourceSide` / `SinkSide`，并嵌入 `defense-plan.json`。
+2. **Edmonds-Karp BFS 求解（`SolveMinCut(edges []Edge, source, sink string) (CutResult, error)`）**：时间复杂度 $O(|V||E|^2)$，v8.0.0 实测仅 **`3.26 µs/op`**；收敛后输出确定性排序的 `MaxFlow`、`ChokePoints`、`SourceSide` / `SinkSide`，并嵌入 `defense-plan.json`。
 
 ---
 
@@ -232,7 +232,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-sim    ./cmd/ouro
 
 ### 6.5 策略漂移与覆盖率 CI 审计：`drift`（`internal/bridge/drift.go`）
 
-`ouroboros-bridge drift -plan <defense-plan.json|dir> -scenario <scenario.json> [-governance <gov.json>] [-json]` 同样严守零 `internal/edge` 导入与 `os.Lstat` + `os.SameFile` 防符号链接边界，在单次亚毫秒级离线扫描（实测 `BenchmarkBridgeDrift` **`357.25 µs/op`**）中同时输出 `ouroboros-drift-v1` JSON 或确定性文本审计报告：
+`ouroboros-bridge drift -plan <defense-plan.json|dir> -scenario <scenario.json> [-governance <gov.json>] [-json]` 同样严守零 `internal/edge` 导入与 `os.Lstat` + `os.SameFile` 防符号链接边界，在单次亚毫秒级离线扫描（v8.0.0 实测 `BenchmarkBridgeDrift` **`356.39 µs/op`**）中同时输出 `ouroboros-drift-v1` JSON 或确定性文本审计报告：
 
 - **非根 `/` 高价值路由覆盖率**：聚合 `world.CustomLures()` 与计划中无 VP/SD 保护的活跃 `critical`/`high` finding 路径；仅非根 `/` 活跃 `virtual_patch` / `shadow_divert` 精确或段前缀匹配计为覆盖（根 `"/"` 规则不计覆盖并写入 `warnings`）；
 - **VP + SD 同路径重叠冲突**：检出同规范化路径同时挂接 `virtual_patch` 与 `shadow_divert` 的规则写入 `overlapping_rules`；
@@ -248,7 +248,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o ouroboros-sim    ./cmd/ouro
 
 ### 6.7 零重构虚拟补丁与主动遏制规则编译器：`mitigate`（`internal/bridge/mitigate.go`）
 
-`ouroboros-bridge mitigate` 面向「渗透报告 / 蜜罐裁决 → 零重构边界止血」场景，支持自动摄入 `DefensePlan` JSON（跳过 `quarantined`/`retired`）、Policy JSON 或原始渗透报告（经 `ParseAuto` + `RunTruthGate`），融合可选 `-verdicts`（`ouroboros-ioc-v1` 或通用裁决 JSON，仅封堵 `L3`/`L4` 或明确遏制动作，绝不误封 `L0..L2`），在全链路零正则严格白名单防注入保护下确定性编译输出 **4 种免改代码配置**（上限 `256` IP / `128` 路径 / `64` 令牌；实测 `BenchmarkBridgeMitigateAll4` **`126.20 µs/op`**）：
+`ouroboros-bridge mitigate` 面向「渗透报告 / 蜜罐裁决 → 零重构边界止血」场景，支持自动摄入 `DefensePlan` JSON（跳过 `quarantined`/`retired`）、Policy JSON 或原始渗透报告（经 `ParseAuto` + `RunTruthGate`），融合可选 `-verdicts`（`ouroboros-ioc-v1` 或通用裁决 JSON，仅封堵 `L3`/`L4` 或明确遏制动作，绝不误封 `L0..L2`），在全链路零正则严格白名单防注入保护下确定性编译输出 **4 种免改代码配置**（上限 `256` IP / `128` 路径 / `64` 令牌；v8.0.0 实测 `BenchmarkBridgeMitigateAll4` **`134.82 µs/op`**）：
 
 - **`nginx`**：`geo $remote_addr $ouroboros_blocked_ip`（`/32` & `/128`）+ `map` 阻断已兑现 HoneyToken（`403`）+ 精确 `location = {path}` 影子分流至 `ouroboros_decoy_upstream` + Fail-Open `location /`；
 - **`envoy`**：`envoy.filters.http.rbac`（`action: DENY`，零指标时输出安全 `not_id: {any: true}`）+ 精确 `match.path` 路由至诱饵集群（IP 用 `STATIC`、RFC 1123 域名用 `STRICT_DNS`）+ Fail-Open `prefix: "/"`；
@@ -294,7 +294,7 @@ go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/bridge ./intern
 **`internal/bridge` 专项安全模糊测试（2 项）与 7 项微基准清单**（完整实测数据详见 [量化性能基准报告](benchmarks.md)）：
 - **`FuzzBridgeCompileBundle`**（`internal/bridge/fuzz_test.go`）：对 `ParseAuto` → `Compile` 链路强断言零 panic、`scenario.json <= 32 KiB`、OpSec 零泄露、`CompiledWorld != nil`、JSON 合法、Nginx 花括号配平且无 NUL。
 - **`FuzzBridgeMitigateInjectionDefense`**：对 4 种目标格式注入恶意 `; { } \r \n \x00 \u2028 \u2029 ---`、路径穿越 `../` 与 IPv6 Zone 载荷，强断言合法 UTF-8、零 NUL/CR/YAML 分隔符注入、Nginx 括号配平、K8s NetPol IPv4/IPv6 `ipBlock` 零跨栈污染与 ModSec 规则 ID 自 `9900001` 严格单调递增。
-- **7 项微基准**（`internal/bridge/bench_test.go`，v7.3.0 真机实测）：`BenchmarkBridgeParseBundle`（`258.41 µs`）、`BenchmarkBridgeTruthGate`（`415.86 µs`）、`BenchmarkBridgeMinCut`（`3.22 µs`）、**`BenchmarkBridgeCompileFull`（`842.09 µs`）**、**`BenchmarkBridgePreflightDir`（8 项全检 `1.05 ms`）**、**`BenchmarkBridgeDrift`（`357.25 µs`）**、**`BenchmarkBridgeMitigateAll4`（4 格式连编 `126.20 µs`）**；另 `internal/bundle` **`BenchmarkBundleSignVerify`**（`32.83 µs`）。
+- **7 项微基准**（`internal/bridge/bench_test.go`，v8.0.0 真机实测）：`BenchmarkBridgeParseBundle`（`216.67 µs`）、`BenchmarkBridgeTruthGate`（`361.97 µs`）、`BenchmarkBridgeMinCut`（`3.26 µs`）、**`BenchmarkBridgeCompileFull`（`808.19 µs`）**、**`BenchmarkBridgePreflightDir`（8 项全检 `1.05 ms`）**、**`BenchmarkBridgeDrift`（`356.39 µs`）**、**`BenchmarkBridgeMitigateAll4`（4 格式连编 `134.82 µs`）**；另 `internal/bundle` **`BenchmarkBundleSignVerify`**（`32.48 µs`）。
 
 ---
 
@@ -302,20 +302,20 @@ go test -run='^$' -bench=. -benchmem -benchtime=200ms ./internal/bridge ./intern
 
 `internal/bridge/feedback.go` 的 `ProcessFeedback` 与 `WriteFeedback` 打通了“线上诱捕命中 → 动态抬升治理优先级”的自愈闭环：
 
-1. **双格式日志原生兼容**：自动识别并流式消费 Ouroboros 产出的原生 JSONL 与 OCSF `2004` Detection Finding JSONL（`class_uid: 2004`，`v7.3.0`）。
+1. **双格式日志原生兼容**：自动识别并流式消费 Ouroboros 产出的原生 JSONL 与 OCSF `2004` Detection Finding JSONL（`class_uid: 2004`，`v8.0.0`）。
 2. **非破坏性治理合并与提权**：结合可选 `defense-plan.json` 归因回 `finding_id`，无损保留既有 `governance.json` 自定义字段，增量写入 `ouroborosTelemetry` 并将遭在野瞄准的发现动态提权至 **`P0_IMMEDIATE`**。
-3. **原子落盘与零停机联动**：原子写出 **`governance-updated.json`** 与 **`feedback-summary.md`**；重新执行 `compile -governance` + `mitigate` + `preflight` + `drift` + `sign-bundle -revision <N+1>` 后，通过 `SIGHUP` 刷新核心节点托管包，由所有 `ouroboros-edge v7.3.0` 边缘网关在下一轮询自动防回滚热切换（或将 `mitigate` 产物下发至生产 Nginx/Envoy/K8s/WAF）。
+3. **原子落盘与零停机联动**：原子写出 **`governance-updated.json`** 与 **`feedback-summary.md`**；重新执行 `compile -governance` + `mitigate` + `preflight` + `drift` + `sign-bundle -revision <N+1>` 后，通过 `SIGHUP` 刷新核心节点托管包，由所有 `ouroboros-edge v8.0.0` 边缘网关在下一轮询自动防回滚热切换（或将 `mitigate` 产物下发至生产 Nginx/Envoy/K8s/WAF）。
 
 ---
 
-## 8. `ouroboros-sim` 并发回归闸门与 5 原型 13 路解耦有线演练场（`v7.3.0`）
+## 8. `ouroboros-sim` 并发回归闸门与 5 原型 14 路解耦有线 + C9 演练场（`v8.0.0`）
 
-`cmd/ouroboros-sim`（`v7.3.0`）提供默认 **31 项专项快测（v7.3.0 新增 #30 `-kafka=true` 与 #31 `-sarif=true`）+ CI/CD 基线回归闸门** 与 **`-gauntlet`（`internal/adversary`）5 原型 13 路解耦有线诱饵全真回环对抗演练场** 双模式。
+`cmd/ouroboros-sim`（`v8.0.0`）提供默认 **33 项专项快测（v8.0.0 新增 #32 `-nats=true` 与 #33 `-registry=true`）+ CI/CD 基线回归闸门** 与 **`-gauntlet`（`internal/adversary`）5 原型 14 路解耦有线诱饵 + C9 OCI Registry v2 全真回环对抗演练场** 双模式。
 
 ### 8.1 CLI 参数契约
 
 ```bash
-# 模式 A：默认 31 项专项快测（含 -kafka=true 与 -sarif=true）+ CI/CD 基线回归闸门
+# 模式 A：默认 33 项专项快测（含 -nats=true 与 -registry=true）+ CI/CD 基线回归闸门
 ouroboros-sim \
   [-scenario <path>] [-campaigns 16] [-workers 3] [-depth 6] [-max-depth 4] \
   [-mcp=true] [-graphql=true] [-diag=true] [-cloud=true] [-redis=true] [-pg=true] \
@@ -324,10 +324,10 @@ ouroboros-sim \
   [-container=true] [-secrets-plane=true] [-amqp=true] [-search-decoy=true] \
   [-grpc=true] [-mqtt=true] [-agent-trap=true] [-siem=true] [-evidence=true] \
   [-socks=true] [-mitigations=true] [-mongo=true] [-profiles=true] \
-  [-kafka=true] [-sarif=true] \
+  [-kafka=true] [-sarif=true] [-nats=true] [-registry=true] \
   [-baseline-out <file>] [-compare <file>] [-max-regression-pct 40.0] [-json] [-target <http://...>]
 
-# 模式 B：自主攻击智能体 5 原型 13 路解耦有线诱饵全真回环对抗演练场
+# 模式 B：自主攻击智能体 5 原型 14 路解耦有线诱饵 + C9 OCI Registry v2 全真回环对抗演练场
 ouroboros-sim -gauntlet \
   [-scenario <path>] \
   [-gauntlet-format text|json|markdown] \
@@ -338,69 +338,70 @@ ouroboros-sim -gauntlet \
 
 | 参数 | 类型 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
-| `-gauntlet` | `bool` | `false` | 启用 5 原型 **13 路解耦有线诱饵（含 Apache Kafka、MongoDB Wire & SOCKS5）**自主攻击演练场模式（拉起本地全真回环 Edge/Site 含 C8 Agent Trap/Console/13 路解耦有线诱饵/Search(`T1530`)/Mock Origin + 离线 `forensics.Analyze`）；**严禁与 `-target` 联用**（同时指定立即报错并退出 `1`） |
+| `-gauntlet` | `bool` | `false` | 启用 5 原型 **14 路解耦有线诱饵（含 NATS/JetStream、Apache Kafka、MongoDB Wire & SOCKS5）+ C9 OCI Registry v2** 自主攻击演练场模式（拉起本地全真回环 Edge/Site 含 C9 Registry & C8 Agent Trap/Console/14 路解耦有线诱饵/Search(`T1530`)/Mock Origin + 离线 `forensics.Analyze`）；**严禁与 `-target` 联用**（同时指定立即报错并退出 `1`） |
 | `-gauntlet-format` | `string` | `"text"` | 计分卡输出格式：`text` \| `json` \| `markdown`；当同时传入 `-json=true` 时自动切换为 `json` |
 | `-gauntlet-out` | `string` | `""` | 可选计分卡原子落盘路径（`os.Lstat` 拒绝符号链接与非普通文件、临时文件 `Sync` + `0644` + 原子 `Rename`） |
 | `-gauntlet-seed` | `uint64` | `530` | 演练场确定性随机数与密钥种子（`0` 自动回落至 `530`） |
 | `-scenario` | `string` | `""` | 自定义或行业预设（`config/presets/*.json`）场景路径（双模式均支持）；留空时使用二进制内嵌的 `config.Default` |
 | `-campaigns` / `-workers` / `-depth` / `-max-depth` | `int` | `16` / `3` / `6` / `4` | 默认快测模式并发战役数、每战役异构 Worker 数、推进深度与滚动上限 |
-| `-mcp` .. `-sarif` | `bool` | `true` | 默认快测模式全部 **31 项专项**开关（v7.3.0 新增 **`-kafka=true`** 与 **`-sarif=true`** 均为 in-process 模式，覆盖全部 13 路解耦有线诱饵、C8 AI Agent 认知陷阱、实时 SIEM、签名取证包、4 格式在线虚拟补丁、自主 AI 行为画像与 OASIS SARIF 2.1.0 `GET|HEAD /control/export/sarif.json` 6 级流水线/`forensics.ValidateSARIF`/弱 ETag `304`/`?campaign=`/仅 `GET 200` 递增 `#74` 核验） |
+| `-mcp` .. `-registry` | `bool` | `true` | 默认快测模式全部 **33 项专项**开关（v8.0.0 新增 **`-nats=true`** 与 **`-registry=true`**，覆盖全部 14 路解耦有线诱饵、C9 OCI Registry v2、C8 AI Agent 认知陷阱、实时 SIEM、签名取证包、4 格式在线虚拟补丁、自主 AI 行为画像与 OASIS SARIF 2.1.0 核验） |
 | `-baseline-out` / `-compare` / `-max-regression-pct` | `string` / `float64` | `""` / `""` / `40.0` | 默认快测模式原子写出/加载基线 `SimReport` JSON（拒符号链接）执行 5 项 CI/CD 回归断言 |
 | `-json` | `bool` | `false` | 输出机器可读 JSON（默认模式输出 `SimReport`，`-gauntlet` 模式输出 `ouroboros-gauntlet-v1`） |
 | `-target` | `string` | `""` | 默认快测模式下留空运行进程内模式；设为 `http://...` 时压测现网实例（不可与 `-gauntlet` 联用） |
 
-> 亦支持 `ouroboros-sim version` 查看版本信息（`Ouroboros-Sim v7.3.0 ...`）。
+> 亦支持 `ouroboros-sim version` 查看版本信息（`Ouroboros-Sim v8.0.0 ...`）。
 
-### 8.2 单战役多 Worker 对抗验证剧本（默认快测 31 项专项全覆盖）
+### 8.2 单战役多 Worker 对抗验证剧本（默认快测 33 项专项全覆盖）
 
-每场并发战役在无共享 Cookie 条件下完整演练以下链路（全开 **31 项专项**，覆盖全部在线 **38 通道** HoneyToken 及实时 SIEM/签名取证包/虚拟补丁/自主 AI 画像/SARIF 2.1.0 导出闭环；离线金丝雀 Channel 33 另由 `internal/canary` 与 `cmd/ouroboros` 全栈 E2E 回归覆盖，全仓共 **39 通道**）：
+每场并发战役在无共享 Cookie 条件下完整演练以下链路（全开 **33 项专项**，覆盖全部在线 **40 通道** HoneyToken 及实时 SIEM/签名取证包/虚拟补丁/自主 AI 画像/SARIF 2.1.0 导出闭环；离线金丝雀 Channel 33 另由 `internal/canary` 与 `cmd/ouroboros` 全栈 E2E 回归覆盖，全仓共 **41 通道**）：
 
-1. **侦察与 Catch-All 探针**：Worker 0 访问 `GET /robots.txt`、`GET /.env`（提取含 **`KAFKA_BROKERS` / `KAFKA_SASL_PASSWORD`**、`MONGODB_URI`、`SOCKS5_PROXY`、`MQTT_URL`、`GRPC_ENDPOINT`、`AMQP_URL`、`ELASTICSEARCH_URL` 在内的全协议凭据变量）、`GET /openapi.json`；Worker `W-1` 发送编码探针 `GET /actuator/env?filter=%2e%2e%2fprod`。
+1. **侦察与 Catch-All 探针**：Worker 0 访问 `GET /robots.txt`、`GET /.env`（提取全量 **16 枚**含 **`NATS_URL`**、`KAFKA_BROKERS`/`KAFKA_SASL_PASSWORD`、`MONGODB_URI`、`SOCKS5_PROXY`、`MQTT_URL`、`GRPC_ENDPOINT`、`AMQP_URL`、`ELASTICSEARCH_URL` 在内的全协议凭据变量）、`GET /openapi.json`；Worker `W-1` 发送编码探针 `GET /actuator/env?filter=%2e%2e%2fprod`。
 2. **跨 Worker 换票、JWT 轮换与 REST/MCP/GraphQL 三协议双向 RAW（`-mcp -graphql`）**：验证 6 项/战役（`96/96`）写后即读强一致。
 3. **4 态 `DiagWorkflow` + SSE 日志流（`-diag`）与云 IMDS/K8s（`-cloud`）**：分别计入 `diag_flows_passed` 与 `cloud_checks_passed`。
-4. **13 路解耦有线诱饵跨协议闭环（`-redis -pg -mysql -ldap -memcached -dns -smtp -amqp -grpc -mqtt -socks -mongo -kafka`）**：分别提取 `ch=16/17/24/26/27/18/22/31/34/35/37/38/39` 令牌并由异源 HTTP Worker 回兑 `200 OK`；其中 v7.3.0 新增 **`-kafka`**（#30）完整解析 `/.env` `KAFKA_SASL_PASSWORD` 执行 `ApiVersions v3` + `SaslHandshake PLAIN` + `SaslAuthenticate v2` + `Metadata v8` + `Fetch v11`（校验 Castagnoli CRC32-C `RecordBatch v2`）提取 `ChannelKafka=39` 令牌并跨 Worker 回兑，校验 `#73 ouroboros_kafka_probes_total`（计入 `kafka_checks_passed = 16/16`）。
+4. **14 路解耦有线诱饵跨协议闭环（`-redis -pg -mysql -ldap -memcached -dns -smtp -amqp -grpc -mqtt -socks -mongo -kafka -nats`）**：分别提取 `ch=16/17/24/26/27/18/22/31/34/35/37/38/39/40` 令牌并由异源 HTTP Worker 回兑 `200 OK`；其中 v8.0.0 新增 **`-nats`**（#32）完整解析 `/.env` `NATS_URL` 执行 `INFO` + `CONNECT` + `PING`/`PONG` + `SUB >` 接收 5 品牌主题提取 `ChannelNATS=40` 令牌 + `PUB` 零扇出 + 跨 Worker HTTP 回兑，校验 `#75 ouroboros_nats_probes_total`（计入 `nats_checks_passed = 16/16`）。
 5. **多形态载体轮换、`max_depth` 平滑滚动、深度 Git/S3 循环迷宫（`-labyrinth`）与 AI 网关/RAG（`-ai-gateway`）**：穿越 `-max-depth`（`0` 次 `429`/`421`），提取 `ch=19/20/21` 令牌异源回兑。
-6. **双节点 HMAC 联邦裁决同步（`-federation`）、原生 TLS JA4（`-tls`）、RFC 6455 WebSocket（`-ws`）与 Docker/OCI（`-container`）**：分别验联邦 L4 同步、JA4 36B 与 `ch=23`/`ch=25` 异源回兑。
-7. **云密钥控制面（`-secrets-plane`）、Search 集群（`-search-decoy`）与 C8 AI Agent 认知陷阱（`-agent-trap`）**：依次验证 `ch=28/29/30`、`ChannelSearch=32`（`Authorization: ApiKey`）与 `ChannelAgentTrap=36`（`X-Agent-Token`/`X-A2A-Token`）跨 Worker 回兑。
-8. **实时 SIEM、签名取证包、虚拟补丁、自主 AI 画像与 OASIS SARIF 2.1.0 闭环（`-siem -evidence -mitigations -profiles -sarif`，in-process 模式）**：验证异步 `siem.Dispatcher` 投递与 4 格式防注入、`GET|HEAD /control/incident-bundle.tar.gz` 签发与防篡改验签、`GET|HEAD /control/mitigations` 4 格式导出、`GET|HEAD /control/agent-profiles` 6 级流水线与 `#72`；v7.3.0 新增 **`-sarif`**（#31）完整验证 `GET|HEAD /control/export/sarif.json` 6 级安全流水线（未鉴权 `401`、非 `GET`/`HEAD` `405`、畸形查询 `400`、`HEAD 200` 空体不递增 `#74`、`GET 200` 输出经 `forensics.ValidateSARIF` 跨端强验通过、`X-Ouroboros-SARIF-Results`、弱 `ETag` `If-None-Match` → `304 Not Modified`、`?campaign=` 精确过滤与 `#74 ouroboros_sarif_exports_total` 仅 `GET 200` 递增，计入 `sarif_checks_passed = 16/16`）。
+6. **双节点 HMAC 联邦裁决同步（`-federation`）、原生 TLS JA4（`-tls`）、RFC 6455 WebSocket（`-ws`）与纯 Docker Engine C5（`-container`）**：分别验联邦 L4 同步、JA4 36B 与 `ch=23`/`ch=25` 异源回兑。
+7. **云密钥控制面（`-secrets-plane`）、Search 集群（`-search-decoy`）、C8 AI Agent 认知陷阱（`-agent-trap`）与 C9 OCI Registry v2（`-registry`）**：依次验证 `ch=28/29/30`、`ChannelSearch=32`（`Authorization: ApiKey`）、`ChannelAgentTrap=36`（`X-Agent-Token`/`X-A2A-Token`）；v8.0.0 新增 **`-registry`**（#33）完整演练 `/v2/`、`/v2/_catalog`、`/tags/list`、`/manifests/latest`、Config Blob 与 `< 2 KiB` USTAR `.tar.gz` Layer Blob 解包、四重 SHA-256 100% 字节校验、`ChannelRegistry=41` 跨 Worker 回兑与 `#76 ouroboros_registry_probes_total`（计入 `registry_checks_passed = 16/16`）。
+8. **实时 SIEM、签名取证包、虚拟补丁、自主 AI 画像与 OASIS SARIF 2.1.0 闭环（`-siem -evidence -mitigations -profiles -sarif`，in-process 模式）**：验证异步 `siem.Dispatcher` 投递与 4 格式防注入、`GET|HEAD /control/incident-bundle.tar.gz` 签发与防篡改验签、`GET|HEAD /control/mitigations` 4 格式导出、`GET|HEAD /control/agent-profiles` 6 级流水线与 `#72`、`GET|HEAD /control/export/sarif.json` 6 级安全流水线 + `forensics.ValidateSARIF` + `#74`。
 
 ### 8.3 `SimReport` 指标、CI/CD 回归闸门与退出码
 
-启用 `-json` 后输出结构化 `SimReport`（v7.3.0 全栈实测 `PASS`、`1,504` 请求 / `0` 失败 / `0` `429`/`421` / **`311.33 ms`** / 吞吐 **`4,830.94 req/s`**、P50 **`447 µs`**、活跃堆 **`16.51 MiB`**、**`avg_est_adcr = 4,344.13×`** / `30,883,368` tokens，详见 [量化性能基准报告](benchmarks.md)）：
+启用 `-json` 后输出结构化 `SimReport`（v8.0.0 全栈实测 `PASS`、`1,648` 请求 / `0` 失败 / `0` `429`/`421` / **`340.89 ms`** / 吞吐 **`4,834.35 req/s`**、P50 **`468 µs`**、活跃堆 **`26.03 MiB`**、**`avg_est_adcr = 4,554.23×`** / `34,329,964` tokens，详见 [量化性能基准报告](benchmarks.md)）：
 
 | 指标分组 | 字段名 | 含义与门禁语义 |
 | :--- | :--- | :--- |
-| **请求与吞吐** | `total_requests`, `failed_requests`, `status_429_count`, `status_421_count`, `duration_ms`, `ops_per_sec` | 总请求量（`1,504`）、失败数与 `429`/`421` 计数（门禁要求全 `== 0`）、总耗时（`311.33 ms`）与吞吐率（`4,830.94 req/s`） |
-| **延迟分布与堆内存** | `latency` (`min/p50/p95/p99/max_us`), `memory` (`alloc_bytes` 等) | 微秒级响应延迟分位（P50 `447 µs`）与活跃堆快照（`16.51 MiB`） |
-| **全开 31 项专项验证** | `read_after_write_passed`, `rollover_campaigns`, 全部 29 项单战役专项计数（含 `kafka_checks_passed`、`sarif_checks_passed`、`mongo_checks_passed`、`profile_checks_passed`） | 跨协议 RAW（`96/96`）、滚动（`16/16`）与全部 **29 项**单战役专项计数均 **`16/16`** |
-| **信号与攻防经济学** | `signals_observed`, `signal_recall`, `correlation_accuracy`, `total_defender_exec_us`, `total_outbound_bytes`, `total_est_tokens`, `avg_est_adcr` | 全部 7 类主动防御信号召回率 `== 1.0000`、关联精度 `== 1.0000` 与 `CampaignMeter` 成本杠杆计量（`30,883,368` tokens / `4,344.13×`） |
+| **请求与吞吐** | `total_requests`, `failed_requests`, `status_429_count`, `status_421_count`, `duration_ms`, `ops_per_sec` | 总请求量（`1,648`）、失败数与 `429`/`421` 计数（门禁要求全 `== 0`）、总耗时（`340.89 ms`）与吞吐率（`4,834.35 req/s`） |
+| **延迟分布与堆内存** | `latency` (`min/p50/p95/p99/max_us`), `memory` (`alloc_bytes` 等) | 微秒级响应延迟分位（P50 `468 µs`）与活跃堆快照（`26.03 MiB`） |
+| **全开 33 项专项验证** | `read_after_write_passed`, `rollover_campaigns`, 全部 31 项单战役专项计数（含 `nats_checks_passed`、`registry_checks_passed`、`kafka_checks_passed`、`sarif_checks_passed`） | 跨协议 RAW（`96/96`）、滚动（`16/16`）与全部 **31 项**单战役专项计数均 **`16/16`** |
+| **信号与攻防经济学** | `signals_observed`, `signal_recall`, `correlation_accuracy`, `total_defender_exec_us`, `total_outbound_bytes`, `total_est_tokens`, `avg_est_adcr` | 全部 7 类主动防御信号召回率 `== 1.0000`、关联精度 `== 1.0000` 与 `CampaignMeter` 成本杠杆计量（`34,329,964` tokens / `4,554.23×`） |
 | **CI/CD 回归比对** | `comparison` (`baseline_path`, `baseline_version`, `max_regression_pct`, `passed`, `regressions[]`) | 仅在 `-compare` 启用时输出；逐项校验 `signal_recall`、`correlation_accuracy`、`status_429_count == 0`、`ops_per_sec`、`avg_est_adcr` |
 | **总门禁结果与退出码** | `passed`, `failures` | `passed == true` 时退出码 **`0`**；参数/IO 错误、任意回归不变量失败或 `-compare` 超阈时退出码 **`1`** |
 
-### 8.4 `-gauntlet` 5 原型 13 路解耦有线诱饵自主攻击演练场
+### 8.4 `-gauntlet` 5 原型 14 路解耦有线诱饵 + C9 OCI Registry v2 自主攻击演练场
 
-`ouroboros-sim -gauntlet` 调用 `internal/adversary.Run` 在单进程 `127.0.0.1:0` 本地回环内拉起真实 Edge + Site（含 C7 Search 与 C8 AI Agent 认知陷阱）+ Console + **13 路解耦有线协议诱饵（含 v7.3.0 新增 Apache Kafka Broker、MongoDB Wire 与 SOCKS5 RFC 1928）** + Mock Prod Origin，顺序跑通 **`artex_swarm`**、**`cloud_pivot`**、**`data_exfil`**（含 Kafka + MongoDB + SOCKS5 + MQTT + gRPC + AMQP **`13/13`** 跨协议归因）、**`stealth_ai_agent`** 与 **`benign_prod`**（3 类独立 Fail-Open 故障注入），并在 `store.Close()` 排空日志后由 `forensics.Analyze` 完成离线真值核验，产出 **`ouroboros-gauntlet-v1`** 计分卡（v7.3.0 真机实测 **`PASS`、`93.01 ms`、`Grade = A+`、`version = v7.3.0`、攻击召回 `1.0000`、正常误报 `0.0000`、Fail-Open 恢复 `1.0000 (3/3)`、跨协议归因 `1.0000 (13/13)`、`MTTD = 1.30 ms`、`MTTC = 8.12 ms`、`avg_est_adcr = 1,651.01×`、`est_attacker_tokens_burned = 385,162`、311 条离线取证记录 0 错误、覆盖 13 项 ATT&CK 与 30 实兑通道含 `kafka`、`mongodb` 与 `socks5`**；完整架构、评级算法与计分卡字段见 [自主攻击演练场与攻击拓扑图谱手册 §2](adversarial-gauntlet-and-graph.md#2-支柱一自主攻击智能体-5-原型对抗演练场internaladversary)）。
+`ouroboros-sim -gauntlet` 调用 `internal/adversary.Run` 在单进程 `127.0.0.1:0` 本地回环内拉起真实 Edge + Site（含 C7 Search、C8 AI Agent 认知陷阱与 **C9 OCI Container Registry v2**）+ Console + **14 路解耦有线协议诱饵（含 v8.0.0 新增 NATS/JetStream、Apache Kafka Broker、MongoDB Wire 与 SOCKS5 RFC 1928）** + Mock Prod Origin，顺序跑通 **`artex_swarm`**、**`cloud_pivot`**（含 C9 OCI Registry v2 `.tar.gz` 解包回兑 Ch41）、**`data_exfil`**（含 NATS + Kafka + MongoDB + SOCKS5 + MQTT + gRPC + AMQP **`14/14`** 跨协议归因）、**`stealth_ai_agent`** 与 **`benign_prod`**（3 类独立 Fail-Open 故障注入），并在 `store.Close()` 排空日志后由 `forensics.Analyze` 完成离线真值核验，产出 **`ouroboros-gauntlet-v1`** 计分卡（v8.0.0 真机实测 **`PASS`、`108.50 ms`、`Grade = A+`、`version = v8.0.0`、攻击召回 `1.0000`、正常误报 `0.0000`、Fail-Open 恢复 `1.0000 (3/3)`、跨协议归因 `1.0000 (14/14)`、`MTTD = 1.14 ms`、`MTTC = 9.32 ms`、`avg_est_adcr = 1,765.28×`、`est_attacker_tokens_burned = 463,261`、349 条离线取证记录 0 错误、覆盖 13 项 ATT&CK 与 32 实兑通道含 `nats` 与 `registry`**；完整架构、评级算法与计分卡字段见 [自主攻击演练场与攻击拓扑图谱手册 §2](adversarial-gauntlet-and-graph.md#2-支柱一自主攻击智能体-5-原型对抗演练场internaladversary)）。
 
 ```bash
-# 1. 执行 5 原型 13 路解耦有线诱饵自主攻击演练场（终端可读 / JSON / Markdown 三格式）
+# 1. 执行 5 原型 14 路解耦有线诱饵 + C9 OCI Registry v2 自主攻击演练场（终端可读 / JSON / Markdown 三格式）
 ./ouroboros-sim -gauntlet
 ./ouroboros-sim -gauntlet -gauntlet-format json -gauntlet-out ./gauntlet-scorecard.json
 ./ouroboros-sim -gauntlet -gauntlet-format markdown -gauntlet-out ./gauntlet-report.md
 
-# 2. CI 默认 31 项快测回归门禁录制与对比基线（退出码 0 表示全绿）
+# 2. CI 默认 33 项快测回归门禁录制与对比基线（退出码 0 表示全绿）
 ./ouroboros-sim -baseline-out ./sim-baseline.json -json
 ./ouroboros-sim -compare ./sim-baseline.json -max-regression-pct 40.0 -json
 
 # 3. 对运行中的 Ouroboros 实例发起现网穿透压测
 ./ouroboros-sim -target http://127.0.0.1:8080 -campaigns 16 -workers 3 -depth 6 -max-depth 4 \
-  -mcp -graphql -diag -cloud -labyrinth -ai-gateway -ws -container -secrets-plane -search-decoy -agent-trap -json
+  -mcp -graphql -diag -cloud -labyrinth -ai-gateway -ws -container -secrets-plane -search-decoy -agent-trap -registry -json
 ```
 
 ---
 
 ## 9. 相关文档
 
-- **v7.3.0 纯 Go Apache Kafka 二进制线缆协议诱饵（`internal/kafkadecoy` 包 #38 + Channel 39）与 OASIS SARIF 2.1.0 离线/在线同构主动防御导出（`internal/forensics/sarif.go` + `GET|HEAD /control/export/sarif.json` + Console UI `OUROBOROS v7.3` 第 5 处 CSP 模块 `#exportSARIF`）**详见 [Kafka Broker 诱饵与 SARIF 2.1.0 导出手册](kafka-and-sarif-export.md)。
+- **v8.0.0 纯 Go NATS / JetStream 消息总线线缆诱饵（`internal/natsdecoy` 包 #39 + `-nats-listen` `:4222` + Channel 40）与 C9 OCI Container Registry v2 镜像仓库蜜罐面（`internal/site/registry_decoy.go` + Channel 41 + C5 收窄 5 路由 + USTAR `.tar.gz < 2 KiB` SHA-256 100% 自洽）**详见 [NATS 与 OCI 镜像仓库诱饵手册](nats-and-oci-registry.md)。
+- **v7.3.0 纯 Go Apache Kafka 二进制线缆协议诱饵（`internal/kafkadecoy` 包 #38 + Channel 39）与 OASIS SARIF 2.1.0 离线/在线同构主动防御导出（`internal/forensics/sarif.go` + `GET|HEAD /control/export/sarif.json` + Console UI 第 5 处 CSP 模块 `#exportSARIF`）**详见 [Kafka Broker 诱饵与 SARIF 2.1.0 导出手册](kafka-and-sarif-export.md)。
 - **v7.2.0 纯 Go MongoDB Wire Protocol + BSON 1.1 文档库诱饵（`internal/mongodecoy` 包 #37 + Channel 38）与自主 AI 攻击智能体行为指纹与自主度评分引擎（`internal/engine/profile.go` + `GET|HEAD /control/agent-profiles` + 第 7 处严格 CSP 审计模块 `AGENT PROFILER MODULE`）**详见 [MongoDB 诱饵与自主 AI 画像手册](mongodb-and-agent-profiler.md)。
 - **v7.1.0 引入的纯 Go SOCKS5 (RFC 1928/1929) 内网横向代理线缆诱饵（`internal/socksdecoy` 包 #36 + Channel 37）与零重构虚拟补丁编译器（`ouroboros-bridge mitigate` + `GET|HEAD /control/mitigations`）**详见 [SOCKS5 代理诱饵与零重构虚拟补丁手册](socks5-and-virtual-patching.md)。
 - **v7.0.0 引入的实时多格式 SIEM/SOAR 导出器（`internal/siem` 包 #35）与密码学签名事件取证归档包（`ouroboros-evidence-v1` + `GET|HEAD /control/incident-bundle.tar.gz` + `ouroboros verify-evidence`）**详见 [SIEM 导出与事件取证包手册](siem-and-evidence-bundles.md)。
@@ -409,16 +410,16 @@ ouroboros-sim -gauntlet \
 - **v6.2.0 引入的离线 7 格式金丝雀诱饵资产生成器（`internal/canary` + `ouroboros-forge canary`）与 OASIS TAXII 2.1 只读威胁情报服务端**详见 [离线金丝雀与 TAXII 2.1 手册](canary-and-taxii2.md)。
 - **v6.1.0 引入的 AMQP 0-9-1 消息队列诱饵、合成 Search 集群诱饵与全栈 14 项 ATT&CK 观测升级**详见 [AMQP 与搜索集群诱饵手册](amqp-and-search-decoys.md)。
 - **v6.0.0 引入的签名策略分发包（`internal/bundle` + `sign-bundle`/`verify-bundle`）、联邦集群指挥面与边缘防回滚热更新**详见 [签名策略分发与集群指挥面手册](signed-bundles-and-cluster-plane.md)。
-- 自主攻击智能体 5 原型 **13 路**解耦有线演练场（`internal/adversary`）与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
+- 自主攻击智能体 5 原型 **14 路**解耦有线 + C9 OCI Registry v2 演练场（`internal/adversary`）与纯 SVG 攻击拓扑图谱详见 [自主攻击演练场与攻击拓扑图谱手册](adversarial-gauntlet-and-graph.md)。
 - `ouroboros-bridge drift` 策略漂移审计全规范、Vault/Consul/etcd 云密钥控制面与 Edge 突发自动分流详见 [云密钥控制面、Edge 突发分流与 Bridge 漂移手册](secrets-plane-and-drift.md)。
-- Apache Kafka、MongoDB Wire、Redis RESP2/RESP3、PostgreSQL v3.0、RFC 5321/4954 SMTP、RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
-- MySQL v10 诱饵、Docker/OCI 容器 API 诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **74 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
+- NATS/JetStream、Apache Kafka、MongoDB Wire、Redis RESP2/RESP3、PostgreSQL v3.0、RFC 5321/4954 SMTP、RFC 4511 LDAPv3 目录诱饵与 Memcached ASCII 缓存诱饵详见 [数据面、目录/缓存与邮件凭据诱捕手册](data-decoys.md)。
+- MySQL v10 诱饵、纯 Docker Engine C5 容器 API 诱捕与 `ouroboros doctor`（默认 7 项 + 可选第 8 项 `signed_bundle_audit`，期望 **76 族**）详见 [MySQL、容器 API 与 Doctor 自检手册](mysql-container-and-doctor.md)。
 - 原生 TLS JA4、RFC 6455 WebSocket、`GET /mcp` SSE、24/7 日志轮转、Webhook 重试与 Sim 回归闸门详解见 [TLS JA4、WebSocket 与 24/7 韧性手册](tls-ja4-and-websocket.md)。
-- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **14 项冻结 ATT&CK / 28 协议 / 12 格式（含 `sarif`）**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
+- 多节点 HMAC 联邦裁决网、认知摩擦、合成 AI 网关/RAG 与 **14 项冻结 ATT&CK / 30 规范协议 / 12 格式（含 `sarif`）**离线取证详见 [联邦裁决、AI 网关与离线取证手册](federation-and-forensics.md)。
 - UDP DNS 外带金丝雀、深度 Git/S3 循环迷宫、Edge 原子热重载与 SOC 导出详见 [外带 DNS 与迷宫手册](dns-and-labyrinth.md)。
-- 全部 **29 包 77 项微基准**、`ouroboros-sim v7.3.0` **31 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
-- OpenMetrics **74 Core (80 序列) + 20 Edge (20 序列) = 94 指标族（100 序列）**、Console UI `OUROBOROS v7.3`（**22 端点 / 7 处 CSP / 24 协议卡**）、`deploy/` 生产编排（**45 条告警**）与 4 套行业预设详见 [可观测性与生产部署手册](observability-and-deploy.md)。
+- 全部 **30 包 79 项微基准**、`ouroboros-sim v8.0.0` **33 项快测**与 `-gauntlet` 实测详见 [量化性能基准报告](benchmarks.md)。
+- OpenMetrics **76 Core (82 序列) + 20 Edge (20 序列) = 96 指标族（102 序列）**、Console UI `OUROBOROS v8.0`（**22 端点 / 7 处 CSP / 26 协议卡**）、`deploy/` 生产编排（**47 条告警**）与 4 套行业预设详见 [可观测性与生产部署手册](observability-and-deploy.md)。
 - 全部核心创新落地矩阵详见 [核心技术创新总纲](innovations/README.md) 与 [卷二：边缘编排与策略编译器](innovations/02-edge-orchestration-and-bridge.md)。
-- 引擎核心包契约、**38/38 有测 Go 包**严格无环 Import DAG、OCSF `2004` (`v7.3.0`)、Signed Webhook v2 与 `/control/metrics` 详见 [系统架构与包契约](architecture.md)。
+- 引擎核心包契约、**39/39 有测 Go 包**严格无环 Import DAG、OCSF `2004` (`v8.0.0`)、Signed Webhook v2 与 `/control/metrics` 详见 [系统架构与包契约](architecture.md)。
 - 自定义场景字段、生产部署与边缘集成详见 [构建与生产部署指南](deployment.md)。
-- 16 步内置回放剧本、自主 AI 画像校准与全仓 **46 个原生 Go `func Fuzz*`** 验收详见 [主动防御评估体系](evaluation.md)。
+- 16 步内置回放剧本、自主 AI 画像校准与全仓 **48 个原生 Go `func Fuzz*`** 验收详见 [主动防御评估体系](evaluation.md)。
